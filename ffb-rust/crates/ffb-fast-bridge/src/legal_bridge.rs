@@ -299,7 +299,11 @@ pub fn bridge_game(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Le
                         continue;
                     }
                     let same = match halt {
-                        Halt::Decision => compare(&g2, &f2, mp),
+                        // (By the map after the code: it may have raised a player.)
+                        Halt::Decision => match mp.covers(g2.game()) {
+                            true => compare(&g2, &f2, mp),
+                            false => SlotMap::of(g2.game()).and_then(|m| compare(&g2, &f2, &m)),
+                        },
                         _ if g2.is_finished() => Ok(()),
                         _ => Err(format!("the fast game ended ({halt:?}), the engine's did not")),
                     };
@@ -485,7 +489,11 @@ fn selfplay_game(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledg
                                 }
                             }
                             (Ok(()), Halt::Decision) => {
-                                if let Err(e) = compare(&g, &f2, mp) {
+                                // The code may have raised a player (the engine adds him at the
+                                // end of his team's list, the fast core in the slot after the
+                                // last): compare by the game's map after the code.
+                                let after = if mp.covers(g.game()) { None } else { SlotMap::of(g.game()).ok() };
+                                if let Err(e) = compare(&g, &f2, after.as_ref().unwrap_or(mp)) {
                                     let e: String = e.chars().take(4000).collect();
                                     *st.ends.entry("positions differ after the code".into()).or_default() += 1;
                                     st.findings.push(format!("DIFFER {head}: {e}"));

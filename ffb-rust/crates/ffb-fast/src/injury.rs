@@ -1486,12 +1486,14 @@ pub fn handle_rock<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Injury> 
 /// casualty the **D16, D6**). `attacker` is the result's attacker.
 ///
 /// `None`, no die drawn: an attacker with an injury modification skill, a defender that is not
-/// plain (Dwarfen Grit, the first armour break, stun-to-KO, Ball and Chain, ...).
+/// plain (Dwarfen Grit, the first armour break, stun-to-KO, Ball and Chain, ...). A defender's
+/// chainsaw changes nothing here: `do_armor_roll` adds no modifier (a prone Looney hit by a
+/// Ball and Chain, goblin v snotling seeds 61113 and 61115 of the engine self-play).
 pub fn handle_block_prone<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, stunned: bool) -> Option<Injury> {
     if attacker as usize >= SLOTS || defender as usize >= SLOTS {
         return None;
     }
-    if !plain_defender(&ctx.pos.players[defender as usize]) {
+    if !plain_but_chainsaw(&ctx.pos.players[defender as usize]) {
         return None;
     }
     let t = if stunned { itype::BLOCK_STUNNED } else { itype::BLOCK_PRONE };

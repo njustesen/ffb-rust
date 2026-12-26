@@ -2040,12 +2040,19 @@ pub(crate) fn compare(g: &GameState, f: &Fast, map: &SlotMap) -> Result<(), Stri
 /// [`compare`] at a view of the engine.
 pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), String> {
     let mut want = view.pos.clone()?;
-    // StepPassBlock's saved states, from its JSON; the team is the one that does not throw.
+    // StepPassBlock's saved states, from its JSON; the team is the one that did not throw when
+    // the window opened (the engine keys the saved states by player id). Inside the window that
+    // is the playing team (PASS_BLOCK swaps the turn to it; in DUMP_OFF_PASS_BLOCK it already
+    // plays), also after a pass blocker declares a pass of his own and becomes the thrower.
     {
         let sv = view.stack.as_ref().as_ref().map_err(Clone::clone)?;
         if let Some(states) = sv.pass_block.clone()? {
             want.pass_block.states = states;
-            want.pass_block.home = want.g.thrower != ffb_fast::board::NO_SLOT && !ffb_fast::board::is_home_slot(want.g.thrower);
+            want.pass_block.home = if ffb_fast::moves::is_pass_block(want.g.turn_mode) {
+                want.g.home_playing
+            } else {
+                want.g.thrower != ffb_fast::board::NO_SLOT && !ffb_fast::board::is_home_slot(want.g.thrower)
+            };
         }
         want.g.modified = sv.modified.clone()?;
     }

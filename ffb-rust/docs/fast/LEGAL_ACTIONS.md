@@ -542,6 +542,18 @@ MOVE to (0,2)) and `unported HailMaryPass` (lizardman v skaven seed 11, decision
 HAIL_MARY_PASS 5390) in the standalone self-play after the routes got the pick-up (not
 yet put to the engine).
 
+**E. Suspected engine defect (the fast core follows the engine): a stored pass result
+stands at the next pass.** The amazon v undead 60004 d148 difference above. The pass
+blocker's own pass leaves `game.pass_result` ACCURATE; at the next StepPass the existing
+engine loads it (`ffb-engine/src/step/bb2025/pass/step_pass.rs` line 490, `execute_step`, from Java's pass state)
+and on a fresh roll evaluates only while it is unset (lines 713-714, `if
+self.pass_result.is_none()`), so the new die is drawn but the old result stands. Java's
+StepPass evaluates on every fresh roll (`ffb-server/.../step/bb2025/pass/StepPass.java`
+line 222, `state.setResult(mechanic.evaluatePass(...))` inside `if (roll == 0)`; line 213
+for the modifying skill). The fast core mirrors the engine (`steps/pass_steps.rs`
+`pass::run`, test `a_result_left_in_the_pass_state_stands`); if the engine is changed to
+Java's behaviour, that match goes back to `evaluate_pass` alone.
+
 ## Capacities
 
 | Buffer | Capacity | Largest seen |

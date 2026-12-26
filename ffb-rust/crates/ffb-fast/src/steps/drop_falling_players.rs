@@ -803,6 +803,35 @@ mod tests {
         }
     }
 
+    /// injury_type_block_prone.rs `armour_roll` (`do_armor_roll`: no modifier): a prone Looney
+    /// (`blocksLikeChainsaw`) hit on the ground has the plain BlockProne injury, his chainsaw
+    /// adds nothing (goblin v snotling seeds 61113 and 61115 of the engine self-play).
+    #[test]
+    fn a_prone_chainsaw_defender_gets_the_plain_block_prone_injury() {
+        use crate::injury::{kind, Injury};
+        for (dice, base, broken, calls) in [(&[4, 4][..], PRONE, false, 2), (&[5, 4, 4, 4][..], crate::pstate::KNOCKED_OUT, true, 4)] {
+            let mut c = Ctx { pos: game(MOVING, HIT_ON_GROUND).pos, dice: Fixed(dice, 0), path: Path::EMPTY };
+            let mut skills = crate::state::SkillSet::EMPTY;
+            skills.insert(crate::enums::SkillId::Chainsaw);
+            c.pos.players[DEF as usize].set_skills(skills);
+            assert!(c.pos.players[DEF as usize].has_prop(prop::BLOCKS_LIKE_CHAINSAW));
+            c.pos.players[DEF as usize].stats[crate::state::stat::AV] = 9;
+            let mut e = Entry::new(StepId::DropFallingPlayers);
+            set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: PRONE as i32 });
+            let mut fx = Box::new(Fx::new());
+            assert_eq!((start(&mut c, &mut e, &mut fx), c.dice.main_calls()), (Flow::Next, calls));
+            let want = Sfc::Drop(DropCtx {
+                injury: Injury { defender: DEF, mode: ApothecaryMode::Defender, base, armor_broken: broken, attacker: ATT, kind: kind::BLOCK_PRONE, ..Injury::FALL },
+                end_turn: false,
+                eligible_for_safe_pair_of_hands: true,
+                requires_armour_break: false,
+                already_dropped: false,
+                end_turn_without_knockdown: false,
+            });
+            assert_eq!(fx.published(0), Some(Param { key: ParamKey::SteadyFootingContext, v: want.pack() }));
+        }
+    }
+
     /// The packing of the BlockProne / BlockStunned results and of their contexts.
     #[test]
     fn the_block_prone_kinds_pack() {
