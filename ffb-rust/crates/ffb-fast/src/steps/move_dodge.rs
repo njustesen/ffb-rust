@@ -268,13 +268,13 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     // source yet, no re-roll used, Diving Tackle undecided), or one with the modifier choice
     // offered.
     let plain = was_action == action::DODGE && was_source == source::NONE && w & 1 == 0 && !decided;
-    if slot == NO_SLOT || !ctx.pos.acting.flag(ap::DODGING) {
-        return Flow::Unported;
-    }
     // A move command is none of the step's (`handle_command_1121`'s last arm): it changes
-    // nothing and the step waits on.
+    // nothing and the step waits on, whatever the acting player's state (the arm reads none).
     if a.kind == act::MOVE {
         return Flow::Continue;
+    }
+    if slot == NO_SLOT || !ctx.pos.acting.flag(ap::DODGING) {
+        return Flow::Unported;
     }
     // The answer to the arm bar choice (the engine step takes it whatever it waits for): the
     // player named, or nobody, and the choice is made; then `execute_step_1121`. With DODGE as
@@ -984,6 +984,11 @@ mod tests {
         let waiting = e;
         assert_eq!(answer(&mut c, &mut e, act::MOVE).0, Flow::Continue);
         assert_eq!((e.p, e.phase, c.dice.main_calls()), (waiting.p, waiting.phase, 1));
+        // So too with the DODGING flag off (the engine's last arm reads no state).
+        c.pos.acting.flags &= !ap::DODGING;
+        assert_eq!(answer(&mut c, &mut e, act::MOVE).0, Flow::Continue);
+        assert_eq!(e.p, waiting.p);
+        c.pos.acting.flags |= ap::DODGING;
         assert_eq!(answer(&mut c, &mut e, act::USE_RE_ROLL).0, Flow::Next);
     }
 

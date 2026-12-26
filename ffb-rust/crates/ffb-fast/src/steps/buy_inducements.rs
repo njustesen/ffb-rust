@@ -16,7 +16,7 @@
 //! leaves the step: the opening kick-off, the two AFTER_INDUCEMENTS_PURCHASED windows (the team
 //! with the higher new team value first), RIOTOUS_ROOKIES and PRAYERS are pushed, a bought
 //! Josef Bugman is replaced by Bugman's XXXXXX and Dwarfen Wisdom, Bribery and Corruption is
-//! granted, and TV_HOME, TV_AWAY (team value + used gold), PRAYERS_BOUGHT_HOME and
+//! granted (one use, replacing a bought one: 12-26), and TV_HOME, TV_AWAY (team value + used gold), PRAYERS_BOUGHT_HOME and
 //! PRAYERS_BOUGHT_AWAY are published.
 //!
 //! The step holds the used gold, the prayers bought and the Josef Bugman bought of both teams
@@ -50,8 +50,7 @@
 //! phase other than HOME or AWAY at a command; gold that is no whole thousand or does not fit
 //! the payload word; a purchase of a count of 0 (the type joins the set without a use), of a
 //! type whose cost is not held, of more than one Team Mascot or Weather Mage (the bridge
-//! refuses those sets too), of Bribery and Corruption (the leave's grant replaces it), of a
-//! Josef Bugman with Bugman's XXXXXX or Dwarfen Wisdom, or of more than 15 prayers; a set the
+//! refuses those sets too), of a Josef Bugman with Bugman's XXXXXX or Dwarfen Wisdom, or of more than 15 prayers; a set the
 //! held words cannot count.
 //!
 //! Not carried: the dialogs, the reports, the treasury and petty-cash bookkeeping of the game
@@ -592,9 +591,9 @@ pub fn add_to_set(pos: &mut Position, home: bool, counts: &[i16; ity::N]) -> boo
     let n = |k: usize| counts[k].max(0);
     let has = |k: usize| counts[k] > 0;
     // Refused sets: more than one mascot or Weather Mage (the uses the held bits cannot count),
-    // Bribery and Corruption (the leave's grant replaces it), a Josef Bugman with the types its
-    // replacement adds.
-    if n(ity::TEAM_MASCOT) > 1 || n(ity::WEATHER_MAGE) > 1 || counts[ity::BRIBERY_AND_CORRUPTION] >= 0 {
+    // a Josef Bugman with the types its replacement adds. (A bought Bribery and Corruption is
+    // its REROLL_ARGUE uses, `bribery_left`; the leave's grant replaces it with one use.)
+    if n(ity::TEAM_MASCOT) > 1 || n(ity::WEATHER_MAGE) > 1 {
         return false;
     }
     if has(ity::JOSEF_BUGMAN) && (counts[ity::BUGMANS_XXXXXX] >= 0 || counts[ity::DWARFEN_WISDOM] >= 0) {
@@ -616,6 +615,7 @@ pub fn add_to_set(pos: &mut Position, home: bool, counts: &[i16; ity::N]) -> boo
         n(ity::WANDERING_APOTHECARIES),
         n(ity::PLAGUE_DOCTOR),
         n(ity::MORTUARY_ASSISTANT),
+        td.bribery_left as i16 + n(ity::BRIBERY_AND_CORRUPTION),
     ];
     if !sums.iter().all(|&v| fits(v)) {
         return false;
@@ -628,6 +628,7 @@ pub fn add_to_set(pos: &mut Position, home: bool, counts: &[i16; ity::N]) -> boo
     td.add_cheerleaders = sums[4] as i8;
     td.add_coaches = sums[5] as i8;
     td.ko_recovery_bonus = sums[6] as i8;
+    td.bribery_left = sums[13] as i8;
     // `wizards`: the uses left of "wizard" (-1 without it); `rocks` those of "throwARock".
     if has(ity::WIZARD) {
         td.wizards = sums[7] as i8;
@@ -753,7 +754,7 @@ fn leave_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     fx.push(&[Entry::new(StepId::RiotousRookies)]);
     fx.push(&[Entry::new(StepId::Prayers)]);
     // `grant_special_rule_inducements`: Bribery and Corruption, one use ("briberyAndCorruption",
-    // value 1, REROLL_ARGUE; no set holds one: none is bought). Then, from DWARFEN_WISDOM on,
+    // value 1, REROLL_ARGUE; `add_inducement` replaces a bought one). Then, from DWARFEN_WISDOM on,
     // `replace_bugman_inducement`: a bought Josef Bugman leaves the set, Bugman's XXXXXX
     // (ADD_TO_KO_RECOVERY, value 1) and Dwarfen Wisdom (RESETUP_D3_PLAYERS, value 1) join it
     // (neither was bought with him: `add_to_set`).
@@ -1043,8 +1044,25 @@ mod tests {
         assert_eq!(e.p[PARALLEL] & (JOSEF_HOME | JOSEF_AWAY), JOSEF_HOME);
     }
 
-    /// What a purchase does not play: a count of 0, an unheld cost, two mascots, Bribery and
-    /// Corruption, a Josef Bugman with Bugman's XXXXXX; nothing changes.
+    /// A bought Bribery and Corruption ("briberyAndCorruption", REROLL_ARGUE, priced at
+    /// `inducementDummy`) is its uses (`convert::turn_data`'s first REROLL_ARGUE inducement);
+    /// `grant_special_rule_inducements` at the leave replaces it with one use
+    /// (`add_inducement` replaces a type it holds).
+    #[test]
+    fn a_bought_bribery_and_corruption_is_its_uses() {
+        let mut c = priced();
+        let mut e = waiting(HOME, Some(300), Some(0));
+        assert_eq!(command(&mut c, &mut e, &buy(true, &[(ity::BRIBERY_AND_CORRUPTION, 2)]), &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!((c.pos.turn[0].bribery_left, c.pos.turn[1].bribery_left), (2, 0));
+        let mut pos = Position::blank();
+        let mut counts = [-1i16; ity::N];
+        counts[ity::BRIBERY_AND_CORRUPTION] = 3;
+        assert!(add_to_set(&mut pos, false, &counts));
+        assert_eq!((pos.turn[0].bribery_left, pos.turn[1].bribery_left), (0, 3));
+    }
+
+    /// What a purchase does not play: a count of 0, an unheld cost, two mascots, a Josef Bugman
+    /// with Bugman's XXXXXX; nothing changes.
     #[test]
     fn the_purchases_not_played_change_nothing() {
         let mut c = priced();
@@ -1053,7 +1071,6 @@ mod tests {
             &[(ity::BRIBES, 0)][..],
             &[(ity::WIZARD, 1)],
             &[(ity::TEAM_MASCOT, 2)],
-            &[(ity::BRIBERY_AND_CORRUPTION, 1)],
             &[(ity::JOSEF_BUGMAN, 1), (ity::BUGMANS_XXXXXX, 1)],
             &[(ity::PRAYERS, 16)],
         ] {

@@ -610,7 +610,7 @@ fn igor_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, mut injury:
 /// and the Team Mascot. Pro is never listed: REGENERATION is a passive re-roll action at the
 /// newest revision (`is_passive_re_roll_action` with REGENERATION_RE_ROLL_SOURCES). `false`:
 /// one of them could be offered, or it is not decided here (`reroll::team_offer_any`).
-fn failed_regeneration_passes(pos: &Position, defender: Slot) -> bool {
+pub(crate) fn failed_regeneration_passes(pos: &Position, defender: Slot) -> bool {
     pos.turn[!is_home_slot(defender) as usize].inducements & ind::REGENERATION == 0
         && !has_unused_skill_with(pos, defender, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
         && team_offer_any(pos, defender) == Offer::None

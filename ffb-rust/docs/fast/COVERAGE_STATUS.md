@@ -6,6 +6,49 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-26 StepApothecaryMultiple's apothecary, a bought Bribery and Corruption (fast-core lane m26)
+
+Ported in `StepApothecaryMultiple` (`steps/multi_block.rs`): the Regeneration roll of each
+casualty (one D6, 4 or more: a reserve in his box, written after the others and applied first;
+a failure with nothing to offer passes), the one apothecaries dialog for every result that may
+ask (USE_APOTHECARY for one result, ACKNOWLEDGE for all), the apothecary's cure of a Badly Hurt
+or a knock-out and the casualty roll with its choice (USE_APOTHECARY false keeps the old
+injury). Per result a status in bits 11-13 of its high word, `PH_REGEN_DONE` in the phase (the
+JSON key `injuryResultsRegenerationFailed`). A step that has not started shares its result
+objects with the running step of the other team (`DriverStepStack::sync_injury_result`): the
+bridge compares its `read_view`, the step's own team's results only, which `retain` keeps at
+the start (the others are dropped unread). Still handed back: a failed Regeneration with a
+re-roll or inducement to offer, the Pastries, the keyword question and Getting Even, a raise
+with a choice. `StepBuyInducements`: a bought Bribery and Corruption is its REROLL_ARGUE uses
+(`bribery_left`), which the leave's grant replaces with one use. `StepMoveDodge`: a move
+command waits on whatever the acting player's state. The five forced MoveDodge OUTs (a Foul
+Appearance pass blocker's failed dodge in PASS_BLOCK mode) are `reroll::choice`'s
+`mode_undecided`: the PASS_BLOCK re-roll team of the legal lane, left to its merge.
+
+Runs `m26_<set>` on the final code (`--ledger --cache D:/ffb_fast/cache2`, 6 threads, `--agent
+both`): 0 differences, 0 panics everywhere.
+
+| set | games | OUTs m25 | OUTs m26 |
+|---|---|---|---|
+| full | 13,612 | 0 | 0 |
+| bias | 492 | 1 | 1 (BlockChainsaw) |
+| skill_dir | 862 | 11 | 8 (ApothecaryMultiple 3 gone) |
+| options | 1,000 | 2 | 2 |
+| star | 6,560 | 120 | 120 |
+| inducement | 200 | 7 | 7 |
+| inducement_same | 20 | 1 | 1 (TrapDoor) |
+| forced | 720 | 16 | 13 (ApothecaryMultiple 3 gone; MoveDodge 5 = PASS_BLOCK re-roll team) |
+| forced2 | 760 | 1,185 | 1,185 |
+| options2 | 280 | 170 | 9 (BuyInducements 160 gone; ApothecaryMultiple Getting Even 2) |
+
+Ledger (`m26_ledger.tsv`): steps 164 / 178, skills 149 / 176, options 102 / 103, stars 63 / 63,
+inducements 16 / 17, prayers 16 / 16, kick-off results 11 / 11, prompts never native 4 → 3 of
+88. Stand-alone full matrix (`m26_standalone_full`, 4 threads): 13,612 games, 0 differences,
+0 OUTs, 0 panics, 123 stops. `--cache-confirm` on inducement_same: 20 confirmed, 0 mismatches.
+Speed (lineman v lineman, seeds 1-20, ×100, two other lanes' runs on the machine): apply_mean
+220.6 / 197.8 ns, engine alone 104.5 / 95.8 µs (ratio 474 / 484), FASTPATH 87.5 %, 0
+mismatches; sizes unchanged (Position 4,520, Machine 3,368, Ctx 4,648).
+
 ## 12-26 Hatred, the Pro skeleton's Regeneration, the Trickster pick-up (fast-core lane m25)
 
 Ported: Hatred. Whether it is offered (`evaluateHatredAvailability`: the value of the Hatred

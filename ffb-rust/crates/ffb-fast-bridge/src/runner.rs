@@ -405,6 +405,34 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
                 odd,
             )
         }
+        StepId::ApothecaryMultiple => {
+            use ffb_fast::props::prop;
+            use ffb_fast::steps::multi_block::apothecary_multiple as am;
+            let Some(e) = f.m.current() else { return String::new() };
+            let results: Vec<String> = (0..am::MAX)
+                .filter_map(|i| am::result(e, i))
+                .map(|r| {
+                    format!(
+                        "d{} a{} kind {} base {} request {} regen {} cas {}",
+                        r.defender,
+                        r.attacker,
+                        r.kind,
+                        r.base,
+                        r.request,
+                        pos.players[r.defender as usize].has_prop(prop::CAN_ROLL_TO_SAVE_FROM_INJURY),
+                        r.is_casualty()
+                    )
+                })
+                .collect();
+            format!(
+                ", acting {}, results {:?}, apos {:?} plague {:?}, getting even {}",
+                e.p[am::RESULTS + 1] & am::ACTING != 0,
+                results,
+                [pos.turn[0].apothecaries, pos.turn[1].apothecaries],
+                [pos.turn[0].plague_doctors, pos.turn[1].plague_doctors],
+                pos.g.options & ffb_fast::state::opt::ENABLE_GETTING_EVEN != 0,
+            )
+        }
         _ => String::new(),
     }
 }
@@ -1375,16 +1403,60 @@ fn load_multi_block(e: &mut Entry, obj: &serde_json::Map<String, Value>, map: &S
             use apothecary_multiple::*;
             only(&["injuryResults"])?;
             let bad = || format!("ApothecaryMultiple.injuryResults: {:?}", obj.get("injuryResults"));
+            // `regenerationFailedResults` is not null once the regeneration pass ran (it is then
+            // empty: its results moved to `injuryResults`).
+            let regen_done = obj.get("injuryResultsRegenerationFailed").is_some_and(|v| !v.is_null());
+            if regen_done {
+                e.phase |= PH_REGEN_DONE;
+            }
             if let Some(list) = obj.get("injuryResults").filter(|v| !v.is_null()) {
-                for v in list.as_array().ok_or_else(bad)? {
-                    let w = injury_words_with(v, map, true)?;
-                    if w[2] != ffb_fast::steps::apothecary::status::FRESH {
+                let mut regenerated_seen = false;
+                for (i, v) in list.as_array().ok_or_else(bad)?.iter().enumerate() {
+                    // WAIT_FOR_APOTHECARY_CHOICE (no status of the single step) is read as
+                    // DO_REQUEST and put back below.
+                    let choice = v.get("apothecaryStatus").and_then(Value::as_str) == Some("waitForApothecaryChoice");
+                    let w = if choice {
+                        let mut v = v.clone();
+                        v["apothecaryStatus"] = Value::from("doRequest");
+                        injury_words_with(&v, map, true)?
+                    } else {
+                        injury_words_with(v, map, true)?
+                    };
+                    use ffb_fast::steps::apothecary::{status as single, ST_PASSED, ST_STATUS};
+                    let injury = ffb_fast::injury::Injury::of_words(w[0], w[1]).ok_or_else(bad)?;
+                    // After the pass every result has passed regeneration (a failed roll that
+                    // could be re-rolled is not made here).
+                    if regen_done && w[2] & ST_PASSED == 0 {
                         return Err(bad());
                     }
-                    let injury = ffb_fast::injury::Injury::of_words(w[0], w[1]).ok_or_else(bad)?;
+                    // A regenerated result (`regenerated_results`, written after the others):
+                    // NO_APOTHECARY with the player a RESERVE; no other result is a RESERVE
+                    // without an apothecary.
+                    let regenerated = regen_done && !injury.request && injury.base == ffb_fast::pstate::RESERVE;
+                    let st = match (w[2] & ST_STATUS, choice) {
+                        // A step that has not started shares its result objects with the
+                        // running step of the other team (`injuryResults` is one list of
+                        // shared results until `retain` at the start): the running step's
+                        // statuses show here on results of the running step's team, which
+                        // this step drops when it starts. The fast copy keeps them fresh.
+                        (_, _) if !regen_done => status::FRESH,
+                        (single::FRESH, true) if regen_done => status::WAIT_FOR_APOTHECARY_CHOICE,
+                        (single::FRESH, false) if regenerated => status::REGENERATED,
+                        (single::FRESH, false) => status::FRESH,
+                        (single::WAIT_FOR_APOTHECARY_USE, false) if regen_done => status::WAIT_FOR_APOTHECARY_USE,
+                        (single::USE_APOTHECARY, false) if regen_done => status::USE_APOTHECARY,
+                        (single::DO_NOT_USE_APOTHECARY, false) if regen_done => status::DO_NOT_USE_APOTHECARY,
+                        (single::RESULT_CHOICE, false) if regen_done => status::RESULT_CHOICE,
+                        _ => return Err(bad()),
+                    };
+                    if regenerated_seen && st != status::REGENERATED {
+                        return Err(bad());
+                    }
+                    regenerated_seen |= st == status::REGENERATED;
                     if !add(e, injury) {
                         return Err(bad());
                     }
+                    e.p[RESULTS + 2 * i + 1] |= st << ST_SHIFT;
                 }
             }
             Ok(())
@@ -2185,12 +2257,19 @@ fn loaded(os: &OracleStack, map: &SlotMap, pushback_locked: bool) -> Result<(Sta
     // lone one (the other ran) the acting team's.
     let n = stack.len();
     let apo: Vec<usize> = (0..n).filter(|&i| stack.entries()[i].step == StepId::ApothecaryMultiple).collect();
-    if apo.len() > 2 || current.as_ref().is_some_and(|c| c.step == StepId::ApothecaryMultiple) {
+    // A waiting one (12-26 apothecary dialog round) is the upper of two when the other is on
+    // the stack, else the lone one.
+    let current_apo = current.as_ref().is_some_and(|c| c.step == StepId::ApothecaryMultiple);
+    if apo.len() + current_apo as usize > 2 {
         return Err("ApothecaryMultiple: acting team not known".into());
     }
-    if let Some(&lower) = apo.first() {
+    {
         use ffb_fast::steps::multi_block::apothecary_multiple::{ACTING, RESULTS};
-        stack.entries_mut()[lower].p[RESULTS + 1] |= ACTING;
+        if let Some(&lower) = apo.first() {
+            stack.entries_mut()[lower].p[RESULTS + 1] |= ACTING;
+        } else if let Some(c) = current.as_mut().filter(|c| c.step == StepId::ApothecaryMultiple) {
+            c.p[RESULTS + 1] |= ACTING;
+        }
     }
     // `StepGoForIt::ball_and_chain_gfi` has no JSON key: the steps that follow say which of the
     // generators' GoForIt steps an entry is.
@@ -2495,6 +2574,10 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
     // negative trait).
     let seen = |e: &Entry| {
         let mut p = e.p;
+        // `StepApothecaryMultiple` before its start: the results it reads (`read_view`).
+        if e.step == StepId::ApothecaryMultiple {
+            p = ffb_fast::steps::multi_block::apothecary_multiple::read_view(&f.ctx.pos, e).p;
+        }
         if e.step == StepId::EndSelecting {
             p[ffb_fast::steps::end_selecting::MOVE] &= 1;
         }
@@ -2830,7 +2913,12 @@ pub(crate) fn diff_game_from(
                                 a.action,
                                 a.flag(ffb_fast::state::ap::JUMPING),
                                 unported_facts(f, step)
-                            ),
+                            ) + &if step == StepId::BuyInducements {
+                                // The purchase the step did not play, and the costs it read.
+                                format!(", action {action:?}, costs {:?}", f.ctx.pos.g.pregame.costs)
+                            } else {
+                                String::new()
+                            },
                         );
                     } else {
                         out(ledger, format!("{step:?}"));

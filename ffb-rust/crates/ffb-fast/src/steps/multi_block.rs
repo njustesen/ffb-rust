@@ -23,8 +23,10 @@
 //! Unported (the step hands back): a re-roll used in the hook's dialog, the Indomitable dialog of
 //! StepDoubleStrength, the re-roll commands of StepBlockRollMultiple (Hatred is listed there by
 //! `PlayerData::hatred_of` against the game's defender; a keyword that is not held leaves it
-//! undecided), and of StepApothecaryMultiple a Regeneration roll, a Bretonnian Pastries offer, an apothecary
-//! to offer, a keyword question, two Getting Even pushes, a raise with a choice.
+//! undecided), and of StepApothecaryMultiple a failed Regeneration roll a re-roll or an
+//! inducement could be offered for, a Bretonnian Pastries offer, a keyword question, two Getting
+//! Even pushes, a raise with a choice. (Its Regeneration roll, the apothecaries dialog, the
+//! apothecary's roll and the choice between two casualty results are ported, 12-26.)
 
 use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
 use crate::dice::{Dice, RollKind};
@@ -1010,8 +1012,12 @@ pub mod block_roll_multiple {
 /// that the multiple block's blocks published, applied together.
 ///
 /// Payload: up to three results (`Injury::words` in words 0 and 1, 2 and 3, 4 and 5; 0 for
-/// none); bit 15 of word 1: ACTING_TEAM. The engine step's JSON has no ACTING_TEAM: the bridge
-/// gives it to a loaded entry by its place (the lower of two is the acting team's).
+/// none), with the result's apothecary status in bits 11 to 13 of its high word
+/// ([`apothecary_multiple::status`]); bit 15 of word 1: ACTING_TEAM. The engine step's JSON has
+/// no ACTING_TEAM: the bridge gives it to a loaded entry by its place (the lower of two is the
+/// acting team's; a waiting one is the upper when the other is below it). `Entry::phase`
+/// [`apothecary_multiple::PH_REGEN_DONE`]: the regeneration pass ran (the step holds its own
+/// team's results only, in the engine's order).
 pub mod apothecary_multiple {
     use super::*;
     use crate::injury::{apply, kind, knockout_reserve_on_offer, Injury};
@@ -1079,45 +1085,285 @@ pub mod apothecary_multiple {
         }
     }
 
-    pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
-        let pos = &mut ctx.pos;
-        let acting = e.p[RESULTS + 1] & ACTING != 0;
-        let team_home = acting == pos.g.home_playing;
-        // The team's results: those that pass regeneration untouched first, then those of
-        // players who can roll to save from an injury.
-        let mut list = [Injury::FALL; MAX];
-        let mut n = 0;
-        for regen_group in [false, true] {
+    /// Bits 11 to 13 of a result's high word: what the step made of its apothecary status (one
+    /// of [`status`]).
+    pub const ST_SHIFT: u8 = 11;
+    pub const ST_MASK: i16 = 7 << ST_SHIFT;
+    /// `Entry::phase`: `regenerationFailedResults != null`, the regeneration pass has run (the
+    /// JSON key `injuryResultsRegenerationFailed` is present).
+    pub const PH_REGEN_DONE: u8 = 1;
+
+    /// The apothecary status of a result as the step changes it.
+    pub mod status {
+        /// As `handle_injury` left it: DO_REQUEST (`Injury::request`) or NO_APOTHECARY.
+        pub const FRESH: i16 = 0;
+        pub const WAIT_FOR_APOTHECARY_USE: i16 = 1;
+        pub const USE_APOTHECARY: i16 = 2;
+        pub const DO_NOT_USE_APOTHECARY: i16 = 3;
+        pub const RESULT_CHOICE: i16 = 4;
+        pub const WAIT_FOR_APOTHECARY_CHOICE: i16 = 5;
+        /// The casualty regenerated (NO_APOTHECARY, the player a RESERVE): the engine keeps it
+        /// in `regenerated_results`, written after the others.
+        pub const REGENERATED: i16 = 6;
+    }
+
+    /// The status of result `i`.
+    pub fn status_of(e: &Entry, i: usize) -> i16 {
+        (e.p[RESULTS + 2 * i + 1] & ST_MASK) >> ST_SHIFT
+    }
+
+    /// Writes result `i` with its status (the ACTING bit stays).
+    fn put(e: &mut Entry, i: usize, injury: Injury, st: i16) {
+        let [low, high] = injury.words();
+        e.p[RESULTS + 2 * i] = low;
+        e.p[RESULTS + 2 * i + 1] = (e.p[RESULTS + 2 * i + 1] & ACTING) | high | st << ST_SHIFT;
+    }
+
+    /// Clears result `i`.
+    fn clear(e: &mut Entry, i: usize) {
+        e.p[RESULTS + 2 * i] = 0;
+        e.p[RESULTS + 2 * i + 1] &= ACTING;
+    }
+
+    /// What of a step's results the engine reads: all of them once the step has started; before,
+    /// only its own team's (`retain` at the start drops the others unread). The engine's
+    /// holders of one result share it (`DriverStepStack::sync_injury_result`, by uid), so a
+    /// step that has not started shows what the running step of the other team made of that
+    /// team's results; the fast copy keeps them as they were published. The bridge compares
+    /// this view.
+    pub fn read_view(pos: &Position, e: &Entry) -> Entry {
+        let mut v = *e;
+        if e.phase & PH_REGEN_DONE == 0 {
+            let home = team_home(pos, e);
             for i in 0..MAX {
-                let Some(r) = result(e, i) else { continue };
-                if is_home_slot(r.defender) != team_home {
-                    continue;
+                if result(e, i).is_some_and(|r| crate::board::is_home_slot(r.defender) != home) {
+                    clear(&mut v, i);
                 }
-                let can_regen = pos.players[r.defender as usize].has_prop(prop::CAN_ROLL_TO_SAVE_FROM_INJURY)
-                    && r.kind != kind::EAT_PLAYER
-                    && r.kind != kind::SABOTEUR;
-                if can_regen != regen_group {
-                    continue;
-                }
-                // The Regeneration roll.
-                if can_regen && r.is_casualty() {
-                    return Flow::Unported;
-                }
-                list[n] = r;
-                n += 1;
             }
         }
+        v
+    }
+
+    /// Whether the step's team (the acting team's or the other's) is the home team.
+    fn team_home(pos: &Position, e: &Entry) -> bool {
+        (e.p[RESULTS + 1] & ACTING != 0) == pos.g.home_playing
+    }
+
+    /// `remainingApos()`: the team's apothecaries and plague doctors.
+    fn remaining(pos: &Position, home: bool) -> i32 {
+        let t = &pos.turn[!home as usize];
+        t.apothecaries as i32 + t.plague_doctors as i32
+    }
+
+    /// The first pass (`regenerationHandled`): the other team's results go (`retain`), each
+    /// casualty of a player who can roll to save from an injury rolls Regeneration (one **D6**, 4
+    /// or more: a RESERVE in his box), and the results are put in the engine's order: those that
+    /// pass regeneration untouched, then those of the players who can roll, then the regenerated
+    /// ones. Unported: a failed roll that a re-roll or an inducement could be offered for.
+    fn regeneration<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry) -> bool {
+        let home = team_home(&ctx.pos, e);
+        let mut keep = [(Injury::FALL, 0i16); MAX];
+        let mut groups = [[(Injury::FALL, 0i16); MAX]; 2];
+        let mut counts = [0usize; 3];
+        for i in 0..MAX {
+            let Some(mut r) = result(e, i) else { continue };
+            if is_home_slot(r.defender) != home {
+                continue;
+            }
+            let pos = &ctx.pos;
+            let can_regen = pos.players[r.defender as usize].has_prop(prop::CAN_ROLL_TO_SAVE_FROM_INJURY)
+                && r.kind != kind::EAT_PLAYER
+                && r.kind != kind::SABOTEUR;
+            if can_regen && r.is_casualty() {
+                if ctx.dice.d6(RollKind::Other) >= 4 {
+                    if crate::injury::regenerate(&mut ctx.pos, r.defender).is_err() {
+                        return false;
+                    }
+                    r.base = crate::pstate::RESERVE;
+                    r.request = false;
+                    keep[counts[2]] = (r, status::REGENERATED);
+                    counts[2] += 1;
+                    continue;
+                }
+                if !crate::steps::apothecary::failed_regeneration_passes(&ctx.pos, r.defender) {
+                    return false;
+                }
+            }
+            let g = can_regen as usize;
+            groups[g][counts[g]] = (r, status_of(e, i));
+            counts[g] += 1;
+        }
+        for i in 0..MAX {
+            clear(e, i);
+        }
+        let mut at = 0;
+        for list in [&groups[0][..counts[0]], &groups[1][..counts[1]], &keep[..counts[2]]] {
+            for &(r, st) in list {
+                put(e, at, r, st);
+                at += 1;
+            }
+        }
+        e.phase |= PH_REGEN_DONE;
+        true
+    }
+
+    /// `TurnData::use_apothecary(TEAM)`.
+    fn use_team_apothecary(pos: &mut Position, home: bool) {
+        let t = &mut pos.turn[!home as usize];
+        if t.apothecaries <= t.wandering_apothecaries && t.wandering_apothecaries > 0 {
+            t.wandering_apothecaries -= 1;
+        }
+        if t.apothecaries > 0 {
+            t.apothecaries -= 1;
+        }
+    }
+
+    pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+        execute(ctx, e, fx)
+    }
+
+    /// `handle_command`: CLIENT_USE_APOTHECARY (the named player's casualty waiting in the
+    /// dialog uses the team's apothecary when one is left, or not; the others waiting are asked
+    /// again; at the choice between two casualty results a decline keeps the first), the
+    /// dialog's decline (`Action::Acknowledge`: every casualty waiting goes without). Any other
+    /// command is not ported (the regeneration re-roll answers and the inducements: no such
+    /// offer is made here; the keyword and position answers: the step hands back before).
+    pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+        let home = team_home(&ctx.pos, e);
+        match a.kind {
+            act::USE_APOTHECARY => {
+                let player = a.a;
+                let use_it = a.b & 1 != 0;
+                let choice = (0..MAX).filter(|&i| status_of(e, i) == status::WAIT_FOR_APOTHECARY_CHOICE).find(|&i| result(e, i).is_some_and(|r| r.defender as i16 == player));
+                if let (Some(i), false) = (choice, use_it) {
+                    let r = result(e, i).unwrap_or(Injury::FALL);
+                    put(e, i, r, status::RESULT_CHOICE);
+                } else {
+                    let left = remaining(&ctx.pos, home);
+                    let mut used = false;
+                    for i in 0..MAX {
+                        let Some(r) = result(e, i) else { continue };
+                        if status_of(e, i) == status::WAIT_FOR_APOTHECARY_USE && r.defender as i16 == player && !used {
+                            let st = if use_it && left > 0 {
+                                used = true;
+                                status::USE_APOTHECARY
+                            } else {
+                                status::DO_NOT_USE_APOTHECARY
+                            };
+                            put(e, i, r, st);
+                        }
+                    }
+                    if used {
+                        use_team_apothecary(&mut ctx.pos, home);
+                    }
+                    for i in 0..MAX {
+                        if let Some(r) = result(e, i) {
+                            if status_of(e, i) == status::WAIT_FOR_APOTHECARY_USE {
+                                put(e, i, r, status::FRESH);
+                            }
+                        }
+                    }
+                }
+            }
+            act::ACKNOWLEDGE => {
+                for i in 0..MAX {
+                    if let Some(r) = result(e, i) {
+                        if status_of(e, i) == status::WAIT_FOR_APOTHECARY_USE {
+                            put(e, i, r, status::DO_NOT_USE_APOTHECARY);
+                        }
+                    }
+                }
+            }
+            _ => return Flow::Unported,
+        }
+        execute(ctx, e, fx)
+    }
+
+    /// `execute_step`.
+    fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+        if e.phase & PH_REGEN_DONE == 0 && !regeneration(ctx, e) {
+            return Flow::Unported;
+        }
+        let home = team_home(&ctx.pos, e);
+        let n = (0..MAX).filter(|&i| result(e, i).is_some()).count();
         if n == 0 {
             return Flow::Next;
         }
-        let list = &list[..n];
-        let t = &pos.turn[!team_home as usize];
-        let remaining = t.apothecaries as i32 + t.plague_doctors as i32;
-        for r in list {
-            // Bretonnian Pastries, or an apothecary to offer.
-            if knockout_reserve_on_offer(pos, *r) || (r.request && remaining > 0) {
+        // Bretonnian Pastries for a knock-out: offered in the dialog or on their own.
+        for i in 0..n {
+            let Some(r) = result(e, i) else { return Flow::Unported };
+            if status_of(e, i) != status::REGENERATED && knockout_reserve_on_offer(&ctx.pos, r) {
                 return Flow::Unported;
             }
+        }
+        // The DO_REQUEST group: every casualty the team can still patch up waits in one dialog.
+        let left = remaining(&ctx.pos, home);
+        let mut asked = false;
+        for i in 0..n {
+            let Some(r) = result(e, i) else { return Flow::Unported };
+            if status_of(e, i) != status::FRESH || !r.request {
+                continue;
+            }
+            if left > 0 && !crate::injury::is_zapped(&ctx.pos, r.defender) {
+                put(e, i, r, status::WAIT_FOR_APOTHECARY_USE);
+                asked = true;
+            } else {
+                put(e, i, r, status::DO_NOT_USE_APOTHECARY);
+            }
+        }
+        if asked {
+            return Flow::Continue;
+        }
+        // The USE_APOTHECARY group: `roll_apothecary` each; a new casualty result the coach may
+        // prefer waits for his choice.
+        for i in 0..n {
+            let Some(mut r) = result(e, i) else { return Flow::Unported };
+            if status_of(e, i) != status::USE_APOTHECARY {
+                continue;
+            }
+            let first = r.base;
+            if first != crate::pstate::BADLY_HURT && first != crate::pstate::KNOCKED_OUT {
+                let d16 = ctx.dice.die(16, RollKind::Casualty);
+                let _lasting = ctx.dice.d6(RollKind::Casualty);
+                if d16 + crate::injury::casualty_modifier(&ctx.pos.players[r.defender as usize]) >= 9 {
+                    put(e, i, r, status::WAIT_FOR_APOTHECARY_CHOICE);
+                    return Flow::Continue;
+                }
+            }
+            let ko_into_stun = !matches!(r.kind, kind::CROWD_PUSH | kind::TRAP_DOOR_FALL);
+            r.base = if first == crate::pstate::KNOCKED_OUT && ko_into_stun { crate::pstate::STUNNED } else { crate::pstate::RESERVE };
+            put(e, i, r, status::RESULT_CHOICE);
+        }
+        if (0..n).any(|i| status_of(e, i) == status::WAIT_FOR_APOTHECARY_CHOICE) {
+            return Flow::Continue;
+        }
+        let pos = &mut ctx.pos;
+        let mut list = [Injury::FALL; MAX];
+        let mut regenerated = [Injury::FALL; MAX];
+        let (mut nl, mut nr) = (0, 0);
+        for i in 0..n {
+            let Some(r) = result(e, i) else { return Flow::Unported };
+            if status_of(e, i) == status::REGENERATED {
+                regenerated[nr] = r;
+                nr += 1;
+            } else {
+                list[nl] = r;
+                nl += 1;
+            }
+        }
+        let list = &list[..nl];
+        // The regenerated results first: all of them, but in a double attacker down (two
+        // results of the acting team) only the first, and only when nothing else is left and
+        // both are reserves.
+        let double = nl + nr == 2 && (e.p[RESULTS + 1] & ACTING != 0);
+        if !double {
+            for r in &regenerated[..nr] {
+                if apply(pos, *r).is_err() {
+                    return Flow::Unported;
+                }
+            }
+        } else if nl == 0 && nr > 0 && apply(pos, regenerated[0]).is_err() {
+            return Flow::Unported;
         }
         for r in list {
             if apply(pos, *r).is_err() {
@@ -1623,15 +1869,152 @@ mod tests {
         let mut acting = e;
         apothecary_multiple::set_param(&mut acting, &Param { key: ParamKey::ActingTeam, v: 1 });
         assert_eq!(apothecary_multiple::result(&acting, 1), Some(down(ATT)));
+        let unstarted = acting;
         // The other team's step: D1 goes down, the attacker stays up.
         assert_eq!(apothecary_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
         assert_eq!(c.pos.board.state(D1).map(|s| s.base()), Some(PRONE));
         assert_eq!(c.pos.board.state(ATT).map(|s| s.base()), Some(STANDING));
         assert_eq!(apothecary_multiple::start(&mut c, &mut acting, &mut Fx::new()), Flow::Next);
         assert_eq!(c.pos.board.state(ATT).map(|s| s.base()), Some(PRONE));
+        // The started step holds its team's results only, in the engine's order.
+        assert_eq!((apothecary_multiple::result(&acting, 0), apothecary_multiple::result(&acting, 1)), (Some(down(ATT)), None));
         // A fourth result is not held.
-        let mut full = acting;
+        let mut full = unstarted;
         apothecary_multiple::set_param(&mut full, &Param { key: ParamKey::InjuryResult, v: down(D2).pack() });
         assert_eq!(apothecary_multiple::set_param(&mut full, &Param { key: ParamKey::InjuryResult, v: down(MATE).pack() }), Recv::Unknown);
+    }
+
+    /// The dice of the apothecary tests: the listed rolls of any die, in order.
+    struct Rolls(&'static [i32], usize);
+    impl Dice for Rolls {
+        fn die(&mut self, _sides: u32, _kind: RollKind) -> i32 {
+            let r = self.0[self.1];
+            self.1 += 1;
+            r
+        }
+        fn collections_next_int(&mut self, _bound: i32) -> i32 {
+            unreachable!()
+        }
+        fn main_calls(&self) -> u64 {
+            self.1 as u64
+        }
+    }
+
+    /// The away team's step (the home team plays) holding the casualties of D1 and D2, blocked
+    /// by ATT; `apos` apothecaries for the away team.
+    fn casualties(rolls: &'static [i32], results: &[(Slot, u32, bool)], apos: i8) -> (Ctx<Rolls>, Entry) {
+        use crate::injury::{kind, Injury};
+        let mut c = Ctx { pos: game(&[]).pos, dice: Rolls(rolls, 0), path: Path::EMPTY };
+        c.pos.g.home_playing = true;
+        c.pos.turn[1].apothecaries = apos;
+        let mut e = Entry::new(StepId::ApothecaryMultiple);
+        for &(s, base, request) in results {
+            let r = Injury { defender: s, mode: ApothecaryMode::Defender, base, attacker: ATT, kind: kind::BLOCK, request, armor_broken: true };
+            apothecary_multiple::set_param(&mut e, &Param { key: ParamKey::InjuryResult, v: r.pack() });
+        }
+        (c, e)
+    }
+
+    /// step_apothecary_multiple.rs `a_regenerated_casualty_is_still_applied`: a casualty of a
+    /// player with Regeneration rolls one D6 first; 4 or more makes him a reserve (in his box),
+    /// written after the other results and applied first; 3 or less (no re-roll to offer: the
+    /// away team does not play) leaves the casualty, applied after the results of the players
+    /// without the skill.
+    #[test]
+    fn a_regenerated_casualty_is_applied_first() {
+        use crate::pstate::{RESERVE, SERIOUS_INJURY};
+        use apothecary_multiple::{result, status, status_of, PH_REGEN_DONE};
+        for (roll, base) in [(4, RESERVE), (3, SERIOUS_INJURY)] {
+            let rolls: &'static [i32] = if roll == 4 { &[4] } else { &[3] };
+            let (mut c, mut e) = casualties(rolls, &[(D1, SERIOUS_INJURY, false), (D2, crate::pstate::KNOCKED_OUT, false)], 0);
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::Regeneration);
+            c.pos.players[D1 as usize].set_skills(skills);
+            let mut fx = Fx::new();
+            assert_eq!(apothecary_multiple::start(&mut c, &mut e, &mut fx), Flow::Next);
+            assert_eq!(c.dice.main_calls(), 1);
+            assert_eq!(c.pos.board.state(D1).map(|s| s.base()), Some(base));
+            assert_eq!(c.pos.board.state(D2).map(|s| s.base()), Some(crate::pstate::KNOCKED_OUT));
+            assert_ne!(e.phase & PH_REGEN_DONE, 0);
+            // D2 (no Regeneration) first, then D1.
+            assert_eq!((result(&e, 0).map(|r| r.defender), result(&e, 1).map(|r| r.defender)), (Some(D2), Some(D1)));
+            let st = if roll == 4 { status::REGENERATED } else { status::FRESH };
+            assert_eq!(status_of(&e, 1), st);
+        }
+        // A knock-out rolls nothing.
+        let (mut c, mut e) = casualties(&[], &[(D1, crate::pstate::KNOCKED_OUT, false)], 0);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Regeneration);
+        c.pos.players[D1 as usize].set_skills(skills);
+        assert_eq!(apothecary_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        assert_eq!(c.dice.main_calls(), 0);
+    }
+
+    /// `retain` at the start drops the other team's results unread (step_apothecary_multiple.rs
+    /// `start` keeps its own team's): before the start the read view holds only the step's own
+    /// team's results, in their places; after it, all the step holds.
+    #[test]
+    fn a_step_that_has_not_started_reads_only_its_own_teams_results() {
+        use apothecary_multiple::{read_view, result, PH_REGEN_DONE};
+        let (c, mut e) = casualties(&[], &[(ATT, crate::pstate::BADLY_HURT, false), (D1, crate::pstate::BADLY_HURT, false)], 0);
+        let v = read_view(&c.pos, &e);
+        assert_eq!((result(&v, 0), result(&v, 1).map(|r| r.defender)), (None, Some(D1)));
+        e.phase |= PH_REGEN_DONE;
+        assert_eq!(read_view(&c.pos, &e), e);
+    }
+
+    /// step_apothecary_multiple.rs `multi_block_casualties_ask_for_the_apothecary` and
+    /// `acknowledge_clears_wait_for_apo_use`: the casualties the team can patch up wait in one
+    /// dialog; the decline applies them and spends nothing. Without an apothecary nobody is
+    /// asked.
+    #[test]
+    fn multi_block_casualties_ask_for_the_apothecary() {
+        use crate::pstate::{BADLY_HURT, SERIOUS_INJURY};
+        use apothecary_multiple::{status, status_of};
+        let (mut c, mut e) = casualties(&[], &[(D1, SERIOUS_INJURY, true), (D2, BADLY_HURT, true)], 1);
+        assert_eq!(apothecary_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!((status_of(&e, 0), status_of(&e, 1)), (status::WAIT_FOR_APOTHECARY_USE, status::WAIT_FOR_APOTHECARY_USE));
+        let ack = Action::new(act::ACKNOWLEDGE, 0, 0);
+        assert_eq!(apothecary_multiple::command(&mut c, &mut e, &ack, &mut Fx::new()), Flow::Next);
+        assert_eq!(c.pos.turn[1].apothecaries, 1, "declined: none used");
+        assert_eq!(c.pos.board.state(D1).map(|s| s.base()), Some(SERIOUS_INJURY));
+        assert_eq!(c.pos.board.state(D2).map(|s| s.base()), Some(BADLY_HURT));
+        let (mut c, mut e) = casualties(&[], &[(D1, SERIOUS_INJURY, true)], 0);
+        assert_eq!(apothecary_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        assert_eq!(c.pos.board.state(D1).map(|s| s.base()), Some(SERIOUS_INJURY));
+    }
+
+    /// step_apothecary_multiple.rs `a_knocked_out_or_badly_hurt_defender_is_cured_without_a_choice`
+    /// and the CLIENT_USE_APOTHECARY arms of `handle_command`: the apothecary used for one
+    /// player spends the team's apothecary and the others are asked again (none left: they go
+    /// without); a badly hurt player is a reserve without a roll; a serious injury rolls the
+    /// casualty again (a **D16** and a **D6**) and a new casualty waits for the choice, whose
+    /// decline keeps the first result.
+    #[test]
+    fn the_apothecary_cures_and_offers_the_choice() {
+        use crate::pstate::{BADLY_HURT, RESERVE, SERIOUS_INJURY};
+        use apothecary_multiple::{status, status_of};
+        let (mut c, mut e) = casualties(&[], &[(D1, SERIOUS_INJURY, true), (D2, BADLY_HURT, true)], 1);
+        assert_eq!(apothecary_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        let use_for = |s: Slot, yes: bool| Action::new(act::USE_APOTHECARY, s as i16, yes as i16);
+        assert_eq!(apothecary_multiple::command(&mut c, &mut e, &use_for(D2, true), &mut Fx::new()), Flow::Next);
+        assert_eq!(c.dice.main_calls(), 0);
+        assert_eq!(c.pos.turn[1].apothecaries, 0);
+        assert_eq!(c.pos.board.state(D2).map(|s| s.base()), Some(RESERVE));
+        assert_eq!(c.pos.board.state(D1).map(|s| s.base()), Some(SERIOUS_INJURY));
+        // The serious injury rolls again: 10 on the D16 is a serious injury again, the choice.
+        let (mut c, mut e) = casualties(&[10, 1], &[(D1, SERIOUS_INJURY, true)], 1);
+        assert_eq!(apothecary_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(apothecary_multiple::command(&mut c, &mut e, &use_for(D1, true), &mut Fx::new()), Flow::Continue);
+        assert_eq!((c.dice.main_calls(), status_of(&e, 0)), (2, status::WAIT_FOR_APOTHECARY_CHOICE));
+        // Accepting there changes nothing (the engine waits on).
+        assert_eq!(apothecary_multiple::command(&mut c, &mut e, &use_for(D1, true), &mut Fx::new()), Flow::Continue);
+        assert_eq!(apothecary_multiple::command(&mut c, &mut e, &use_for(D1, false), &mut Fx::new()), Flow::Next);
+        assert_eq!(c.pos.board.state(D1).map(|s| s.base()), Some(SERIOUS_INJURY));
+        // A badly hurt on the D16 (8 or less): cured, a reserve.
+        let (mut c, mut e) = casualties(&[8, 1], &[(D1, SERIOUS_INJURY, true)], 1);
+        assert_eq!(apothecary_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(apothecary_multiple::command(&mut c, &mut e, &use_for(D1, true), &mut Fx::new()), Flow::Next);
+        assert_eq!(c.pos.board.state(D1).map(|s| s.base()), Some(RESERVE));
     }
 }

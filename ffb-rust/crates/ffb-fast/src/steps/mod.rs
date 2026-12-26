@@ -820,6 +820,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                     | StepId::DauntlessMultiple
                     | StepId::FoulAppearanceMultiple
                     | StepId::BlockRollMultiple
+                    | StepId::ApothecaryMultiple
                     | StepId::PenaltyShootout
             )
         || a.kind == crate::rules::act::SELECT_WEATHER && e.step != StepId::WeatherMage
@@ -1000,6 +1001,7 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::DauntlessMultiple => dauntless_multiple::command(ctx, e, a, fx),
         StepId::FoulAppearanceMultiple => foul_appearance_multiple::command(ctx, e, a, fx),
         StepId::MultipleBlockFork => multiple_block_fork::command(ctx, e, a, fx),
+        StepId::ApothecaryMultiple => apothecary_multiple::command(ctx, e, a, fx),
         StepId::InitFuriousOutburst => init_furious_outburst::command(ctx, e, a, fx),
         StepId::FirstMoveFuriousOutburst => first_move_furious_outburst::command(ctx, e, a, fx),
         StepId::SecondMoveFuriousOutburst => second_move_furious_outburst::command(ctx, e, a, fx),
