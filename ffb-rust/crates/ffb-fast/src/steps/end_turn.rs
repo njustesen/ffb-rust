@@ -642,6 +642,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, _fx: &mut F
         || s.end_game
         || !(s.new_half || s.touchdown == Some(true))
         || s.touchdown.is_none()
+        // A step entered at the gate (converted from the engine) has not asked
+        // `drive_end_is_held`: the zapped players' unzap is still not held.
+        || ctx.pos.g.drive_end_unheld
     {
         return Flow::Unported;
     }
@@ -2157,6 +2160,14 @@ mod tests {
             // An argue answer is not the answer to the bribe gate.
             assert_eq!(argue(&mut Ctx { pos: c.pos, dice: SeededDice::new(0), path: Path::EMPTY }, &mut e.clone(), None), Flow::Unported);
             let a = Action { path: pick_me_up::selection(&[46, 45]).unwrap(), ..Action::new(act::BRIBE_PLAYERS, 0, 0) };
+            // A step entered at the gate with a zapped player in the game (zap game 46603):
+            // the drive end is not held.
+            if seed == 0 {
+                let mut z = Ctx { pos: c.pos, dice: SeededDice::new(seed), path: Path::EMPTY };
+                z.pos.g.drive_end_unheld = true;
+                assert_eq!(command(&mut z, &mut e.clone(), &a, &mut Fx::new()), Flow::Unported);
+                assert_eq!(z.dice.calls, 0);
+            }
             let (r46, r45) = (d.d6(RollKind::Other), d.d6(RollKind::Other));
             let flow = command(&mut c, &mut e, &a, &mut Fx::new());
             assert_eq!(c.dice.calls, 4);

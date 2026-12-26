@@ -61,8 +61,7 @@
 //! Catch and Pro, of one with an unused single-die re-roll skill, of one whose Pro re-roll
 //! `reroll::pro_available` does not decide, or in a turn mode `crate::reroll` does not
 //! decide; a re-roll command other than the bare accept and the decline; the spiked ball's
-//! stab on a player who is not plain but for a chainsaw (`injury::handle_spiked_ball`); and the
-//! Quick Bite at the end of the step (below).
+//! stab on a player who is not plain but for a chainsaw (`injury::handle_spiked_ball`).
 //!
 //! The Catch skill (`CatchBehaviour`'s hook on the first failed attempt: the action CATCH, the
 //! source Catch): on a bomb no re-roll unless `catchWorksForBombs` (`opt::CATCH_WORKS_FOR_BOMBS`);
@@ -72,10 +71,9 @@
 //! (Catch is usable every turn, so it lists no team re-roll; a catcher with Pro is not decided)
 //! and the bare accept uses the skill, the decline fails.
 //!
-//! At the end of the step (unported): a
-//! player under the ball with an opposing player next to it who stands with tackle zones and
-//! has the Quick Bite property (`canAttackOpponentForBallAfterCatch`, used or not: the engine
-//! asks for an unused one and pushes the Quick Bite sequence).
+//! At the end of the step: a player under the ball with an opposing player next to it who has
+//! tackle zones and an unused Quick Bite (`canAttackOpponentForBallAfterCatch`) publishes
+//! CATCHER_ID and pushes the Quick Bite sequence (`seqs::quick_bite`), without the touchback.
 //!
 //! State the engine step writes that `Position` does not hold: `passState.usingBlastIt = false`
 //! on a bounce or failed catch (a position with it set is not converted), and
@@ -872,10 +870,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             if o != NO_SLOT
                 && is_home_slot(o) != is_home_slot(catcher)
                 && pos.board.state(o).is_some_and(|s| s.has_tacklezones())
-                && pos.players[o as usize].has_prop(prop::CAN_ATTACK_OPPONENT_FOR_BALL_AFTER_CATCH)
+                && pos.has_unused_prop(o, prop::CAN_ATTACK_OPPONENT_FOR_BALL_AFTER_CATCH)
             {
-                // The Quick Bite sequence.
-                return Flow::Unported;
+                // The Quick Bite sequence, with the catcher; no touchback.
+                fx.publish(ParamKey::CatcherId, catcher as i32);
+                crate::seqs::quick_bite(fx);
+                return Flow::Next;
             }
         }
     }
@@ -1889,17 +1889,20 @@ pub(crate) mod tests {
     }
 
     /// The end of the step with a player under the ball: CATCHER_ID names him; an opposing
-    /// Quick Bite player with tackle zones next to him is the unported sequence.
+    /// Quick Bite player with tackle zones next to him and the skill unused pushes the Quick
+    /// Bite sequence (`step_catch_scatter_throw_in.rs`: `find_adjacent_opposing_players_with_
+    /// property_ext(.., false, true)`, §M 2b(y)).
     #[test]
     fn the_end_names_the_player_under_the_ball() {
         let quick_bite = prop::CAN_ATTACK_OPPONENT_FOR_BALL_AFTER_CATCH;
-        // (biter slot, biter state, with the property) → unported
-        for (biter, state, has, unported) in [
-            (AWAY, STANDING | BIT_ACTIVE, true, true),
-            (AWAY, STANDING | BIT_ACTIVE, false, false),
-            (AWAY, PRONE, true, false),
-            (AWAY, STANDING | BIT_CONFUSED, true, false),
-            (HOME + 1, STANDING | BIT_ACTIVE, true, false),
+        // (biter slot, biter state, with the property, the skill used) → the sequence
+        for (biter, state, has, used, pushed) in [
+            (AWAY, STANDING | BIT_ACTIVE, true, false, true),
+            (AWAY, STANDING | BIT_ACTIVE, true, true, false),
+            (AWAY, STANDING | BIT_ACTIVE, false, false, false),
+            (AWAY, PRONE, true, false, false),
+            (AWAY, STANDING | BIT_CONFUSED, true, false, false),
+            (HOME + 1, STANDING | BIT_ACTIVE, true, false, false),
         ] {
             let mut r = rig(0);
             r.c.pos.g.ball_in_play = false;
@@ -1907,13 +1910,24 @@ pub(crate) mod tests {
             place(&mut r.c.pos, HOME, Coord::new(8, 8), PRONE);
             place(&mut r.c.pos, biter, Coord::new(9, 9), state);
             if has {
-                grant(&mut r.c.pos, biter, quick_bite);
+                // The skill itself, so that marking it used takes the property away.
+                let mut skills = crate::state::SkillSet::EMPTY;
+                skills.insert(SkillId::QuickBite);
+                r.c.pos.players[biter as usize].set_skills(skills);
+                assert!(r.c.pos.players[biter as usize].has_prop(quick_bite));
             }
-            let (halt, _) = drive(&mut r, step(mode::SCATTER_BALL));
-            if unported {
-                assert_eq!(halt, Halt::Unported(StepId::CatchScatterThrowIn));
-                assert_eq!(r.n, 0);
+            if used {
+                r.c.pos.used[biter as usize].insert(SkillId::QuickBite);
+            }
+            if pushed {
+                let mut fx = Box::new(Fx::new());
+                assert_eq!(start(&mut r.c, &mut step(mode::SCATTER_BALL), &mut fx), Flow::Next);
+                assert_eq!(fx.published(0), Some(param(ParamKey::CatcherId, HOME as i32).unwrap()));
+                assert!(fx.published(1).is_none());
+                let ids: Vec<StepId> = fx.pushed().iter().map(|e| e.step).collect();
+                assert_eq!(ids, [StepId::QuickBite, StepId::HandleDropPlayerContext, StepId::Apothecary]);
             } else {
+                let (halt, _) = drive(&mut r, step(mode::SCATTER_BALL));
                 assert_eq!(halt, Halt::Decision);
                 assert_eq!(r.seen, [param(ParamKey::CatcherId, HOME as i32), None, None, None]);
             }

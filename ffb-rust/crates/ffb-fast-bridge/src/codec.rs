@@ -275,7 +275,7 @@ impl Fill for TargetSel {
     const FILL: Self = TargetSel::NEW;
 }
 
-fields!(Raise { held, n, missing, slot, cands, hires });
+fields!(Raise { held, n, missing, slot, cands, hires, zap_plain });
 
 fields!(Hires { held, n, kind, key, name, cost, trainable, data, hireable, merc_skill_cost, both, trainable_slots, kind_slots, name_slots, rookies_held, rookie_n, rookie, rookie_trainable });
 
@@ -932,6 +932,7 @@ mod tests {
                 }
             }
             raise.hires.merc_skill_cost = r.next() as u16;
+            raise.zap_plain = r.next();
             for s in 0..SLOTS {
                 raise.hires.trainable_slots[s] = r.byte();
                 raise.hires.kind_slots[s] = r.byte();

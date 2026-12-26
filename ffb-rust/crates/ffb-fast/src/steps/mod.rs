@@ -204,6 +204,7 @@ pub mod init_furious_outburst;
 pub mod first_move_furious_outburst;
 pub mod second_move_furious_outburst;
 pub mod end_furious_outburst;
+pub mod quick_bite;
 pub mod next_step;
 pub mod special_effect;
 // The kick-off.
@@ -663,6 +664,7 @@ wired! {
     AllYouCanEat => all_you_can_eat,
     BalefulHex => baleful_hex,
     Treacherous => treacherous,
+    QuickBite => quick_bite,
     FoulAppearanceMultiple => foul_appearance_multiple,
     DauntlessMultiple => dauntless_multiple,
     DispatchDumpOff => dispatch_dump_off,
@@ -697,6 +699,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 | StepId::AutoGazeZoat
                 | StepId::BlackInk
                 | StepId::BalefulHex
+                | StepId::QuickBite
                 // The Pile Driver choice declined (`select_player_empty_id_disables_pile_driver`).
                 | StepId::EndBlocking
                 // The Furious Outburst target declined (12-26).
@@ -828,6 +831,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if matches!(a.kind, crate::rules::act::KEYWORD_SELECTION | crate::rules::act::POSITION_SELECTION)
         && !matches!(e.step, StepId::Apothecary | StepId::GettingEven)
     {
+        return Flow::Unported;
+    }
+    // The overtime kick-off result: only StepKickoffResultRoll reads it.
+    if a.kind == crate::rules::act::KICKOFF_RESULT_CHOICE && e.step != StepId::KickoffResultRoll {
         return Flow::Unported;
     }
     // The answer to the action-change dialog: only StepBloodLust reads it.
@@ -983,6 +990,7 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::AllYouCanEat => all_you_can_eat::command(ctx, e, a, fx),
         StepId::BalefulHex => baleful_hex::command(ctx, e, a, fx),
         StepId::Treacherous => treacherous::command(ctx, e, a, fx),
+        StepId::QuickBite => quick_bite::command(ctx, e, a, fx),
         StepId::KickoffScatterRoll => scatter_roll::command(ctx, e, a, fx),
         StepId::KickoffScatterRollAskAfter => scatter_roll_ask_after::command(ctx, e, a, fx),
         StepId::PileDriver => pile_driver::command(ctx, e, a, fx),
@@ -995,6 +1003,8 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::FirstMoveFuriousOutburst => first_move_furious_outburst::command(ctx, e, a, fx),
         StepId::SecondMoveFuriousOutburst => second_move_furious_outburst::command(ctx, e, a, fx),
         StepId::EndFuriousOutburst => end_furious_outburst::command(ctx, e, a, fx),
+        StepId::KickoffResultRoll => result_roll::command(ctx, e, a, fx),
+        StepId::TrapDoor => trap_door::command(ctx, e, a, fx),
         // step_next_step_and_repeat.rs `handle_command` = `start`.
         StepId::NextStepAndRepeat => Flow::NextAndRepeat,
         _ => Flow::Unported,
