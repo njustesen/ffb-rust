@@ -616,6 +616,7 @@ pub fn add_to_set(pos: &mut Position, home: bool, counts: &[i16; ity::N]) -> boo
         n(ity::PLAGUE_DOCTOR),
         n(ity::MORTUARY_ASSISTANT),
         td.bribery_left as i16 + n(ity::BRIBERY_AND_CORRUPTION),
+        n(ity::BRETONNIAN_PASTRIES),
     ];
     if !sums.iter().all(|&v| fits(v)) {
         return false;
@@ -646,6 +647,8 @@ pub fn add_to_set(pos: &mut Position, home: bool, counts: &[i16; ity::N]) -> boo
     }
     if has(ity::BRETONNIAN_PASTRIES) {
         bits |= ind::KNOCKOUT_RESERVE;
+        // Its uses left (`TurnData::pastries_left`, 12-26).
+        td.pastries_left = sums[14] as i8;
     }
     if has(ity::TEAM_MASCOT) {
         bits |= ind::MASCOT | ind::CONDITIONAL_REROLL | ind::REROLL_CHEERING_FANS;
@@ -675,10 +678,8 @@ pub fn add_to_set(pos: &mut Position, home: bool, counts: &[i16; ity::N]) -> boo
         pos.g.extra_plague_doctors[t] = sums[11] as i8;
     }
     if has(ity::RIOTOUS_ROOKIES) {
-        pos.g.pregame.flags |= if home { pg::ADD_LINEMEN_HOME } else { pg::ADD_LINEMEN_AWAY };
-        if n(ity::RIOTOUS_ROOKIES) != 1 {
-            pos.g.pregame.flags |= if home { pg::ADD_LINEMEN_MORE_HOME } else { pg::ADD_LINEMEN_MORE_AWAY };
-        }
+        // (The value: a batch of rookies each, 12-26.)
+        pos.g.pregame.flags |= pg::add_linemen_bits(home, n(ity::RIOTOUS_ROOKIES) as i32);
     }
     true
 }

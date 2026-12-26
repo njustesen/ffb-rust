@@ -1489,6 +1489,124 @@ re-roll offer (`trap_door::command` was never dispatched by `command_bare`). for
 69 (SpecialEffect 6, TrapDoor 7 gone), options2 574 → 483 (KickoffResultRoll 69, the
 KickOffResultChoice action 16, TrapDoor 4, SpecialEffect 2 gone), 0 differences everywhere.
 
+## 12-26 Dwarfen Wisdom and the Bretonnian Pastries (start lane, second hand-back)
+
+**Dwarfen Wisdom** (`steps/kickoff.rs` `dwarfen_wisdom`, a full port of `StepDwarfenWisdom`):
+the receiving-team switch, the use dialog (`UseInducement` dwarfenWisdom / none, the
+acknowledge), the eligible players (on the pitch; the off-pitch reserves PRONE while the step
+runs), the d3 of players allowed, the `PlayerChoice` DWARFEN_WISDOM answer (new action kind
+`act::DWARFEN_WISDOM_CHOICE` = 101, the slots in the path), the re-setup in turn mode
+DWARFEN_WISDOM (placements, `EndTurn`, `check_setup`), and the leave (PRONE back to RESERVE,
+the locked players active again). `playersAtCoordinates` is not held: the step refuses a
+placement of an eligible player who was not chosen and a choice of more players than allowed,
+so `validDwarfenWisdom` always holds; the bridge (`view.rs` `wisdom_coordinates`) checks the
+engine map instead (the eligible players, on their squares). `init_inducement::ty`
+DWARFEN_WISDOM = 7.
+
+**Bretonnian Pastries** (`steps/apothecary.rs`): offered for a knock-out in the apothecary
+dialog (WAIT_FOR_APOTHECARY_USE) or on their own (new status WAIT_FOR_PASTRIES_USE = 7);
+USE_PASTRIES / DO_NOT_USE_PASTRIES are the codes RESULT_CHOICE / DO_NOT_USE_APOTHECARY held
+with `request` false; the answer `UseInducement` bretonnianPastries naming the injured player
+(the bridge maps a one-player `UseInducement` to `b` = slot + 1), the d6 (2+ RESERVE), the
+offer reset. `ind::KNOCKOUT_RESERVE` holds one use: new refusals, more than one use left at
+the conversion (`convert.rs`) and more than one bought (`buy_inducements.rs`).
+`init_inducement::ty` BRETONNIAN_PASTRIES = 8.
+
+Runs (`D:/ffb_fast/runs_start/r2_*`, 0 differences, 0 panics everywhere): forced2 1,188 → 233
+OUTs (DwarfenWisdom 720, the Apothecary pastries 195, Apothecary 30, Bribes argue 6, TrapDoor
+entering 4 gone), options2 483 → 483; full 13,612 games 0 OUTs; bias 2, skill_dir 16, options
+191, star 457, inducement 9, inducement_same 3, forced 30. Ledger merge (`r2_ledger.txt`):
+steps 160 / 178, skills 145 / 176, options 102 / 103, inducements 16 / 17. Speed: ratio 457,
+fastpath 87.5 %, 0 mismatches.
+
+## 12-26 The unzap at the drive end, Riotous Rookies 2 and 3 (start lane, third hand-back)
+
+**The unzap** (`StepEndTurn`'s `getFaintingCount` unzap): the zap keeps the player before the
+zap in the table it makes (`players::Raise::zap_slot` / `zap_orig`, `ZAP_HELD` = 2 entries;
+`Raise::with_zapped`); at the drive end `end_turn::unzap_players` puts every original back
+(`Players::unzapped`: the table of before, the slot marked `zap_plain` again, so a game that
+was zapped and unzapped reads the same table as one that never was). Where it lives: in the
+static table the position refers to (`Position::players`, one pointer). A zap makes a new
+table and moves only that position's pointer, so a fork (`Game::copy_from`, a `Position` copy)
+carries the zap and a sibling fork keeps its own table; the state hash reads the table's
+address (`Players::identity`), the codec writes the entries with the table, the start crate's
+tables start with none (`Raise::NONE`). Test:
+`ffb-fast-start` `a_zap_in_one_fork_never_reaches_its_sibling`. The cap: only the wizard zaps
+(`StepWizard`, one spell a wizard, one wizard a team by default, more with
+`inducementWizardsMax`) and every drive end unzaps, so a third zapped player at once is
+unported (`zap_player`), not assumed. The bridge converts the engine's zapped players into the
+entries (`convert::zap_entries`; a zapped player with something temporary, or more than two,
+leaves `drive_end_unheld`). `Raise::changed` now marks an added player (a hire, a rookie) plain.
+
+**Riotous Rookies** with a value of 2 and 3 (a batch each: the count, the position drawn again,
+the genders); new `pg` bits `ADD_LINEMEN_THIRD_*` (11, 12) and `ADD_LINEMEN_BEYOND_*` (13, 14:
+above 3, unported), `pg::add_linemen_bits` / `add_linemen_value`.
+
+forced2 231 → 93 OUTs (EndTurn 97 → 6, RiotousRookies 40 → 0, SpecialEffect 13 → 6), 0
+differences. The 6 SpecialEffect OUTs are zaps of players with a prayer's temporary skill or
+stat (the frog keeps them); the 6 EndTurn OUTs are, by their state (`drive_end_unheld`), those
+games re-entered with the zapped player the bridge cannot hold.
+
+Runs (`D:/ffb_fast/runs_start/r3_*`, after the merge of fast-core; 0 differences, 0 panics
+everywhere): full 13,612 games 0 OUTs; bias 2, skill_dir 16, options 2, star 122, inducement 7,
+inducement_same 1, forced 22, forced2 93, options2 170. Ledger merge (`r3_ledger.txt`): steps
+164 / 178, skills 149 / 176, options 102 / 103, inducements 16 / 17. Speed: ratio 478,
+fastpath 87.5 %, 0 mismatches.
+
+## 12-26 Strong Passing Game, the named mascot, Pro for non-acting players, the pastries counter (start lane, fourth hand-back)
+
+- **Monstrous Mouth** (CatchScatterThrowIn): bb2025 Monstrous Mouth gives no CATCH re-roll
+  source (it is a pushback/chomp rule only), so its catcher catches like anyone else. The refusal
+  is gone; Consummate Professional stays unported.
+- **MoveDodge**: a command that names the Team Mascot is recorded as "Team Mascot". It uses the
+  code of The Ballista, which never re-rolls a dodge (`SRC_TEAM_MASCOT`). The bridge test checks
+  the engine's JSON name.
+- **Shadowing / Tentacles**: Pro belongs to the acting player only (`reroll::pro_available` is
+  `Some(false)` for anyone else), so a Pro shadower's or tentacler's failed roll stands.
+- **GettingEven**: an accept that names the mascot spends it (`use_team` spends the named source
+  first), so the mascot refusal is gone.
+- **Strong Passing Game** (Pass): the thrower's unused ST is added to a failed pass roll's result
+  when that changes the outcome. This covers both the dialog with the skill alone and the dialog
+  after a re-roll was declined or used. The `usingModifyingSkill` state is held in the
+  `SAFE_THROW_USED` word (`MOD_SHIFT`). A dump-off with the skill in play is unported.
+- **Intensive Training**: a drawn player with fewer than `TRAINABLE_SURE` skills to learn now
+  gets the dialog when he has nothing temporary (`Raise::zap_plain`), because his count is then
+  exact. A player with something temporary stays unported.
+- **Bretonnian Pastries**: new `TurnData::pastries_left` holds the uses left. It is in the codec,
+  in the state hash (one more word per team) and in its test. The start crate starts it at 0
+  (`BLANK`). A purchase sets it. `StepApothecary` spends a use and clears
+  `ind::KNOCKOUT_RESERVE` with the last one, so a failed roll offers the pastries again while a
+  use is left. The purchase and the conversion no longer refuse a second use. The conversion
+  refuses a KNOCKOUT_RESERVE inducement of another name, or a second one.
+
+forced2: 93 → 52 OUTs (CatchScatterThrowIn 20 → 0, GettingEven 5 → 0, Pass 7 → 0, MoveDodge 18
+→ 15, Tentacles 7 → 4). Of the 52:
+- 17 are the PassBlock-mode MoveDodge/Tentacles OUTs of the fast-core lane.
+- 12 are zaps of players with temporaries (EndTurn 6, SpecialEffect 6).
+- 8 are MissedPass Blast It and 4 are Prayer Intensive Training.
+options2 stays at 170: 160 of them are a first-team purchase the step refuses, likely more than
+one Team Mascot.
+
+Runs (`D:/ffb_fast/runs_start/r4_*`; 0 differences and 0 panics everywhere):
+
+| Set | Games | OUTs |
+|---|---|---|
+| full | 13,612 | 0 |
+| bias | | 2 |
+| skill_dir | | 10 |
+| options | | 2 |
+| star | | 113 |
+| inducement | | 5 |
+| inducement_same | | 1 |
+| forced | | 21 |
+| forced2 | | 52 |
+| options2 | | 170 |
+
+Ledger merge (`r4_ledger.txt`): steps 164 / 178, skills 150 / 176, options 102 / 103,
+inducements 16 / 17.
+
+Speed: ratio 471, fastpath 87.5 %, 0 mismatches.
+
 ## How to reproduce
 
 ```

@@ -216,6 +216,7 @@ fn turn(h: &mut H, t: &TurnData) {
         | b(t.biased_refs) << 40
         | b(t.mortuary_left) << 48
         | b(t.plague_regen_left) << 56);
+    h.w(b(t.pastries_left));
 }
 
 #[inline(always)]
@@ -719,6 +720,7 @@ mod tests {
             ("Biased Referees", |g| g.pos.turn[0].biased_refs = 1),
             ("Mortuary Assistant uses", |g| g.pos.turn[0].mortuary_left = 1),
             ("Plague Doctor regeneration uses", |g| g.pos.turn[1].plague_regen_left = 1),
+            ("Bretonnian Pastries uses", |g| g.pos.turn[0].pastries_left = 1),
             ("player square", |g| g.pos.board.set_coord(3, Coord::new(12, 7))),
             ("player state", |g| g.pos.board.set_state(40, PState(PRONE | BIT_ACTIVE))),
             ("player state removed", |g| g.pos.board.remove(5)),

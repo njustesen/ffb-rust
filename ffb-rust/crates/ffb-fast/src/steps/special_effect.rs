@@ -141,11 +141,12 @@ pub fn zapped(p: &PlayerData) -> PlayerData {
 }
 
 /// The ZAP branch (a player whose zap is held): the players' table with the frog in his slot
-/// (`Players::remade`), the zapped bit and the drive-end state the fast core does not hold
-/// (`drive_end_unheld`: the unzap); the ball on his square scatters
+/// (`Players::remade`), the player before the zap held for the unzap at the drive end
+/// (`Raise::with_zapped`, 12-26), the zapped bit; the ball on his square scatters
 /// (CATCH_SCATTER_THROW_IN_MODE SCATTER_BALL); standing, a player of the acting team ends the
-/// turn. Unported: a player with something temporary (`zap_plain` clear), an overlay entry, or a
-/// table that cannot be remade (a grant held, a raised player).
+/// turn. Unported: a player with something temporary (`zap_plain` clear), an overlay entry, a
+/// table that cannot be remade (a grant held, a raised player), or more zapped players at once
+/// than `players::ZAP_HELD`.
 fn zap_player<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, is_standing: bool, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
     let s = slot as usize;
@@ -156,12 +157,13 @@ fn zap_player<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, is_standing: bool, fx: &mut
         return Flow::Unported;
     }
     let mut t: crate::players::Table = *pos.players;
+    // The player before the zap, put back at the drive end (`Raise::zap_slot`; more zapped
+    // players at once than `ZAP_HELD` are unported).
+    let Some(raise) = pos.players.raise().with_zapped(slot, t[s]) else { return Flow::Unported };
     t[s] = zapped(&t[s]);
-    let raise = *pos.players.raise();
     let Some(players) = pos.players.remade(&t, &raise) else { return Flow::Unported };
     pos.players = players;
     pos.g.zapped[s / crate::board::TEAM_SLOTS] |= 1 << (s % crate::board::TEAM_SLOTS);
-    pos.g.drive_end_unheld = true;
     let at = pos.board.coord(slot);
     let at = if at.is_none() { Coord::new(0, 0) } else { at };
     if pos.g.ball.is_some() && pos.g.ball == at {
@@ -529,7 +531,10 @@ mod tests {
                 let p = c.pos.players[OPP as usize];
                 assert_eq!((p.stats, p.base_agility, p.base_strength, p.niggling, p.keywords, p.can_pass), ([5, 1, 2, 0, 5], 2, 1, 1, 0, false));
                 assert!(p.has_skill(SkillId::NoBall) && p.has_skill(SkillId::Stunty) && !p.has_skill(SkillId::Block));
-                assert!(crate::injury::is_zapped(&c.pos, OPP) && c.pos.g.drive_end_unheld);
+                assert!(crate::injury::is_zapped(&c.pos, OPP) && !c.pos.g.drive_end_unheld);
+                // The player before the zap is held for the unzap.
+                assert_eq!(c.pos.players.raise().zap_slot[0], OPP);
+                assert_eq!(c.pos.players.raise().zap_orig[0], before);
                 // An opponent of the playing team: no END_TURN; not on the ball.
                 assert_eq!(fx.published(0), None);
                 seen[1] = true;
@@ -564,6 +569,15 @@ mod tests {
         plain(&mut c);
         assert!(c.pos.g.overlay.add(MATE, crate::state::ov::SNACK, 0));
         assert_eq!(start(&mut c, &mut zap(MATE, false), &mut Fx::new()), Flow::Unported);
+        // A third zapped player at once (`ZAP_HELD`): unported, nothing changed.
+        let mut c = game(1);
+        plain(&mut c);
+        let mut r = *c.pos.players.raise();
+        r = r.with_zapped(20, c.pos.players[20]).unwrap().with_zapped(21, c.pos.players[21]).unwrap();
+        c.pos.players.set_raise(r);
+        let before = c.pos.players[MATE as usize];
+        assert_eq!(start(&mut c, &mut zap(MATE, false), &mut Box::new(Fx::new())), Flow::Unported);
+        assert_eq!(c.pos.players[MATE as usize], before);
     }
 
     fn fireball(player: Slot, roll: bool) -> Entry {

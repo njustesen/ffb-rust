@@ -258,6 +258,7 @@ fields!(TurnData {
     biased_refs,
     mortuary_left,
     plague_regen_left,
+    pastries_left,
 });
 impl Fill for TurnData {
     const FILL: Self = TurnData::BLANK;
@@ -275,7 +276,7 @@ impl Fill for TargetSel {
     const FILL: Self = TargetSel::NEW;
 }
 
-fields!(Raise { held, n, missing, slot, cands, hires, zap_plain });
+fields!(Raise { held, n, missing, slot, cands, hires, zap_plain, zap_slot, zap_orig });
 
 fields!(Hires { held, n, kind, key, name, cost, trainable, data, hireable, merc_skill_cost, both, trainable_slots, kind_slots, name_slots, rookies_held, rookie_n, rookie, rookie_trainable });
 
@@ -818,6 +819,7 @@ mod tests {
                 t.biased_refs = r.byte() as i8;
                 t.mortuary_left = r.byte() as i8;
                 t.plague_regen_left = r.byte() as i8;
+                t.pastries_left = r.byte() as i8;
             }
             q.g.status = GameStatus::ALL[r.below(GameStatus::COUNT as u64) as usize];
             q.g.turn_mode = TurnMode::ALL[r.below(TurnMode::COUNT as u64) as usize];
@@ -937,6 +939,11 @@ mod tests {
             }
             raise.hires.merc_skill_cost = r.next() as u16;
             raise.zap_plain = r.next();
+            // Random zapped players: a slot or none, and the player before the zap.
+            for z in 0..ffb_fast::players::ZAP_HELD {
+                raise.zap_slot[z] = if r.bit() { r.below(SLOTS as u64) as Slot } else { NO_SLOT };
+                raise.zap_orig[z] = random_player(&mut r);
+            }
             for s in 0..SLOTS {
                 raise.hires.trainable_slots[s] = r.byte();
                 raise.hires.kind_slots[s] = r.byte();

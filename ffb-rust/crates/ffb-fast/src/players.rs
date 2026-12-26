@@ -65,7 +65,20 @@ pub struct Raise {
     /// zapped`) is the frog of the position alone. Derived as `hires` is; [`Players::remade`]
     /// clears the bit of every slot whose player it changes.
     pub zap_plain: u64,
+    /// The zapped players of the table (12-26): per entry the slot ([`NO_SLOT`]: free) and the
+    /// player as he was before the zap (the engine's `ZappedPlayer::original_player`), which
+    /// `StepEndTurn` puts back at the drive end ([`Players::unzapped`]). A zap makes a new table
+    /// (`Players::remade`) and moves only its own position's reference there, so the entries
+    /// are the game's: a fork copies the reference with the position and a sibling fork keeps
+    /// its own. More zapped players at once than [`ZAP_HELD`] are unported.
+    pub zap_slot: [Slot; ZAP_HELD],
+    pub zap_orig: [PlayerData; ZAP_HELD],
 }
+
+/// The most zapped players a table holds at once. Only the wizard zaps (`StepWizard`, one spell
+/// a wizard, `inducementWizardsMax` wizards a team: one by default), and the unzap comes at
+/// every drive end, so two is one zap per team in a drive; a further zap is unported.
+pub const ZAP_HELD: usize = 2;
 
 /// The most hire candidates (star, staff and mercenary positions) a team's roster may have for
 /// its hires to be held.
@@ -203,15 +216,65 @@ impl Raise {
         cands: [[PlayerData::EMPTY; RAISE_CANDIDATES]; 2],
         hires: Hires::NONE,
         zap_plain: 0,
+        zap_slot: [NO_SLOT; ZAP_HELD],
+        zap_orig: [PlayerData::EMPTY; ZAP_HELD],
     };
 
+    /// `self` with `orig` held as the player of `slot` before his zap. `None`: every entry is
+    /// taken, or the slot is held already.
+    pub fn with_zapped(&self, slot: Slot, orig: PlayerData) -> Option<Raise> {
+        if self.zap_slot.contains(&slot) {
+            return None;
+        }
+        let i = self.zap_slot.iter().position(|s| *s == NO_SLOT)?;
+        let mut r = *self;
+        r.zap_slot[i] = slot;
+        r.zap_orig[i] = orig;
+        Some(r)
+    }
+
+    /// The table with every held zapped player put back, and the raise without the entries,
+    /// the slots put back marked [`Raise::zap_plain`] again (the original had nothing temporary
+    /// when he was zapped, and a table with a grant is never unzapped).
+    pub fn unzap(&self, t: &Table) -> (Table, Raise) {
+        let mut t = *t;
+        let mut r = *self;
+        let mut i = 0;
+        while i < ZAP_HELD {
+            let s = r.zap_slot[i];
+            if (s as usize) < SLOTS {
+                t[s as usize] = r.zap_orig[i];
+                r.zap_plain |= 1u64 << s;
+            }
+            r.zap_slot[i] = NO_SLOT;
+            r.zap_orig[i] = PlayerData::EMPTY;
+            i += 1;
+        }
+        (t, r)
+    }
+
+    /// The bits (`Scalars::zapped` layout: a word per team) of the slots with a held zap entry.
+    pub fn zap_bits(&self) -> [u32; 2] {
+        let mut b = [0u32; 2];
+        for s in self.zap_slot {
+            if (s as usize) < SLOTS {
+                b[s as usize / TEAM_SLOTS] |= 1 << (s as usize % TEAM_SLOTS);
+            }
+        }
+        b
+    }
+
     /// `self` with the [`Raise::zap_plain`] bit of every slot whose player differs between
-    /// `old` and `new` cleared.
+    /// `old` and `new` cleared, and set for a slot that was empty in `old`.
     pub fn changed(&self, old: &Table, new: &Table) -> Raise {
         let mut r = *self;
         let mut s = 0;
         while s < SLOTS {
-            if old[s] != new[s] {
+            if old[s] == PlayerData::EMPTY && new[s] != PlayerData::EMPTY {
+                // A player added (a hire, a rookie: `buy_inducements::add_player`) is made from
+                // his position with nothing temporary (12-26).
+                r.zap_plain |= 1u64 << s;
+            } else if old[s] != new[s] {
                 r.zap_plain &= !(1u64 << s);
             }
             s += 1;
@@ -222,6 +285,9 @@ impl Raise {
     /// Whether the candidates are consistent: `n` within its bound, the slot of a held team its
     /// team's and within it.
     pub fn valid(&self) -> bool {
+        if self.zap_slot.iter().any(|s| *s != NO_SLOT && *s as usize >= SLOTS) {
+            return false;
+        }
         let mut t = 0;
         while t < 2 {
             if self.n[t] as usize > RAISE_CANDIDATES
@@ -686,6 +752,18 @@ impl Players {
         f(t, &raise.changed(&self.0.t, t))
     }
 
+    /// The players with every held zapped player put back ([`Raise::unzap`]), made by the table
+    /// maker: the table the game had before its zaps, when nothing else changed. `None` as for
+    /// [`Players::remade`].
+    pub fn unzapped(&self) -> Option<Players> {
+        if self.0.grant.is_some() || self.0.wisdom.is_some() || self.0.cell != [0; 2] {
+            return None;
+        }
+        let (t, r) = self.0.raise.unzap(&self.0.t);
+        let f = REMAKE.get()?;
+        f(&t, &r)
+    }
+
     /// The candidate each team's raise slot holds (`TableX::cell`).
     #[inline]
     pub fn cell(&self) -> [u8; 2] {
@@ -901,6 +979,19 @@ impl Players {
         let mut p = *self;
         p.raise = raise.changed(&self.t, t);
         p.t = *t;
+        p.grants = None;
+        Some(p)
+    }
+
+    /// As the shared table's.
+    pub fn unzapped(&self) -> Option<Players> {
+        if self.grant.is_some() || self.wisdom.is_some() || self.cell != [0; 2] {
+            return None;
+        }
+        let (t, r) = self.raise.unzap(&self.t);
+        let mut p = *self;
+        p.raise = r;
+        p.t = t;
         p.grants = None;
         Some(p)
     }
