@@ -129,6 +129,9 @@ pub fn player_data(proto: &Proto, slots: &Slots) -> PlayerData {
     d.weapon_penalty = proto.weapon_penalty;
     d.loner = proto.loner;
     d.star = proto.star;
+    // The value of his own Working in Tandem (`convert::player_data`).
+    let tandem = ffb_fast::enums::SkillId::WorkingInTandem as u8;
+    d.tandem = ffb_fast::state::tandem::of(proto.start.iter().find(|(s, _)| *s == tandem).and_then(|(_, v)| *v));
     d
 }
 
@@ -224,6 +227,10 @@ pub fn with_advancements(base: &Proto, extras: &[(u8, Option<&str>)]) -> Result<
         let flags = data25::SKILLS[s as usize].flags;
         if flags & (f::SINGLE_SKULL | f::PASS_BALL_ON) != 0 {
             return Err(format!("advancement skill {id:?} (a Hatred or Animosity value) is not supported"));
+        }
+        // `player_data` reads the Working in Tandem value from the position's list only.
+        if id == ffb_fast::enums::SkillId::WorkingInTandem {
+            return Err("advancement skill WorkingInTandem (a value the pass reads) is not supported".into());
         }
         skills.insert(id);
         entries.push((s, v));

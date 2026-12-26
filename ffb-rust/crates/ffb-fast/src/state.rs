@@ -374,6 +374,31 @@ pub struct PlayerData {
     /// player's secret weapon (`StepEndTurn::report_secret_weapons_used` rolls 2d6 against it
     /// when it is above 0), 0 without a value (and without the skill).
     pub weapon_penalty: i8,
+    /// The value of the player's own Working in Tandem (`skill_value_excluding_temporary_ones`,
+    /// the skill with `canPassToPartnerWithNoModifiers`), as [`tandem`] reads it: what
+    /// `UtilPlayer::is_passing_to_partner` asks of the thrower ("pass") and of the target
+    /// ("block"). [`tandem::NONE`] without a value (and without the skill).
+    pub tandem: u8,
+}
+
+/// [`PlayerData::tandem`]: the value of Working in Tandem, compared ignoring case.
+pub mod tandem {
+    /// No value, or no such skill of the player's own.
+    pub const NONE: u8 = 0;
+    pub const PASS: u8 = 1;
+    pub const BLOCK: u8 = 2;
+    /// Another value.
+    pub const OTHER: u8 = 3;
+
+    /// The role of a value.
+    pub fn of(value: Option<&str>) -> u8 {
+        match value {
+            None => NONE,
+            Some(v) if v.eq_ignore_ascii_case("pass") => PASS,
+            Some(v) if v.eq_ignore_ascii_case("block") => BLOCK,
+            Some(_) => OTHER,
+        }
+    }
 }
 
 /// The Intensive Training count of a player (`players::Hires::trainable_slots`: how many skills
@@ -389,6 +414,7 @@ impl PlayerData {
         thrall: false,
         star: false,
         weapon_penalty: 0,
+        tandem: tandem::NONE,
         lineman: false,
         loner: 0,
         niggling: 0,
@@ -433,6 +459,7 @@ impl PlayerData {
             thrall: false,
             star: false,
             weapon_penalty: 0,
+            tandem: tandem::NONE,
         };
         p.refresh();
         p

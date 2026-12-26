@@ -19,19 +19,37 @@
 //!    and the jumper, with the ball he holds, goes back to the move start and the move squares
 //!    are those of a walk), JUMPED, and the failure label.
 //!
-//! Unported: an end of turn that would skip a stalling roll for a jumper with a free skill
-//! (`free_modifiers_optional`: the free skills are asked one by one; without one the jump is
-//! the same), a declared Bounding Leap (jumps without modifiers), a player
-//! with Consummate Professional or a skill that ignores the jump modifiers after the roll (the
-//! rescue options), a successful roll an eligible Diving Tackle player could answer (the
-//! opposing coach's choice), an offer `reroll::offer_with` does not decide or that only a
-//! single-die skill raises (the offered skill is not held), a skill answer and a player choice,
-//! and a re-roll answer while no jump re-roll is under way. Any other command waits on with
-//! nothing changed, whatever the step waits for (the engine's `_ => cont()`).
+//! `free_modifiers_optional` (computed at the first leap and kept): failing would skip a stalling
+//! roll. The free skills (Pogo's property, Very Long Legs, Leap) then count only when selected.
+//! A failed roll first asks for the one unused free skill that lowers the minimum, when the roll
+//! succeeds with them all (`ask_for_free_modifier_skill`, a skill use dialog: the step waits
+//! with the skill pending, status WAITING_FOR_SKILL_USE); the answer naming it puts it among
+//! the selected or the declined skills and judges the kept roll again, without a re-roll. A
+//! declined free skill fails the jump on purpose; else the re-roll offer as above.
 //!
-//! Payload: the failure label, the move start (`steps::sq_word`, 0 = none), the roll, and the
-//! re-roll state with the status ([`RR`]). The flags of a jump under way (Diving Tackle, the
-//! modifier skills, the free-modifier question) are never set on a ported path: `UNSET`.
+//! The declared Bounding Leap (`jumpsWithoutModifiers`, resolved once before the first roll: in
+//! use while the player's skill that ignores the jump modifiers is unused, kept as
+//! `usingModifierIgnoringSkillBeforeRoll`): the roll is against `max(2, AG)` with no modifier
+//! and nothing asked about the free skills; the first failure is re-rolled at once (the skill is
+//! the jump's re-roll source and is still unused), a second one falls; the skill is marked used
+//! at the end of the leap, either way.
+//!
+//! Unported, with the free modifiers optional: two free skills to ask about (their order in the
+//! player's list is not held), several skills with Pogo's property, a jumper who cancels
+//! Prehensile Tail (by the skill only when selected), a Diving Tackle an opponent could declare
+//! on a failed roll. Always: a player with Consummate Professional or a skill that ignores the
+//! jump modifiers after the roll (the rescue options), a successful roll an eligible Diving Tackle player could answer (the
+//! opposing coach's choice), an offer `reroll::offer_with` does not decide or that only a
+//! single-die skill raises (the offered skill is not held), a player choice, and a re-roll
+//! answer while no jump re-roll is under way. A skill answer that does not name the pending
+//! free skill, and any other command, wait on with nothing changed, whatever the step waits
+//! for (the engine's `_ => cont()`).
+//!
+//! Payload: the failure label, the move start (`steps::sq_word`, 0 = none), the roll with the
+//! pending free skill, the re-roll state with the status, `freeModifiersOptional` and the
+//! Bounding Leap in use ([`RR`]),
+//! the selected and the declined free skill. The flags of Diving Tackle and the modifier choice
+//! are never set on a ported path: `UNSET`.
 
 use crate::board::NO_SLOT;
 use crate::dice::{Dice, RollKind};
@@ -50,11 +68,22 @@ use crate::steps::{Field, FieldKind};
 
 pub const GOTO_ON_FAILURE: usize = 0;
 pub const MOVE_START: usize = 1;
+/// Bits 0-2 the roll; from [`PENDING_SHIFT`] the pending free modifier skill + 1 (8 bits).
 pub const ROLL: usize = 2;
-/// The re-roll state (`reroll` payload convention, shift 0) and the status above it.
+const ROLL_MASK: i16 = 7;
+const PENDING_SHIFT: u8 = 3;
+/// The re-roll state (`reroll` payload convention, shift 0), the status above it and
+/// `freeModifiersOptional` above that ([`FMO_SHIFT`]: 0 not yet known, 1 false, 2 true).
 pub const RR: usize = 3;
 /// The status's shift in [`RR`] (3 bits, the index in [`STATUS_NAMES`] + 1, 0 = none).
 const STATUS_SHIFT: u8 = reroll::BITS;
+const FMO_SHIFT: u8 = STATUS_SHIFT + 3;
+/// `usingModifierIgnoringSkillBeforeRoll` (the declared Bounding Leap in use), one bit in [`RR`].
+const IGNORE_SHIFT: u8 = FMO_SHIFT + 2;
+/// The selected free modifier skill + 1 (the engine's list holds one at most here).
+pub const SELECTED: usize = 4;
+/// The declined free modifier skill + 1.
+pub const DECLINED: usize = 5;
 
 /// `Status1121` names, in their order.
 pub const STATUS_NAMES: &[&str] = &["SUCCESS", "FAILURE", "WAITING_FOR_RE_ROLL", "WAITING_FOR_SKILL_USE"];
@@ -62,14 +91,20 @@ pub const STATUS_NAMES: &[&str] = &["SUCCESS", "FAILURE", "WAITING_FOR_RE_ROLL",
 const SUCCESS: i16 = 1;
 const FAILURE: i16 = 2;
 const WAITING_FOR_RE_ROLL: i16 = 3;
+const WAITING_FOR_SKILL_USE: i16 = 4;
 
 pub const FIELDS: &[Field] = &[
     Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE),
     Field::square("moveStart", MOVE_START),
-    Field::new("roll", ROLL, FieldKind::Int, 0),
+    Field::new("roll", ROLL, FieldKind::Int, 0).packed(0, 3),
+    Field::new("pendingAgilityModifierSkill", ROLL, FieldKind::Skill, 0).plus_one().packed(PENDING_SHIFT, 8),
     reroll::action_field(RR, 0),
     reroll::source_field(RR, 0),
     Field::new("status", RR, FieldKind::Names(STATUS_NAMES), 0).plus_one().packed(STATUS_SHIFT, 3),
+    Field::new("freeModifiersOptional", RR, FieldKind::Bool, 0).plus_one().packed(FMO_SHIFT, 2),
+    Field::flag("usingModifierIgnoringSkillBeforeRoll", RR).packed(IGNORE_SHIFT, 1),
+    Field::new("selectedAgilityModifierSkills", SELECTED, FieldKind::SkillList, 0).plus_one(),
+    Field::new("declinedAgilityModifierSkills", DECLINED, FieldKind::SkillList, 0).plus_one(),
 ];
 /// The keys of both JSON forms of the engine step (before and after its first run) that no
 /// ported path sets.
@@ -77,14 +112,9 @@ pub const UNSET: &[&str] = &[
     "playerIdSingleUseReRoll",
     "usingDivingTackle",
     "alreadyReported",
-    "usingModifierIgnoringSkillBeforeRoll",
     "usingModifierIgnoringSkill",
     "dtRerollAsked",
     "modifierChoiceOffered",
-    "freeModifiersOptional",
-    "selectedAgilityModifierSkills",
-    "declinedAgilityModifierSkills",
-    "pendingAgilityModifierSkill",
 ];
 
 fn set_status(e: &mut Entry, s: i16) {
@@ -97,11 +127,6 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
     if !pos.acting.flag(ap::JUMPING) || !can_still_jump(pos) {
         return Flow::Next;
-    }
-    let slot = pos.acting.slot;
-    // The declared Bounding Leap (resolved before the first roll) is not held.
-    if pos.acting.flag(ap::JUMPS_WITHOUT_MODIFIERS) {
-        return Flow::Unported;
     }
     // The answer to the offer: no source (declined) or a source that does not work fails.
     if reroll::action_of(e.p[RR], 0) == action::JUMP {
@@ -118,30 +143,95 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             return handle_failure(&mut ctx.pos, e, fx);
         }
     }
-    // `free_modifiers_optional`: failing would skip a stalling roll. The free skills (Pogo's
-    // property, the cancel of Prehensile Tail, Very Long Legs, Leap) then apply only when chosen
-    // one by one, which is not held; a jumper with none of them jumps as before.
-    match stalling_roll_at_end_of_turn(&ctx.pos, slot) {
-        Some(false) => {}
-        Some(true) if !has_free_jump_skill(&ctx.pos, slot) => {}
-        _ => return Flow::Unported,
+    // The Bounding Leap declaration, resolved once before the first roll: in use when the
+    // player still has the unused skill that ignores the jump modifiers.
+    let pos = &mut ctx.pos;
+    if (e.p[RR] >> STATUS_SHIFT) & 7 == 0
+        && pos.acting.flag(ap::JUMPS_WITHOUT_MODIFIERS)
+        && reroll::has_unused_skill_with(pos, pos.acting.slot, prop::CAN_IGNORE_JUMP_MODIFIERS)
+    {
+        e.p[RR] |= 1 << IGNORE_SHIFT;
     }
-    leap(ctx, e, fx)
+    leap(ctx, e, fx, true)
 }
 
-/// The skills `find_declared` and `find_free_skills` treat as free (optional while failing would
-/// skip a stalling roll): the jumper's skill that ignores tackle zones when jumping, the one that
-/// cancels Prehensile Tail, Very Long Legs and Leap.
-fn has_free_jump_skill(pos: &Position, slot: crate::board::Slot) -> bool {
+/// The declared Bounding Leap is in use (`use_ignore_modifier_skill`).
+#[inline]
+fn ignoring(e: &Entry) -> bool {
+    (e.p[RR] >> IGNORE_SHIFT) & 1 == 1
+}
+
+/// The end of `leap_1121` with the declared Bounding Leap in use: the player's skill that
+/// ignores the jump modifiers is marked used.
+fn spend_bounding_leap(pos: &mut Position, e: &Entry) {
+    if ignoring(e) {
+        reroll::mark_skill_used(pos, pos.acting.slot, SkillId::BoundingLeap);
+    }
+}
+
+/// `free_modifiers_optional` (computed at the first leap, then kept): failing would skip a
+/// stalling roll. `None`: not decided here.
+fn free_optional(pos: &Position, e: &mut Entry) -> Option<bool> {
+    match (e.p[RR] >> FMO_SHIFT) & 3 {
+        1 => return Some(false),
+        2 => return Some(true),
+        _ => {}
+    }
+    let v = stalling_roll_at_end_of_turn(pos, pos.acting.slot)?;
+    e.p[RR] = (e.p[RR] & !(3 << FMO_SHIFT)) | ((1 + v as i16) << FMO_SHIFT);
+    Some(v)
+}
+
+/// The skill words of the payload (skill + 1, 0 = none).
+fn skill_word(s: Option<SkillId>) -> i16 {
+    s.map_or(0, |s| s as i16 + 1)
+}
+
+fn word_skill(w: i16) -> Option<SkillId> {
+    (w > 0).then(|| SkillId::from_u8((w - 1) as u8))
+}
+
+fn pending(e: &Entry) -> Option<SkillId> {
+    word_skill((e.p[ROLL] >> PENDING_SHIFT) & 0xff)
+}
+
+fn set_pending(e: &mut Entry, s: Option<SkillId>) {
+    e.p[ROLL] = (e.p[ROLL] & ROLL_MASK) | (skill_word(s) << PENDING_SHIFT);
+}
+
+/// The jumper's free modifier skills (`is_free_skill`: of REGULAR usage, and a candidate of
+/// `is_candidate` while they are optional): his skill that ignores tackle zones when jumping
+/// (Pogo), Very Long Legs, Leap; `[None; 3]` slots for what he lacks. `None`: not decided here
+/// (several skills with the Pogo property).
+fn free_skills(pos: &Position) -> Option<[Option<SkillId>; 3]> {
+    let slot = pos.acting.slot;
     let p = &pos.players[slot as usize];
-    p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_JUMPING)
-        || p.has_prop(prop::CANCELS_MAKES_JUMPING_HARDER)
-        || p.has_skill(SkillId::VeryLongLegs)
-        || p.has_skill(SkillId::Leap)
+    let pogo = reroll::only_skill_with(pos, slot, prop::IGNORE_TACKLEZONES_WHEN_JUMPING)?;
+    let mut out = [pogo, None, None];
+    if p.has_skill(SkillId::VeryLongLegs) {
+        out[1] = Some(SkillId::VeryLongLegs);
+    }
+    if p.has_skill(SkillId::Leap) {
+        out[2] = Some(SkillId::Leap);
+    }
+    // Only skills of REGULAR usage are free (a tracked one would be a modifier option).
+    if out.iter().flatten().any(|s| reroll::tracked(*s)) {
+        return None;
+    }
+    Some(out)
 }
 
 /// The jump minimum of the acting player from the move start to his square, without a declared
-/// Diving Tackle and with nothing selected.
+/// Diving Tackle. With the free modifiers optional (`fo`), the free skills apply only when in
+/// `selected` (a bit a slot of [`free_skills`]); else all of them apply.
+fn minimum_with(pos: &Position, from: Coord, to: Coord, fo: bool, free: &[Option<SkillId>; 3], selected: u8) -> i32 {
+    let p = &pos.players[pos.acting.slot as usize];
+    let on = |i: usize| free[i].is_some() && (!fo || selected & (1 << i) != 0);
+    let sum = jump_modifier_sum(pos, from, to, on(0), on(1), false, on(2), 0, 0);
+    (p.stats[stat::AG] as i16 + sum).max(2) as i32
+}
+
+/// The jump minimum with every free skill applying (the free modifiers not optional).
 fn minimum_roll(pos: &Position, from: Coord, to: Coord) -> i32 {
     let p = &pos.players[pos.acting.slot as usize];
     let sum = jump_modifier_sum(
@@ -158,8 +248,51 @@ fn minimum_roll(pos: &Position, from: Coord, to: Coord) -> i32 {
     (p.stats[stat::AG] as i16 + sum).max(2) as i32
 }
 
-/// `leap_1121` for the ported paths.
-fn leap<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+/// The [`free_skills`] slots of the selected skill (`SELECTED`).
+fn selected_bits(e: &Entry, free: &[Option<SkillId>; 3]) -> Option<u8> {
+    match word_skill(e.p[SELECTED]) {
+        None => Some(0),
+        Some(s) => free.iter().position(|f| *f == Some(s)).map(|i| 1 << i),
+    }
+}
+
+/// `find_free_skills(selected, no extra modifier, roll)` filtered by the declined skill: the
+/// unused free skills whose addition lowers the minimum, when the roll succeeds with every one
+/// of them; the first of them (`Ok(None)`: none). `Err`: not decided here (two or more, whose
+/// order in the player's list is not held).
+fn free_candidate(pos: &Position, e: &Entry, from: Coord, to: Coord, free: &[Option<SkillId>; 3], selected: u8) -> Result<Option<SkillId>, ()> {
+    let slot = pos.acting.slot as usize;
+    let roll = (e.p[ROLL] & ROLL_MASK) as i32;
+    let base = minimum_with(pos, from, to, true, free, selected);
+    let mut available = 0u8;
+    for i in 0..3 {
+        let Some(s) = free[i] else { continue };
+        if pos.used[slot].has(s) || pos.acting.used_skills.has(s) {
+            continue;
+        }
+        if minimum_with(pos, from, to, true, free, selected | 1 << i) < base {
+            available |= 1 << i;
+        }
+    }
+    if available == 0 || roll <= 0 || !reroll::skill_roll_successful(roll, minimum_with(pos, from, to, true, free, selected | available)) {
+        return Ok(None);
+    }
+    let declined = word_skill(e.p[DECLINED]);
+    let mut found = None;
+    for i in 0..3 {
+        if available & (1 << i) != 0 && free[i] != declined {
+            if found.is_some() {
+                return Err(());
+            }
+            found = free[i];
+        }
+    }
+    Ok(found)
+}
+
+/// `leap_1121` for the ported paths; `roll`: the die is rolled (else the kept roll is judged
+/// again, after a free modifier skill was answered).
+fn leap<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool) -> Flow {
     let pos = &mut ctx.pos;
     let slot = pos.acting.slot;
     let to = pos.board.coord(slot);
@@ -168,15 +301,49 @@ fn leap<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let start = crate::steps::word_sq(e.p[MOVE_START]);
     let from = if start == Coord::NONE { to } else { start };
-    let minimum = minimum_roll(pos, from, to);
-    e.p[ROLL] = ctx.dice.d6(RollKind::Other) as i16;
+    let Some(fo) = free_optional(pos, e) else { return Flow::Unported };
+    let ignore = ignoring(e);
+    let mut free = [None; 3];
+    let mut selected = 0;
+    let minimum = if ignore {
+        // No modifier at all (`succeeds_without_modifiers`); nothing is asked about the free
+        // skills (`ask_for_free_modifier_skill` and the options skip a Bounding Leap).
+        if e.p[SELECTED] != 0 || e.p[DECLINED] != 0 || pending(e).is_some() {
+            return Flow::Unported;
+        }
+        (pos.players[slot as usize].stats[stat::AG] as i32).max(2)
+    } else if fo {
+        free = match free_skills(pos) {
+            Some(f) => f,
+            None => return Flow::Unported,
+        };
+        // `find_declared` cancels Prehensile Tail by the skill only when selected: not held.
+        if pos.players[slot as usize].has_prop(prop::CANCELS_MAKES_JUMPING_HARDER) {
+            return Flow::Unported;
+        }
+        selected = match selected_bits(e, &free) {
+            Some(s) => s,
+            None => return Flow::Unported,
+        };
+        minimum_with(pos, from, to, true, &free, selected)
+    } else {
+        // (A selected or declined free skill only exists while they are optional.)
+        if e.p[SELECTED] != 0 || e.p[DECLINED] != 0 || pending(e).is_some() {
+            return Flow::Unported;
+        }
+        minimum_roll(pos, from, to)
+    };
+    if roll {
+        e.p[ROLL] = (e.p[ROLL] & !ROLL_MASK) | ctx.dice.d6(RollKind::Other) as i16;
+    }
     let pos = &mut ctx.pos;
-    if reroll::skill_roll_successful(e.p[ROLL] as i32, minimum) {
+    if reroll::skill_roll_successful((e.p[ROLL] & ROLL_MASK) as i32, minimum) {
         // `check_diving_tackle_1121`: an eligible tackler is always asked.
         if jump_tackle_pending(pos, from, to) {
             return Flow::Unported;
         }
         set_status(e, SUCCESS);
+        spend_bounding_leap(pos, e);
         crate::acting::set_jumping(pos, false);
         fx.publish(ParamKey::Jumped, 1);
         return Flow::Next;
@@ -187,6 +354,39 @@ fn leap<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Unported;
     }
     set_status(e, FAILURE);
+    if ignore {
+        // The first failure: the declared Bounding Leap's re-roll is used by itself (the jump's
+        // only re-roll source, unused until the end of the leap), and the jump is rolled again;
+        // after it, the failure stands (no option is offered with the skill in use).
+        if reroll::action_of(e.p[RR], 0) != action::JUMP {
+            reroll::set_action(&mut e.p[RR], 0, action::JUMP);
+            set_status(e, WAITING_FOR_RE_ROLL);
+            return leap(ctx, e, fx, true);
+        }
+        spend_bounding_leap(pos, e);
+        return handle_failure(pos, e, fx);
+    }
+    if fo {
+        // `ask_for_free_modifier_skill` (the Diving Tackle an opponent could still declare
+        // would join its modifiers: not held), then a declined free skill fails on purpose.
+        if jump_tackle_pending(pos, from, to) {
+            return Flow::Unported;
+        }
+        if pending(e).is_none() {
+            match free_candidate(pos, e, from, to, &free, selected) {
+                Err(()) => return Flow::Unported,
+                Ok(Some(skill)) => {
+                    set_pending(e, Some(skill));
+                    set_status(e, WAITING_FOR_SKILL_USE);
+                    return Flow::Continue;
+                }
+                Ok(None) => {}
+            }
+        }
+        if e.p[DECLINED] != 0 {
+            return handle_failure(pos, e, fx);
+        }
+    }
     if reroll::action_of(e.p[RR], 0) != action::JUMP {
         reroll::set_action(&mut e.p[RR], 0, action::JUMP);
         match reroll::offer_with(pos, false) {
@@ -212,7 +412,7 @@ fn handle_failure(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     let tackler = if (pos.g.defender as usize) < crate::board::SLOTS { pos.g.defender } else { NO_SLOT };
     fx.publish(ParamKey::SteadyFootingContext, Sfc::Type(fall::drop_jump(tackler)).pack());
     let start = crate::steps::word_sq(e.p[MOVE_START]);
-    let from = if e.p[ROLL] > 1 {
+    let from = if e.p[ROLL] & ROLL_MASK > 1 {
         start
     } else {
         let slot = pos.acting.slot;
@@ -243,6 +443,27 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if !matches!(a.kind, act::USE_RE_ROLL | act::DECLINE_RE_ROLL | act::USE_SKILL | act::SELECT_PLAYER | act::SELECT_NONE) {
         return Flow::Continue;
     }
+    // CLIENT_USE_SKILL: only the pending free modifier skill (`commit_free_modifier_skill`: into
+    // the selected or the declined skills); the kept roll is judged again without the re-roll
+    // (`modifier_choice_applied`). Any other skill waits on.
+    if a.kind == act::USE_SKILL {
+        let Some(skill) = pending(e) else { return Flow::Continue };
+        if a.b != skill as i16 {
+            return Flow::Continue;
+        }
+        let at = if a.a != 0 { SELECTED } else { DECLINED };
+        // The engine's lists hold more; the payload one skill each.
+        if e.p[at] != 0 && e.p[at] != skill_word(Some(skill)) {
+            return Flow::Unported;
+        }
+        e.p[at] = skill_word(Some(skill));
+        set_pending(e, None);
+        let pos = &ctx.pos;
+        if !pos.acting.flag(ap::JUMPING) || !can_still_jump(pos) {
+            return Flow::Next;
+        }
+        return leap(ctx, e, fx, false);
+    }
     if reroll::action_of(e.p[RR], 0) != action::JUMP {
         return Flow::Unported;
     }
@@ -250,9 +471,8 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         // A bare accept is the offered team re-roll.
         act::USE_RE_ROLL => reroll::set_source(&mut e.p[RR], 0, source::TEAM),
         act::DECLINE_RE_ROLL => reroll::set_source(&mut e.p[RR], 0, source::NONE),
-        // The skill answer (a pending free modifier skill) and the player choice (Diving
-        // Tackle) are not held.
-        act::USE_SKILL | act::SELECT_PLAYER | act::SELECT_NONE => return Flow::Unported,
+        // The player choice (Diving Tackle) is not held.
+        act::SELECT_PLAYER | act::SELECT_NONE => return Flow::Unported,
         _ => return Flow::Continue,
     }
     start(ctx, e, fx)
@@ -459,10 +679,9 @@ mod tests {
         assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Goto(Label::STEADY_FOOTING));
     }
 
-    /// `diving_tackle_is_always_asked`: an eligible tackler next to the start is not held;
-    /// `bounding_leap_ignores_modifiers_and_is_spent`: the declared Bounding Leap is not held.
+    /// `diving_tackle_is_always_asked`: an eligible tackler next to the start is not held.
     #[test]
-    fn diving_tackle_and_bounding_leap_are_unported() {
+    fn diving_tackle_is_unported() {
         let mut c = jumper(&[6], 0);
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::DivingTackle);
@@ -470,8 +689,140 @@ mod tests {
         c.pos.board.set_coord(OPP, Coord::new(4, 5));
         c.pos.board.set_state(OPP, PState(STANDING));
         assert_eq!(start(&mut c, &mut entry(), &mut Box::new(Fx::new())), Flow::Unported);
-        let mut c = jumper(&[6], 0);
-        c.pos.acting.set_flag(ap::JUMPS_WITHOUT_MODIFIERS, true);
+    }
+
+    /// `make_game_with_bounding_leaper`: the jumper with Leap and Bounding Leap, one opposing
+    /// tackle zone on the landing square (a 3 fails with the modifiers, 4+), `declared`: the
+    /// jump is declared with the skill (`jumpsWithoutModifiers`).
+    fn bounding_leaper(dice: &'static [i32], rerolls: i8, declared: bool) -> Box<Ctx<Fixed>> {
+        let mut c = jumper(dice, rerolls);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Leap);
+        skills.insert(SkillId::BoundingLeap);
+        c.pos.players[J as usize].set_skills(skills);
+        c.pos.board.set_coord(OPP, Coord::new(8, 6));
+        c.pos.board.set_state(OPP, PState(STANDING));
+        if declared {
+            c.pos.acting.set_flag(ap::JUMPS_WITHOUT_MODIFIERS, true);
+        }
+        c
+    }
+
+    fn bounding_leap_used(c: &Ctx<Fixed>) -> bool {
+        c.pos.used[J as usize].has(SkillId::BoundingLeap) || c.pos.acting.used_skills.has(SkillId::BoundingLeap)
+    }
+
+    /// `bounding_leap_ignores_modifiers_and_is_spent`: declared, a 3 passes against the bare
+    /// agility; the skill is spent and `jumping` (with `jumpsWithoutModifiers`) cleared.
+    /// `bounding_leap_failure_rerolls_without_a_dialog`: a failed roll is rolled again at once
+    /// (two dice, no offer, the team re-roll untouched), the skill spent either way.
+    /// `undeclared_bounding_leap_is_not_a_reroll`: undeclared, the team re-roll is offered and
+    /// the skill stays unused.
+    #[test]
+    fn the_declared_bounding_leap_ignores_the_modifiers_and_re_rolls_itself() {
+        let mut c = bounding_leaper(&[3], 0, true);
+        let mut e = entry();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert!(bounding_leap_used(&c) && !c.pos.acting.flag(ap::JUMPING) && !c.pos.acting.flag(ap::JUMPS_WITHOUT_MODIFIERS));
+        assert_eq!((published(&fx), c.dice.main_calls()), (vec![(ParamKey::Jumped, 1)], 1));
+        assert!(ignoring(&e));
+
+        let mut c = bounding_leaper(&[1, 2], 1, true);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut entry(), &mut fx), Flow::Goto(Label::STEADY_FOOTING));
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 1));
+        assert!(bounding_leap_used(&c));
+        let mut c = bounding_leaper(&[1, 3], 1, true);
+        assert_eq!(start(&mut c, &mut entry(), &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 1));
+        assert!(bounding_leap_used(&c));
+
+        let mut c = bounding_leaper(&[1], 1, false);
+        let mut e = entry();
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert!(!bounding_leap_used(&c) && !ignoring(&e));
+        // Declared with the skill already used: the modifiers count (a 3 fails at 4+).
+        let mut c = bounding_leaper(&[3], 0, true);
+        c.pos.used[J as usize].insert(SkillId::BoundingLeap);
+        let mut e = entry();
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Goto(Label::STEADY_FOOTING));
+        assert!(!ignoring(&e));
+    }
+
+    /// Two opposing tackle zones on the landing square (5+, with Leap 4+) and a team-mate with
+    /// the ball who may be stalling (`would_end_of_turn_trigger_stalling_roll`).
+    fn stalling_jumper(dice: &'static [i32], rerolls: i8) -> Box<Ctx<Fixed>> {
+        let mut c = jumper(dice, rerolls);
+        for (s, x, y) in [(OPP, 8, 5), (OPP + 1, 8, 6)] {
+            c.pos.board.set_coord(s, Coord::new(x, y));
+            c.pos.board.set_state(s, PState(STANDING));
+        }
+        c.pos.board.set_coord(5, Coord::new(20, 10));
+        c.pos.board.set_state(5, PState(STANDING | BIT_ACTIVE));
+        c.pos.players[5].stats[stat::MA] = 6;
+        c.pos.g.ball = Coord::new(20, 10);
+        c.pos.g.ball_in_play = true;
+        c.pos.g.ball_moving = false;
+        c.pos.turn[0].turn_nr = 3;
+        c.pos.g.options |= crate::state::opt::ENABLE_STALLING_CHECK;
+        assert_eq!(stalling_roll_at_end_of_turn(&c.pos, J), Some(true));
+        c
+    }
+
+    /// step_jump.rs `a_free_jump_skill_is_asked_when_a_stalling_roll_is_at_stake`: Leap counts
+    /// only when chosen and is asked for; using it rescues the kept 4 (no die, no re-roll).
+    /// Without the stalling condition Leap simply applies.
+    #[test]
+    fn a_free_jump_skill_is_asked_when_a_stalling_roll_is_at_stake() {
+        let mut c = stalling_jumper(&[4], 1);
+        let mut e = entry();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!((pending(&e), e.p[RR] >> STATUS_SHIFT & 7, e.p[RR] >> FMO_SHIFT & 3), (Some(SkillId::Leap), WAITING_FOR_SKILL_USE, 2));
+        assert!(published(&fx).is_empty());
+        // Another skill, or a move, waits on unchanged.
+        let before = e;
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, SkillId::Block as i16), &mut fx), Flow::Continue);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::MOVE, 0, 0), &mut fx), Flow::Continue);
+        assert!(e == before);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, SkillId::Leap as i16), &mut fx), Flow::Next);
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls, e.p[SELECTED], pending(&e)), (1, 1, SkillId::Leap as i16 + 1, None));
+        assert_eq!(published(&fx), vec![(ParamKey::Jumped, 1)]);
+        assert!(!c.pos.acting.flag(ap::JUMPING));
+        // Without the stalling condition: 4+ is made at once.
+        let mut c = stalling_jumper(&[4], 1);
+        c.pos.turn[0].turn_nr = 7;
+        assert_eq!(start(&mut c, &mut entry(), &mut Box::new(Fx::new())), Flow::Next);
+        // A 2 is no use even with Leap: no question, the team re-roll is offered as ever (and
+        // the re-rolled jump still counts Leap only when chosen: a 4 fails, then is asked).
+        let mut c = stalling_jumper(&[2, 4], 1);
+        let mut e = entry();
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!((pending(&e), e.p[RR] >> STATUS_SHIFT & 7), (None, WAITING_FOR_RE_ROLL));
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!((pending(&e), c.pos.turn[0].rerolls, c.dice.main_calls()), (Some(SkillId::Leap), 0, 2));
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, SkillId::Leap as i16), &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!(c.dice.main_calls(), 2);
+    }
+
+    /// step_jump.rs `a_declined_free_skill_fails_the_jump`: nothing else is offered, not even
+    /// the team re-roll.
+    #[test]
+    fn a_declined_free_skill_fails_the_jump() {
+        let mut c = stalling_jumper(&[4], 1);
+        let mut e = entry();
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 0, SkillId::Leap as i16), &mut fx), Flow::Goto(Label::STEADY_FOOTING));
+        assert_eq!((c.pos.turn[0].rerolls, c.dice.main_calls(), e.p[DECLINED]), (1, 1, SkillId::Leap as i16 + 1));
+        assert_eq!(fx.published(2), Some(Param { key: ParamKey::Jumped, v: 1 }));
+        // Two free skills to ask about (Leap and Very Long Legs): their order is not held.
+        let mut c = stalling_jumper(&[4], 1);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Leap);
+        skills.insert(SkillId::VeryLongLegs);
+        c.pos.players[J as usize].set_skills(skills);
         assert_eq!(start(&mut c, &mut entry(), &mut Box::new(Fx::new())), Flow::Unported);
     }
 

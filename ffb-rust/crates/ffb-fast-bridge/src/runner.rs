@@ -488,7 +488,7 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
         // The foul under Fouling Frenzy (with or without the chainsaw), mode DEFENDER, with the
         // fouler as the attacker (the round trip refuses another).
         Some("foulForSpp") => kind::FOUL_FOR_SPP,
-        // The chainsaw (the "for SPP" type is not made): on the defender (mode DEFENDER), on the
+        // The chainsaw (the "for SPP" type below): on the defender (mode DEFENDER), on the
         // blocker himself (mode ATTACKER, his own attacker) or on the fouler (mode ATTACKER, no
         // attacker); checked below.
         Some("chainsaw") => match text("apothecaryMode") {
@@ -496,6 +496,10 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
             Some("attacker") => kind::CHAINSAW_KICKBACK,
             _ => kind::CHAINSAW,
         },
+        // The chainsaw of an attacker with `grantsSppFromSpecialActionsCas` on the defender: the
+        // fast core holds it as the plain chainsaw, told apart by that property alone (checked
+        // below: mode DEFENDER, an attacker other than the defender).
+        Some("chainsawForSpp") if text("apothecaryMode") == Some("defender") => kind::CHAINSAW,
         // The dodge fall next to an arm bar player (the result's attacker), mode ATTACKER.
         Some("dropDodgeForSpp") => kind::DODGE_FOR_SPP,
         // The push into the crowd, mode CROWD_PUSH (or THROWN_PLAYER for a thrown player who
@@ -1109,6 +1113,20 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                     let s = ffb_model::factory::skill_factory::SkillFactory::for_name_in(ffb_model::enums::Rules::Bb2025, name)
                         .ok_or_else(bad)?;
                     ffb_fast::enums::SkillId::from_u8(s as u8) as i16
+                }
+                FieldKind::SkillList => {
+                    let names = v.as_array().filter(|a| a.len() <= 1).ok_or_else(bad)?;
+                    match names.first() {
+                        None => f.absent - f.bias,
+                        Some(name) => {
+                            let s = ffb_model::factory::skill_factory::SkillFactory::for_name_in(
+                                ffb_model::enums::Rules::Bb2025,
+                                name.as_str().ok_or_else(bad)?,
+                            )
+                            .ok_or_else(bad)?;
+                            ffb_fast::enums::SkillId::from_u8(s as u8) as i16
+                        }
+                    }
                 }
                 FieldKind::Bounds => {
                     let corner = |key: &str| -> Option<(i64, i64)> {

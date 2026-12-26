@@ -107,6 +107,37 @@ pub const QUICK_PASS: i32 = 0;
 pub const SHORT_PASS: i32 = 1;
 pub const LONG_PASS: i32 = 2;
 pub const LONG_BOMB: i32 = 3;
+/// `PassingDistance::PassToPartner` (its discriminant, the PASSING_DISTANCE value): no range
+/// modifier ([`distance_modifier`]).
+pub const PASS_TO_PARTNER: i32 = 4;
+
+/// `PassingDistance::modifier_2020` of a distance.
+#[inline]
+pub const fn distance_modifier(distance: i32) -> i32 {
+    if distance == PASS_TO_PARTNER {
+        0
+    } else {
+        distance
+    }
+}
+
+/// bb2025 `PassMechanic::find_passing_distance(game, from, to, false)` of a pass by `thrower`
+/// to `to`: [`pass_distance`], or PASS_TO_PARTNER for a pass in range that is no bomb (the
+/// acting player's action) from the Working in Tandem "pass" twin to the "block" twin on `to`
+/// (`UtilPlayer::is_passing_to_partner`).
+pub fn find_passing_distance(pos: &Position, thrower: Slot, to: Coord) -> Option<i32> {
+    use crate::state::tandem;
+    let d = pass_distance(pos, pos.board.coord(thrower), to)?;
+    // `PlayerAction::is_bomb`: the bomb, or an action that delegates to it.
+    let bomb = matches!(pos.acting.action, Some(crate::enums::PlayerAction::ThrowBomb | crate::enums::PlayerAction::AllYouCanEat));
+    if !bomb && pos.players[thrower as usize].tandem == tandem::PASS {
+        let target = pos.board.player_at(to);
+        if target != crate::board::NO_SLOT && pos.players[target as usize].tandem == tandem::BLOCK {
+            return Some(PASS_TO_PARTNER);
+        }
+    }
+    Some(d)
+}
 
 /// `base_find_passing_distance(game, from, to, false)`: the range table, and no long pass or
 /// long bomb in a blizzard. `None`: out of range (the thrower's own square too).
@@ -155,7 +186,7 @@ pub fn pass_modifiers(pos: &Position, thrower: Slot, distance: i32) -> i32 {
     if p.has_skill(SkillId::Accurate) && distance <= SHORT_PASS {
         sum -= 1;
     }
-    if p.has_skill(SkillId::Cannoneer) && distance >= LONG_PASS {
+    if p.has_skill(SkillId::Cannoneer) && (distance == LONG_PASS || distance == LONG_BOMB) {
         sum -= 1;
     }
     sum
@@ -164,7 +195,7 @@ pub fn pass_modifiers(pos: &Position, thrower: Slot, distance: i32) -> i32 {
 /// bb2025 `PassMechanic::minimum_roll`: 0 for a thrower without a passing ability.
 pub fn pass_minimum_roll(pa: i32, distance: i32, modifier_sum: i32) -> i32 {
     if pa > 0 {
-        (pa + distance + modifier_sum).max(2)
+        (pa + distance_modifier(distance) + modifier_sum).max(2)
     } else {
         0
     }
@@ -185,7 +216,7 @@ pub fn evaluate_pass(pa: i32, dont_drop_fumbles: bool, roll: i32, distance: i32,
     if pa <= 0 {
         return PassOutcome::Fumble;
     }
-    let after = roll - modifier_sum - distance;
+    let after = roll - modifier_sum - distance_modifier(distance);
     if roll == 1 {
         if dont_drop_fumbles {
             PassOutcome::SavedFumble

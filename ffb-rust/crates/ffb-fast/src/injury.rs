@@ -2540,7 +2540,7 @@ pub fn handle_chainsaw<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot
     let (ball_and_chain, convert_stun) = ball_and_chain_props(&ctx.pos.players[defender as usize])?;
     // The modification of the attacker, or of the defender without one (`is_chainsaw`).
     let modifying = if attacker == NO_SLOT { defender } else { attacker };
-    if unused_modification(&ctx.pos, modifying, itype::CHAINSAW)?.is_some() {
+    if unused_modification(&ctx.pos, modifying, chainsaw_type(&ctx.pos, attacker, k))?.is_some() {
         return None;
     }
     let modifier = if ignores_skill_armour_modifiers(&ctx.pos, defender)? { 0 } else { CHAINSAW };
@@ -2553,6 +2553,19 @@ pub fn handle_chainsaw<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot
     }
     let base = injury_roll(ctx, defender, 0)?;
     evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..hit }, convert_stun, ball_and_chain)
+}
+
+/// The injury type of a chainsaw result for the modifications: `InjuryTypeChainsawForSpp`
+/// (StepBlockChainsaw's pick for an attacker with `grantsSppFromSpecialActionsCas`), which no
+/// modification but Dwarfen Grit lists ([`itype::OTHER`]), else `InjuryTypeChainsaw`. Both
+/// make the same rolls and the same result: the fast core holds the "for SPP" type as
+/// [`kind::CHAINSAW`], told apart by the attacker's property alone.
+fn chainsaw_type(pos: &Position, attacker: Slot, k: u8) -> u16 {
+    if k == kind::CHAINSAW && attacker != NO_SLOT && pos.players[attacker as usize].has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS) {
+        itype::OTHER
+    } else {
+        itype::CHAINSAW
+    }
 }
 
 /// [`handle_chainsaw`] with the modification of the attacker (of the defender without one)
@@ -2574,7 +2587,7 @@ pub fn handle_chainsaw_modified<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defen
         return None;
     }
     let modifying = if attacker == NO_SLOT { defender } else { attacker };
-    match unused_modification(&ctx.pos, modifying, itype::CHAINSAW)? {
+    match unused_modification(&ctx.pos, modifying, chainsaw_type(&ctx.pos, attacker, k))? {
         None => return handle_chainsaw(ctx, attacker, defender, k).map(|i| (i, None)),
         Some(SkillId::OldPro) => {}
         Some(_) => return None,

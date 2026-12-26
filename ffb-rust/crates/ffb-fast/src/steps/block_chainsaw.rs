@@ -28,10 +28,11 @@
 //! Unported: labels other than DEFENDER_DROPPED on success and ATTACKER_DROPPED on failure; an
 //! option CHAINSAW_TURNOVER the steps do not name (`chainsaw_turnover::OTHER`); a player with
 //! the property through a temporary property or from several skills (the same for the second
-//! attack's property); an attacker with `grantsSppFromSpecialActionsCas` against a defender
-//! (the "for SPP" type); an offer `reroll::offer` does not decide; an injury
-//! `injury::handle_chainsaw` does not hold. (Any command runs the step again, as the engine's
-//! `handle_command` does; only the decline changes the payload.)
+//! attack's property); an attacker with `grantsSppFromSpecialActionsCas` through a temporary
+//! property (the engine reads his skills for the "for SPP" type, `InjuryTypeChainsawForSpp`,
+//! which `injury::handle_chainsaw` holds as the plain chainsaw); an offer `reroll::offer` does
+//! not decide; an injury `injury::handle_chainsaw` does not hold. (Any command runs the step
+//! again, as the engine's `handle_command` does; only the decline changes the payload.)
 //!
 //! Payload: the two labels, `using_chainsaw`, the re-roll state ([`RR`], `reroll` convention,
 //! shift 0).
@@ -92,7 +93,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if Some(Label::from_u8(e.p[GOTO_ON_SUCCESS] as u8)) != kind::context_label(kind::CHAINSAW, ApothecaryMode::Defender)
         || Some(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8)) != kind::context_label(kind::CHAINSAW_KICKBACK, ApothecaryMode::Attacker)
         || turnover == chainsaw_turnover::OTHER
-        || (defender != NO_SLOT && ctx.pos.players[slot as usize].has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS))
+        // `UtilCards::has_skill_with_property` (the "for SPP" type) reads skills only.
+        || ctx.pos.players[slot as usize].temp_props().has(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS)
     {
         return Flow::Unported;
     }
@@ -462,7 +464,26 @@ mod tests {
         assert_eq!(c.pos.g.modified[0], 0);
     }
 
-    /// The refusals: other labels, an unnamed option, a "for SPP" attacker (no die).
+    /// step_block_chainsaw.rs: `grantsSppFromSpecialActionsCas` selects `InjuryTypeChainsawForSpp`
+    /// (`injury_type_chainsaw_for_spp.rs`: the chainsaw's rolls, no modification lists it but
+    /// Dwarfen Grit): the attacker's Old Pro is not asked; the result is the plain chainsaw's.
+    #[test]
+    fn an_spp_granting_attacker_saws_for_spp_without_old_pro() {
+        let mut c = fixed(&[2, 4, 2, 4, 5], 0);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Chainsaw);
+        skills.insert(SkillId::ViolentInnovator);
+        skills.insert(SkillId::OldPro);
+        c.pos.players[ATT as usize].set_skills(skills);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(true), &mut fx), Flow::Next);
+        let d = DropCtx::unpack(published(&fx, ParamKey::DropPlayerContext)).unwrap();
+        assert_eq!((d.injury.defender, d.injury.attacker, d.injury.kind), (DEF, ATT, kind::CHAINSAW));
+        assert_eq!((d.injury.base, d.injury.armor_broken, c.dice.1), (KNOCKED_OUT, true, 5));
+        assert!(c.pos.g.modified.iter().all(|w| *w == 0));
+    }
+
+    /// The refusals: other labels, an unnamed option (no die).
     #[test]
     fn the_attacks_not_held_are_unported() {
         let mut c = ctx(true);
