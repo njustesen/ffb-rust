@@ -20,8 +20,11 @@
 //!    conditions of 2 without "a re-roll left";
 //! 4. Pro (`canRerollOncePerTurn`, not used this activation, `eligible_for_pro`).
 //!
-//! Not decided here ([`Offer::Unknown`], the caller returns `Flow::Unported`): a pass-block
-//! turn mode (the re-roll team term), a player who is not on the
+//! During PASS_BLOCK the re-roll team is the thrower's: a player of the playing (pass-blocking)
+//! team has no team re-roll and no mascot (2 and 3 fail).
+//!
+//! Not decided here ([`Offer::Unknown`], the caller returns `Flow::Unported`): DUMP_OFF_PASS_BLOCK
+//! and a player of the thrower's team during PASS_BLOCK (the re-roll team term), a player who is not on the
 //! playing team, and an unused Pro when nothing before it raised the prompt (`eligible_for_pro`
 //! reads what the activation did, negative traits apart).
 //!
@@ -345,9 +348,21 @@ const fn mode_allows_team_re_roll(m: TurnMode) -> bool {
     !matches!(m, TurnMode::Kickoff | TurnMode::DumpOff | TurnMode::QuickSnap | TurnMode::BetweenTurns)
 }
 
-/// The turn modes in which the re-roll team decides, which are not held.
-const fn mode_undecided(m: TurnMode) -> bool {
-    matches!(m, TurnMode::PassBlock | TurnMode::DumpOffPassBlock)
+/// The turn modes in which the re-roll team decides, which are not held: DUMP_OFF_PASS_BLOCK,
+/// and PASS_BLOCK for a player of the thrower's team (`re_roll_team`, see [`pass_blocker`]).
+fn mode_undecided(pos: &Position, slot: Slot) -> bool {
+    match pos.g.turn_mode {
+        TurnMode::DumpOffPassBlock => true,
+        TurnMode::PassBlock => !pos.is_active_team(slot),
+        _ => false,
+    }
+}
+
+/// bb2025 `RollMechanic.findReRollTeam` (PASS_BLOCK_TEAM_RE_ROLL): during PASS_BLOCK the playing
+/// team is the pass-blocking one but the re-roll team is the thrower's, so a player of the
+/// playing team is not on the re-roll team: no team re-roll and no mascot for him.
+fn pass_blocker(pos: &Position, slot: Slot) -> bool {
+    pos.g.turn_mode == TurnMode::PassBlock && pos.is_active_team(slot)
 }
 
 /// The four bomb-mode terms of `RollMechanic::is_team_re_roll_available_amount`: during a bomb
@@ -364,7 +379,7 @@ fn bomb_side_ok(pos: &Position, slot: Slot) -> bool {
 /// `RollMechanic::is_team_re_roll_available_amount` for `slot`, a player of the playing team,
 /// outside the undecided turn modes, with `amount`.
 fn team_re_roll_open(pos: &Position, slot: Slot, turn: &TurnData, amount: i32) -> bool {
-    !turn.flag(td::REROLL_USED) && amount > 0 && mode_allows_team_re_roll(pos.g.turn_mode) && bomb_side_ok(pos, slot)
+    !turn.flag(td::REROLL_USED) && amount > 0 && mode_allows_team_re_roll(pos.g.turn_mode) && bomb_side_ok(pos, slot) && !pass_blocker(pos, slot)
 }
 
 /// `re_roll_offer` (through `ask_for_reroll_if_available` or `ask_for_re_roll_modifier_choice`
@@ -400,7 +415,7 @@ pub fn offer_passive(pos: &Position) -> Offer {
 
 fn offer_core(pos: &Position, action_skill: bool, pro: bool) -> Offer {
     let slot = pos.acting.slot;
-    if slot == NO_SLOT || mode_undecided(pos.g.turn_mode) || !pos.is_active_team(slot) {
+    if slot == NO_SLOT || mode_undecided(pos, slot) || !pos.is_active_team(slot) {
         return Offer::Unknown;
     }
     if action_skill {
@@ -466,7 +481,7 @@ pub fn pro_available(pos: &Position, slot: Slot) -> Option<bool> {
 /// the action, a single-die skill, Pro). [`Offer::Unknown`]: a turn mode in which the re-roll
 /// team or the bomb side decide, or a player who is not on the playing team.
 pub fn team_offer(pos: &Position, slot: Slot) -> Offer {
-    if slot == NO_SLOT || mode_undecided(pos.g.turn_mode) || !pos.is_active_team(slot) {
+    if slot == NO_SLOT || mode_undecided(pos, slot) || !pos.is_active_team(slot) {
         return Offer::Unknown;
     }
     let turn = &pos.turn[!pos.g.home_playing as usize];
@@ -481,7 +496,7 @@ pub fn team_offer(pos: &Position, slot: Slot) -> Offer {
 /// on the re-roll team, so neither a team re-roll nor the Team Mascot is listed for him
 /// (`is_team_re_roll_available_amount`: `re_roll_team(game).has_player`).
 pub fn team_offer_any(pos: &Position, slot: Slot) -> Offer {
-    if slot == NO_SLOT || mode_undecided(pos.g.turn_mode) {
+    if slot == NO_SLOT || mode_undecided(pos, slot) {
         return Offer::Unknown;
     }
     if !pos.is_active_team(slot) {
@@ -531,7 +546,7 @@ const fn usable_every_turn(s: SkillId) -> bool {
 /// 4. a bare accept uses the team re-roll when one of the three is listed, else the skill.
 pub fn choice(pos: &Position, a: i16, canceled: bool) -> Choice {
     let slot = pos.acting.slot;
-    if slot == NO_SLOT || mode_undecided(pos.g.turn_mode) || !pos.is_active_team(slot) {
+    if slot == NO_SLOT || mode_undecided(pos, slot) || !pos.is_active_team(slot) {
         return Choice::Unknown;
     }
     let p = &pos.players[slot as usize];
@@ -754,7 +769,7 @@ pub const MASCOT_MINIMUM_ROLL: i32 = 4;
 ///
 /// `None`: not decided here (a turn mode in which the re-roll team decides, no player).
 fn team_re_rolls<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, n: u16) -> Option<bool> {
-    if slot == NO_SLOT || mode_undecided(pos.g.turn_mode) {
+    if slot == NO_SLOT || mode_undecided(pos, slot) {
         return None;
     }
     let turn_at = !pos.g.home_playing as usize;
@@ -886,7 +901,7 @@ fn pro_re_roll<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, n: u16) ->
     }
     let fallback = n & (named::MASCOT | named::PART_MASK) != 0;
     // Decided before anything changes: `team_re_rolls` would hand the fallback back.
-    if fallback && mode_undecided(pos.g.turn_mode) {
+    if fallback && mode_undecided(pos, slot) {
         return None;
     }
     let Some(skill) = only_skill_with(pos, slot, prop::CAN_REROLL_ONCE_PER_TURN)? else {
@@ -912,6 +927,11 @@ fn pro_re_roll<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, n: u16) ->
 /// drawn).
 pub fn use_source<D: Dice>(pos: &mut Position, dice: &mut D, src: i16) -> Option<bool> {
     let slot = pos.acting.slot;
+    use_source_of(pos, dice, slot, src)
+}
+
+/// [`use_source`] for a roll of `slot` (the Hail Mary's `use_reroll(.., thrower)`).
+pub fn use_source_of<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, src: i16) -> Option<bool> {
     match src {
         source::TEAM => use_team(pos, dice, slot),
         _ => match skill_of_source(src) {
@@ -938,6 +958,12 @@ pub enum Answered {
 /// `if reRolledAction == action { if reRollSource == null || !useReRoll(..) { fail } }`
 /// (the negative traits, the stand-up and jump-up rolls), for the state at `shift` of `w`.
 pub fn answered<D: Dice>(pos: &mut Position, dice: &mut D, w: i16, shift: u8, a: i16) -> Answered {
+    let slot = pos.acting.slot;
+    answered_of(pos, dice, slot, w, shift, a)
+}
+
+/// [`answered`] for a roll of `slot`.
+pub fn answered_of<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, w: i16, shift: u8, a: i16) -> Answered {
     if action_of(w, shift) != a {
         return Answered::First;
     }
@@ -945,7 +971,7 @@ pub fn answered<D: Dice>(pos: &mut Position, dice: &mut D, w: i16, shift: u8, a:
     if src == source::NONE {
         return Answered::Failed;
     }
-    match use_source(pos, dice, src) {
+    match use_source_of(pos, dice, slot, src) {
         Some(true) => Answered::ReRoll,
         Some(false) => Answered::Failed,
         None => Answered::Unknown,
@@ -1103,12 +1129,26 @@ mod tests {
         p.board.set_state(P, PState(STANDING | BIT_ACTIVE));
         p.turn[0].rerolls = 1;
         assert_eq!(offer(&p, action::RUSH, false), Offer::Asked);
-        for mode in [TurnMode::PassBlock, TurnMode::DumpOffPassBlock] {
-            let mut p = pos(&[]);
-            p.g.turn_mode = mode;
-            assert_eq!(offer(&p, action::DODGE, false), Offer::Unknown);
-            assert_eq!(use_team(&mut p, &mut Fixed(&[], 0), P), None);
-        }
+        let mut p = pos(&[]);
+        p.g.turn_mode = TurnMode::DumpOffPassBlock;
+        assert_eq!(offer(&p, action::DODGE, false), Offer::Unknown);
+        assert_eq!(use_team(&mut p, &mut Fixed(&[], 0), P), None);
+        // util_server_re_roll.rs `on_re_roll_team` / roll_mechanic.rs `re_roll_home_team`
+        // (PASS_BLOCK_TEAM_RE_ROLL): during PASS_BLOCK the re-roll team is the thrower's, so a
+        // pass blocker (of the playing team) has no team re-roll and no mascot, offered or used.
+        let mut p = pos(&[]);
+        p.turn[0].rerolls = 1;
+        p.turn[0].inducements |= ind::MASCOT;
+        assert_eq!(offer(&p, action::DODGE, false), Offer::Asked);
+        p.g.turn_mode = TurnMode::PassBlock;
+        assert_eq!(offer(&p, action::DODGE, false), Offer::None);
+        assert_eq!(choice(&p, action::DODGE, false), Choice::None);
+        assert_eq!(team_offer(&p, P), Offer::None);
+        assert_eq!(use_team(&mut p, &mut Fixed(&[], 0), P), Some(false));
+        assert_eq!((p.turn[0].rerolls, p.turn[0].inducements & ind::MASCOT != 0), (1, true));
+        // A player of the thrower's team: not decided here.
+        p.g.home_playing = false;
+        assert_eq!(use_team(&mut p, &mut Fixed(&[], 0), P), None);
         let mut p = pos(&[]);
         p.g.home_playing = false;
         assert_eq!(offer(&p, action::DODGE, false), Offer::Unknown);

@@ -20,8 +20,8 @@
 //! DropGFI" are published and the step goes to its failure label.
 //!
 //! Unported: a jumping BLITZ (the second roll would repeat the step), a failed roll of a player
-//! with a skill that ignores the rush modifiers after the roll (a skill-use dialog), the fall
-//! of a jumper (he goes back to the square he left), an offer `reroll::offer` does not decide,
+//! with a skill that ignores the rush modifiers after the roll (a skill-use dialog), an offer
+//! `reroll::offer` does not decide,
 //! a command other than the two answers, and a step whose `ball_and_chain_gfi` is not known
 //! while it matters (see below).
 //!
@@ -175,11 +175,21 @@ fn rush<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 /// `fail_gfi`.
 fn fail_gfi<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
-    // A jumper goes back to the square he left.
-    if pos.acting.flag(ap::JUMPING) {
-        return Flow::Unported;
-    }
     fx.publish(ParamKey::EndTurn, 1);
+    // A jumper goes back to the square he left (`update_player_and_ball_position`), with the
+    // ball he holds; COORDINATE_FROM none.
+    if pos.acting.flag(ap::JUMPING) {
+        let slot = pos.acting.slot;
+        if e.p[MOVE_START] != 0 && slot != NO_SLOT {
+            let to = crate::steps::word_sq(e.p[MOVE_START]);
+            let old = pos.board.coord(slot);
+            if !pos.g.ball_moving && old.is_some() && old == pos.g.ball {
+                pos.g.ball = to;
+            }
+            pos.board.set_coord(slot, to);
+        }
+        fx.publish(ParamKey::CoordinateFrom, Coord::NONE.pack() as i32);
+    }
     if e.phase & BALL_AND_CHAIN != 0 {
         pos.acting.set_flag(ap::FELL_FROM_RUSH, true);
     }
@@ -356,9 +366,38 @@ mod tests {
             s
         });
         assert_eq!(fallen(&mut c, &mut first()).0, Flow::Unported);
-        let mut c = ctx(&[1]);
-        c.pos.acting.set_flag(ap::JUMPING, true);
-        assert_eq!(fallen(&mut c, &mut first()).0, Flow::Unported);
+    }
+
+    /// `jumping_fail_moves_player_to_move_start`, `jumping_fail_at_ma_plus_one_still_moves_player_back`
+    /// (slann v underworld seed 13 of the self-play, a jumping BLITZ_MOVE): the jumper goes back
+    /// to the move start with the ball he holds, COORDINATE_FROM none after END_TURN.
+    #[test]
+    fn a_failed_rush_of_a_jumper_goes_back_to_the_move_start() {
+        for (current, ball) in [(8, false), (7, true)] {
+            let mut c = ctx(&[1]);
+            c.pos.g.home_playing = true;
+            c.pos.active_turn().set_flag(crate::state::td::REROLL_USED, true);
+            c.pos.acting.set_flag(ap::GOES_FOR_IT, true);
+            c.pos.acting.set_flag(ap::JUMPING, true);
+            c.pos.acting.current_move = current;
+            if ball {
+                c.pos.g.ball = Coord::new(5, 5);
+            }
+            let mut e = first();
+            set_param(&mut e, &Param { key: ParamKey::MoveStart, v: Coord::new(3, 3).pack() as i32 });
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Goto(Label::STEADY_FOOTING));
+            assert_eq!(c.pos.board.coord(3), Coord::new(3, 3));
+            assert_eq!(c.pos.g.ball == Coord::new(3, 3), ball);
+            assert_eq!(
+                (fx.published(0), fx.published(1), fx.published(2)),
+                (
+                    Some(Param { key: ParamKey::EndTurn, v: 1 }),
+                    Some(Param { key: ParamKey::CoordinateFrom, v: Coord::NONE.pack() as i32 }),
+                    Some(Param { key: ParamKey::SteadyFootingContext, v: Sfc::Type(fall::GFI).pack() })
+                )
+            );
+        }
     }
 
     /// engine: step_go_for_it.rs::moles_under_the_pitch_raises_the_rush_minimum: a Rush of 2

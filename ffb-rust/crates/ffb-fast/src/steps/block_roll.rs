@@ -24,8 +24,9 @@
 //! worked, Pro (`canRerollOncePerTurn`) is marked used and one block die replaces the die at
 //! the index. Either way the step waits for the die choice with the source kept.
 //!
-//! A block on a player of the attacker's own team is held when either has `ignoreBlockAssists`
-//! (Ball & Chain): no assists on either side.
+//! A block on a player of the attacker's own team (Ball & Chain, Animal Savagery, a Blood Lust
+//! bite): no assists on either side when either has `ignoreBlockAssists`, else the assists of
+//! `find_block_strength_core` with the defender's team (the attacker's) marking both sides.
 //!
 //! The single-die skill re-rolls (`UseSingleBlockDieReRoll`, `act::USE_SINGLE_BLOCK_DIE`: Lord
 //! of Chaos, Unstoppable Momentum, Woodland Fury, Working in Tandem by their source names): the
@@ -38,11 +39,10 @@
 //! The indexes are not in the engine's JSON: a later pass with the Savage Blow source is decided
 //! only when the re-roll cannot work.
 //!
-//! Unported: any other block on a player of the attacker's own team (before any die is drawn:
-//! the number of dice depends on assist rules that are not ported); Hatred, Consummate
+//! Unported: Hatred, Consummate
 //! Professional (their commands have no action kind, and a step loaded with such a source is
 //! not entered); a named Pro composition (`UseNamedProReRollForBlock`, no action kind); a
-//! decline while a source is held; a multi-dice re-roll by a player without exactly one
+//! multi-dice re-roll by a player without exactly one
 //! `canReRollAnyNumberOfBlockDice` skill (Savage Blow).
 //!
 //! The target selection's `canAddBlockDie` skill (Gored by the Bull and the like, recorded in
@@ -233,7 +233,7 @@ pub fn block_strength(pos: &Position, attacker: Slot, strength: i32, defender: S
     let attacker_home = is_home_slot(attacker);
     let defender_home = is_home_slot(defender);
     // A block on a team-mate (a Ball & Chain player's): no assists when either has
-    // `ignoreBlockAssists`; `start` does not come here with any other such pair.
+    // `ignoreBlockAssists`; else the loop below, the defender's team marking both sides.
     if attacker_home == defender_home && ignores_block_assists(pos, attacker, defender) {
         return strength;
     }
@@ -520,12 +520,8 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Option<(i16
         }
     }
     if e.p[NR_OF_DICE] == 0 {
-        // A block on a team-mate: held when either ignores block assists (Ball & Chain); the
-        // other assist rules of that case are not ported.
-        let (a, d) = (pos.acting.slot, pos.g.defender);
-        if a != NO_SLOT && d != NO_SLOT && is_home_slot(a) == is_home_slot(d) && !ignores_block_assists(pos, a, d) {
-            return Flow::Unported;
-        }
+        // (A block on a team-mate counts the assists as `find_block_strength_core` does: both
+        // sides' "opponents" are the defender's team, which is the attacker's; `block_strength`.)
         // The target selection's `canAddBlockDie` skill (`selection_state_add_block_die_skill`).
         let add_die = match pos.target {
             None => None,
@@ -575,12 +571,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             start(ctx, e, fx)
         }
         // The decline returns to the dialog. It clears the source unless the dialog's skill half
-        // was asked, which is not held: with a source the decline is not decided here (the
-        // engine raises no offer then).
+        // was asked; that half is asked only while no source is held (`skill_reroll_options`,
+        // `explicit_die_options`), so a held source is always cleared.
         act::DECLINE_RE_ROLL => {
-            if source(e.p[STATE]) != src::NONE {
-                return Flow::Unported;
-            }
+            set_source(&mut e.p[STATE], src::NONE);
             Flow::Continue
         }
         // A bare accept: the re-rolled action BLOCK with the team re-roll as its source.
@@ -851,8 +845,12 @@ mod tests {
         assert_eq!((e.p[NR_OF_DICE], e.p[BLOCK_ROLL]), (2, pack_dice(&second)));
         assert_eq!(state(&e), (action::BLOCK, src::TEAM));
         assert!(published(&fx).is_empty());
-        // A decline with the source held is not decided here.
-        assert_eq!(command(&mut c, &mut e.clone(), &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Unported);
+        // step_block_roll.rs `handle_command` (UseReRoll false): a decline with the source held
+        // (no skill half is asked then) clears the source, draws nothing and waits.
+        let mut declined = e;
+        let calls = c.dice.calls;
+        assert_eq!(command(&mut c, &mut declined, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Continue);
+        assert_eq!((state(&declined), declined.p[BLOCK_ROLL], c.dice.calls), ((action::BLOCK, src::NONE), e.p[BLOCK_ROLL], calls));
         assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK_CHOICE, 0, 0), &mut fx), Flow::Next);
         assert_eq!(published(&fx)[1], (ParamKey::BlockRoll, pack_dice(&second) as i32));
         assert_eq!(published(&fx)[3], (ParamKey::BlockResult, result_for_roll(second[0])));
@@ -1147,17 +1145,29 @@ mod tests {
         assert!(packed_die(e.p[BLOCK_ROLL], 2) != 0 && packed_die(e.p[BLOCK_ROLL], 3) == 0);
     }
 
-    /// A block on a team-mate is unported and draws nothing, unless one of the two ignores
-    /// block assists (server_util_player.rs `find_block_strength_core`'s same-team clause, the
-    /// goblin bb2025 Fanatic case): then neither side counts assists.
+    /// A block on a team-mate (an Animal Savagery lash-out, a Blood Lust bite; vampire v
+    /// wood_elf seed 60227 of the engine self-play) counts the assists as server_util_player.rs
+    /// `find_block_strength_core` does: the defender's team, the attacker's own, marks both
+    /// sides' helpers (an unmarked team-mate next to the defender assists, one next to another
+    /// team-mate does not); when one of the two ignores block assists (the goblin bb2025
+    /// Fanatic case) neither side counts any.
     #[test]
-    fn a_block_on_a_team_mate_is_unported() {
+    fn a_block_on_a_team_mate_counts_the_team_as_the_defenders() {
+        let mut c = game();
+        place(&mut c, MATE, 6, 6);
+        c.pos.g.defender = MATE;
+        assert_eq!(dice(&c), 1);
+        place(&mut c, 3, 7, 6);
+        assert_eq!(dice(&c), 2);
+        place(&mut c, 4, 8, 6);
+        assert_eq!(dice(&c), 1);
+        let mut e = Entry::new(StepId::BlockRoll);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!((e.p[NR_OF_DICE], c.dice.calls), (1, 1));
         let mut c = game();
         place(&mut c, MATE, 6, 6);
         c.pos.g.defender = MATE;
         let mut e = Entry::new(StepId::BlockRoll);
-        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Unported);
-        assert_eq!((c.dice.calls, e), (0, Entry::new(StepId::BlockRoll)));
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::BallAndChain);
         c.pos.players[ATT as usize].set_skills(skills);
