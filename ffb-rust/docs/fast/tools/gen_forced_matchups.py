@@ -49,5 +49,91 @@ def main():
     print(f"{path}: {len(lines)} cells")
 
 
+# --- the second forced set (12-26, `--second`) ---------------------------------------------------
+# Written by `python -I docs/fast/tools/gen_forced_matchups.py --second [OUT_DIR]`: forced2.txt and
+# options2.txt only (forced.txt and every other file stay as they are: the other lanes read their
+# recordings). Both are run with `--coverage-bias 1 --inducement-cash 2000000` (the coverage
+# buyer: wizards, prayers when their maximum allows, kegs, ...) and the cache D:/ffb_fast/cache2.
+# The rules aimed at are the ones the m19 ledger had never reached or reached only a few times
+# (docs/fast/COVERAGE_STATUS.md). Seeds: fixed ranges in the unused upper part of the seed map's
+# `options` block (forced2 from 46001, options2 from 47001), the same on every run.
+SKD = "@data/teams_skills"
+CELLS2 = [
+    # Quick Bite (StepCatchScatterThrowIn pushes the QuickBite sequence when the catcher stands next
+    # to an opposing Guffle): Guffle against passing teams, and on both sides.
+    ("nurgle+star.guffle_pusmaw", "high_elf", 30, "Quick Bite v high elf"),
+    ("nurgle+star.guffle_pusmaw", "elf", 30, "Quick Bite v elf"),
+    ("nurgle+star.guffle_pusmaw", "nurgle+star.guffle_pusmaw", 30, "Quick Bite both sides"),
+    # Look Into My Eyes (the heuristic weights it up under the coverage bias).
+    ("lizardman+star.boa_kon_ssstriktr", "human", 30, "Look Into My Eyes"),
+    # Bounding Leap declared (Rowana Forestfoot).
+    ("gnome+star.rowana_forestfoot", "dwarf", 20, "Bounding Leap"),
+    # Zap on Stunty players, the wizard bought by the coverage buyer; Stunty squads both sides.
+    (f"halfling_sk{SKD}", f"goblin_sk{SKD}", 20, "wizard on Stunty"),
+    (f"snotling_sk{SKD}", f"halfling_sk{SKD}", 20, "wizard on Stunty, Riotous Rookies"),
+    # I'll Be Back (Kreek's first send-off for his secret weapon is ignored).
+    ("skaven+star.kreek_rustgouger", "dwarf", 20, "I'll Be Back"),
+]
+FIRST2 = 46001
+
+# options2: the options no set had flipped (m19 ledger, 55 of 103). Every option named in `opts=`
+# counts in the ledger; the values here are off the default and keep the game playable.
+COSTS = ("inducementAposCost=80000,inducementBretonnianPastriesCost=10000,inducementBribesCost=90000,"
+         "inducementBribesReducedCost=40000,inducementChefsCost=250000,inducementChefsReducedCost=90000,"
+         "inducementExtraTrainingCost=90000,inducementMortuaryAssistantsCost=90000,"
+         "inducementPlagueDoctorsCost=90000,inducementKegsCost=40000,inducementMascotCost=20000,"
+         "inducementMercenariesExtraCost=20000,inducementMercenariesSkillCost=40000,"
+         "inducementPrayersCost=40000,inducementRiotousRookiesCost=90000,inducementWizardsCost=140000,"
+         "inducementBiasedRefCost=110000,inducementBiasedRefReducedCost=70000,"
+         "inducementTempCheerleaderCost=10000,inducementPartTimeCoachCost=10000,"
+         "inducementWeatherMageCost=20000,inducementJosefBugmanCost=90000,inducementDummy=10000")
+MAXES = ("inducementAposMax=1,inducementBretonnianPastriesMax=2,inducementBribesMax=2,"
+         "inducementBribesReducedMax=4,inducementChefsMax=2,inducementChefsReducedMax=2,"
+         "inducementExtraTrainingMax=3,inducementMortuaryAssistantsMax=2,inducementPlagueDoctorsMax=2,"
+         "inducementKegsMax=3,inducementMascotMax=2,inducementMercenariesMax=3,inducementPrayersMax=3,"
+         "inducementRiotousRookiesMax=3,inducementStarsMax=1,inducementStaffMax=1,"
+         "inducementWizardsMax=2,inducementBiasedRefMax=2,inducementBiasedRefReducedMax=2,"
+         "inducementTempCheerleaderMax=3,inducementTempCheerleaderTotalMax=10,"
+         "inducementPartTimeCoachMax=2,inducementPartTimeCoachTotalMax=6,inducementWeatherMageMax=2,"
+         "inducementJosefBugmanMax=2")
+OPTIONS2 = [
+    # The costs (special-rule inducements: Masters of Undeath, Favoured of Nurgle).
+    (f"necromantic_sk{SKD}", f"nurgle_sk{SKD}", 20, COSTS, "inducement costs"),
+    # The maximums (Low Cost Linemen, Bribery and Corruption, Master Chef keyword); prayers bought.
+    (f"snotling_sk{SKD}", f"halfling_sk{SKD}", 20, MAXES, "inducement maximums"),
+    # Both, on the Stunty / Bribery and Corruption cross (wizards, prayers, trap doors).
+    (f"goblin_sk{SKD}", f"undead_sk{SKD}", 20, COSTS + "," + MAXES, "inducement costs and maximums"),
+    (f"human_sk{SKD}", f"orc_sk{SKD}", 10, "mvpNominations=2,turntime=120", "mvpNominations, turntime"),
+    (f"human_sk{SKD}", f"human_sk{SKD}", 10, "maxPlayersOnField=10", "maxPlayersOnField"),
+    (f"human_sk{SKD}", f"human_sk{SKD}", 10, "minPlayersOnLos=2", "minPlayersOnLos"),
+    (f"human_sk{SKD}", f"human_sk{SKD}", 10, "maxPlayersInWideZone=1", "maxPlayersInWideZone"),
+    (f"human_sk{SKD}", f"human_sk{SKD}", 10, "overtime=true,overtimeKickOffResults=blitz", "overtime blitz"),
+    (f"human_sk{SKD}", f"human_sk{SKD}", 10, "overtime=true,overtimeKickOffResults=solidDefence", "overtime solid defence"),
+    (f"human_sk{SKD}", f"human_sk{SKD}", 10, "overtime=true,overtimeKickOffResults=blitzOrSolidDefence", "overtime blitz or solid defence"),
+    (f"human_sk{SKD}", f"human_sk{SKD}", 10, "overtime=true,overtimeKickOffResults=randomBlitzOrSolidDefence", "overtime random"),
+]
+FIRST_OPT2 = 47001
+
+
+def second():
+    lines, a = [], FIRST2
+    for home, away, n, label in CELLS2:
+        lines.append(f"{home} {away} {a}-{a + n - 1}   # forced2 {label}")
+        a += n
+    opts, a = [], FIRST_OPT2
+    for home, away, n, o, label in OPTIONS2:
+        opts.append(f"{home} {away} {a}-{a + n - 1} opts={o}   # options2 {label}")
+        a += n
+    for name, ls in (("forced2.txt", lines), ("options2.txt", opts)):
+        path = os.path.join(OUT2, name)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(ls) + "\n")
+        print(f"{path}: {len(ls)} cells")
+
+
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 1 and sys.argv[1] == "--second":
+        OUT2 = sys.argv[2] if len(sys.argv) > 2 else "D:/ffb_fast/runs/matchups"
+        second()
+    else:
+        main()
