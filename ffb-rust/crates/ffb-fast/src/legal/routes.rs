@@ -16,7 +16,9 @@
 //! - a route reaching a square is kept when it beats the best probability of every shorter
 //!   route there by more than 1e-12, and the first parent in expansion order that gives the
 //!   layer's best probability is kept (a later one must beat it by more than 1e-12);
-//! - the square of a loose ball (in play and moving) ends a route.
+//! - the square of a loose ball (in play and moving) ends a route (unless
+//!   [`Routes::through_ball`]: the legal lists go on through it, as the engine plays a path
+//!   over the ball).
 
 use crate::board::NO_SLOT;
 use crate::geom::{Coord, Path, SQUARES};
@@ -65,8 +67,12 @@ pub struct Routes {
     pub overflow: bool,
     /// Layers made by the last search, the start's included.
     pub layers: usize,
-    /// The last search left first steps out ([`Routes::search_with`]).
+    /// The last search left out a first step onto a free pitch square ([`Routes::search_with`]).
     pub masked: bool,
+    /// Routes go on through the square of a loose ball (the player picks it up on the way and
+    /// moves on, as the engine plays a path over it; the pick-up roll is not in the route's
+    /// probability). Off (the policy search's rule: the ball ends a route) unless set.
+    pub through_ball: bool,
 }
 
 impl Routes {
@@ -87,6 +93,7 @@ impl Routes {
             overflow: false,
             layers: 0,
             masked: false,
+            through_ball: false,
         }
     }
 
@@ -167,7 +174,7 @@ impl Routes {
     /// squares the step takes as a first square; [`DIRS`] order). `masked` says whether any
     /// direction was left out (the table is then not the policy search's).
     pub fn search_with(&mut self, pos: &Position, first: [bool; 8]) {
-        self.masked = first.contains(&false);
+        self.masked = false;
         self.epoch = self.epoch.wrapping_add(1);
         if self.epoch == 0 {
             self.chain = [0; SQUARES];
@@ -191,7 +198,10 @@ impl Routes {
         let p = &pos.players[slot as usize];
         let ma = pos.ma(slot) as i32;
         let current_move = pos.acting.current_move as i32;
-        let mut max_steps = (ma - current_move + 2).max(0) as usize;
+        // Two rushes, and the extra ones of Sprint and its once-a-game form (`moves::has_move_left`;
+        // the policy search stops at two: its table is the first `ma - move + 2` layers of this one).
+        let extra = p.has_prop(prop::CAN_MAKE_AN_EXTRA_GFI) as i32 + p.has_unused_prop(&pos.used[slot as usize], prop::CAN_MAKE_AN_EXTRA_GFI_ONCE) as i32;
+        let mut max_steps = (ma - current_move + 2 + extra).max(0) as usize;
         if max_steps >= LAYERS {
             max_steps = LAYERS - 1;
             self.overflow = true;
@@ -199,7 +209,7 @@ impl Routes {
         let ignores_tz = p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_MOVING);
         let gfi_min = crate::moves::minimum_roll_gfi(pos) as f64;
         let gfi_prob = java_max(1.0 / 6.0, (7.0 - gfi_min) / 6.0);
-        let loose_ball = if pos.g.ball_in_play && pos.g.ball_moving { pos.g.ball } else { Coord::NONE };
+        let loose_ball = if pos.g.ball_in_play && pos.g.ball_moving && !self.through_ball { pos.g.ball } else { Coord::NONE };
 
         let s0 = start.index();
         self.cells[0] = Cell { prob: 1.0, sq: s0 as u16, parent: s0 as u16, next: NONE, layer: 0 };
@@ -225,11 +235,13 @@ impl Routes {
                 }
                 let needs_dodge = !ignores_tz && super::marked(pos, opp_home, at);
                 for (d, (dx, dy)) in DIRS.into_iter().enumerate() {
-                    if k == 0 && !first[d] {
-                        continue;
-                    }
                     let to = at.add(dx, dy);
                     if !to.is_on_pitch() || pos.board.player_at(to) != NO_SLOT {
+                        continue;
+                    }
+                    if k == 0 && !first[d] {
+                        // A first step the policy search would take is left out.
+                        self.masked = true;
                         continue;
                     }
                     let mut step_prob = 1.0f64;

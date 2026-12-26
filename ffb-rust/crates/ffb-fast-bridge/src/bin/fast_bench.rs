@@ -237,6 +237,7 @@ fn diff_run(
             let t0 = Instant::now();
             let before = (part.cache.hits, part.cache.recorded, part.cache.failed, part.cache.reconverted);
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match cache {
+                _ if ffb_fast_bridge::legal_bridge::on() => ffb_fast_bridge::legal_bridge::bridge_game(job.seed, &job.spec, job.kind, &mut l),
                 Some(c) if ledger_mode => c.diff_game_ledger(job.seed, &job.spec, job.kind, &mut l, &mut part.cov, &mut part.cache),
                 None if ledger_mode => diff_game_ledger(job.seed, &job.spec, job.kind, &mut l, &mut part.cov),
                 Some(c) => c.diff_game_spec(job.seed, &job.spec, job.kind, &mut l, &mut part.cache),
@@ -434,6 +435,9 @@ fn diff_run(
         writeln!(text, "DIFF {d}").unwrap();
     }
     std::fs::write(format!("{out_dir}/summary.txt"), &text).expect("write summary.txt");
+    if ffb_fast_bridge::legal_bridge::on() {
+        std::fs::write(format!("{out_dir}/bridge.txt"), ffb_fast_bridge::legal_bridge::report()).expect("write bridge.txt");
+    }
     if ffb_fast_bridge::legal_probe::on() {
         std::fs::write(format!("{out_dir}/legal.txt"), ffb_fast_bridge::legal_probe::report()).expect("write legal.txt");
         println!("fast-bench --diff: wrote {out_dir}/legal.txt");
@@ -658,10 +662,19 @@ fn main() {
                 continue;
             }
             "--cache" => cache_dir = Some(value),
+            // F13: the legal lists through the existing engine every N decisions
+            // (`legal_bridge.rs`, live games); the report is `bridge.txt` under `--out`.
+            "--legal-bridge" => ffb_fast_bridge::legal_bridge::enable(value.parse().expect("--legal-bridge N")),
             // F13: the legal-action differential at every decision (`legal_probe.rs`); its
             // report is written to `legal.txt` under `--out`.
-            "--legal" => {
+            "--legal" | "--legal-oracle" | "--legal-timing" => {
                 ffb_fast_bridge::legal_probe::enable();
+                if args[i] == "--legal-oracle" {
+                    ffb_fast_bridge::legal_probe::enable_oracle();
+                }
+                if args[i] == "--legal-timing" {
+                    ffb_fast_bridge::legal_probe::enable_timing();
+                }
                 i += 1;
                 continue;
             }

@@ -30,10 +30,22 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 static ON: AtomicBool = AtomicBool::new(false);
+static ORACLE: AtomicBool = AtomicBool::new(false);
+static TIMING: AtomicBool = AtomicBool::new(false);
 
 /// Turns the probe on for this process (before the run starts).
 pub fn enable() {
     ON.store(true, Ordering::Relaxed);
+}
+
+/// Also makes every list by trial (`Scratch::oracle`) and compares it with the direct list.
+pub fn enable_oracle() {
+    ORACLE.store(true, Ordering::Relaxed);
+}
+
+/// Times the lists only: no soundness trials, no oracle (a quiet measurement).
+pub fn enable_timing() {
+    TIMING.store(true, Ordering::Relaxed);
 }
 
 #[inline]
@@ -73,20 +85,38 @@ pub struct StepStats {
     pub route_masked: u64,
     pub max_cells: u64,
     pub max_layers: u64,
+    /// Direct lists compared with the trial oracle, and those equal.
+    pub oracle_checks: u64,
+    pub oracle_equal: u64,
+    /// Codes the oracle lists and the direct list does not.
+    pub oracle_missing: u64,
+    /// Codes the direct list holds and the oracle does not, by what a trial of them does.
+    pub oracle_extra_refused: u64,
+    pub oracle_extra_unported: u64,
+    pub oracle_extra_accepted: u64,
     pub samples: Vec<String>,
     pub route_samples: Vec<String>,
+    pub oracle_samples: Vec<String>,
+    /// Oracle differences by (what, kind, low byte of the argument).
+    pub oracle_hist: BTreeMap<String, u64>,
+    /// The declaration census (oracle mode): key → [not listed, listed] by the trial list.
+    pub decl: BTreeMap<String, [u64; 2]>,
 }
 
 static STATS: Mutex<BTreeMap<String, StepStats>> = Mutex::new(BTreeMap::new());
 
 thread_local! {
-    static BUF: RefCell<Option<Box<(LegalBuf, Scratch)>>> = const { RefCell::new(None) };
+    static BUF: RefCell<Option<Box<(LegalBuf, Scratch, LegalBuf)>>> = const { RefCell::new(None) };
 }
 
 const SAMPLES: usize = 12;
 
+/// Keeps a sample: at most [`SAMPLES`] a step, and a third of them a kind of sample (its first
+/// word).
 fn sample(s: &mut StepStats, text: String) {
-    if s.samples.len() < SAMPLES {
+    let head = text.split(' ').next().unwrap_or("").to_string();
+    let same = s.samples.iter().filter(|x| x.split(' ').next() == Some(head.as_str())).count();
+    if s.samples.len() < SAMPLES && same < SAMPLES / 3 {
         s.samples.push(text);
     }
 }
@@ -117,16 +147,34 @@ fn normalized(a: &Action) -> (Action, bool) {
     }
 }
 
-fn contains(buf: &LegalBuf, a: &Action) -> bool {
+/// Whether the list holds the agent's action. A move by its last square, or by the last square
+/// of the path the engine plays (`trim_unsafe_move_stack` cuts a path at the first later square
+/// that needs a roll: the rest is never moved).
+fn contains(buf: &LegalBuf, a: &Action, pos: &ffb_fast::state::Position) -> bool {
     let codes = buf.as_slice();
     match a.kind {
         act::MOVE | act::BLITZ_MOVE => {
-            let Some(last) = a.path.as_slice().last() else { return false };
-            if !last.is_on_pitch() {
+            let has = |last: Option<&Coord>| {
+                let Some(last) = last else { return false };
+                if !last.is_on_pitch() {
+                    return false;
+                }
+                let sq = last.index() as u32;
+                codes.iter().any(|&c| kind_of(c) == a.kind && sq_of(c) == sq)
+            };
+            if has(a.path.as_slice().last()) {
+                return true;
+            }
+            let slot = pos.acting.slot;
+            if slot == ffb_fast::board::NO_SLOT {
                 return false;
             }
-            let sq = last.index() as u32;
-            codes.iter().any(|&c| kind_of(c) == a.kind && sq_of(c) == sq)
+            let from = pos.board.coord(slot);
+            let jumping = pos.acting.flag(ffb_fast::state::ap::JUMPING);
+            match ffb_fast::moves::trim_unsafe_move_stack(pos, from, &a.path, jumping) {
+                Ok(t) => has(t.as_slice().last()),
+                Err(_) => false,
+            }
         }
         act::USE_SKILL => codes.iter().any(|&c| {
             let d = decode(c, buf);
@@ -139,8 +187,69 @@ fn contains(buf: &LegalBuf, a: &Action) -> bool {
 fn describe(a: &Action) -> String {
     match a.kind {
         act::MOVE | act::BLITZ_MOVE => format!("kind {} path {:?}", a.kind, a.path.as_slice().iter().map(|c| (c.x, c.y)).collect::<Vec<_>>()),
+        _ if !a.path.is_empty() => {
+            format!("kind {} a {} b {} path {:?}", a.kind, a.a, a.b, a.path.as_slice().iter().map(|c| (c.x, c.y)).collect::<Vec<_>>())
+        }
         _ => format!("kind {} a {} b {}", a.kind, a.a, a.b),
     }
+}
+
+/// What the list knows about a missed agent action (the acting player, the route table).
+fn why(ctx: &Ctx<SeededDice>, buf: &LegalBuf, a: &Action) -> String {
+    let pos = &ctx.pos;
+    let slot = pos.acting.slot;
+    let mut s = String::new();
+    if slot != ffb_fast::board::NO_SLOT {
+        let p = &pos.players[slot as usize];
+        let skills: Vec<_> = ffb_fast::enums::SkillId::ALL.iter().filter(|&&k| p.has_skill(k)).collect();
+        let _ = write!(
+            s,
+            "acting {slot} at {:?} ma {} move {} flags {:#x} skills {skills:?} ball {:?} in_play {} moving {} turn_mode {:?}",
+            pos.board.coord(slot),
+            pos.ma(slot),
+            pos.acting.current_move,
+            pos.acting.flags,
+            pos.g.ball,
+            pos.g.ball_in_play,
+            pos.g.ball_moving,
+            pos.g.turn_mode,
+        );
+    }
+    if matches!(a.kind, act::ACTIVATE | act::ACTIVATE_WITH_TARGET | act::ACTIVATE_BLOCK | act::ACTIVATE_SKILL_MOVE)
+        && (0..ffb_fast::board::SLOTS as i16).contains(&a.a)
+    {
+        let p = a.a as u8;
+        let _ = write!(
+            s,
+            "; player {p} state {:?} at {:?} ball {:?} target {:?} turn_mode {:?} last {:?} timeout {} bomb {} {:?} stalling {} turn {:?}",
+            pos.board.state(p),
+            pos.board.coord(p),
+            pos.g.ball,
+            pos.target.is_some(),
+            pos.g.turn_mode,
+            pos.g.last_turn_mode,
+            pos.g.timeout_enforced,
+            pos.g.original_bombardier,
+            pos.g.throw_two_bombs,
+            pos.g.stalling,
+            pos.turn[!pos.g.home_playing as usize].turn_nr,
+        );
+    }
+    if matches!(a.kind, act::MOVE | act::BLITZ_MOVE) {
+        let _ = write!(s, "; table start {:?} layers {} masked {} cells {}", buf.routes.start(), buf.routes.layers, buf.routes.masked, buf.routes.len());
+        for (k, c) in a.path.as_slice().iter().enumerate() {
+            let sq = c.index();
+            let mut have = Vec::new();
+            let mut at = buf.routes.first(sq);
+            while let Some(i) = at {
+                let (steps, next) = buf.routes.cell(i);
+                have.push(steps);
+                at = next;
+            }
+            let _ = write!(s, " [{} {:?} at {:?} occ {}]", k + 1, (c.x, c.y), have, pos.board.player_at(*c));
+        }
+    }
+    s
 }
 
 /// One decision: `m` waits, the agent answers `agent` (mapped; `None`: no command), `g` is
@@ -153,8 +262,8 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
     }
     BUF.with(|cell| {
         let mut cell = cell.borrow_mut();
-        let bs = cell.get_or_insert_with(|| Box::new((LegalBuf::new(), Scratch::new())));
-        let (buf, scratch) = (&mut bs.0, &mut bs.1);
+        let bs = cell.get_or_insert_with(|| Box::new((LegalBuf::new(), Scratch::new(), LegalBuf::new())));
+        let (buf, scratch, obuf) = (&mut bs.0, &mut bs.1, &mut bs.2);
         let t0 = Instant::now();
         let status = legal::legal(m, ctx, buf, scratch);
         let ns = t0.elapsed().as_nanos();
@@ -168,6 +277,63 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
             Status::Unsupported(_) => st.unsupported = 1,
             Status::Overflow => st.overflow = 1,
             Status::NoDecision => return,
+        }
+        let timing = TIMING.load(Ordering::Relaxed);
+        if timing {
+            if status == Status::Listed {
+                st.codes = buf.n as u64;
+                st.max_n = buf.n as u64;
+            }
+            let mut all = STATS.lock().unwrap();
+            merge(all.entry(key).or_default(), st);
+            return;
+        }
+        // The trial oracle: the same list made by trial.
+        if status == Status::Listed && ORACLE.load(Ordering::Relaxed) {
+            scratch.oracle = true;
+            let ostatus = legal::legal(m, ctx, obuf, scratch);
+            scratch.oracle = false;
+            st.oracle_checks = 1;
+            let mut d: Vec<u32> = buf.as_slice().to_vec();
+            let mut o: Vec<u32> = obuf.as_slice().to_vec();
+            d.sort_unstable();
+            d.dedup();
+            o.sort_unstable();
+            o.dedup();
+            if ostatus == Status::Listed && m.current().is_some_and(|e| e.step == ffb_fast::enums::StepId::InitSelecting) {
+                declaration_census(&mut st, ctx, &o);
+            }
+            if ostatus != Status::Listed {
+                st.oracle_samples.push(format!("oracle status {ostatus:?}"));
+            } else if d == o {
+                st.oracle_equal = 1;
+            } else {
+                for &c in &o {
+                    if d.binary_search(&c).is_err() {
+                        st.oracle_missing += 1;
+                        *st.oracle_hist.entry(format!("missing kind {} arg {}", kind_of(c), c & 0xff)).or_default() += 1;
+                        let a = decode(c, obuf);
+                        if st.oracle_samples.len() < SAMPLES / 2 {
+                            st.oracle_samples.push(format!("missing {} {}", describe(&a), why(ctx, obuf, &a)));
+                        }
+                    }
+                }
+                for &c in &d {
+                    if o.binary_search(&c).is_err() {
+                        let a = decode(c, buf);
+                        let t = trial(m, ctx, a, scratch);
+                        match t {
+                            Trial::Refused => st.oracle_extra_refused += 1,
+                            Trial::Unported => st.oracle_extra_unported += 1,
+                            Trial::Accepted => st.oracle_extra_accepted += 1,
+                        }
+                        *st.oracle_hist.entry(format!("extra {t:?} kind {} arg {}", kind_of(c), c & 0xff)).or_default() += 1;
+                        if st.oracle_samples.len() < SAMPLES {
+                            st.oracle_samples.push(format!("extra {t:?} {} {}", describe(&a), why(ctx, buf, &a)));
+                        }
+                    }
+                }
+            }
         }
         if status == Status::Listed {
             st.codes = buf.n as u64;
@@ -186,7 +352,7 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
                     Trial::Accepted => st.sound_ok += 1,
                     Trial::Refused => {
                         st.sound_refused += 1;
-                        sample(&mut st, format!("refused listed {}", describe(&a)));
+                        sample(&mut st, format!("refused listed {} {}", describe(&a), why(ctx, buf, &a)));
                     }
                     Trial::Unported => {
                         st.sound_unported += 1;
@@ -207,27 +373,34 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
                 }
                 Trial::Accepted if status == Status::Listed => {
                     let (n, composite) = normalized(a);
-                    if contains(buf, a) {
+                    if contains(buf, a, &ctx.pos) {
                         st.agent_in = 1;
-                    } else if contains(buf, &n) {
+                    } else if contains(buf, &n, &ctx.pos) {
                         st.agent_in = 1;
                         st.composite = composite as u64;
                     } else {
                         st.agent_miss = 1;
-                        sample(&mut st, format!("miss {} (n {})", describe(a), buf.n));
+                        sample(&mut st, format!("miss {} (n {}) {}", describe(a), buf.n, why(ctx, buf, a)));
                     }
                 }
                 Trial::Accepted => {}
             },
         }
-        // Routes against the reference search on the engine's game.
+        // Routes against the reference search on the engine's game: the fast search in the
+        // policy's form (every first step, the loose ball ends a route) on every list with
+        // moves; `route_masked` counts the lists whose own table differs from that form (first
+        // steps left out, or a loose ball on the pitch).
         if let Some(g) = g {
             let moves = buf.as_slice().iter().any(|&c| matches!(kind_of(c), act::MOVE | act::BLITZ_MOVE));
-            if status == Status::Listed && moves && buf.routes.masked {
-                st.route_masked = 1;
-            } else if status == Status::Listed && moves {
+            if status == Status::Listed && moves {
+                let loose = ctx.pos.g.ball_in_play && ctx.pos.g.ball_moving && ctx.pos.g.ball.is_on_pitch();
+                st.route_masked = (buf.routes.masked || loose) as u64;
+                let policy = &mut obuf.routes;
+                policy.through_ball = false;
+                policy.search(&ctx.pos);
                 st.route_checks = 1;
-                match route_diff(g, buf) {
+                let own = (st.route_masked == 0).then_some(&*buf);
+                match route_diff(g, policy, own) {
                     None => st.route_equal = 1,
                     Some(d) => st.route_samples.push(d),
                 }
@@ -238,9 +411,106 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
     });
 }
 
-/// The first difference between the fast route table of `buf` and the reference search on
+/// The skill a declaration belongs to, for the census.
+fn declaration_skill(a: ffb_fast::enums::PlayerAction) -> Option<ffb_fast::enums::SkillId> {
+    use ffb_fast::enums::{PlayerAction as P, SkillId as S};
+    Some(match a {
+        P::ThrowBomb => S::Bombardier,
+        P::ThrowKeg => S::BeerBarrelBash,
+        P::RaidingParty => S::RaidingParty,
+        P::BalefulHex => S::BalefulHex,
+        P::ThenIStartedBlastin => S::ThenIStartedBlastin,
+        P::WisdomOfTheWhiteDwarf => S::WisdomOfTheWhiteDwarf,
+        P::AutoGazeZoat => S::ExcuseMeAreYouAZoat,
+        P::Stab => S::Stab,
+        P::Chainsaw => S::Chainsaw,
+        P::BreatheFire => S::BreatheFire,
+        P::ProjectileVomit => S::ProjectileVomit,
+        P::Gaze => S::HypnoticGaze,
+        P::ThrowTeamMate => S::ThrowTeamMate,
+        P::KickTeamMate => S::KickTeamMate,
+        P::Punt => S::Punt,
+        P::Treacherous => S::Treacherous,
+        _ => return None,
+    })
+}
+
+/// In oracle mode at StepInitSelecting: for every selectable player and every declaration the
+/// turn allows, whether the trial list holds the bare declaration (and the block without a
+/// defender), by the facts a direct rule can read (`DECL` lines of the report).
+fn declaration_census(st: &mut StepStats, ctx: &Ctx<SeededDice>, oracle: &[u32]) {
+    use ffb_fast::enums::PlayerAction as P;
+    let pos = &ctx.pos;
+    let declared = pos.acting.slot != ffb_fast::board::NO_SLOT;
+    const ALL: &[P] = &[
+        P::Move,
+        P::Blitz,
+        P::Pass,
+        P::HailMaryPass,
+        P::HandOver,
+        P::PassMove,
+        P::HandOverMove,
+        P::ThrowTeamMate,
+        P::KickTeamMate,
+        P::ThrowBomb,
+        P::Gaze,
+        P::Punt,
+        P::SecureTheBall,
+        P::ThrowKeg,
+        P::WisdomOfTheWhiteDwarf,
+        P::RaidingParty,
+        P::AutoGazeZoat,
+        P::BalefulHex,
+        P::ThenIStartedBlastin,
+        P::Treacherous,
+        P::Stab,
+        P::BreatheFire,
+        P::Chainsaw,
+        P::Chomp,
+        P::ProjectileVomit,
+        P::Block,
+    ];
+    for slot in 0..ffb_fast::board::SLOTS as u8 {
+        let Some(state) = pos.board.state(slot) else { continue };
+        if !pos.is_active_team(slot) || !pos.board.coord(slot).is_on_pitch() || !state.is_active() {
+            continue;
+        }
+        let standing = state.is_standing();
+        let carrier = pos.g.ball == pos.board.coord(slot);
+        for &a in ALL {
+            if !ffb_fast::limits::allows(pos, slot, Some(a)) {
+                continue;
+            }
+            let code = if a == P::Block {
+                encode(&Action::new(act::ACTIVATE_BLOCK, slot as i16, ffb_fast::steps::NO_PLAYER))
+            } else {
+                encode(&Action::new(act::ACTIVATE, slot as i16, a as i16))
+            };
+            let Some(code) = code else { continue };
+            let listed = oracle.binary_search(&code).is_ok();
+            let skill = declaration_skill(a).map(|s| pos.players[slot as usize].has_skill(s));
+            let me = pos.acting.slot == slot;
+            if declared && !me {
+                continue;
+            }
+            let ts = pos.turn[!pos.g.home_playing as usize].flag(ffb_fast::state::td::TURN_STARTED);
+            let free = pos.board.coord(slot).neighbours().iter().any(|n| n.is_on_pitch() && pos.board.player_at(*n) == ffb_fast::board::NO_SLOT);
+            let key = format!(
+                "{} {a:?} standing {standing} carrier {carrier} skill {skill:?} self {me} acting {:?} ts {ts} stall {} free {free} ma {}",
+                if declared { "declared" } else { "select" },
+                pos.acting.action.filter(|_| declared),
+                pos.g.stalling,
+                pos.ma(slot).min(1),
+            );
+            let e = st.decl.entry(key).or_default();
+            e[listed as usize] += 1;
+        }
+    }
+}
+
+/// The first difference between the fast route table `routes` and the reference search on
 /// the engine's game, `None` when they agree.
-fn route_diff(g: &GameState, buf: &LegalBuf) -> Option<String> {
+fn route_diff(g: &GameState, routes: &ffb_fast::legal::routes::Routes, listed: Option<&LegalBuf>) -> Option<String> {
     let game = &g.game;
     let acting = &game.acting_player;
     let id = acting.player_id.as_deref()?;
@@ -254,13 +524,17 @@ fn route_diff(g: &GameState, buf: &LegalBuf) -> Option<String> {
         };
         want.push((c.x, c.y, k, p.to_bits()));
     }
+    // The fast table goes on past the policy's two rushes (Sprint); compare the policy's layers.
+    let policy_max = r.layers.len().saturating_sub(1);
     let mut got: Vec<(i8, i8, usize, u64)> = Vec::new();
     for sq in 0..ffb_fast::geom::SQUARES {
-        let mut at = buf.routes.first(sq);
+        let mut at = routes.first(sq);
         while let Some(i) = at {
-            let (k, next) = buf.routes.cell(i);
+            let (k, next) = routes.cell(i);
             let c = Coord::from_index(sq);
-            got.push((c.x, c.y, k, buf.routes.prob(sq, k).unwrap_or(-1.0).to_bits()));
+            if k <= policy_max {
+                got.push((c.x, c.y, k, routes.prob(sq, k).unwrap_or(-1.0).to_bits()));
+            }
             at = next;
         }
     }
@@ -280,7 +554,9 @@ fn route_diff(g: &GameState, buf: &LegalBuf) -> Option<String> {
             game.field_model.weather,
         ));
     }
-    // Every move code decodes to the reference's path.
+    // Every move code decodes to the reference's path (when the list's own table is the
+    // policy's).
+    let Some(buf) = listed else { return None };
     for &c in buf.as_slice() {
         if !matches!(kind_of(c), act::MOVE | act::BLITZ_MOVE) {
             continue;
@@ -288,6 +564,9 @@ fn route_diff(g: &GameState, buf: &LegalBuf) -> Option<String> {
         let a = decode(c, buf);
         let target = Coord::from_index(sq_of(c) as usize);
         let steps = (c & 0x1ff) as usize;
+        if steps > policy_max {
+            continue;
+        }
         let reference = r.path(ffb_model::types::FieldCoordinate::new(target.x as i32, target.y as i32), steps);
         let fast: Vec<(i32, i32)> = a.path.as_slice().iter().map(|c| (c.x as i32, c.y as i32)).collect();
         let reference: Option<Vec<(i32, i32)>> = reference.map(|p| p.iter().map(|c| (c.x, c.y)).collect());
@@ -324,15 +603,32 @@ fn merge(t: &mut StepStats, s: StepStats) {
     t.max_cells = t.max_cells.max(s.max_cells);
     t.max_layers = t.max_layers.max(s.max_layers);
     for x in s.samples {
-        if t.samples.len() < SAMPLES {
-            t.samples.push(x);
-        }
+        sample(t, x);
     }
     for x in s.route_samples {
         if t.route_samples.len() < SAMPLES {
             t.route_samples.push(x);
         }
     }
+    for x in s.oracle_samples {
+        if t.oracle_samples.len() < SAMPLES {
+            t.oracle_samples.push(x);
+        }
+    }
+    for (k, v) in s.oracle_hist {
+        *t.oracle_hist.entry(k).or_default() += v;
+    }
+    for (k, v) in s.decl {
+        let e = t.decl.entry(k).or_default();
+        e[0] += v[0];
+        e[1] += v[1];
+    }
+    t.oracle_checks += s.oracle_checks;
+    t.oracle_equal += s.oracle_equal;
+    t.oracle_missing += s.oracle_missing;
+    t.oracle_extra_refused += s.oracle_extra_refused;
+    t.oracle_extra_unported += s.oracle_extra_unported;
+    t.oracle_extra_accepted += s.oracle_extra_accepted;
 }
 
 /// The stats so far, by waiting step.
@@ -347,14 +643,24 @@ pub fn report() -> String {
     let mut total = StepStats::default();
     writeln!(
         out,
-        "step\tdecisions\tlisted\tunsupported\toverflow\tagent_in\tagent_miss\tcomplete%\tcomposite\tagent_unmapped\tagent_unported\tagent_refused\tsound_ok\tsound_refused\tsound_unported\tbad_code\tavg_n\tmax_n\tavg_trials\tavg_ns\tmax_ns\troute_checks\troute_equal\troute_masked\tmax_cells\tmax_layers"
+        "step\tdecisions\tlisted\tunsupported\toverflow\tagent_in\tagent_miss\tcomplete%\tcomposite\tagent_unmapped\tagent_unported\tagent_refused\tsound_ok\tsound_refused\tsound_unported\tbad_code\tavg_n\tmax_n\tavg_trials\tavg_ns\tmax_ns\troute_checks\troute_equal\troute_masked\tmax_cells\tmax_layers\toracle_checks\toracle_equal\toracle_missing\textra_refused\textra_unported\textra_accepted"
     )
     .unwrap();
     let mut rows: Vec<(&String, &StepStats)> = all.iter().collect();
     rows.sort_by(|a, b| b.1.decisions.cmp(&a.1.decisions));
     for (k, s) in &rows {
         row(&mut out, k, s);
-        merge(&mut total, StepStats { samples: Vec::new(), route_samples: Vec::new(), ..(*s).clone() });
+        merge(
+            &mut total,
+            StepStats {
+                samples: Vec::new(),
+                route_samples: Vec::new(),
+                oracle_samples: Vec::new(),
+                oracle_hist: BTreeMap::new(),
+                decl: BTreeMap::new(),
+                ..(*s).clone()
+            },
+        );
     }
     row(&mut out, "TOTAL", &total);
     for (k, s) in &rows {
@@ -363,6 +669,17 @@ pub fn report() -> String {
         }
         for x in &s.route_samples {
             writeln!(out, "ROUTES {k}: {x}").unwrap();
+        }
+        for x in &s.oracle_samples {
+            writeln!(out, "ORACLE {k}: {x}").unwrap();
+        }
+        let mut hist: Vec<(&String, &u64)> = s.oracle_hist.iter().collect();
+        hist.sort_by(|a, b| b.1.cmp(a.1));
+        for (what, n) in hist.iter().take(20) {
+            writeln!(out, "ORACLE_HIST {k}: {n} {what}").unwrap();
+        }
+        for (what, [no, yes]) in &s.decl {
+            writeln!(out, "DECL {what}: listed {yes} not {no}").unwrap();
         }
     }
     out
@@ -374,7 +691,7 @@ fn row(out: &mut String, k: &str, s: &StepStats) {
     let per = |x: f64, n: u64| if n == 0 { 0.0 } else { x / n as f64 };
     writeln!(
         out,
-        "{k}\t{}\t{}\t{}\t{}\t{}\t{}\t{pct:.3}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.1}\t{}\t{:.1}\t{:.0}\t{}\t{}\t{}\t{}\t{}\t{}",
+        "{k}\t{}\t{}\t{}\t{}\t{}\t{}\t{pct:.3}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.1}\t{}\t{:.1}\t{:.0}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
         s.decisions,
         s.listed,
         s.unsupported,
@@ -399,6 +716,12 @@ fn row(out: &mut String, k: &str, s: &StepStats) {
         s.route_masked,
         s.max_cells,
         s.max_layers,
+        s.oracle_checks,
+        s.oracle_equal,
+        s.oracle_missing,
+        s.oracle_extra_refused,
+        s.oracle_extra_unported,
+        s.oracle_extra_accepted,
     )
     .unwrap();
 }
