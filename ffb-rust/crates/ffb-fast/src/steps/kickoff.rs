@@ -2859,4 +2859,48 @@ mod tests {
         assert_eq!(kick::command(&mut c, &mut e, &a, &mut fx), Flow::Next);
         assert_eq!(Coord::unpack(fx.published(0).unwrap().v as i16), Coord::new(18, 7).transform());
     }
+
+    /// The legal-action self-play's "stopped Empty" after END_TURN in a kick-off Blitz turn
+    /// (12-26): on the whole machine, the kick-off from BLITZ_TURN on, END_TURN at the
+    /// selection (nobody declared, or a player declared) ends the Blitz turn, StepBlitzTurn
+    /// puts the KICKOFF mode back and the kick-off goes on to the receiving team's first turn,
+    /// as in the engine (`StepInitSelecting` END_TURN: goto the end label, END_TURN published;
+    /// `StepEndFeeding` in BLITZ mode pushes nothing; `StepBlitzTurn` second entry).
+    #[test]
+    fn end_turn_in_the_kickoff_blitz_turn_goes_on_with_the_kickoff() {
+        use crate::machine::{Halt, Machine};
+        use crate::rules::Bb25;
+        type R = Bb25<SeededDice>;
+        for declared in [false, true] {
+            let mut c = ctx();
+            c.pos.g.turn_mode = TurnMode::Kickoff;
+            c.pos.g.home_playing = true;
+            c.pos.turn[0].turn_nr = 0;
+            c.pos.turn[1].turn_nr = 0;
+            for (s, x, y) in [(0, 10, 3), (1, 10, 7), (2, 10, 11), (40, 16, 3), (41, 16, 7), (42, 16, 11)] {
+                c.pos.players[s] = PlayerData::new([6, 3, 3, 4, 9], SkillSet::EMPTY, PropSet::EMPTY);
+                stand(&mut c, s as Slot, Coord::new(x, y));
+            }
+            c.pos.g.ball = Coord::new(20, 7);
+            let mut fx = Box::new(Fx::new());
+            crate::seqs::kickoff(&mut fx, false, false);
+            let all = fx.pushed().to_vec();
+            let at = all.iter().position(|e| e.step == StepId::BlitzTurn).expect("the Blitz turn");
+            let mut m: Machine<Action> = Machine::new();
+            assert!(m.stack.push_sequence(&all[at..]));
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(m.run::<R>(&mut c, &mut fx), Halt::Decision);
+            assert_eq!((m.current().map(|e| e.step), c.pos.g.turn_mode), (Some(StepId::InitSelecting), TurnMode::Blitz));
+            if declared {
+                let a = Action::new(act::ACTIVATE, 1, crate::enums::PlayerAction::Move as i16);
+                assert_eq!(m.apply::<R>(&mut c, a, &mut fx), Halt::Decision);
+                assert_eq!(c.pos.acting.slot, 1);
+            }
+            let h = m.apply::<R>(&mut c, Action::new(act::END_TURN, 0, 0), &mut fx);
+            assert_eq!(h, Halt::Decision, "declared {declared}");
+            assert!(m.is_waiting(), "declared {declared}");
+            assert_ne!(c.pos.g.turn_mode, TurnMode::Blitz, "declared {declared}");
+            assert_eq!(c.pos.acting.slot, crate::board::NO_SLOT);
+        }
+    }
 }

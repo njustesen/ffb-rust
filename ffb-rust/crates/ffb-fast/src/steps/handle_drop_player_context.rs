@@ -26,6 +26,10 @@
 //! contexts); one that declines plays the original (whose INJURY_RESULT still carries the
 //! alternate in the engine, which only its reports read). The step then goes on as above.
 //!
+//! A foul's alternate (Lone Fouler, Savage Mauling; `steps::foul`, 12-26) comes with both
+//! results' doubles, which the step keeps above the alternate in `ALT_HIGH` while it asks
+//! ([`DOUBLES_SHIFT`]) and publishes for StepReferee (`ParamKey::FoulDoubles`) with its answer.
+//!
 //! Unported: a context of another kind (`Recv::Unknown`: a label of its own, a victim state
 //! key), a Ball and Chain player whose injury `handle_ball_and_chain` does not hold, the use of
 //! Old Pro (`requiresConditionalReRollSkill`: a PRO sequence, StepPro is not ported) and the
@@ -40,7 +44,7 @@
 use crate::board::{Slot, NO_SLOT};
 use crate::dice::Dice;
 use crate::enums::{ParamKey, SkillId};
-use crate::injury::kind::context_label;
+use crate::injury::kind::{self, context_label};
 use crate::injury::{drop_player, itype, modified_index, unused_modification, DropCtx, Injury};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::update_move_squares;
@@ -72,12 +76,29 @@ pub const ALT_HIGH: usize = 3;
 pub const PLAYER: usize = 4;
 pub const SKILL: usize = 5;
 
+/// The bits of `Injury::pack`.
+pub const ALT_MASK: i32 = (1 << 27) - 1;
+/// The doubles of a foul's question in `ALT_HIGH` (above the result's eleven bits): the
+/// alternate's (`injury::FOUL_ARMOUR_DOUBLE`, `injury::FOUL_INJURY_DOUBLE`) and, two bits higher, the
+/// original's. The referee reads those of the result played (`ParamKey::FoulDoubles`).
+pub const DOUBLES_SHIFT: i16 = 11;
+
 fn context(e: &Entry) -> Option<DropCtx> {
     DropCtx::unpack(e.p[CONTEXT_LOW] as u16 as i32 | (e.p[CONTEXT_HIGH] as i32) << 16)
 }
 
 fn alternate(e: &Entry) -> Option<Injury> {
-    Injury::unpack(e.p[ALT_LOW] as u16 as i32 | (e.p[ALT_HIGH] as i32) << 16)
+    Injury::unpack(e.p[ALT_LOW] as u16 as i32 | ((e.p[ALT_HIGH] as i32) << 16 & ALT_MASK))
+}
+
+/// The kinds of a foul's result.
+const fn is_foul(k: u8) -> bool {
+    k == kind::FOUL || k == kind::FOUL_CHAINSAW || k == kind::FOUL_FOR_SPP
+}
+
+/// The `ALT_HIGH` word of a foul's question with these doubles (the loader's).
+pub const fn foul_doubles_word(alt_high: i16, alt_doubles: i32, doubles: i32) -> i16 {
+    alt_high | (((alt_doubles & 3) | (doubles & 3) << 2) as i16) << DOUBLES_SHIFT
 }
 
 /// `start` (`execute_step`): no context, the next step. With one whose alternate result is
@@ -91,25 +112,31 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if let Some(i) = modified_index(c.injury.mode) {
         let word = ctx.pos.g.modified[i];
         if word != 0 {
-            let Some(alt) = Injury::unpack(word) else { return Flow::Unported };
+            let Some(alt) = Injury::unpack(word & ALT_MASK) else { return Flow::Unported };
             if alt.defender == c.injury.defender && alt.kind == c.injury.kind {
                 ctx.pos.g.modified[i] = 0;
                 let asked: Slot = alt.attacker;
                 if asked == NO_SLOT {
                     return Flow::Unported;
                 }
-                // The injury type of the context's kind: a stab's (Toxin Connoisseur), else the
-                // block's.
+                // The injury type of the context's kind: a stab's (Toxin Connoisseur), a foul's
+                // (Lone Fouler, Savage Mauling; the "for SPP" kind is the type with or without
+                // the chainsaw), else the block's.
                 let t = match alt.kind {
-                    crate::injury::kind::STAB => itype::STAB,
-                    crate::injury::kind::STAB_FOR_SPP => itype::STAB_FOR_SPP,
-                    crate::injury::kind::BLOCK => itype::BLOCK,
+                    kind::STAB => itype::STAB,
+                    kind::STAB_FOR_SPP => itype::STAB_FOR_SPP,
+                    kind::BLOCK => itype::BLOCK,
+                    kind::FOUL => itype::FOUL,
+                    kind::FOUL_CHAINSAW => itype::FOUL_WITH_CHAINSAW,
+                    kind::FOUL_FOR_SPP => itype::FOUL_FOR_SPP | itype::FOUL_FOR_SPP_WITH_CHAINSAW,
                     _ => return Flow::Unported,
                 };
                 let Some(Some(skill)) = unused_modification(&ctx.pos, asked, t) else { return Flow::Unported };
                 let w = alt.pack();
                 e.p[ALT_LOW] = w as u16 as i16;
-                e.p[ALT_HIGH] = (w >> 16) as i16;
+                // A foul's doubles (`foul::pack_foul_alternate`) above the result.
+                let doubles = if is_foul(alt.kind) { (word >> 27 & 15) as i16 } else { 0 };
+                e.p[ALT_HIGH] = (w >> 16) as i16 | doubles << DOUBLES_SHIFT;
                 e.p[PLAYER] = asked as i16 + 1;
                 e.p[SKILL] = skill as i16 + 1;
                 e.phase |= PH_ASKED;
@@ -132,6 +159,11 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
     let asked = (e.p[PLAYER] - 1) as Slot;
     let skill = SkillId::from_u8((e.p[SKILL] - 1) as u8);
+    let doubles = (e.p[ALT_HIGH] >> DOUBLES_SHIFT) as i32 & 15;
+    if is_foul(c.injury.kind) {
+        // The doubles of the result played, for StepReferee.
+        fx.publish(ParamKey::FoulDoubles, if a.a != 0 { doubles & 3 } else { doubles >> 2 });
+    }
     if a.a != 0 {
         // `requiresConditionalReRollSkill`: the PRO sequence.
         if skill == SkillId::OldPro {

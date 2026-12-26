@@ -6,6 +6,54 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-26 The foul's injury modification, the declined Pile Driver (Task 2, second piece)
+
+The alternate injury context of a foul (`InjuryContextModification` behind
+`modification_aware_handle_injury`): Lone Fouler (`LoneFoulerModification`, re-rolls the
+armour when no foul assist helps on either side and the armour held, was a double or the
+fouler stalls at the end of the turn; not against Iron Hard Skin) and Savage Mauling
+(`SavageMaulingModification`, new injury dice after a broken armour when the injury is no
+casualty or its dice are a double). `injury::handle_foul_modified` rolls both results in the
+engine's order (original armour, the alternate's armour and injury, the original's injury, the
+injury modification); StepFoul leaves the alternate in `Scalars::modified[0]` (with both
+results' referee doubles in bits 27-30, inside one run), and StepHandleDropPlayerContext asks
+the fouler's coach (used: the alternate, the skill marked used; declined: the original) and
+publishes the chosen result's doubles (`FoulDoubles`) for the referee. The bridge loads a
+foul's alternate and the doubles into the step (`runner::modified_context`, `foul_doubles`).
+Old Pro on a foul still hands back when it may fire (its use is StepPro's sequence).
+
+The declined Pile Driver choice (`SelectPlayer` with the empty id, `act::SELECT_NONE`) was
+refused by the dispatcher (`steps::command` lets the empty choice reach only the steps written
+for it; StepEndBlocking was missing): every EndBlocking hand-back of the forced set (28).
+
+Runs `m19_<set>` (`--ledger --cache D:/ffb_fast/cache2`, 10 threads, `--agent both`, each set
+with its flags as in m18), all warm (100 % hits): 0 differences, 0 panics everywhere;
+`--cache-confirm` on inducement_same: 20 confirmed, 0 mismatches.
+
+| set | games | OUTs m18 | OUTs m19 |
+|---|---|---|---|
+| full | 13,612 | 0 | 0 |
+| bias | 492 | 2 | 2 |
+| skill | 862 | 42 | 16 |
+| options | 1,000 | 198 | 191 |
+| star | 6,560 | 514 | 457 |
+| inducement | 200 | 15 | 15 |
+| inducement_same | 20 | 4 | 4 |
+| forced | 720 | 91 | 31 |
+
+Ledger (`m19_ledger.tsv`): steps 159 / 178 native (never reached 6, handed back 13), skills
+141 / 176 (never reached 23, handed back 12), options 48 / 103 (55 never reached), stars
+63 / 63, inducements 15 / 17, prayers 16 / 16, kick-off results 11 / 11.
+
+The legal agent's two "stopped Empty" cases (self-play): END_TURN in the kick-off Blitz turn
+was checked against the engine (StepInitSelecting's END_TURN, StepEndFeeding in BLITZ mode,
+StepBlitzTurn's second entry) and is the same; the machine test
+`kickoff::tests::end_turn_in_the_kickoff_blitz_turn_goes_on_with_the_kickoff` plays the
+kick-off from BLITZ_TURN on with END_TURN at the selection (nobody declared, and a player
+declared) to the receiving team's turn without the stack running empty. Not reproduced yet:
+the self-play position itself, and the block in a Trickster turn (StepTrickster's commands
+are the engine's: any other command runs the step again).
+
 ## 12-26 Multiple Block ported (Task 2, first piece)
 
 The bb2025 multiple block (`generator/bb2025/multi_block.rs`, `StepMultipleBlockFork`'s

@@ -687,6 +687,8 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 | StepId::AutoGazeZoat
                 | StepId::BlackInk
                 | StepId::BalefulHex
+                // The Pile Driver choice declined (`select_player_empty_id_disables_pile_driver`).
+                | StepId::EndBlocking
         )
     {
         return Flow::Unported;

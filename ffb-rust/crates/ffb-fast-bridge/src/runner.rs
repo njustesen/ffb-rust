@@ -584,7 +584,8 @@ fn foul_facts(v: &Value, map: &SlotMap) -> Result<i16, String> {
     use ffb_fast::injury::{kind, Injury};
     use ffb_fast::steps::referee::{F_ARMOUR_BROKEN, F_ARMOUR_DOUBLE, F_HELD, F_INJURY_DOUBLE};
     let bad = |what: &str| format!("Referee.injuryResultDefender.{what}: {v}");
-    let w = injury_words(v, map)?;
+    // The alternate of a declined Lone Fouler or Savage Mauling is not read by the referee.
+    let w = injury_words_with(v, map, true)?;
     let injury = Injury::of_words(w[0], w[1]).ok_or_else(|| bad("injury"))?;
     if !matches!(injury.kind, kind::FOUL | kind::FOUL_CHAINSAW | kind::FOUL_FOR_SPP) || injury.mode != ffb_fast::enums::ApothecaryMode::Defender {
         return Err(bad("injuryType"));
@@ -731,7 +732,7 @@ fn modified_context(result: &Value, map: &SlotMap) -> Result<Option<ffb_fast::in
     let a = injury_words(m, map).map_err(|e| format!("injuryResult.modifiedInjuryContext: {e}"))?;
     let alternate = Injury::of_words(a[0], a[1]).ok_or_else(bad)?;
     if a[2] != 0
-        || original.kind != kind::BLOCK
+        || !matches!(original.kind, kind::BLOCK | kind::FOUL | kind::FOUL_CHAINSAW | kind::FOUL_FOR_SPP)
         || alternate.kind != original.kind
         || alternate.defender != original.defender
         || alternate.mode != original.mode
@@ -741,6 +742,29 @@ fn modified_context(result: &Value, map: &SlotMap) -> Result<Option<ffb_fast::in
         return Err(bad());
     }
     Ok(Some(alternate))
+}
+
+/// The doubles the referee reads of an injury context (its JSON object): the armour dice
+/// (`injury::FOUL_ARMOUR_DOUBLE`) and the injury dice (`injury::FOUL_INJURY_DOUBLE`) equal.
+/// `None`: dice that are not two numbers.
+fn foul_doubles(v: &Value) -> Option<i32> {
+    let double = |key: &str| -> Option<bool> {
+        match v.get(key) {
+            None | Some(Value::Null) => Some(false),
+            Some(d) => {
+                let d = d.as_array().filter(|d| d.len() == 2)?;
+                Some(d[0].as_i64()? == d[1].as_i64()?)
+            }
+        }
+    };
+    let mut doubles = 0;
+    if double("armorRoll")? {
+        doubles |= ffb_fast::injury::FOUL_ARMOUR_DOUBLE;
+    }
+    if double("injuryRoll")? {
+        doubles |= ffb_fast::injury::FOUL_INJURY_DOUBLE;
+    }
+    Some(doubles)
 }
 
 /// `Scalars::modified` from the stack: the alternate results of the contexts the StepSteadyFooting
@@ -926,6 +950,17 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                 e.p[f.at + 1] = (c >> 16) as i16;
                 e.p[ALT_LOW] = a as u16 as i16;
                 e.p[ALT_HIGH] = (a >> 16) as i16;
+                // A foul's question keeps the doubles of both results for the referee.
+                use ffb_fast::injury::kind;
+                if matches!(context.injury.kind, kind::FOUL | kind::FOUL_CHAINSAW | kind::FOUL_FOR_SPP) {
+                    let result = o.get("injuryResult").ok_or_else(|| b("injuryResult"))?;
+                    let modified = result.get("modifiedInjuryContext").ok_or_else(|| b("modifiedInjuryContext"))?;
+                    e.p[ALT_HIGH] = ffb_fast::steps::handle_drop_player_context::foul_doubles_word(
+                        e.p[ALT_HIGH],
+                        foul_doubles(modified).ok_or_else(|| b("modifiedInjuryContext dice"))?,
+                        foul_doubles(result).ok_or_else(|| b("injuryResult dice"))?,
+                    );
+                }
             }
             continue;
         }
@@ -3087,7 +3122,9 @@ mod tests {
         assert!(injury_words(&r, &map).is_err());
         assert!(injury_words_with(&r, &map, true).is_ok());
         assert!(modified_context(&with("block", &b), &map).is_err());
-        assert!(modified_context(&with("foul", &a), &map).is_err());
+        // A foul's alternate (Lone Fouler, Savage Mauling) is read since 12-26; a stab's is not.
+        assert_eq!(modified_context(&with("foul", &a), &map).map(|i| i.map(|i| i.kind)), Ok(Some(kind::FOUL)));
+        assert!(modified_context(&with("stab", &a), &map).is_err());
         assert_eq!(modified_context(&ctx("block", ffb_fast::pstate::PRONE, false, &a), &map), Ok(None));
     }
 

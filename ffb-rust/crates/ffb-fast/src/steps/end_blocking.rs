@@ -1383,9 +1383,10 @@ mod tests {
         let (mut c, mut e) = pile();
         assert_eq!(run(&mut c, &mut e), (Flow::Continue, Vec::new()));
         assert_eq!(e.p[FLAGS] >> 8 & 3, 0);
-        // nobody: the block ends
+        // nobody: the block ends (through the dispatcher, which lets the empty choice reach
+        // this step: forced set, 28 hand-backs before 12-26)
         let mut fx = Box::new(Fx::new());
-        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_NONE, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(crate::steps::command(&mut c, &mut e, &Action::new(act::SELECT_NONE, 0, 0), &mut fx), Flow::Next);
         assert_eq!(fx.pushed().to_vec(), end_seq(false, false));
         // a player: the foul
         let (mut c, mut e) = pile();

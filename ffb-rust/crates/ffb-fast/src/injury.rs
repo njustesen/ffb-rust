@@ -2458,10 +2458,18 @@ pub fn handle_savagery<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot
 /// Defensive: a player of the defender's team with tackle zones next to the fouler, not the
 /// defender, with fewer than two players of the fouler's team with tackle zones next to it.
 pub fn net_foul_assists(pos: &Position, attacker: Slot, defender: Slot) -> i32 {
+    let (offensive, defensive) = foul_assists(pos, attacker, defender);
+    offensive - defensive
+}
+
+/// `UtilPlayer::find_offensive_foul_assists` and `find_defensive_foul_assists`, each (see
+/// [`net_foul_assists`]).
+pub fn foul_assists(pos: &Position, attacker: Slot, defender: Slot) -> (i32, i32) {
     let a_home = is_home_slot(attacker);
     let d_home = is_home_slot(defender);
     let has_tz = |s: Slot| pos.board.state(s).is_some_and(|st| st.has_tacklezones());
     let mut net = 0;
+    let mut defensive = 0;
     let d_coord = pos.board.coord(defender);
     if d_coord != Coord::NONE {
         for c in d_coord.neighbours() {
@@ -2500,11 +2508,11 @@ pub fn net_foul_assists(pos: &Position, attacker: Slot, defender: Slot) -> i32 {
                 continue;
             }
             if crate::moves::adjacent_with_tacklezones(pos, a_home, c) < 2 {
-                net -= 1;
+                defensive += 1;
             }
         }
     }
-    net
+    (net, defensive)
 }
 
 /// The armour dice of a foul were a double.
@@ -2542,6 +2550,37 @@ pub const FOUL_INJURY_DOUBLE: i32 = 2;
 /// is `InjuryTypeFoulForSpp` (kind [`kind::FOUL_FOR_SPP`], with or without the chainsaw): the
 /// same rolls, the "for SPP" modification types.
 pub fn handle_foul<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, using_chainsaw: bool) -> Option<(Injury, i32)> {
+    match handle_foul_modified(ctx, attacker, defender, using_chainsaw)? {
+        (injury, doubles, None) => Some((injury, doubles)),
+        (_, _, Some(_)) => None,
+    }
+}
+
+/// [`handle_foul`] with the fouler's injury modification (`modification_aware_handle_injury`):
+/// the result, its doubles, and the alternate result with its own doubles
+/// (`InjuryContext::modified_injury_context`) when the modification fired. Held:
+///
+/// - Lone Fouler (bb2025 `LoneFoulerModification` at LONE_FOULER_DOUBLE_OR_STALLING, a
+///   `RerollArmourModification`): against a defender who does not ignore the armour modifiers
+///   of skills, no offensive and no defensive foul assist, and the armour held, or broke on a
+///   double, or the end of the turn would make a team-mate of the acting player roll for
+///   stalling: the armour re-rolled (**D6, D6**) on a copy of the context (its armour
+///   modifiers kept: the Foul +1, the chainsaw's 3, Dirty Player when the first check took
+///   it), checked again as the foul's armour roll (`roll` false: Dirty Player joins a check that
+///   did not break); broken, its injury roll (**D6, D6**, the casualty dice; Dirty Player's 1
+///   when the armour did not take it), else PRONE. The original's injury roll after it.
+/// - Savage Mauling (`SavageMaulingModification`, Foul and FoulForSpp): after a broken armour
+///   and the original's injury roll, when that is no casualty or its dice are a double (a
+///   spotted foul), the injury dice re-rolled (**D6, D6**, the casualty dice) with the same
+///   modifiers.
+///
+/// `None` as [`handle_foul`]; Old Pro, or a stalling roll that cannot be told.
+pub fn handle_foul_modified<D: Dice>(
+    ctx: &mut Ctx<D>,
+    attacker: Slot,
+    defender: Slot,
+    using_chainsaw: bool,
+) -> Option<(Injury, i32, Option<(Injury, i32)>)> {
     if attacker as usize >= SLOTS || defender as usize >= SLOTS || ctx.pos.g.foul_unheld {
         return None;
     }
@@ -2568,7 +2607,8 @@ pub fn handle_foul<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, us
     let iron_hard_skin = ignores_skill_armour_modifiers(&ctx.pos, defender)?;
     let av = ctx.pos.av(defender) as i32;
     let dirty_player = a.has_skill(SkillId::DirtyPlayer);
-    let net = if iron_hard_skin { 0 } else { net_foul_assists(&ctx.pos, attacker, defender) };
+    let (offensive, defensive) = foul_assists(&ctx.pos, attacker, defender);
+    let net = if iron_hard_skin { 0 } else { offensive - defensive };
     let mut assists = if (-5..=7).contains(&net) { net } else { 0 };
     // The Foul +1 of the options (`ARMOR_FOUL`), not for an Iron Hard Skin defender.
     let options = ctx.pos.g.options;
@@ -2602,32 +2642,102 @@ pub fn handle_foul<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, us
         kind::FOUL
     };
     let fallen = Injury { defender, mode: ApothecaryMode::Defender, attacker, kind: k, ..Injury::FALL };
-    if let Some(m) = modification {
-        // The modifiers on the armour roll: the assists (and the chainsaw's 3), and Dirty
-        // Player's 1, which `foul_armour_roll` adds to the context's armour modifiers when the
-        // first check did not break (broken by it or not).
-        let modifier = Some(assists + (dirty_player_armour && sum < av) as i32);
-        let facts = ArmourFacts { dice: Some((d1, d2)), broken, modifier, mighty_blow: false, ignores: iron_hard_skin };
-        if armour_may_fire(&ctx.pos, m, t, attacker, defender, ApothecaryMode::Defender, facts) {
-            return None;
+    // Dirty Player's 1 among the context's armour modifiers: `foul_armour_roll` adds it when
+    // the first check did not break (broken by it or not).
+    let dp_on_armour = dirty_player_armour && sum < av;
+    // The alternate result and its doubles.
+    let mut alternate: Option<(Injury, i32)> = None;
+    match modification {
+        Some(SkillId::LoneFouler) => {
+            // `modify_armour`: not against `ignoresArmourModifiersFromSkills`; opponents (held
+            // above); `try_armour_roll_modification` at LONE_FOULER_DOUBLE_OR_STALLING.
+            let fires = !iron_hard_skin
+                && offensive == 0
+                && defensive == 0
+                && (!broken
+                    || d1 == d2
+                    || crate::steps::move_dodge::stalling_roll_at_end_of_turn(&ctx.pos, ctx.pos.acting.slot)?);
+            if fires {
+                // `RerollArmourModification::modify_armour_internal`: two new dice; then the
+                // alternate's `armour_roll(roll = false)` on the copied modifiers.
+                let n1 = ctx.dice.d6(RollKind::Armour);
+                let n2 = ctx.dice.d6(RollKind::Armour);
+                let mut alt_doubles = if n1 == n2 { FOUL_ARMOUR_DOUBLE } else { 0 };
+                let alt_sum = n1 + n2 + assists + dp_on_armour as i32;
+                let (alt_broken, alt_injury_modifier) = if alt_sum >= av {
+                    (true, if dp_on_armour { 0 } else { dirty_player as i32 })
+                } else if dirty_player_armour && !dp_on_armour {
+                    (alt_sum + 1 >= av, 0)
+                } else {
+                    (false, 0)
+                };
+                let alt = if alt_broken {
+                    let (base, double) = injury_roll_dice(ctx, defender, alt_injury_modifier);
+                    if double {
+                        alt_doubles |= FOUL_INJURY_DOUBLE;
+                    }
+                    Injury { base: base?, armor_broken: true, ..fallen }
+                } else {
+                    fallen
+                };
+                alternate = Some((alt, alt_doubles));
+            }
+        }
+        // Savage Mauling has no armour modification; its injury one comes below.
+        Some(SkillId::SavageMauling) | None => {}
+        Some(m) => {
+            let facts = ArmourFacts {
+                dice: Some((d1, d2)),
+                broken,
+                modifier: Some(assists + dp_on_armour as i32),
+                mighty_blow: false,
+                ignores: iron_hard_skin,
+            };
+            if armour_may_fire(&ctx.pos, m, t, attacker, defender, ApothecaryMode::Defender, facts) {
+                return None;
+            }
         }
     }
+    let alternate = match alternate {
+        Some((alt, d)) => Some((evaluated(&ctx.pos, Injury { request: false, ..alt })?, d)),
+        None => None,
+    };
     if !broken {
-        return Some((fallen, doubles));
+        return Some((fallen, doubles, alternate));
     }
-    if grit_blocks(&ctx.pos, defender) {
+    if alternate.is_none() && grit_blocks(&ctx.pos, defender) {
         return None;
     }
-    let (base, double) = injury_roll_dice(ctx, defender, injury_modifier);
-    if double {
+    let i1 = ctx.dice.d6(RollKind::Injury);
+    let i2 = ctx.dice.d6(RollKind::Injury);
+    if i1 == i2 {
         doubles |= FOUL_INJURY_DOUBLE;
     }
-    let base = base?;
-    if modification.is_some_and(|m| injury_may_fire(&ctx.pos, m, t, attacker, defender, ApothecaryMode::Defender, base)) {
-        return None;
+    let base = injury_with_casualty(ctx, defender, i1 + i2 + injury_modifier)?;
+    let injury = Injury { base, armor_broken: true, ..fallen };
+    let mut alternate = alternate;
+    match modification {
+        Some(SkillId::SavageMauling) if alternate.is_none() => {
+            // `try_injury_modification`: no casualty, or a spotted foul (the injury dice equal);
+            // `allowed_for_attacker_and_defender_teams` true.
+            if !injury.is_casualty() || i1 == i2 {
+                let n1 = ctx.dice.d6(RollKind::Injury);
+                let n2 = ctx.dice.d6(RollKind::Injury);
+                let alt_base = injury_with_casualty(ctx, defender, n1 + n2 + injury_modifier)?;
+                let alt_doubles = doubles & FOUL_ARMOUR_DOUBLE | if n1 == n2 { FOUL_INJURY_DOUBLE } else { 0 };
+                let alt = evaluated(&ctx.pos, Injury { base: alt_base, request: false, ..injury })?;
+                alternate = Some((alt, alt_doubles));
+            }
+        }
+        Some(SkillId::LoneFouler) | Some(SkillId::SavageMauling) | None => {}
+        Some(m) => {
+            if injury_may_fire(&ctx.pos, m, t, attacker, defender, ApothecaryMode::Defender, base) {
+                return None;
+            }
+        }
     }
-    let injury = evaluated(&ctx.pos, Injury { base, armor_broken: true, ..fallen })?;
-    Some((injury, doubles))
+    let injury = evaluated(&ctx.pos, injury)?;
+    Some((injury, doubles, alternate))
 }
 
 /// `handle_injury` for `InjuryTypeBallAndChain` (no attacker; `drop_player_rng` of a player with
@@ -4208,12 +4318,14 @@ mod tests {
         // (skill-set game old_world_alliance_ogre_sk seed 31024): Lone Fouler is offered on an
         // unbroken armour and on a broken double, not on a broken roll without a double (no
         // stalling roll here).
-        for (rolls, want) in [(&[4, 4][..], None), (&[6, 6][..], None), (&[4, 5, 3, 3][..], Some((STUNNED, true, FOUL_INJURY_DOUBLE)))] {
+        // (12-26: the alternate is made, `handle_foul_modified`; `handle_foul` gives none.)
+        for (rolls, want) in [(&[4, 4, 1, 2][..], None), (&[6, 6, 1, 2, 3, 4][..], None), (&[4, 5, 3, 3][..], Some((STUNNED, true, FOUL_INJURY_DOUBLE)))] {
             let mut c = game(rolls, 9);
             let mut skills = SkillSet::EMPTY;
             skills.insert(SkillId::LoneFouler);
             c.pos.players[A as usize].set_skills(skills);
             assert_eq!(foul(&mut c).0, want, "{rolls:?}");
+            assert_eq!(c.dice.main_calls() as usize, rolls.len(), "{rolls:?}");
         }
         // A defender's unused Dwarfen Grit on the broken armour: after the armour dice.
         let mut c = game(&[6, 6], 9);
@@ -4230,6 +4342,97 @@ mod tests {
         let mut c = game(&[1, 2], 9);
         c.pos.players[P as usize].niggling = 1;
         assert_eq!(foul(&mut c), (Some((PRONE, false, 0)), 2));
+    }
+
+    /// modification_aware_injury_type_server.rs (the alternate context resolved at once),
+    /// lone_fouler_modification.rs `try_armour_true_when_no_assists_and_not_broken`,
+    /// reroll_armour_modification.rs (two new armour dice), savage_mauling_modification.rs
+    /// (`try_injury_modification`: no casualty or a spotted foul; the injury dice re-rolled):
+    /// the alternate result of the fouler's Lone Fouler and Savage Mauling, with its doubles.
+    #[test]
+    fn a_foulers_modification_gives_the_alternate_result() {
+        const A: Slot = 40;
+        let game = |rolls, skill: SkillId| {
+            let mut c = ctx(rolls, 9);
+            c.pos.board.set_state(P, PState(PRONE));
+            c.pos.board.set_coord(A, Coord::new(6, 5));
+            c.pos.board.set_state(A, PState(MOVING | BIT_ACTIVE));
+            c.pos.acting.slot = A;
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(skill);
+            c.pos.players[A as usize].set_skills(skills);
+            c
+        };
+        let run = |c: &mut Ctx<Fixed>| {
+            let (o, d, alt) = handle_foul_modified(c, A, P, false).unwrap();
+            assert_eq!((o.kind, o.attacker, o.defender), (kind::FOUL, A, P));
+            if let Some((a, _)) = alt {
+                assert_eq!((a.kind, a.attacker, a.defender, a.mode), (kind::FOUL, A, P, ApothecaryMode::Defender));
+            }
+            ((o.base, o.armor_broken, d), alt.map(|(a, ad)| (a.base, a.armor_broken, ad)), c.dice.main_calls())
+        };
+        // Lone Fouler on a held armour (4 + 4 against 9): 5 + 5 breaks, its injury 4 + 4 a
+        // knock-out; the original stays PRONE.
+        let mut c = game(&[4, 4, 5, 5, 4, 4], SkillId::LoneFouler);
+        assert_eq!(
+            run(&mut c),
+            (
+                (PRONE, false, FOUL_ARMOUR_DOUBLE),
+                Some((KNOCKED_OUT, true, FOUL_ARMOUR_DOUBLE | FOUL_INJURY_DOUBLE)),
+                6
+            )
+        );
+        // The re-roll holds too: PRONE.
+        let mut c = game(&[2, 3, 1, 2], SkillId::LoneFouler);
+        assert_eq!(run(&mut c), ((PRONE, false, 0), Some((PRONE, false, 0)), 4));
+        // A broken double: the alternate first, then the original's injury roll.
+        let mut c = game(&[6, 6, 1, 2, 3, 4], SkillId::LoneFouler);
+        assert_eq!(run(&mut c), ((STUNNED, true, FOUL_ARMOUR_DOUBLE), Some((PRONE, false, 0)), 6));
+        // With Dirty Player: its 1 broke the original (4 + 4 + 1), so it stays among the
+        // alternate's armour modifiers (5 + 3 + 1 breaks) and the alternate's injury roll has
+        // none (3 + 5 a knock-out, not a casualty); the original's has none either.
+        let mut c = game(&[4, 4, 5, 3, 3, 5, 3, 4], SkillId::LoneFouler);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::LoneFouler);
+        skills.insert(SkillId::DirtyPlayer);
+        c.pos.players[A as usize].set_skills(skills);
+        assert_eq!(run(&mut c), ((STUNNED, true, FOUL_ARMOUR_DOUBLE), Some((KNOCKED_OUT, true, 0)), 8));
+        let mut c = game(&[3, 4, 4, 5, 3, 4], SkillId::LoneFouler);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::LoneFouler);
+        skills.insert(SkillId::DirtyPlayer);
+        c.pos.players[A as usize].set_skills(skills);
+        // 3 + 4 + 1 = 8 holds (Dirty Player among the modifiers), so the re-roll 4 + 5 + 1
+        // breaks with it and its injury roll has none (3 + 4 a stun).
+        assert_eq!(run(&mut c), ((PRONE, false, 0), Some((STUNNED, true, 0)), 6));
+        // An offensive assist: no Lone Fouler (the assist's +1: 4 + 4 + 1 breaks, 1 + 2).
+        let mut c = game(&[4, 4, 1, 2], SkillId::LoneFouler);
+        c.pos.board.set_coord(41, Coord::new(4, 5));
+        c.pos.board.set_state(41, PState(MOVING | BIT_ACTIVE));
+        assert_eq!(run(&mut c), ((STUNNED, true, FOUL_ARMOUR_DOUBLE), None, 4));
+        // A defensive assist cancels nothing of the gate: no Lone Fouler either.
+        let mut c = game(&[4, 4], SkillId::LoneFouler);
+        c.pos.board.set_coord(5, Coord::new(7, 5));
+        c.pos.board.set_state(5, PState(MOVING | BIT_ACTIVE));
+        assert_eq!(run(&mut c), ((PRONE, false, FOUL_ARMOUR_DOUBLE), None, 2));
+        // Iron Hard Skin: `modify_armour` does nothing.
+        let mut c = game(&[4, 4], SkillId::LoneFouler);
+        with_skill(&mut c, SkillId::IronHardSkin);
+        assert_eq!(run(&mut c), ((PRONE, false, FOUL_ARMOUR_DOUBLE), None, 2));
+        // Savage Mauling: a stun (3 + 4) re-rolled into a casualty (5 + 5, the casualty dice).
+        let mut c = game(&[4, 5, 3, 4, 5, 5, 3, 1], SkillId::SavageMauling);
+        assert_eq!(run(&mut c), ((STUNNED, true, 0), Some((BADLY_HURT, true, FOUL_INJURY_DOUBLE)), 8));
+        // A casualty is not re-rolled, unless its dice are a double (a spotted foul).
+        let mut c = game(&[4, 5, 5, 6, 3, 1], SkillId::SavageMauling);
+        assert_eq!(run(&mut c), ((BADLY_HURT, true, 0), None, 6));
+        let mut c = game(&[5, 5, 6, 6, 3, 1, 1, 2], SkillId::SavageMauling);
+        assert_eq!(
+            run(&mut c),
+            ((BADLY_HURT, true, FOUL_ARMOUR_DOUBLE | FOUL_INJURY_DOUBLE), Some((STUNNED, true, FOUL_ARMOUR_DOUBLE)), 8)
+        );
+        // A held armour: nothing to re-roll.
+        let mut c = game(&[1, 2], SkillId::SavageMauling);
+        assert_eq!(run(&mut c), ((PRONE, false, 0), None, 2));
     }
 
     /// `InjuryTypeBlock::armour_roll` / `injury_roll` for an attacker without modifiers, and
