@@ -485,7 +485,8 @@ mod tests {
         ];
         let mut lists: Vec<Vec<(ffb_model::enums::SkillId, Option<&str>)>> = Vec::new();
         for (e, _) in crate::enum_maps::SKILL_IDS.iter() {
-            if SKILLS[*e as usize].flags & (f::SINGLE_SKULL | f::PASS_BALL_ON) != 0 {
+            // (Refused by `with_advancements`, as is Working in Tandem's value.)
+            if SKILLS[*e as usize].flags & (f::SINGLE_SKULL | f::PASS_BALL_ON) != 0 || *e == ffb_model::enums::SkillId::WorkingInTandem {
                 continue;
             }
             for v in [None, Some("2"), Some("3+"), Some(" 4+ ")] {

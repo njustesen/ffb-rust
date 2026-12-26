@@ -438,6 +438,7 @@ impl Code for PlayerData {
             thrall,
             star,
             weapon_penalty,
+            tandem,
             ..
         } = self;
         stats.put(o);
@@ -460,6 +461,7 @@ impl Code for PlayerData {
         thrall.put(o);
         star.put(o);
         weapon_penalty.put(o);
+        tandem.put(o);
     }
     fn get(i: &mut In<'_>) -> Result<Self, String> {
         let stats = Code::get(i)?;
@@ -483,6 +485,7 @@ impl Code for PlayerData {
         p.thrall = Code::get(i)?;
         p.star = Code::get(i)?;
         p.weapon_penalty = Code::get(i)?;
+        p.tandem = Code::get(i)?;
         Ok(p)
     }
 }
@@ -676,6 +679,7 @@ mod tests {
         p.thrall = r.bit();
         p.star = r.bit();
         p.weapon_penalty = r.byte() as i8;
+        p.tandem = r.byte() & 3;
         p
     }
 

@@ -1544,6 +1544,9 @@ fn player_data_with_enhancements(p: &ffb_model::model::player::Player, map: &Slo
         p.get_skill_int_value(ffb_model::model::property::named_properties::NamedProperties::HAS_TO_ROLL_TO_USE_TEAM_REROLL),
         "Loner value",
     )?;
+    // `UtilPlayer::is_passing_to_partner`: the value of his own Working in Tandem (the one
+    // skill with `canPassToPartnerWithNoModifiers`).
+    d.tandem = ffb_fast::state::tandem::of(p.skill_value_excluding_temporary_ones(ffb_model::enums::SkillId::WorkingInTandem).as_deref());
     Ok(d)
 }
 

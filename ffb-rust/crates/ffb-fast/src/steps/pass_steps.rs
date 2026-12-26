@@ -637,9 +637,8 @@ pub mod dispatch_passing {
 /// Unported, each at its branch: no thrower or thrower action (the step waits); a thrower who
 /// neither PASSes or bombs as the acting player nor dumps off; a failed dump-off of a thrower
 /// with Pass or an unused single-die skill (the question would be spent on him), a dump-off
-/// step loaded with a re-roll state; a thrower who passes to a
-/// partner without modifiers; a failed pass of a thrower who can add his strength to the pass
-/// (the result is asked about), and an answer that names that skill; an offer
+/// step loaded with a re-roll state; a failed pass of a thrower who can add his strength to the
+/// pass (the result is asked about), and an answer that names that skill; an offer
 /// `reroll::offer_with` does not decide; USING_MODIFYING_SKILL.
 pub mod pass {
     use crate::board::NO_SLOT;
@@ -647,7 +646,7 @@ pub mod pass {
     use crate::enums::{Label, ParamKey, PlayerAction, SkillId};
     use crate::geom::Coord;
     use crate::machine::{Flow, Fx, Param, Recv};
-    use crate::passing::{evaluate_pass, pass_distance, pass_minimum_roll, pass_modifiers, PassOutcome};
+    use crate::passing::{evaluate_pass, find_passing_distance, pass_minimum_roll, pass_modifiers, PassOutcome};
     use crate::props::prop;
     use crate::reroll::{self, action, source, Answered, Offer};
     use crate::rules::{act, Action, Ctx};
@@ -721,9 +720,6 @@ pub mod pass {
             return Flow::Unported;
         }
         let bomb = thrower_action == PlayerAction::ThrowBomb;
-        if pos.players[thrower as usize].has_prop(prop::CAN_PASS_TO_PARTNER_WITH_NO_MODIFIERS) {
-            return Flow::Unported;
-        }
         // A dump-off is never offered a re-roll here (see below): a recorded one is not held.
         if dump_off && reroll::action_of(e.p[RR], 0) != action::NONE {
             return Flow::Unported;
@@ -751,7 +747,9 @@ pub mod pass {
         }
         let p = &pos.players[thrower as usize];
         let from = pos.board.coord(thrower);
-        let distance = pass_distance(pos, from, pos.g.pass_coordinate);
+        // The pass from the Working in Tandem "pass" twin to the "block" twin is
+        // PASS_TO_PARTNER: no range modifier, and neither Accurate nor Cannoneer.
+        let distance = find_passing_distance(pos, thrower, pos.g.pass_coordinate);
         let modifiers = match distance {
             Some(d) => pass_modifiers(pos, thrower, d),
             None => 0,
@@ -2422,6 +2420,43 @@ mod tests {
         assert_eq!(pass::start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
         let flow = pass::command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut Box::new(Fx::new()));
         assert_eq!((flow, c.dice.1, c.pos.turn[0].rerolls), (Flow::Goto(Label::INTERCEPT), 2, 0));
+    }
+
+    /// bb2025 pass_mechanic.rs `pass_twin_to_block_twin_is_pass_to_partner` in the step: the
+    /// Working in Tandem "pass" twin throwing to the "block" twin eleven squares away is
+    /// PASS_TO_PARTNER (no range modifier; Cannoneer, a long-pass skill, does not apply): PA 3
+    /// makes a 3 accurate, and the distance published is PASS_TO_PARTNER. The reverse roles, or a
+    /// bomb, or another value, keep the ruler's long bomb (+3, Cannoneer -1): the same 3 misses.
+    #[test]
+    fn the_pass_twin_passes_to_the_block_twin_without_the_range() {
+        use crate::state::tandem;
+        let twins = |a: PlayerAction, thrower: u8, target: u8| {
+            let mut c = fixed(a, &[3]);
+            c.pos.board.set_coord(MATE, Coord::new(21, 7));
+            c.pos.g.pass_coordinate = Coord::new(21, 7);
+            c.pos.players[THROWER as usize].set_skills(skills(&[SkillId::WorkingInTandem, SkillId::Cannoneer]));
+            c.pos.players[MATE as usize].set_skills(skills(&[SkillId::WorkingInTandem]));
+            c.pos.players[THROWER as usize].tandem = thrower;
+            c.pos.players[MATE as usize].tandem = target;
+            c
+        };
+        let mut c = twins(PlayerAction::Pass, tandem::PASS, tandem::BLOCK);
+        let mut e = pass_step();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(pass::start(&mut c, &mut e, &mut fx), Flow::Goto(Label::INTERCEPT));
+        assert_eq!(published(&fx)[2], (ParamKey::PassingDistance, crate::passing::PASS_TO_PARTNER));
+        assert_eq!((e.p[pass::ROLL], e.p[pass::MINIMUM_ROLL]), (3, 3));
+        for (a, thrower, target) in
+            [(PlayerAction::Pass, tandem::BLOCK, tandem::PASS), (PlayerAction::ThrowBomb, tandem::PASS, tandem::BLOCK), (PlayerAction::Pass, tandem::PASS, tandem::OTHER)]
+        {
+            let mut c = twins(a, thrower, target);
+            let mut e = pass_step();
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(pass::start(&mut c, &mut e, &mut fx), Flow::Goto(Label::MISSED_PASS));
+            // Long bomb: PA 3 + 3 - 1 (Cannoneer).
+            assert_eq!(e.p[pass::MINIMUM_ROLL], 5);
+            assert_eq!(published(&fx).last(), Some(&(ParamKey::PassingDistance, crate::passing::LONG_BOMB)));
+        }
     }
 
     /// The pass out of range is never thrown; a thrower without a passing ability fumbles

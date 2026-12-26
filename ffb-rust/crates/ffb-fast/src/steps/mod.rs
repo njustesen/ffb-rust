@@ -316,6 +316,9 @@ pub enum FieldKind {
     /// A skill's name (`SkillFactory::for_name_in`, BB2025) → its `SkillId`. Any other name
     /// refuses the step.
     Skill,
+    /// A list of at most one skill name (as [`FieldKind::Skill`]) → its `SkillId`; `null` or
+    /// `[]` → the field's `absent` (with `plus_one`, 0). A longer list refuses the step.
+    SkillList,
 }
 
 /// Up to five block dice in one word: three bits a die, the first die lowest; 0 = no dice.

@@ -34,8 +34,9 @@
 //!
 //! Unported: a failed roll of a picker with Consummate Professional (the modifier options of
 //! the dialog); an offer `crate::reroll` does not decide; an accepted re-roll that is not the
-//! team re-roll (a single-die skill, Pro, the mascot); every command but the two re-roll
-//! answers and the pick-up choice; a failed roll of a picker who is not the acting player.
+//! team re-roll (a single-die skill, Pro, the mascot); a re-roll answer while the step does
+//! not wait (any other command runs the step again); a failed Secure the Ball roll of a
+//! picker who is not the acting player. His other failed roll: `rescue_other`.
 //!
 //! The picker is the player on the ball (PLAYER_ON_BALL_ID, which Trickster publishes), else
 //! the acting player.
@@ -162,15 +163,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8));
     }
     if e.p[STATE] & AWAITING != 0 {
-        // The re-roll of a picker who is not the acting player is not held.
-        if slot != pos.acting.slot {
-            return Flow::Unported;
-        }
         e.p[STATE] &= !AWAITING;
         let src = reroll::source_of(e.p[STATE], RR_SHIFT);
         let used = e.p[STATE] & USED == 0
             && src != source::NONE
-            && match reroll::use_source(&mut ctx.pos, &mut ctx.dice, src) {
+            && match use_source_for(&mut ctx.pos, &mut ctx.dice, src, slot) {
                 Some(used) => used,
                 None => return Flow::Unported,
             };
@@ -205,10 +202,9 @@ fn pick_up<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secu
             }
             return Flow::Next;
         }
-        // `offer_rescue`. For a picker who is not the acting player (the player on the ball
-        // after Trickster) the re-roll skill and the dialog are his: not held.
+        // `offer_rescue`.
         if slot != ctx.pos.acting.slot {
-            return Flow::Unported;
+            return rescue_other(ctx, e, fx, slot, secure);
         }
         reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::PICK_UP);
         let used = e.p[STATE] & USED != 0;
@@ -256,6 +252,67 @@ fn pick_up<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secu
     }
 }
 
+/// `offer_rescue` for a picker who is not the acting player (the player on the ball after
+/// Trickster), other than Secure the Ball: his re-roll skill is `find_player_reroll_source`
+/// (Sure Hands, of REGULAR usage: used or not), used at once (no die, no prompt) and the
+/// pick-up rolled again; else `ask_for_re_roll_modifier_choice_for` him: his unused single-die
+/// skill, the team re-roll and the mascot of the re-roll team (`team_offer_any`; Pro is the
+/// acting player's only). The rolled-again pick-up comes back through [`pick_up`].
+fn rescue_other<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secure: bool) -> Flow {
+    if secure {
+        return Flow::Unported;
+    }
+    reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::PICK_UP);
+    let pos = &mut ctx.pos;
+    // `find_options`: Consummate Professional's optional modifier.
+    if pos.players[slot as usize].has_skill(SkillId::ConsummateProfessional) {
+        return Flow::Unported;
+    }
+    if e.p[STATE] & USED != 0 {
+        return fail_pick_up(e, fx, false);
+    }
+    if pos.players[slot as usize].has_skill(SkillId::SureHands) {
+        reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::SURE_HANDS);
+        match reroll::use_skill(pos, &mut ctx.dice, slot, SkillId::SureHands) {
+            None => return Flow::Unported,
+            Some(false) => return fail_pick_up(e, fx, false),
+            Some(true) => {}
+        }
+        e.p[STATE] = (e.p[STATE] | USED) & !ROLL_MASK;
+        return pick_up(ctx, e, fx, slot, secure);
+    }
+    let single = match reroll::unused_single_die_skill(pos, slot) {
+        Ok(s) => s,
+        Err(()) => return Flow::Unported,
+    };
+    let asked = match reroll::team_offer_any(pos, slot) {
+        Offer::Asked => true,
+        Offer::None => single.is_some(),
+        Offer::Unknown => return Flow::Unported,
+    };
+    if !asked {
+        return fail_pick_up(e, fx, false);
+    }
+    e.p[STATE] |= AWAITING;
+    reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::TEAM);
+    Flow::Continue
+}
+
+/// `use_reroll(source, picker)` for the recorded source: the team re-roll (or the source the
+/// command named, which `use_team` takes first) or a skill, for `slot`.
+fn use_source_for<D: Dice>(pos: &mut Position, dice: &mut D, src: i16, slot: u8) -> Option<bool> {
+    if slot == pos.acting.slot {
+        return reroll::use_source(pos, dice, src);
+    }
+    if src == source::TEAM {
+        reroll::use_team(pos, dice, slot)
+    } else if src == source::SURE_HANDS {
+        reroll::use_skill(pos, dice, slot, SkillId::SureHands)
+    } else {
+        None
+    }
+}
+
 /// `fail_pick_up`: `prevent_pickup` is `consider_prevent_pickup` and the picker's
 /// `preventPickup` (only the failure of `pick_up_1121` considers it).
 fn fail_pick_up(e: &Entry, fx: &mut Fx, prevent_pickup: bool) -> Flow {
@@ -279,6 +336,11 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         e.p[ATTEMPT] = (a.a != 0) as i16;
         return start(ctx, e, fx);
     }
+    // Any other command runs the step again (`_ => execute_step`): while it waits, with the
+    // recorded team re-roll.
+    if a.kind != act::USE_RE_ROLL && a.kind != act::DECLINE_RE_ROLL {
+        return start(ctx, e, fx);
+    }
     if e.p[STATE] & AWAITING == 0 || reroll::action_of(e.p[STATE], RR_SHIFT) != action::PICK_UP {
         return Flow::Unported;
     }
@@ -290,6 +352,21 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             // skill, which here is a single-die skill.
             let secure = pos.acting.action == Some(PlayerAction::SecureTheBall);
             let slot = pos.acting.slot;
+            let other = picker(pos, e);
+            if other != slot && other != NO_SLOT && !secure && pos.g.named_re_roll == reroll::named::NONE {
+                // The dialog of a picker who is not the acting player (`rescue_other`): the team
+                // re-roll when listed, else his single-die skill, named here for `use_team`.
+                match reroll::team_offer_any(pos, other) {
+                    Offer::Asked => {}
+                    Offer::None => match reroll::unused_single_die_skill(pos, other) {
+                        Ok(Some(s)) => ctx.pos.g.named_re_roll = reroll::named::skill(s),
+                        _ => return Flow::Unported,
+                    },
+                    Offer::Unknown => return Flow::Unported,
+                }
+                reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::TEAM);
+                return start(ctx, e, fx);
+            }
             // A named source (a skill, the mascot, Pro) is recorded instead, and `use_reroll`
             // spends it first whatever the step hands it: the payload records the team re-roll
             // in its place (the step does not wait again after a re-roll).
@@ -547,11 +624,13 @@ mod tests {
         assert_eq!(run(&mut c, &mut e), Flow::Continue);
         assert_eq!(answer(&mut c, &mut e, act::USE_RE_ROLL).0, FAILED);
         assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 1));
-        // Another command, and a command at a step that does not wait.
-        let mut c = picker(&[2], PlayerAction::Move, None, 2);
+        // Another command runs the step again with the recorded team re-roll (`_ =>
+        // execute_step`); an answer at a step that does not wait is not held.
+        let mut c = picker(&[2, 4], PlayerAction::Move, None, 2);
         let mut e = entry();
         assert_eq!(run(&mut c, &mut e), Flow::Continue);
-        assert_eq!(answer(&mut c, &mut e, act::END_TURN).0, Flow::Unported);
+        assert_eq!(answer(&mut c, &mut e, act::END_TURN).0, Flow::Next);
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 1));
         assert_eq!(answer(&mut c, &mut entry(), act::USE_RE_ROLL).0, Flow::Unported);
     }
 
@@ -752,9 +831,36 @@ mod tests {
         let mut e = on_ball_entry();
         assert_eq!(command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut Fx::new()), Flow::Next);
         assert_eq!((c.dice.main_calls(), c.pos.g.ball_moving), (1, false));
-        // A 2: his rescue is not held.
+        // A 2, an opponent without a re-roll: the failure, the next step (optional).
         let mut c = rig(&[2]);
+        c.pos.turn[1].rerolls = 2;
         let mut e = on_ball_entry();
-        assert_eq!(command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut Fx::new()), Flow::Unported);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut Fx::new()), Flow::Next);
+        assert_eq!((c.dice.main_calls(), c.pos.g.ball_moving, c.pos.turn[1].rerolls), (1, true, 2));
+        // His Sure Hands (find_player_reroll_source) re-rolls at once.
+        let mut c = rig(&[2, 3]);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::SureHands);
+        c.pos.players[40].set_skills(skills);
+        let mut e = on_ball_entry();
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut Fx::new()), Flow::Next);
+        assert_eq!((c.dice.main_calls(), c.pos.g.ball_moving), (2, false));
+        // His single-die skill raises the dialog; a bare accept uses it.
+        let mut c = rig(&[2, 3]);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::HalflingLuck);
+        c.pos.players[40].set_skills(skills);
+        let mut e = on_ball_entry();
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut Fx::new()), Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, act::USE_RE_ROLL).0, Flow::Next);
+        assert_eq!((c.dice.main_calls(), c.pos.g.ball_moving), (2, false));
+        assert!(c.pos.used[40].has(SkillId::HalflingLuck));
+        // Declined: the failure.
+        let mut c = rig(&[2]);
+        c.pos.players[40].set_skills(skills);
+        let mut e = on_ball_entry();
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut Fx::new()), Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, act::DECLINE_RE_ROLL).0, Flow::Next);
+        assert_eq!(c.dice.main_calls(), 1);
     }
 }
