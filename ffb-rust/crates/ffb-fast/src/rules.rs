@@ -259,6 +259,8 @@ pub mod act {
     /// StepDauntlessMultiple, StepFoulAppearanceMultiple and StepBlockRollMultiple (a command it
     /// does not read: the step runs again) take it.
     pub const RE_ROLL_FOR_TARGET: u8 = 82;
+    /// `Action::UseHatred` (CLIENT_USE_HATRED): no operands. Only `StepBlockRoll` takes it.
+    pub const USE_HATRED: u8 = 83;
     // (90-99: the star set's hand-backs, 12-26.)
     /// `Action::FuriousOutburstSquare { coord }`: `a` its `Coord::pack`. Only
     /// StepFirstMoveFuriousOutburst and StepSecondMoveFuriousOutburst take it.
@@ -271,6 +273,10 @@ pub mod act {
     /// `Action::KickOffResultChoice { result }`: `a` = the result as `steps::kickoff::result`
     /// numbers it (its 2d6 total). Only `StepKickoffResultRoll` takes it.
     pub const KICKOFF_RESULT_CHOICE: u8 = 100;
+    /// `Action::PlayerChoice` of mode DWARFEN_WISDOM: the chosen players' slots in
+    /// `Action::path` (x), in the command's order (`steps::pick_me_up::selection`). Only
+    /// `StepDwarfenWisdom` takes it.
+    pub const DWARFEN_WISDOM_CHOICE: u8 = 101;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /

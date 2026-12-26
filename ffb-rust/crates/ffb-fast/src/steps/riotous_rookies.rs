@@ -1,15 +1,15 @@
 //! `StepRiotousRookies`: `ffb-engine/src/step/phase/inducement/step_riotous_rookies.rs`.
 //!
 //! Ported: `hire_riotous_rookies` for the home team, then the away team. A team whose set holds
-//! an inducement with usage ADD_LINEMEN (`pg::ADD_LINEMEN_*`) of value 1 rolls two d3 (+ 1: the
-//! rookies); the rookie position is the first of its candidates after a collections shuffle
+//! an inducement with usage ADD_LINEMEN (`pg::ADD_LINEMEN_*`) hires a batch per value (1 to 3,
+//! `pg::add_linemen_value`, 12-26): per batch two d3 (+ 1: the rookies); the rookie position is the first of its candidates after a collections shuffle
 //! (`GameMechanic::riotous_rookies_position`, no draw for a single one); each rookie rolls his
 //! gender (a d4) and joins the team as `riotous_player` makes him (`players::Hires::rookie`: the
 //! position's player, the type RIOTOUS_ROOKIE, Loner), a RESERVE in his box
 //! (`buy_inducements::add_player`); a team without rookie positions rolls and hires nobody.
 //! Then the table is remade with the new players (`buy_inducements::remake_with`). NEXT_STEP.
 //!
-//! Unported: a value other than 1 (`pg::ADD_LINEMEN_MORE_*`), a team whose rookies are not
+//! Unported: a value above 3 (`pg::ADD_LINEMEN_BEYOND_*`), a team whose rookies are not
 //! held, rookies beyond the team's slots, a table that cannot be remade.
 //!
 //! Not carried: the rookies' ids, names, numbers, genders and status, the report, the added
@@ -32,14 +32,17 @@ pub const UNSET: &[&str] = &[];
 /// `start`: `hire_riotous_rookies` for the home team, then the away team.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
     let flags = ctx.pos.g.pregame.flags;
-    let teams = [(0usize, pg::ADD_LINEMEN_HOME, pg::ADD_LINEMEN_MORE_HOME), (1, pg::ADD_LINEMEN_AWAY, pg::ADD_LINEMEN_MORE_AWAY)];
     if flags & (pg::ADD_LINEMEN_HOME | pg::ADD_LINEMEN_AWAY) == 0 {
         return Flow::Next;
     }
     let hires = ctx.pos.players.raise().hires;
-    for &(t, bit, more) in &teams {
-        if flags & bit != 0 && (flags & more != 0 || !hires.rookies_held[t]) {
-            return Flow::Unported;
+    // The batches per team (`for _ in 0..value`).
+    let mut batches = [0u32; 2];
+    for t in 0..2 {
+        match pg::add_linemen_value(flags, t) {
+            Some(0) => {}
+            Some(v) if hires.rookies_held[t] => batches[t] = v,
+            _ => return Flow::Unported,
         }
     }
     let mut pos = ctx.pos;
@@ -53,23 +56,23 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
         }
         Flow::Unported
     };
-    for &(t, bit, _) in &teams {
-        if flags & bit == 0 {
-            continue;
-        }
-        let rookies = ctx.dice.d3(RollKind::Other) + ctx.dice.d3(RollKind::Other) + 1;
-        let n = hires.rookie_n[t] as usize;
-        if n == 0 {
-            continue;
-        }
-        let mut order = [0usize, 1, 2, 3];
-        collections_shuffle(&mut order[..n.min(ROOKIE_CANDIDATES)], &mut ctx.dice);
-        let c = order[0];
-        for _ in 0..rookies {
-            // `roll_gender`: not held.
-            ctx.dice.die(4, RollKind::Other);
-            if add_player(&mut pos, &mut table, &mut raise, t, &hires.rookie[t][c], hires.rookie_trainable[t][c]).is_none() {
-                return unported(&mut ctx.dice);
+    for t in 0..2 {
+        for _ in 0..batches[t] {
+            let rookies = ctx.dice.d3(RollKind::Other) + ctx.dice.d3(RollKind::Other) + 1;
+            let n = hires.rookie_n[t] as usize;
+            if n == 0 {
+                continue;
+            }
+            // `riotous_rookies_position` draws again for every batch.
+            let mut order = [0usize, 1, 2, 3];
+            collections_shuffle(&mut order[..n.min(ROOKIE_CANDIDATES)], &mut ctx.dice);
+            let c = order[0];
+            for _ in 0..rookies {
+                // `roll_gender`: not held.
+                ctx.dice.die(4, RollKind::Other);
+                if add_player(&mut pos, &mut table, &mut raise, t, &hires.rookie[t][c], hires.rookie_trainable[t][c]).is_none() {
+                    return unported(&mut ctx.dice);
+                }
             }
         }
     }
@@ -158,7 +161,43 @@ mod tests {
         }
     }
 
-    /// No rookie position: the dice are rolled, nobody joins. A value other than 1, rookies not
+    /// `hireRiotousRookies` with a value of 2 and 3 (`for (int i = 0; i < value; i++)`): a
+    /// batch each, two d3 + 1 rookies, the position drawn again per batch, the genders.
+    #[test]
+    fn every_riotous_rookies_value_hires_a_batch() {
+        for (value, seed) in [(2, 3u64), (3, 4), (2, 9), (3, 11)] {
+            let mut c = ctx(seed);
+            c.pos.g.pregame.flags |= pg::add_linemen_bits(true, value);
+            assert_eq!(pg::add_linemen_value(c.pos.g.pregame.flags, 0), Some(value as u32));
+            let mut dice = c.dice;
+            let mut want = [0usize; 2];
+            let mut players = std::vec::Vec::new();
+            for _ in 0..value {
+                let n = dice.d3(RollKind::Other) + dice.d3(RollKind::Other) + 1;
+                let mut order = [0usize, 1];
+                collections_shuffle(&mut order, &mut dice);
+                for _ in 0..n {
+                    dice.die(4, RollKind::Other);
+                    players.push(rookie(6 + order[0] as i8));
+                }
+                want[0] += n as usize;
+            }
+            let mut e = Entry::new(StepId::RiotousRookies);
+            let flow = start(&mut c, &mut e, &mut Fx::new());
+            if want[0] > TEAM_SLOTS {
+                assert_eq!(flow, Flow::Unported);
+                continue;
+            }
+            assert_eq!(flow, Flow::Next, "value {value} seed {seed}");
+            assert_eq!(c.dice, dice);
+            assert_eq!(c.pos.g.team_players[0] as usize, want[0]);
+            for (k, p) in players.iter().enumerate() {
+                assert_eq!(c.pos.players[k], *p);
+            }
+        }
+    }
+
+    /// No rookie position: the dice are rolled, nobody joins. A value above 3, rookies not
     /// held, or no room are not played.
     #[test]
     fn what_riotous_rookies_do_not_play() {
@@ -174,7 +213,7 @@ mod tests {
             let mut c = ctx(1);
             c.pos.g.pregame.flags |= pg::ADD_LINEMEN_HOME;
             match k {
-                0 => c.pos.g.pregame.flags |= pg::ADD_LINEMEN_MORE_HOME,
+                0 => c.pos.g.pregame.flags |= pg::add_linemen_bits(true, 4),
                 1 => {
                     let mut r = *c.pos.players.raise();
                     r.hires.rookies_held[0] = false;

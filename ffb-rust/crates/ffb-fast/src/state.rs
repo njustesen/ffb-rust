@@ -164,6 +164,10 @@ pub struct TurnData {
     /// them `ind::REGENERATION` is "either above 0".
     pub mortuary_left: i8,
     pub plague_regen_left: i8,
+    /// The uses left of the team's "bretonnianPastries" (the one type with usage
+    /// KNOCKOUT_RESERVE), 0 without one: what `StepApothecary` offers after a knock-out and
+    /// spends (12-26). With it `ind::KNOCKOUT_RESERVE` is "above 0".
+    pub pastries_left: i8,
 }
 
 impl TurnData {
@@ -334,6 +338,14 @@ pub struct PlayerData {
     /// property `canRerollSingleSkull`. Bits as in `get_even`; a keyword no player of the
     /// match has has none (it takes nothing away).
     pub hates: u64,
+    /// What the block's Hatred re-roll reads of the player as the attacker
+    /// (`evaluateHatredAvailability` of StepBlockRoll and StepBlockRollMultiple): the value of
+    /// his skill with `canRerollSingleSkull`, without the temporary ones, in lower case, holds
+    /// the defender's keyword (its lower-case name) as a substring. Bits as in `get_even`: the
+    /// official keywords and the held custom keywords of the match whose name the value holds,
+    /// and [`keyword::UNHELD`] for any non-empty value (a keyword that is not held could be in
+    /// it: [`PlayerData::hatred_of`]). 0 without such a skill or with an empty value.
+    pub hatred: u64,
     /// The keywords of the player's position, each as `Keyword::for_name` reads it: bits as in
     /// `get_even`, with [`keyword::UNHELD`] for one that is not held. What
     /// `SkillMechanic::animosity_exists` reads of the catcher.
@@ -408,6 +420,7 @@ impl PlayerData {
         niggling: 0,
         get_even: 0,
         hates: 0,
+        hatred: 0,
         keywords: 0,
         animosity: 0,
         animosity_all: false,
@@ -438,6 +451,7 @@ impl PlayerData {
             niggling: 0,
             get_even: 0,
             hates: 0,
+            hatred: 0,
             keywords: 0,
             animosity: 0,
             animosity_all: false,
@@ -467,6 +481,21 @@ impl PlayerData {
     #[inline]
     pub const fn skills(&self) -> &SkillSet {
         &self.skills
+    }
+
+    /// `hatredPresent` of `evaluateHatredAvailability` with this player as the attacker: one of
+    /// the defender's keywords is in the value of his Hatred ([`PlayerData::hatred`]). `None`:
+    /// not decided, a keyword of the defender that is not held could be.
+    #[inline]
+    pub const fn hatred_of(&self, defender: &PlayerData) -> Option<bool> {
+        let both = self.hatred & defender.keywords;
+        if both & !keyword::UNHELD != 0 {
+            Some(true)
+        } else if both & keyword::UNHELD != 0 {
+            None
+        } else {
+            Some(false)
+        }
     }
 
     #[inline]
@@ -629,10 +658,53 @@ pub mod pg {
     /// Blessed Statue of Nuffle (a player dialog): the server revision has
     /// PRAYER_BLESSING_OF_NUFFLE (`Prayers::new_at`).
     pub const BLESSING_OF_NUFFLE: u16 = 1 << 8;
-    /// With `ADD_LINEMEN_*`: the inducement's value is not 1 (`StepRiotousRookies` hires a
-    /// batch per value; unported).
+    /// With `ADD_LINEMEN_*`: the inducement's value is above 1 (`StepRiotousRookies` hires a
+    /// batch per value; [`add_linemen_value`]).
     pub const ADD_LINEMEN_MORE_HOME: u16 = 1 << 9;
     pub const ADD_LINEMEN_MORE_AWAY: u16 = 1 << 10;
+    /// With `ADD_LINEMEN_MORE_*` (12-26): the value is 3, not 2.
+    pub const ADD_LINEMEN_THIRD_HOME: u16 = 1 << 11;
+    pub const ADD_LINEMEN_THIRD_AWAY: u16 = 1 << 12;
+    /// With `ADD_LINEMEN_MORE_*`: a value above 3 (unported).
+    pub const ADD_LINEMEN_BEYOND_HOME: u16 = 1 << 13;
+    pub const ADD_LINEMEN_BEYOND_AWAY: u16 = 1 << 14;
+
+    /// The `ADD_LINEMEN_*` bits of a team (`home`) whose set holds an ADD_LINEMEN inducement
+    /// of `value` (`hire_riotous_rookies` hires `value` batches; 0 hires none).
+    pub const fn add_linemen_bits(home: bool, value: i32) -> u16 {
+        let (bit, more, third, beyond) = if home {
+            (ADD_LINEMEN_HOME, ADD_LINEMEN_MORE_HOME, ADD_LINEMEN_THIRD_HOME, ADD_LINEMEN_BEYOND_HOME)
+        } else {
+            (ADD_LINEMEN_AWAY, ADD_LINEMEN_MORE_AWAY, ADD_LINEMEN_THIRD_AWAY, ADD_LINEMEN_BEYOND_AWAY)
+        };
+        match value {
+            i32::MIN..=0 => 0,
+            1 => bit,
+            2 => bit | more,
+            3 => bit | more | third,
+            _ => bit | more | beyond,
+        }
+    }
+
+    /// The value of team `t`'s ADD_LINEMEN inducement (0: none); `None`: above 3.
+    pub const fn add_linemen_value(flags: u16, t: usize) -> Option<u32> {
+        let (bit, more, third, beyond) = if t == 0 {
+            (ADD_LINEMEN_HOME, ADD_LINEMEN_MORE_HOME, ADD_LINEMEN_THIRD_HOME, ADD_LINEMEN_BEYOND_HOME)
+        } else {
+            (ADD_LINEMEN_AWAY, ADD_LINEMEN_MORE_AWAY, ADD_LINEMEN_THIRD_AWAY, ADD_LINEMEN_BEYOND_AWAY)
+        };
+        if flags & bit == 0 {
+            Some(0)
+        } else if flags & more == 0 {
+            Some(1)
+        } else if flags & beyond != 0 {
+            None
+        } else if flags & third != 0 {
+            Some(3)
+        } else {
+            Some(2)
+        }
+    }
 }
 
 /// What the pre-game steps read that no other step does (`StepBuyInducements`,
@@ -1314,6 +1386,7 @@ impl TurnData {
         biased_refs: 0,
         mortuary_left: 0,
         plague_regen_left: 0,
+        pastries_left: 0,
     };
 }
 

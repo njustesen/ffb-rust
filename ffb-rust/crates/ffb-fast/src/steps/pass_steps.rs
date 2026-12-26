@@ -637,9 +637,17 @@ pub mod dispatch_passing {
 /// Unported, each at its branch: no thrower or thrower action (the step waits); a thrower who
 /// neither PASSes or bombs as the acting player nor dumps off; a failed dump-off of a thrower
 /// with Pass or an unused single-die skill (the question would be spent on him), a dump-off
-/// step loaded with a re-roll state; a failed pass of a thrower who can add his strength to the
-/// pass (the result is asked about), and an answer that names that skill; an offer
-/// `reroll::offer_with` does not decide; USING_MODIFYING_SKILL.
+/// step loaded with a re-roll state; an offer `reroll::offer_with` does not decide;
+/// USING_MODIFYING_SKILL; a dump-off with the modifying skill answered.
+///
+/// The pass of the Working in Tandem "pass" twin to the "block" twin is PASS_TO_PARTNER
+/// (`find_passing_distance`): no range modifier, neither Accurate nor Cannoneer.
+///
+/// Strong Passing Game (`getModifyingSkill`, the acting thrower's skill that adds his ST to
+/// the pass, asked about when it would change the result): it rides on the re-roll dialog,
+/// raises the dialog (PASS / TRR) when nothing else is offered, is asked about alone after a
+/// re-roll or when the accepted source did not work (`reroll_unspent`); used, the same die is
+/// evaluated with the ST while the skill is unused, and the skill is marked used.
 pub mod pass {
     use crate::board::NO_SLOT;
     use crate::dice::{Dice, RollKind};
@@ -668,6 +676,9 @@ pub mod pass {
     pub const SAFE_NONE: i16 = 0;
     pub const SAFE_DECLINED: i16 = 1;
     pub const SAFE_USED: i16 = 2;
+    /// `using_modifying_skill` (Strong Passing Game) in the two bits from here, as
+    /// `using_safe_pass`: not answered, declined, used.
+    pub const MOD_SHIFT: u8 = SAFE_SHIFT + 2;
 
     /// `PassOutcome` as PASS_RESULT carries it.
     pub const RESULT_COMPLETE: i32 = 0;
@@ -684,12 +695,56 @@ pub mod pass {
         reroll::source_field(RR, 0),
         // Absent while not answered.
         Field::flag("usingSafePass", RR).plus_one().packed(SAFE_SHIFT, 2),
+        // Absent while not answered.
+        Field::flag("usingModifyingSkill", RR).plus_one().packed(MOD_SHIFT, 2),
     ];
-    pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "usingModifyingSkill"];
+    pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
 
     #[inline]
     fn safe_pass(e: &Entry) -> i16 {
         (e.p[RR] >> SAFE_SHIFT) & 3
+    }
+
+    #[inline]
+    fn modifying(e: &Entry) -> i16 {
+        (e.p[RR] >> MOD_SHIFT) & 3
+    }
+
+    /// The result held in the pass state (`Scalars::pass_result`): `Some(None)` none, `None` a
+    /// result the step does not take (WILDLY_INACCURATE).
+    fn stored_result(v: u8) -> Option<Option<PassOutcome>> {
+        match v {
+            pass_result::NONE => Some(None),
+            pass_result::ACCURATE => Some(Some(PassOutcome::Accurate)),
+            pass_result::INACCURATE => Some(Some(PassOutcome::Inaccurate)),
+            pass_result::FUMBLE => Some(Some(PassOutcome::Fumble)),
+            pass_result::SAVED_FUMBLE => Some(Some(PassOutcome::SavedFumble)),
+            _ => None,
+        }
+    }
+
+    /// `statBasedModifier(canAddStrengthToPass)`: the thrower's ST while his Strong Passing
+    /// Game is unused (in the activation's set and his own), else none (0).
+    fn unused_strength(pos: &crate::state::Position, thrower: crate::board::Slot) -> i32 {
+        let s = SkillId::StrongPassingGame;
+        let p = &pos.players[thrower as usize];
+        if p.has_skill(s) && !pos.used[thrower as usize].has(s) && !pos.acting.used_skills.has(s) {
+            p.stats[stat::ST] as i32
+        } else {
+            0
+        }
+    }
+
+    /// `getModifyingSkill`: the thrower is the acting player, has a skill that adds strength to
+    /// the pass (`skill_id_with_property`, used or not), and the result with the unused skill's
+    /// ST added differs from `current`.
+    fn modifying_skill(pos: &crate::state::Position, thrower: crate::board::Slot, roll: i32, d: i32, modifiers: i32, current: PassOutcome) -> bool {
+        let p = &pos.players[thrower as usize];
+        if thrower != pos.acting.slot || !p.has_prop(prop::CAN_ADD_STRENGTH_TO_PASS) {
+            return false;
+        }
+        let pa = p.stats[stat::PA] as i32;
+        evaluate_pass(pa, p.has_prop(prop::DONT_DROP_FUMBLES), roll, d, modifiers - unused_strength(pos, thrower)) != current
     }
 
     /// `start`: the interception state of the pass is new (Java builds the pass state with the
@@ -724,16 +779,33 @@ pub mod pass {
         if dump_off && reroll::action_of(e.p[RR], 0) != action::NONE {
             return Flow::Unported;
         }
-        // The answer to the re-roll offer.
-        let stands = match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::PASS) {
-            Answered::Unknown => return Flow::Unported,
-            Answered::First => false,
-            Answered::ReRoll => {
-                e.p[ROLL] = 0;
-                reroll::set_source(&mut e.p[RR], 0, source::NONE);
-                false
+        // Strong Passing Game answered: the thrower is the acting player (no dump-off).
+        let mod_state = modifying(e);
+        if dump_off && mod_state != SAFE_NONE {
+            return Flow::Unported;
+        }
+        // The answer to the re-roll offer; skipped while the modifying skill is used (its
+        // answer re-enters with the source still set). `unspent`: a source that did not work,
+        // the modifying skill not answered (the Strong Passing Game question comes first).
+        let mut unspent = false;
+        let stands = if mod_state == SAFE_USED && reroll::action_of(e.p[RR], 0) == action::PASS {
+            false
+        } else {
+            let had_source = reroll::source_of(e.p[RR], 0) != source::NONE;
+            match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::PASS) {
+                Answered::Unknown => return Flow::Unported,
+                Answered::First => false,
+                Answered::ReRoll => {
+                    e.p[ROLL] = 0;
+                    reroll::set_source(&mut e.p[RR], 0, source::NONE);
+                    pos.g.pass_result = pass_result::NONE;
+                    false
+                }
+                Answered::Failed => {
+                    unspent = had_source && mod_state == SAFE_NONE;
+                    true
+                }
             }
-            Answered::Failed => true,
         };
         // A bomb: the bomb moves, and its thrower is the original bombardier unless one is
         // recorded.
@@ -755,6 +827,26 @@ pub mod pass {
             None => 0,
         };
         let pa = p.stats[stat::PA] as i32;
+        // `reroll_unspent`: the Strong Passing Game question for the die that lies, when the
+        // skill would change its result (`showUseModifyingSkillDialog`).
+        if unspent {
+            if let Some(d) = distance {
+                // `getModifyingSkill` compares with the result loaded from the pass state (the
+                // one this step stored when it offered the re-roll).
+                let current = match stored_result(pos.g.pass_result) {
+                    Some(Some(r)) => r,
+                    Some(None) => {
+                        let r = evaluate_pass(pa, p.has_prop(prop::DONT_DROP_FUMBLES), e.p[ROLL] as i32, d, modifiers);
+                        if r == PassOutcome::SavedFumble && safe_pass(e) == SAFE_DECLINED { PassOutcome::Fumble } else { r }
+                    }
+                    None => return Flow::Unported,
+                };
+                if modifying_skill(pos, thrower, e.p[ROLL] as i32, d, modifiers, current) {
+                    fx.publish(ParamKey::PassingDistance, d);
+                    return Flow::Continue;
+                }
+            }
+        }
         if e.p[ROLL] == 0 {
             let minimum = match distance {
                 Some(d) => pass_minimum_roll(pa, d, modifiers),
@@ -782,7 +874,27 @@ pub mod pass {
             fx.publish(ParamKey::PassResultParam, RESULT_FUMBLE);
             return Flow::Next;
         };
-        let mut result = evaluate_pass(pa, p.has_prop(prop::DONT_DROP_FUMBLES), e.p[ROLL] as i32, d, modifiers);
+        // Strong Passing Game used: on every run while the answer stands, the result with the
+        // skill's ST while it is unused, then the skill is marked used (a later run evaluates
+        // without it, as the engine step does). Otherwise the engine's `execute_step` loads the
+        // result from the game's pass state and evaluates the roll only when none is held: a
+        // result an earlier pass left there stands, though the die is rolled (a second StepPass
+        // after a pass blocker's own pass).
+        let mut result = if mod_state == SAFE_USED {
+            let strength = unused_strength(pos, thrower);
+            let r = evaluate_pass(pa, p.has_prop(prop::DONT_DROP_FUMBLES), e.p[ROLL] as i32, d, modifiers - strength);
+            if p.has_prop(prop::CAN_ADD_STRENGTH_TO_PASS) {
+                reroll::mark_skill_used(pos, thrower, SkillId::StrongPassingGame);
+            }
+            r
+        } else {
+            match stored_result(pos.g.pass_result) {
+                Some(None) => evaluate_pass(pa, p.has_prop(prop::DONT_DROP_FUMBLES), e.p[ROLL] as i32, d, modifiers),
+                Some(Some(r)) => r,
+                None => return Flow::Unported,
+            }
+        };
+        let p = &pos.players[thrower as usize];
         // `handleSafePass`: a declined Safe Pass makes the saved fumble a fumble.
         if result == PassOutcome::SavedFumble && safe_pass(e) == SAFE_DECLINED {
             result = PassOutcome::Fumble;
@@ -807,14 +919,18 @@ pub mod pass {
                 Flow::Goto(Label::from_u8(e.p[GOTO_ON_END] as u8))
             }
             PassOutcome::SavedFumble | PassOutcome::Fumble | PassOutcome::Inaccurate => {
-                // The modifying skill (its report, its ride on the re-roll dialog, its own
-                // dialog) is not played. It is only the acting thrower's (`modifying_skill`).
-                if !dump_off && p.has_prop(prop::CAN_ADD_STRENGTH_TO_PASS) {
-                    return Flow::Unported;
-                }
+                // The modifying skill (Strong Passing Game, the acting thrower's only): it rides
+                // on the re-roll dialog, raises it on its own, or is asked about after a re-roll.
+                let modifying = !dump_off && modifying_skill(pos, thrower, e.p[ROLL] as i32, d, modifiers, result);
                 // `failed_pass_offers`: not after a declined or unusable re-roll, not twice,
                 // not for a thrower without a passing ability.
-                if !stands && reroll::action_of(e.p[RR], 0) == action::NONE && pa > 0 && dump_off {
+                if !stands && (reroll::action_of(e.p[RR], 0) != action::NONE || pa <= 0) {
+                    // The question of the modifying skill alone, while not answered.
+                    if mod_state == SAFE_NONE && modifying {
+                        fx.publish(ParamKey::PassingDistance, d);
+                        return Flow::Continue;
+                    }
+                } else if !stands && reroll::action_of(e.p[RR], 0) == action::NONE && pa > 0 && dump_off {
                     // The thrower is not the acting player and not on the playing team: his Pass
                     // skill (`pass_skill_offer`, and the re-roll skill `resolve_re_roll_skill`
                     // finds for him whether used or not) or an unused single-die skill raises a
@@ -836,13 +952,14 @@ pub mod pass {
                     }
                     match reroll::offer_with(pos, reroll::unused_pass_skill(pos)) {
                         Offer::Unknown => return Flow::Unported,
-                        Offer::Asked => {
+                        // No offer: the modifying skill shows the dialog all the same.
+                        Offer::None if !modifying => {}
+                        _ => {
                             reroll::set_action(&mut e.p[RR], 0, action::PASS);
                             reroll::set_source(&mut e.p[RR], 0, source::TEAM);
                             fx.publish(ParamKey::PassingDistance, d);
                             return Flow::Continue;
                         }
-                        Offer::None => {}
                     }
                 }
                 if result == PassOutcome::SavedFumble {
@@ -912,8 +1029,8 @@ pub mod pass {
     /// that does not drop fumbles (Safe Pass, Safe Throw) answers the Safe Pass question; Pass
     /// and The Ballista set the re-rolled action and, when used, themselves as the source; any
     /// other skill (the agents' placeholder) changes nothing, and the step runs again; so does
-    /// any other command (the engine's `_ => {}`). Unported: an answer that names the skill that
-    /// adds strength to the pass.
+    /// any other command (the engine's `_ => {}`). The skill that adds strength to the pass sets
+    /// `using_modifying_skill`.
     pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
         match a.kind {
             act::DECLINE_RE_ROLL => reroll::set_source(&mut e.p[RR], 0, source::NONE),
@@ -926,7 +1043,10 @@ pub mod pass {
                 const PASS: i16 = SkillId::Pass as i16;
                 const THE_BALLISTA: i16 = SkillId::TheBallista as i16;
                 match a.b {
-                    STRONG_PASSING_GAME => return Flow::Unported,
+                    STRONG_PASSING_GAME => {
+                        let v = if used { SAFE_USED } else { SAFE_DECLINED };
+                        e.p[RR] = e.p[RR] & !(3 << MOD_SHIFT) | v << MOD_SHIFT;
+                    }
                     SAFE_PASS | SAFE_THROW => {
                         let v = if used { SAFE_USED } else { SAFE_DECLINED };
                         e.p[RR] = e.p[RR] & !(3 << SAFE_SHIFT) | v << SAFE_SHIFT;
@@ -971,7 +1091,10 @@ pub mod pass {
 /// `passResult` is whatever PASS_RESULT set (the hook writes its own result only when the step
 /// is done): FUMBLE reads as SAVED_FUMBLE while the step waits on a saved fumble.
 ///
-/// Unported: a thrower who is not the acting player or does not throw a HAIL_MARY_PASS, a
+/// The re-roll is used for the thrower, the skill re-roll and the offer go by the acting player
+/// (as the engine's `use_reroll(.., thrower)` and `find_skill_reroll_source` do).
+///
+/// Unported: no thrower or a thrower who does not throw a HAIL_MARY_PASS, a
 /// thrower with a skill that adds strength to the pass (its dialogs and reports), the
 /// USING_MODIFYING_SKILL parameter, an answer that names such a skill, any command but a
 /// re-roll or skill answer, a Safe Pass skill the player's skills do not name alone.
@@ -1043,7 +1166,9 @@ pub mod hail_mary_pass {
     fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let pos = &mut ctx.pos;
         let thrower = pos.g.thrower;
-        if thrower == NO_SLOT || thrower != pos.acting.slot || pos.g.thrower_action != Some(PlayerAction::HailMaryPass) {
+        // The thrower need not be the acting player: a Hail Mary thrower the pass block left
+        // in the pass state throws again when the pass blocker's own throw is out of range.
+        if thrower == NO_SLOT || pos.g.thrower_action != Some(PlayerAction::HailMaryPass) {
             return Flow::Unported;
         }
         // The modifying skill (Strong Passing Game): its report, its dialogs, its roll.
@@ -1053,7 +1178,7 @@ pub mod hail_mary_pass {
         pos.g.ball_moving = true;
         // The re-roll block: a spent re-roll rolls afresh and forgets its source; a declined or
         // failed one stands on the roll.
-        let do_roll = match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::PASS) {
+        let do_roll = match reroll::answered_of(pos, &mut ctx.dice, thrower, e.p[RR], 0, action::PASS) {
             Answered::Unknown => return Flow::Unported,
             Answered::First => true,
             Answered::ReRoll => {
@@ -2486,12 +2611,6 @@ mod tests {
         assert_eq!(published(&fx)[4], (ParamKey::CatchScatterThrowInMode, (mode::SCATTER_BALL - 1) as i32));
         assert_eq!(c.dice.1, 0);
 
-        // The thrower who can add his strength to the pass: unported after the die.
-        let mut c = fixed(PlayerAction::Pass, &[2]);
-        c.pos.players[THROWER as usize].set_skills(skills(&[SkillId::StrongPassingGame]));
-        assert!(c.pos.players[THROWER as usize].has_prop(prop::CAN_ADD_STRENGTH_TO_PASS));
-        assert_eq!(pass::start(&mut c, &mut pass_step(), &mut Fx::new()), Flow::Unported);
-        assert_eq!(c.dice.1, 1);
         assert_eq!(pass::start(&mut fixed(PlayerAction::HailMaryBomb, &[]), &mut pass_step(), &mut Fx::new()), Flow::Unported);
         assert_eq!(pass::set_param(&mut pass_step(), &Param { key: ParamKey::UsingModifyingSkill, v: 1 }), Recv::Unknown);
     }
@@ -2532,6 +2651,25 @@ mod tests {
         let mut fx = Box::new(Fx::new());
         assert_eq!(pass::start(&mut c, &mut pass_step(), &mut fx), Flow::Next);
         assert_eq!((c.pos.g.bomb, c.pos.g.bomb_moving), (Coord::new(10, 7), false));
+    }
+
+    /// The engine's `execute_step` loads the result from the game's pass state and evaluates
+    /// the roll only when none is held (amazon v undead seed 60004 decision 148: a pass
+    /// blocker's own pass, then the interrupted StepPass under it): the die is rolled, the
+    /// stored result stands.
+    #[test]
+    fn a_result_left_in_the_pass_state_stands() {
+        use crate::state::pass_result;
+        // A 2 from PA 3 at a quick pass is inaccurate; the stored ACCURATE stands.
+        let mut c = fixed(PlayerAction::Pass, &[2]);
+        c.pos.g.pass_result = pass_result::ACCURATE;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(pass::start(&mut c, &mut pass_step(), &mut fx), Flow::Goto(Label::INTERCEPT));
+        assert_eq!((c.pos.g.ball, c.dice.1, c.pos.g.pass_result), (Coord::new(11, 7), 1, pass_result::ACCURATE));
+        // No result held: the roll decides.
+        let mut c = fixed(PlayerAction::Pass, &[2]);
+        assert_eq!(pass::start(&mut c, &mut pass_step(), &mut Box::new(Fx::new())), Flow::Goto(Label::MISSED_PASS));
+        assert_eq!(c.pos.g.pass_result, pass_result::INACCURATE);
     }
 
     fn use_skill(skill: SkillId, used: bool) -> Action {
@@ -2648,7 +2786,73 @@ mod tests {
         assert_eq!(pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
         assert_eq!(pass::command(&mut c, &mut e, &use_skill(SkillId::TheBallista, true), &mut Fx::new()), Flow::Goto(Label::MISSED_PASS));
         assert_eq!((c.dice.1, reroll::source_of(e.p[pass::RR], 0)), (1, source::THE_BALLISTA));
-        assert_eq!(pass::command(&mut c, &mut pass_step(), &use_skill(SkillId::StrongPassingGame, true), &mut Fx::new()), Flow::Unported);
+    }
+
+    /// step_pass.rs `strong_passing_game_is_offered_and_adds_strength_to_the_same_roll` (and
+    /// `failed_pass_offers`, `reroll_unspent`): with no re-roll to offer, the skill that would
+    /// turn the result raises the re-roll dialog on its own (PASS / TRR); the skill answered
+    /// adds the thrower's ST to the same die, no die rolled, and is marked used. An accept that
+    /// finds no re-roll asks about the skill; declined, the first result stands. After a used
+    /// re-roll the skill is asked about alone.
+    #[test]
+    fn strong_passing_game_adds_strength_to_the_same_roll() {
+        let spg = |dice: &'static [i32], rerolls: i8| {
+            let mut c = thrower_with(&[SkillId::StrongPassingGame], dice);
+            c.pos.players[THROWER as usize].stats[stat::ST] = 3;
+            c.pos.turn[0].rerolls = rerolls;
+            let mut e = pass_step();
+            assert_eq!(pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+            (c, e)
+        };
+        let answer = |c: &mut Ctx<Fixed>, e: &mut Entry, a: Action| pass::command(c, e, &a, &mut Fx::new());
+        // The dialog the skill alone raised, answered with the skill.
+        let (mut c, mut e) = spg(&[2], 0);
+        assert_eq!((reroll::action_of(e.p[pass::RR], 0), reroll::source_of(e.p[pass::RR], 0)), (action::PASS, source::TEAM));
+        assert_eq!(answer(&mut c, &mut e, use_skill(SkillId::StrongPassingGame, true)), Flow::Goto(Label::INTERCEPT));
+        assert_eq!((c.dice.1, c.pos.g.pass_result), (1, crate::state::pass_result::ACCURATE));
+        assert!(c.pos.acting.used_skills.has(SkillId::StrongPassingGame));
+        // The accept finds no re-roll: the skill question, no die; declined, the pass stands.
+        let (mut c, mut e) = spg(&[2], 0);
+        assert_eq!(answer(&mut c, &mut e, Action::new(act::USE_RE_ROLL, 0, 0)), Flow::Continue);
+        assert_eq!(answer(&mut c, &mut e, use_skill(SkillId::StrongPassingGame, false)), Flow::Goto(Label::MISSED_PASS));
+        assert_eq!(c.dice.1, 1);
+        assert!(c.pos.acting.used_skills.is_empty());
+        // Declined re-roll: the first result stands, nothing more is asked.
+        let (mut c, mut e) = spg(&[2], 0);
+        assert_eq!(answer(&mut c, &mut e, Action::new(act::DECLINE_RE_ROLL, 0, 0)), Flow::Goto(Label::MISSED_PASS));
+        // A used team re-roll that fails again: the skill alone is asked about.
+        let (mut c, mut e) = spg(&[2, 2], 1);
+        assert_eq!(answer(&mut c, &mut e, Action::new(act::USE_RE_ROLL, 0, 0)), Flow::Continue);
+        assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (2, 0));
+        assert_eq!(answer(&mut c, &mut e, use_skill(SkillId::StrongPassingGame, true)), Flow::Goto(Label::INTERCEPT));
+        assert_eq!(c.dice.1, 2);
+        // A result the skill does not change asks nothing (a natural 1 stays a fumble).
+        let mut c = thrower_with(&[SkillId::StrongPassingGame], &[1]);
+        c.pos.players[THROWER as usize].stats[stat::ST] = 3;
+        assert_eq!(pass::start(&mut c, &mut pass_step(), &mut Fx::new()), Flow::Next);
+    }
+
+    /// step_pass.rs `execute_step` with a result left in the pass state and Strong Passing
+    /// Game (the merge of the stored result and the skill): the stored INACCURATE stands over a
+    /// 5 (accurate on its own), the skill would turn it, so the dialog is raised; the accept that
+    /// finds no re-roll asks about the skill against the stored result (`getModifyingSkill`
+    /// compares with `self.pass_result`, loaded from the pass state); the skill used evaluates
+    /// the same die with ST whatever is stored (`using_modifying`).
+    #[test]
+    fn strong_passing_game_over_a_stored_result() {
+        use crate::state::pass_result;
+        let mut c = thrower_with(&[SkillId::StrongPassingGame], &[5]);
+        c.pos.players[THROWER as usize].stats[stat::ST] = 3;
+        c.pos.turn[0].rerolls = 0;
+        c.pos.g.pass_result = pass_result::INACCURATE;
+        let mut e = pass_step();
+        assert_eq!(pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!((c.dice.1, c.pos.g.pass_result), (1, pass_result::INACCURATE));
+        assert_eq!(pass::command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut Fx::new()), Flow::Continue);
+        assert_eq!(c.dice.1, 1);
+        assert_eq!(pass::command(&mut c, &mut e, &use_skill(SkillId::StrongPassingGame, true), &mut Fx::new()), Flow::Goto(Label::INTERCEPT));
+        assert_eq!((c.dice.1, c.pos.g.pass_result), (1, pass_result::ACCURATE));
+        assert!(c.pos.acting.used_skills.has(SkillId::StrongPassingGame));
     }
 
     /// step_pass.rs `a_used_pass_reroll_is_spent_and_a_later_reentry_does_not_roll_again`: the
@@ -2706,6 +2910,32 @@ mod tests {
         let mut e = hmp_step();
         assert_eq!(hail_mary_pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
         assert_eq!(e.p[hail_mary_pass::MINIMUM_ROLL], 5);
+    }
+
+    /// The engine's StepInitPassing lets a HAIL_MARY_PASS thrower through without asking
+    /// whether he is the acting player (lizardman v skaven seed 11 of the self-play: the pass
+    /// block left the Hail Mary thrower in the pass state, the blocker's own throw was out of
+    /// range). The thrower throws; a team re-roll is the thrower's (`use_reroll(.., thrower)`).
+    #[test]
+    fn a_hail_mary_thrower_who_is_not_the_acting_player_throws() {
+        let mut c = hmp(&[], &[5]);
+        c.pos.acting.slot = MATE;
+        let mut e = hmp_step();
+        assert_eq!(hail_mary_pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        assert_eq!((c.pos.g.ball, c.pos.g.pass_result), (Coord::new(20, 3), crate::state::pass_result::INACCURATE));
+        // An accepted team re-roll: the thrower's (a Loner thrower rolls a 4 for it, then the
+        // fresh 5; for the acting player the 4 would be the Hail Mary die).
+        let mut c = hmp(&[SkillId::Loner], &[4, 5]);
+        c.pos.players[THROWER as usize].loner = 4;
+        c.pos.active_turn().rerolls = 1;
+        c.pos.acting.slot = MATE;
+        let mut e = hmp_step();
+        reroll::set_action(&mut e.p[hail_mary_pass::RR], 0, action::PASS);
+        reroll::set_source(&mut e.p[hail_mary_pass::RR], 0, source::TEAM);
+        e.p[hail_mary_pass::ROLL] = 1;
+        assert!(c.pos.players[THROWER as usize].has_prop(prop::HAS_TO_ROLL_TO_USE_TEAM_REROLL));
+        assert_eq!(hail_mary_pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        assert_eq!((c.dice.1, e.p[hail_mary_pass::ROLL]), (2, 5));
     }
 
     /// `modified_result_of_one_or_less_is_a_fumble`,

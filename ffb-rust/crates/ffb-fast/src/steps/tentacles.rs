@@ -308,15 +308,23 @@ mod tests {
         assert_eq!((c.pos.g.defender, fx.published(0)), (41, None));
     }
 
-    /// A failed roll of a Tentacles player with Pro, the Shadowing answer and a decided entry
-    /// are not held.
+    /// A failed roll of a Tentacles player with a single-die re-roll skill, the Shadowing
+    /// answer and a decided entry are not held. Pro is the acting player's only
+    /// (`util_server_re_roll.rs::re_roll_offer`: a player off the re-roll team gets no offer
+    /// past the skill term): the failed roll of a Tentacles player with Pro stands.
     #[test]
     fn what_is_unported() {
         let mut c = asked(1, 3, 3);
         let mut skills = *c.pos.players[40].skills();
-        skills.insert(SkillId::Pro);
+        skills.insert(SkillId::ThinkingMansTroll);
         c.pos.players[40].set_skills(skills);
         assert_eq!((answer(&mut c, 40).0, c.dice.1), (Flow::Unported, 1));
+        let mut c = asked(1, 3, 3);
+        let mut skills = *c.pos.players[40].skills();
+        skills.insert(SkillId::Pro);
+        c.pos.players[40].set_skills(skills);
+        assert_eq!((answer(&mut c, 40).0, c.dice.1), (Flow::Next, 1));
+        assert!(!c.pos.acting.flag(ap::HELD_IN_PLACE));
         let mut c = asked(6, 3, 3);
         let mut fx = Box::new(Fx::new());
         assert_eq!(command(&mut c, &mut entry(), &Action::new(act::SHADOW_CHOICE, 40, 0), &mut fx), Flow::Unported);

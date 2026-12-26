@@ -56,7 +56,9 @@ g.run(fx) -> Status                                          // a machine that h
 // Read
 g.status() -> Status
 g.pos() -> &Position             // for the encoder and the legal-action generator
-g.machine() -> &Machine<Action>  // ditto (legal(pos, machine, out) on fast-core-legal)
+g.machine() -> &Machine<Action>  // ditto
+g.ctx() -> &Ctx<D>               // position, dice and path together (legal::legal's input)
+g.legal(buf, scratch), g.apply_code(code, buf, seed, fx)   // fast-core-legal, see below
 g.waiting() -> Option<&Entry>
 g.path() -> &Path
 g.dice() -> &D,  g.dice_mut() -> &mut D
@@ -256,11 +258,51 @@ the used sets would need an incremental (Zobrist-style) key kept by `Board`'s se
 edits `board.rs` and `state.rs`, which this change keeps out of. It is the next step if the
 search finds the hash on its profile.
 
+## Legal actions on a `Game` (branch fast-core-legal)
+
+The generator (`LEGAL_ACTIONS.md`) is reached through two methods on `Game`, defined in
+`crates/ffb-fast/src/legal.rs` (so `game.rs` does not depend on the generator; `game.rs` only
+gained the accessor `g.ctx() -> &Ctx<D>`):
+
+```rust
+use ffb_fast::legal::{LegalBuf, Scratch, Status as Legal, Code};
+
+g.legal(&self, buf: &mut LegalBuf, s: &mut Scratch) -> legal::Status   // Listed / Unsupported(step) / Overflow / NoDecision
+g.apply_code(&mut self, code: Code, buf: &LegalBuf, seed: u64, fx: &mut Fx) -> game::Status   // Game<SeededDice>: decode + apply_seeded
+g.apply_code_own(&mut self, code: Code, buf: &LegalBuf, fx: &mut Fx) -> game::Status          // decode + apply on the game's own dice
+```
+
+A code is valid with the buffer of the list it came from (a move code names a square and a
+route length of that list's route table). `buf.prob(code)` is a move's route success
+probability. `Game::legal` on a game that is over, stopped or unported is `NoDecision` with an
+empty list.
+
+The reference loop (`crates/ffb-fast/src/legal/selfplay.rs`, `play_random`):
+
+```rust
+let mut fx = Box::new(Fx::new());
+let mut buf = Box::new(LegalBuf::new());
+let mut s = Box::new(Scratch::new());
+let (mut g, _) = ffb_fast_start::start_game(&home, &away, data25::BASELINE_OPTIONS, seed)?;
+while let game::Status::Decision(_) = g.status() {
+    match g.legal(&mut buf, &mut s) {
+        Legal::Listed => {
+            let code = buf.as_slice()[rng.below(buf.n)];
+            g.apply_code(code, &buf, rng.next(), &mut fx);
+        }
+        Legal::Unsupported(StepId::BuyInducements) => { g.apply_seeded(Action::new(act::BUY_NOTHING, 0, 0), rng.next(), &mut fx); }
+        _ => break,
+    }
+}
+```
+
+`fast-bench --selfplay` plays such games (`crates/ffb-fast-bridge/src/legal_selfplay.rs`) and
+prints how they ended and the end-to-end speed; results in `LEGAL_ACTIONS.md` (Self-play).
+
 ## What is missing
 
-- **Legal actions**: not here. `legal(pos, machine, out)` is built on branch `fast-core-legal`
-  (`LEGAL_ACTIONS_DESIGN.md`). Until it merges, a search can only replay agent actions or
-  build `Action`s by hand.
+- **Legal actions**: on branch `fast-core-legal` (above); the purchase dialog has no list yet
+  (`Unsupported(BuyInducements)`).
 - **Stand-alone start**: merged (`ffb_fast_start::start_game`, above). Not yet: players with
   advancement skills, hires of stars and mercenaries at BuyInducements (`STANDALONE_START.md`).
 - **Unported rules** hand back `Status::Unported(step)`. The game cannot go on natively; drop

@@ -136,47 +136,292 @@ fn handled_team(pos: &Position, handle_receiving_team: bool) -> bool {
 
 /// bb2025 `StepDwarfenWisdom`: `ffb-engine/src/step/bb2025/kickoff/step_dwarfen_wisdom.rs`.
 ///
-/// Ported: the team has no inducement with usage RESETUP_D3_PLAYERS and a use left: the next
-/// step. Unported: such an inducement (the confirm dialog, the d3, the re-setup), and a step
-/// met in DWARFEN_WISDOM mode.
+/// Ported whole (12-26), with `playersAtCoordinates` not held: without an inducement of usage
+/// RESETUP_D3_PLAYERS with a use left the step goes on. With one: the use-inducement dialog
+/// (the receiving team's step hands the play to that team first); `act::USE_INDUCEMENT` of no
+/// type or `act::ACKNOWLEDGE` declines (the play back, on); Dwarfen Wisdom used: the team's
+/// players on the pitch are the eligible ones, its other reserves go PRONE; nobody eligible:
+/// `leave`; else a d3, the allowed number (the roll, at most the eligible players), the
+/// DWARFEN_WISDOM player choice (`act::DWARFEN_WISDOM_CHOICE`): the chosen players join the
+/// selection, DWARFEN_WISDOM mode, the inducement used, the chosen players on the pitch to the
+/// reserves box, the team's others there inactive; the placements (`act::PLACE_PLAYER`, the
+/// step does not run); END_TURN / CONFIRM_SETUP in that mode: a legal setup leaves (the PRONE
+/// players back to RESERVE, the eligible players not chosen reactivated, KICKOFF mode, the play
+/// back), else it waits. Any other command waits.
+///
+/// Unported, as `playersAtCoordinates` is not held: a placement of an eligible player who was
+/// not chosen once the eligible players are known, and a selection of more players than allowed
+/// (with neither, `validDwarfenWisdom` holds: the players moved are chosen ones, no more than
+/// allowed). Also a choice that is empty or names a player who is not eligible (the engine
+/// throws), an inducement type other than Dwarfen Wisdom, and a use-inducement answer once
+/// the dialog was answered.
+///
+/// Payload: the flags, the roll, the allowed number and the team in one word; the eligible
+/// players (a bit a team slot) in two; the chosen players likewise in two.
 pub mod dwarfen_wisdom {
-    use super::handled_team;
-    use crate::dice::Dice;
+    use super::{handled_team, team_slots};
+    use crate::board::{Slot, TEAM_SLOTS};
+    use crate::dice::{Dice, RollKind};
     use crate::enums::{ParamKey, TurnMode};
     use crate::machine::{Flow, Fx, Param, Recv};
-    use crate::rules::Ctx;
+    use crate::pstate::{PRONE, RESERVE};
+    use crate::rules::{act, Action, Ctx};
     use crate::stack::Entry;
-    use crate::state::ind;
+    use crate::state::{ind, Position};
+    use crate::steps::end_turn::{put_player_into_box, set_turn_mode};
+    use crate::steps::init_inducement::ty;
+    use crate::steps::setup::{check_setup, setup_player};
     use crate::steps::{Field, FieldKind};
 
-    pub const HANDLE_RECEIVING_TEAM: usize = 0;
-    pub const ROLL: usize = 1;
-    pub const ALLOWED: usize = 2;
+    /// `handleReceivingTeam` (bit 0), `confirmed` (bit 1), `endTurn` (bit 2), `roll` (three bits
+    /// from [`ROLL_SHIFT`]), `nrOfPlayersAllowed` (three bits from [`ALLOWED_SHIFT`]), `teamId`
+    /// (two bits from [`TEAM_SHIFT`]: 0 none, 1 away, 2 home), `inducementType` (bit
+    /// [`TYPE_SHIFT`]: Dwarfen Wisdom chosen).
+    pub const STATE: usize = 0;
+    pub const HANDLE_RECEIVING_TEAM: usize = STATE;
+    pub const S_RECEIVING: i16 = 1;
+    pub const S_CONFIRMED: i16 = 2;
+    pub const S_END_TURN: i16 = 4;
+    pub const ROLL_SHIFT: u8 = 3;
+    pub const ALLOWED_SHIFT: u8 = 6;
+    pub const TEAM_SHIFT: u8 = 9;
+    pub const TYPE_SHIFT: u8 = 11;
+    pub const S_TYPE: i16 = 1 << TYPE_SHIFT;
+    /// `eligiblePlayerIds`: a bit a team slot, the low 16 here and the high 16 in the next word.
+    pub const ELIGIBLE: usize = 1;
+    /// `playerIdsSelected`, as [`ELIGIBLE`].
+    pub const SELECTED: usize = 3;
+
+    /// The one inducement type of usage RESETUP_D3_PLAYERS (bb2025).
+    pub const TYPE_NAMES: &[&str] = &["dwarfenWisdom"];
 
     pub const FIELDS: &[Field] = &[
-        Field::flag("handleReceivingTeam", HANDLE_RECEIVING_TEAM),
-        Field::new("roll", ROLL, FieldKind::Int, 0),
-        Field::new("nrOfPlayersAllowed", ALLOWED, FieldKind::Int, 0),
+        Field::bit("handleReceivingTeam", STATE, 0),
+        Field::bit("confirmed", STATE, 1),
+        Field::bit("endTurn", STATE, 2),
+        Field::new("roll", STATE, FieldKind::Int, 0).packed(ROLL_SHIFT, 3),
+        Field::new("nrOfPlayersAllowed", STATE, FieldKind::Int, 0).packed(ALLOWED_SHIFT, 3),
+        Field::new("teamId", STATE, FieldKind::HomeTeam, 0).plus_one().packed(TEAM_SHIFT, 2),
+        Field::new("inducementType", STATE, FieldKind::Names(TYPE_NAMES), 0).plus_one().packed(TYPE_SHIFT, 1),
+        Field::new("eligiblePlayerIds", ELIGIBLE, FieldKind::PlayerSet, 0),
+        Field::new("playerIdsSelected", SELECTED, FieldKind::PlayerSet, 0),
     ];
-    pub const UNSET: &[&str] =
-        &["confirmed", "endTurn", "teamId", "inducementType", "playersAtCoordinates", "playerIdsSelected", "eligiblePlayerIds"];
+    /// `playersAtCoordinates` is not held: while a ported path waits it is the eligible players
+    /// on their squares, a chosen player anywhere in DWARFEN_WISDOM mode (the bridge checks it,
+    /// `view::kickoff_coordinates`).
+    pub const UNSET: &[&str] = &["playersAtCoordinates"];
 
-    pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
-        let pos = &ctx.pos;
-        if pos.g.turn_mode == TurnMode::DwarfenWisdom {
-            return Flow::Unported;
+    fn bits(e: &Entry, at: usize) -> u32 {
+        e.p[at] as u16 as u32 | (e.p[at + 1] as u16 as u32) << 16
+    }
+
+    fn set_bits(e: &mut Entry, at: usize, b: u32) {
+        e.p[at] = b as u16 as i16;
+        e.p[at + 1] = (b >> 16) as u16 as i16;
+    }
+
+    pub fn eligible(e: &Entry) -> u32 {
+        bits(e, ELIGIBLE)
+    }
+
+    pub fn selected(e: &Entry) -> u32 {
+        bits(e, SELECTED)
+    }
+
+    pub fn allowed(e: &Entry) -> i32 {
+        (e.p[STATE] >> ALLOWED_SHIFT & 7) as i32
+    }
+
+    pub fn roll(e: &Entry) -> i32 {
+        (e.p[STATE] >> ROLL_SHIFT & 7) as i32
+    }
+
+    /// The team the step handles (home?), once set.
+    fn team(e: &Entry) -> Option<bool> {
+        match e.p[STATE] >> TEAM_SHIFT & 3 {
+            0 => None,
+            t => Some(t == 2),
         }
-        let home = handled_team(pos, e.p[HANDLE_RECEIVING_TEAM] != 0);
-        if pos.turn[!home as usize].inducements & ind::RESETUP != 0 {
-            return Flow::Unported;
+    }
+
+    fn receiving(e: &Entry) -> bool {
+        e.p[STATE] & S_RECEIVING != 0
+    }
+
+    /// The team bit of `slot` (slot % TEAM_SLOTS) when it is a player of `home`, else 0.
+    fn team_bit(slot: i16, home: bool) -> u32 {
+        if slot < 0 || slot as usize >= crate::board::SLOTS || crate::board::is_home_slot(slot as Slot) != home {
+            return 0;
+        }
+        1 << (slot as usize % TEAM_SLOTS)
+    }
+
+    /// `execute_step`.
+    fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry) -> Flow {
+        if ctx.pos.g.turn_mode == TurnMode::DwarfenWisdom {
+            let Some(home) = team(e) else { return Flow::Unported };
+            let pos = &mut ctx.pos;
+            if e.p[STATE] & S_END_TURN != 0 {
+                e.p[STATE] &= !S_END_TURN;
+                // `validDwarfenWisdom` holds (see the module text): the setup decides.
+                if check_setup(pos, pos.g.home_playing, 0) {
+                    return leave(pos, e, home);
+                }
+            } else {
+                // `use_inducement`: the one use of Dwarfen Wisdom.
+                if e.p[STATE] & S_TYPE != 0 {
+                    pos.turn[!home as usize].inducements &= !ind::RESETUP;
+                }
+                let chosen = selected(e);
+                for s in team_slots(home) {
+                    if !pos.board.coord(s as Slot).is_on_pitch() {
+                        continue;
+                    }
+                    let Some(st) = pos.board.state(s as Slot) else { continue };
+                    if chosen >> (s % TEAM_SLOTS) & 1 == 1 {
+                        pos.board.set_state(s as Slot, st.change_base(RESERVE));
+                        put_player_into_box(pos, s as Slot);
+                    } else {
+                        pos.board.set_state(s as Slot, st.change_active(false));
+                    }
+                }
+            }
+            return Flow::Continue;
+        }
+        let home = match team(e) {
+            Some(h) => h,
+            None => {
+                let h = handled_team(&ctx.pos, receiving(e));
+                e.p[STATE] |= (h as i16 + 1) << TEAM_SHIFT;
+                h
+            }
+        };
+        if ctx.pos.turn[!home as usize].inducements & ind::RESETUP == 0 {
+            return Flow::Next;
+        }
+        if e.p[STATE] & S_CONFIRMED == 0 {
+            if receiving(e) {
+                ctx.pos.g.home_playing = !ctx.pos.g.home_playing;
+            }
+            // The use-inducement dialog.
+            return Flow::Continue;
+        }
+        if e.p[STATE] & S_TYPE == 0 {
+            if receiving(e) {
+                ctx.pos.g.home_playing = !ctx.pos.g.home_playing;
+            }
+            return Flow::Next;
+        }
+        set_bits(e, SELECTED, 0);
+        let pos = &mut ctx.pos;
+        let mut found = 0u32;
+        for s in team_slots(home) {
+            if pos.board.coord(s as Slot).is_on_pitch() {
+                found |= 1 << (s % TEAM_SLOTS);
+            } else if let Some(st) = pos.board.state(s as Slot) {
+                if st.base() == RESERVE {
+                    pos.board.set_state(s as Slot, st.change_base(PRONE));
+                }
+            }
+        }
+        set_bits(e, ELIGIBLE, found);
+        if found == 0 {
+            return leave(pos, e, home);
+        }
+        let roll = ctx.dice.d3(RollKind::Kickoff);
+        let allowed = roll.min(found.count_ones() as i32);
+        e.p[STATE] = (e.p[STATE] & !(7 << ROLL_SHIFT | 7 << ALLOWED_SHIFT))
+            | (roll as i16 & 7) << ROLL_SHIFT
+            | (allowed as i16 & 7) << ALLOWED_SHIFT;
+        // The DWARFEN_WISDOM player choice.
+        Flow::Continue
+    }
+
+    /// `leave` (DWARFEN_WISDOM_REACTIVATE on).
+    fn leave(pos: &mut Position, e: &Entry, home: bool) -> Flow {
+        let (eligible, chosen) = (eligible(e), selected(e));
+        for s in team_slots(home) {
+            let Some(st) = pos.board.state(s as Slot) else { continue };
+            let bit = 1u32 << (s % TEAM_SLOTS);
+            if st.base() == PRONE {
+                pos.board.set_state(s as Slot, st.change_base(RESERVE));
+            } else if eligible & bit != 0 && chosen & bit == 0 && !st.is_active() {
+                pos.board.set_state(s as Slot, st.change_active(true));
+            }
+        }
+        set_turn_mode(pos, TurnMode::Kickoff);
+        if receiving(e) {
+            pos.g.home_playing = !pos.g.home_playing;
         }
         Flow::Next
+    }
+
+    pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
+        execute(ctx, e)
+    }
+
+    /// `handle_command`.
+    pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, _fx: &mut Fx) -> Flow {
+        let dw_mode = ctx.pos.g.turn_mode == TurnMode::DwarfenWisdom;
+        match a.kind {
+            act::USE_INDUCEMENT | act::ACKNOWLEDGE => {
+                if a.kind == act::ACKNOWLEDGE && e.p[STATE] & S_CONFIRMED != 0 {
+                    return Flow::Continue;
+                }
+                if e.p[STATE] & S_CONFIRMED != 0 {
+                    return Flow::Unported;
+                }
+                let t = if a.kind == act::USE_INDUCEMENT { a.a } else { ty::NONE };
+                match t {
+                    ty::NONE => e.p[STATE] &= !S_TYPE,
+                    ty::DWARFEN_WISDOM => e.p[STATE] |= S_TYPE,
+                    _ => return Flow::Unported,
+                }
+                e.p[STATE] |= S_CONFIRMED;
+            }
+            // CLIENT_END_TURN, valid only in DWARFEN_WISDOM mode (END_TURN_COMMAND_VALIDATOR).
+            act::END_TURN | act::CONFIRM_SETUP if dw_mode => e.p[STATE] |= S_END_TURN,
+            act::PLACE_PLAYER => {
+                if a.a < 0 || a.a as usize >= crate::board::SLOTS {
+                    return Flow::Unported;
+                }
+                if let Some(home) = team(e) {
+                    if team_bit(a.a, home) & eligible(e) & !selected(e) != 0 {
+                        return Flow::Unported;
+                    }
+                }
+                setup_player(&mut ctx.pos, a.a as Slot, crate::geom::Coord::unpack(a.b));
+                return Flow::Continue;
+            }
+            act::DWARFEN_WISDOM_CHOICE => {
+                let Some(home) = team(e) else { return Flow::Unported };
+                let mut chosen = 0u32;
+                for c in a.path.as_slice() {
+                    let b = team_bit(c.x as i16, home);
+                    if b == 0 || b & eligible(e) == 0 {
+                        return Flow::Unported;
+                    }
+                    chosen |= b;
+                }
+                if chosen == 0 {
+                    return Flow::Unported;
+                }
+                let all = selected(e) | chosen;
+                if all.count_ones() as i32 > allowed(e) {
+                    return Flow::Unported;
+                }
+                set_bits(e, SELECTED, all);
+                set_turn_mode(&mut ctx.pos, TurnMode::DwarfenWisdom);
+            }
+            _ => return Flow::Continue,
+        }
+        execute(ctx, e)
     }
 
     /// `set_parameter`: HANDLE_RECEIVING_TEAM, not consumed.
     pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         if p.key == ParamKey::HandleReceivingTeam {
-            e.p[HANDLE_RECEIVING_TEAM] = p.v as i16;
+            e.p[STATE] = (e.p[STATE] & !S_RECEIVING) | (p.v != 0) as i16;
         }
         Recv::Pass
     }
@@ -1926,21 +2171,133 @@ mod tests {
         Ctx { pos: Position::blank(), dice: SeededDice::new(0), path: Path::EMPTY }
     }
 
-    /// step_dwarfen_wisdom.rs: without the inducement the step goes on for either team; with a
-    /// use left it is the dialog.
+    /// step_dwarfen_wisdom.rs `without_a_dwarfen_wisdom_inducement_the_step_passes`: no die;
+    /// the away team's inducement is met by the receiving team's step (home kicks), which shows
+    /// the dialog with the play handed to that team.
     #[test]
     fn dwarfen_wisdom_without_the_inducement_goes_on() {
         let mut c = ctx();
+        c.pos.g.home_playing = true;
         let mut e = Entry::new(StepId::DwarfenWisdom);
         assert_eq!(dwarfen_wisdom::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
-        // the away team's inducement: the receiving team's step meets it
         c.pos.turn[1].inducements = ind::RESETUP;
+        let mut e = Entry::new(StepId::DwarfenWisdom);
         assert_eq!(dwarfen_wisdom::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        assert_eq!(c.dice.calls, 0);
+        let mut e = Entry::new(StepId::DwarfenWisdom);
         dwarfen_wisdom::set_param(&mut e, &Param { key: ParamKey::HandleReceivingTeam, v: 1 });
-        assert_eq!(dwarfen_wisdom::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
-        c.pos.turn[1].inducements = 0;
-        c.pos.g.turn_mode = TurnMode::DwarfenWisdom;
-        assert_eq!(dwarfen_wisdom::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        assert_eq!(dwarfen_wisdom::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert!(!c.pos.g.home_playing, "the receiving team plays the dialog");
+        assert_eq!(e.p[dwarfen_wisdom::STATE] >> dwarfen_wisdom::TEAM_SHIFT & 3, 1);
+    }
+
+    /// Home kicks with two players on the line and one in reserve; home holds Dwarfen Wisdom.
+    fn wisdom_ctx() -> Ctx<SeededDice> {
+        let mut c = ctx();
+        c.pos.g.home_playing = true;
+        c.pos.g.turn_mode = TurnMode::Kickoff;
+        c.pos.g.max_players_on_field = 2;
+        c.pos.g.min_players_on_los = 2;
+        c.pos.g.max_players_in_wide_zone = 2;
+        stand(&mut c, 0, Coord::new(12, 7));
+        stand(&mut c, 1, Coord::new(12, 8));
+        c.pos.board.set_coord(2, Coord::new(RSV_HOME_X, 0));
+        c.pos.board.set_state(2, PState(RESERVE));
+        c.pos.turn[0].inducements = ind::RESETUP;
+        c
+    }
+
+    /// step_dwarfen_wisdom.rs `a_declined_dialog_leaves_and_restores_the_playing_team`: the
+    /// receiving team's dialog declined (no type, or the acknowledge) leaves with the play back.
+    #[test]
+    fn a_declined_wisdom_dialog_leaves_and_restores_the_playing_team() {
+        for decline in [Action::new(act::USE_INDUCEMENT, crate::steps::init_inducement::ty::NONE, 0), Action::new(act::ACKNOWLEDGE, 0, 0)] {
+            let mut c = wisdom_ctx();
+            c.pos.g.home_playing = false; // home receives
+            let mut e = Entry::new(StepId::DwarfenWisdom);
+            dwarfen_wisdom::set_param(&mut e, &Param { key: ParamKey::HandleReceivingTeam, v: 1 });
+            assert_eq!(dwarfen_wisdom::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+            assert!(c.pos.g.home_playing);
+            // another command keeps the dialog
+            assert_eq!(dwarfen_wisdom::command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut Fx::new()), Flow::Continue);
+            assert_eq!(dwarfen_wisdom::command(&mut c, &mut e, &decline, &mut Fx::new()), Flow::Next);
+            assert!(!c.pos.g.home_playing);
+            assert_eq!((c.dice.calls, c.pos.turn[0].inducements), (0, ind::RESETUP));
+        }
+    }
+
+    /// step_dwarfen_wisdom.rs `the_re_setup_reactivates_locked_players_only_from_its_switch`
+    /// (the newest revision): used -> a d3, the players on the pitch eligible, the reserve
+    /// PRONE; the choice boxes the chosen, deactivates the rest, uses the inducement; the chosen
+    /// back on his square and END_TURN leave: PRONE back to RESERVE, KICKOFF mode, the locked
+    /// player active again.
+    #[test]
+    fn the_wisdom_re_setup_reactivates_the_locked_players() {
+        use crate::steps::init_inducement::ty;
+        let mut c = wisdom_ctx();
+        let mut e = Entry::new(StepId::DwarfenWisdom);
+        assert_eq!(dwarfen_wisdom::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        let used = Action::new(act::USE_INDUCEMENT, ty::DWARFEN_WISDOM, 0);
+        assert_eq!(dwarfen_wisdom::command(&mut c, &mut e, &used, &mut Fx::new()), Flow::Continue);
+        let roll = dwarfen_wisdom::roll(&e);
+        assert!((1..=3).contains(&roll));
+        assert_eq!((c.dice.calls, dwarfen_wisdom::allowed(&e)), (1, roll.min(2)));
+        assert_eq!(dwarfen_wisdom::eligible(&e), 0b11);
+        assert_eq!(c.pos.board.state(2).unwrap().base(), crate::pstate::PRONE);
+        // a player who is not eligible, or nobody: the engine throws
+        let choose = |slots: &[Slot]| Action { path: crate::steps::pick_me_up::selection(slots).unwrap(), ..Action::new(act::DWARFEN_WISDOM_CHOICE, 0, 0) };
+        assert_eq!(dwarfen_wisdom::command(&mut c, &mut e.clone(), &choose(&[2]), &mut Fx::new()), Flow::Unported);
+        assert_eq!(dwarfen_wisdom::command(&mut c, &mut e.clone(), &choose(&[]), &mut Fx::new()), Flow::Unported);
+        assert_eq!(dwarfen_wisdom::command(&mut c, &mut e, &choose(&[0]), &mut Fx::new()), Flow::Continue);
+        assert_eq!(c.pos.g.turn_mode, TurnMode::DwarfenWisdom);
+        assert_eq!(c.pos.board.state(0).unwrap().base(), RESERVE);
+        assert!(c.pos.board.coord(0).is_box());
+        assert!(!c.pos.board.state(1).unwrap().is_active());
+        assert_eq!(c.pos.turn[0].inducements & ind::RESETUP, 0);
+        // the locked player moves: not held
+        let place1 = Action::new(act::PLACE_PLAYER, 1, Coord::new(10, 7).pack());
+        assert_eq!(dwarfen_wisdom::command(&mut c, &mut e.clone(), &place1, &mut Fx::new()), Flow::Unported);
+        // the chosen one back on his square, then the end
+        let place0 = Action::new(act::PLACE_PLAYER, 0, Coord::new(12, 7).pack());
+        assert_eq!(dwarfen_wisdom::command(&mut c, &mut e, &place0, &mut Fx::new()), Flow::Continue);
+        assert_eq!(dwarfen_wisdom::command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut Fx::new()), Flow::Next);
+        assert_eq!(c.pos.g.turn_mode, TurnMode::Kickoff);
+        assert_eq!(c.pos.board.state(2).unwrap().base(), RESERVE);
+        assert!(c.pos.board.state(1).unwrap().is_active());
+        assert_eq!(c.dice.calls, 1);
+    }
+
+    /// step_dwarfen_wisdom.rs: an illegal re-setup (the chosen player left in the box) keeps the
+    /// step waiting; a second choice past the allowed number is not held.
+    #[test]
+    fn an_illegal_wisdom_re_setup_waits() {
+        use crate::steps::init_inducement::ty;
+        let mut c = wisdom_ctx();
+        let mut e = Entry::new(StepId::DwarfenWisdom);
+        dwarfen_wisdom::start(&mut c, &mut e, &mut Fx::new());
+        dwarfen_wisdom::command(&mut c, &mut e, &Action::new(act::USE_INDUCEMENT, ty::DWARFEN_WISDOM, 0), &mut Fx::new());
+        let choose = |slots: &[Slot]| Action { path: crate::steps::pick_me_up::selection(slots).unwrap(), ..Action::new(act::DWARFEN_WISDOM_CHOICE, 0, 0) };
+        let allowed = dwarfen_wisdom::allowed(&e);
+        if allowed < 2 {
+            assert_eq!(dwarfen_wisdom::command(&mut c, &mut e.clone(), &choose(&[0, 1]), &mut Fx::new()), Flow::Unported);
+        }
+        dwarfen_wisdom::command(&mut c, &mut e, &choose(&[0]), &mut Fx::new());
+        assert_eq!(dwarfen_wisdom::command(&mut c, &mut e, &Action::new(act::CONFIRM_SETUP, 0, 0), &mut Fx::new()), Flow::Continue);
+        assert_eq!(e.p[dwarfen_wisdom::STATE] & dwarfen_wisdom::S_END_TURN, 0);
+        assert_eq!(c.pos.g.turn_mode, TurnMode::DwarfenWisdom);
+        // an answer to the dialog after it was answered is not held
+        let again = Action::new(act::USE_INDUCEMENT, ty::DWARFEN_WISDOM, 0);
+        assert_eq!(dwarfen_wisdom::command(&mut c, &mut e, &again, &mut Fx::new()), Flow::Unported);
+    }
+
+    /// step_dwarfen_wisdom.rs `an_end_turn_outside_the_re_setup_is_ignored_from_the_validator_switch`.
+    #[test]
+    fn an_end_turn_outside_the_wisdom_re_setup_is_ignored() {
+        let mut c = wisdom_ctx();
+        let mut e = Entry::new(StepId::DwarfenWisdom);
+        dwarfen_wisdom::start(&mut c, &mut e, &mut Fx::new());
+        assert_eq!(dwarfen_wisdom::command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut Fx::new()), Flow::Continue);
+        assert_eq!(e.p[dwarfen_wisdom::STATE] & dwarfen_wisdom::S_END_TURN, 0);
     }
 
     /// engine: step_init_kickoff.rs::start_returns_next_step_and_pushes_two_inducement_sequences

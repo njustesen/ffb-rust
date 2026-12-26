@@ -110,6 +110,7 @@ pub fn player_data(proto: &Proto, slots: &Slots) -> PlayerData {
             d.hates |= 1u64 << i;
         }
     }
+    d.hatred = hatred_bits(proto.hatred, &slots.customs);
     for k in proto.keywords {
         d.keywords |= slots.keyword(k).map_or(unheld, |i| 1u64 << i);
     }
@@ -132,6 +133,31 @@ pub fn player_data(proto: &Proto, slots: &Slots) -> PlayerData {
     let tandem = ffb_fast::enums::SkillId::WorkingInTandem as u8;
     d.tandem = ffb_fast::state::tandem::of(proto.start.iter().find(|(s, _)| *s == tandem).and_then(|(_, v)| *v));
     d
+}
+
+/// `PlayerData::hatred` of a player whose skill with `canRerollSingleSkull` has the value
+/// `value` (without the temporary ones; "" for none), in a match with the custom keywords
+/// `customs` (`SlotMap::customs`): `evaluateHatredAvailability` tests whether the value in lower
+/// case holds the defender's keyword in lower case, and a keyword of a position is its
+/// official name or its custom key in any case (the bridge refuses one that is not,
+/// `convert::player_data`). [`keyword::UNHELD`] for any non-empty value.
+pub fn hatred_bits(value: &str, customs: &[String]) -> u64 {
+    let v = value.to_lowercase();
+    if v.is_empty() {
+        return 0;
+    }
+    let mut bits = keyword::UNHELD;
+    for (i, n) in keyword::NAMES.iter().enumerate() {
+        if v.contains(&n.to_lowercase()) {
+            bits |= 1u64 << i;
+        }
+    }
+    for (j, c) in customs.iter().enumerate().take(keyword::CUSTOMS) {
+        if v.contains(c.as_str()) {
+            bits |= 1u64 << (keyword::OFFICIAL + j);
+        }
+    }
+    bits
 }
 
 /// The player modifier of a stat increase (bb2025: the bb2020 AG, PA, ST modifiers and the
@@ -728,6 +754,18 @@ mod tests {
     /// `new_full_pregame` of the lineman teams: the players boxed home then away in list order
     /// (`util_box.rs` `box_all_players_at_game_start`), the start sequence rolls two d3 and two
     /// d6 and stops at the coin toss with the game ACTIVE.
+    /// `evaluateHatredAvailability`'s `hated.contains(keyword.to_lowercase())`: a keyword name is
+    /// found inside a longer value ("Elf" in "High Elf"), a custom key too, any case; an empty
+    /// value hates nothing.
+    #[test]
+    fn hatred_bits_are_the_keywords_inside_the_value() {
+        let customs = ["dark elf".to_string()];
+        assert_eq!(hatred_bits("High Elf;DARK ELF", &customs), keyword::UNHELD | 1 << 11 | 1 << keyword::OFFICIAL);
+        assert_eq!(hatred_bits("Undead", &customs), keyword::UNHELD | 1 << 36);
+        assert_eq!(hatred_bits("troll slayer", &[]), keyword::UNHELD | 1 << 35);
+        assert_eq!(hatred_bits("", &customs), 0);
+    }
+
     #[test]
     fn the_lineman_game_starts_at_the_coin_toss() {
         let home = TeamSpec::lineman("home", "lineman");
@@ -772,6 +810,55 @@ mod tests {
         assert!(matches!(st, Status::Decision(_)), "{st:?}");
         assert_ne!(f.hash(), g.hash());
         assert_eq!(g.status().decision().map(|d| d.step), Some(ffb_fast::enums::StepId::CoinChoice));
+    }
+
+    /// A zap's original player lives in the table the zapped game's position refers to
+    /// (`players::Raise::zap_slot`): a fork copies that reference, a sibling fork keeps its own.
+    /// Zapping in one fork changes nothing of the other; while zapped the forks hash apart; the
+    /// drive end (`end_turn::unzap_players`, as `StepEndTurn` runs it) puts the original back in
+    /// the zapped fork and leaves the other untouched, and the two are then the same game again
+    /// (the table without the zap is the table of before, kept once per content).
+    #[test]
+    fn a_zap_in_one_fork_never_reaches_its_sibling() {
+        use ffb_fast::steps::{end_turn::unzap_players, special_effect::zapped};
+        let home = TeamSpec::lineman("home", "lineman");
+        let away = TeamSpec::lineman("away", "lineman");
+        let (g, _) = start_game(&home, &away, data25::BASELINE_OPTIONS, 3).unwrap();
+        let (mut a, mut b) = (g.clone(), g.clone());
+        let frog: Slot = 3;
+        let orig = g.pos().players[frog as usize];
+        {
+            // The ZAP branch's table change (`special_effect::zap_player`).
+            let pos = &mut a.parts_mut().1.pos;
+            assert_eq!(pos.players.raise().zap_plain >> frog & 1, 1);
+            let raise = pos.players.raise().with_zapped(frog, orig).unwrap();
+            let mut t = *pos.players;
+            t[frog as usize] = zapped(&orig);
+            pos.players = pos.players.remade(&t, &raise).unwrap();
+            pos.g.zapped[0] |= 1 << frog;
+        }
+        assert_ne!(a.pos().players[frog as usize], orig);
+        assert_eq!(b.pos().players[frog as usize], orig);
+        assert_eq!(b.pos().players.identity(), g.pos().players.identity());
+        assert_eq!(b.pos().players.raise().zap_slot, [NO_SLOT; ffb_fast::players::ZAP_HELD]);
+        assert_ne!(a.pos().players.identity(), b.pos().players.identity());
+        assert_ne!(a.hash(), b.hash());
+        // A fork of the zapped game holds the zap; a fork of the other does not.
+        let mut c = b.clone();
+        c.copy_from(&a);
+        assert_eq!(c.hash(), a.hash());
+        assert_eq!(c.pos().players.raise().zap_slot[0], frog);
+        // The drive end in both.
+        unzap_players(&mut a.parts_mut().1.pos);
+        unzap_players(&mut b.parts_mut().1.pos);
+        assert_eq!(a.pos().players[frog as usize], orig);
+        assert_eq!(a.pos().g.zapped, [0; 2]);
+        assert_eq!(b.pos().players.identity(), g.pos().players.identity());
+        assert_eq!(b.hash(), g.hash());
+        assert_eq!(a.pos().players.identity(), g.pos().players.identity());
+        assert_eq!(a.hash(), b.hash());
+        // The fork taken while zapped still holds its zap.
+        assert_eq!(c.pos().players[frog as usize], zapped(&orig));
     }
 
     /// Advancements as `make_team_from_file` adds them: a skill held once, the stat increases

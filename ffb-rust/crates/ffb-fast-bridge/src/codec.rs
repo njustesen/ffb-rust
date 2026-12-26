@@ -258,6 +258,7 @@ fields!(TurnData {
     biased_refs,
     mortuary_left,
     plague_regen_left,
+    pastries_left,
 });
 impl Fill for TurnData {
     const FILL: Self = TurnData::BLANK;
@@ -275,7 +276,7 @@ impl Fill for TargetSel {
     const FILL: Self = TargetSel::NEW;
 }
 
-fields!(Raise { held, n, missing, slot, cands, hires, zap_plain });
+fields!(Raise { held, n, missing, slot, cands, hires, zap_plain, zap_slot, zap_orig });
 
 fields!(Hires { held, n, kind, key, name, cost, trainable, data, hireable, merc_skill_cost, both, trainable_slots, kind_slots, name_slots, rookies_held, rookie_n, rookie, rookie_trainable });
 
@@ -431,6 +432,7 @@ impl Code for PlayerData {
             niggling,
             get_even,
             hates,
+            hatred,
             keywords,
             animosity,
             animosity_all,
@@ -454,6 +456,7 @@ impl Code for PlayerData {
         niggling.put(o);
         get_even.put(o);
         hates.put(o);
+        hatred.put(o);
         keywords.put(o);
         animosity.put(o);
         animosity_all.put(o);
@@ -478,6 +481,7 @@ impl Code for PlayerData {
         p.niggling = Code::get(i)?;
         p.get_even = Code::get(i)?;
         p.hates = Code::get(i)?;
+        p.hatred = Code::get(i)?;
         p.keywords = Code::get(i)?;
         p.animosity = Code::get(i)?;
         p.animosity_all = Code::get(i)?;
@@ -672,6 +676,7 @@ mod tests {
         p.niggling = r.byte() as i8;
         p.get_even = r.next();
         p.hates = r.next() << 7;
+        p.hatred = r.next() << 9;
         p.keywords = r.next() << 3;
         p.animosity = r.next() << 5;
         p.animosity_all = r.bit();
@@ -818,6 +823,7 @@ mod tests {
                 t.biased_refs = r.byte() as i8;
                 t.mortuary_left = r.byte() as i8;
                 t.plague_regen_left = r.byte() as i8;
+                t.pastries_left = r.byte() as i8;
             }
             q.g.status = GameStatus::ALL[r.below(GameStatus::COUNT as u64) as usize];
             q.g.turn_mode = TurnMode::ALL[r.below(TurnMode::COUNT as u64) as usize];
@@ -937,6 +943,11 @@ mod tests {
             }
             raise.hires.merc_skill_cost = r.next() as u16;
             raise.zap_plain = r.next();
+            // Random zapped players: a slot or none, and the player before the zap.
+            for z in 0..ffb_fast::players::ZAP_HELD {
+                raise.zap_slot[z] = if r.bit() { r.below(SLOTS as u64) as Slot } else { NO_SLOT };
+                raise.zap_orig[z] = random_player(&mut r);
+            }
             for s in 0..SLOTS {
                 raise.hires.trainable_slots[s] = r.byte();
                 raise.hires.kind_slots[s] = r.byte();
@@ -1012,7 +1023,7 @@ mod tests {
     fn the_types_with_private_fields_have_the_fields_this_file_writes() {
         let sizes = [size_of::<PlayerData>(), size_of::<Board>(), size_of::<MoveSquares>(), size_of::<Overlay>()];
         println!("CODEC sizes PlayerData Board MoveSquares Overlay: {sizes:?}");
-        assert_eq!(size_of::<PlayerData>(), 152, "PlayerData changed: see Code for PlayerData");
+        assert_eq!(size_of::<PlayerData>(), 160, "PlayerData changed: see Code for PlayerData");
         assert_eq!(size_of::<Board>(), 1680, "Board changed: see put_board / get_board");
         assert_eq!(size_of::<MoveSquares>(), 97, "MoveSquares changed: see Code for MoveSquares");
         assert_eq!(size_of::<Overlay>(), 25, "Overlay changed: see Code for Overlay");

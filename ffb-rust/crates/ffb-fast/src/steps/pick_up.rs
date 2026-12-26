@@ -36,7 +36,8 @@
 //! the dialog); an offer `crate::reroll` does not decide; an accepted re-roll that is not the
 //! team re-roll (a single-die skill, Pro, the mascot); a re-roll answer while the step does
 //! not wait (any other command runs the step again); a failed Secure the Ball roll of a
-//! picker who is not the acting player. His other failed roll: `rescue_other`.
+//! picker who is not the acting player. His other failed roll (the player on the ball after
+//! Trickster): `rescue_other`, which with no re-roll of any kind for him is the failure.
 //!
 //! The picker is the player on the ball (PLAYER_ON_BALL_ID, which Trickster publishes), else
 //! the acting player.
@@ -202,7 +203,8 @@ fn pick_up<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secu
             }
             return Flow::Next;
         }
-        // `offer_rescue`.
+        // `offer_rescue`. For a picker who is not the acting player (the player on the ball
+        // after Trickster) the re-roll skill and the dialog are his: `rescue_other`.
         if slot != ctx.pos.acting.slot {
             return rescue_other(ctx, e, fx, slot, secure);
         }
@@ -806,7 +808,7 @@ mod tests {
 
     /// step_pick_up.rs `pickup_player_id` (the override first) and the Trickster's optional
     /// pick-up: the player on the ball picks up; CLIENT_PICK_UP_CHOICE sets `attemptPickUp`.
-    /// His failed roll is not held.
+    /// His failed roll: `rescue_other`.
     #[test]
     fn the_player_on_the_ball_picks_up() {
         let on_ball_entry = || {
@@ -831,12 +833,25 @@ mod tests {
         let mut e = on_ball_entry();
         assert_eq!(command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut Fx::new()), Flow::Next);
         assert_eq!((c.dice.main_calls(), c.pos.g.ball_moving), (1, false));
-        // A 2, an opponent without a re-roll: the failure, the next step (optional).
+        // A 2 by a player of the other team without a re-roll skill: `offer_rescue` raises no
+        // dialog (no team re-roll, no mascot, no Pro for him), the failure of the optional
+        // pick-up: the next step, FEEDING_ALLOWED false and the mode, no END_TURN.
         let mut c = rig(&[2]);
         c.pos.turn[1].rerolls = 2;
         let mut e = on_ball_entry();
-        assert_eq!(command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut Fx::new()), Flow::Next);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut fx), Flow::Next);
         assert_eq!((c.dice.main_calls(), c.pos.g.ball_moving, c.pos.turn[1].rerolls), (1, true, 2));
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::FeedingAllowed, v: 0 }));
+        assert_eq!(fx.published(1), Some(Param { key: ParamKey::CatchScatterThrowInMode, v: FAILED_PICK_UP }));
+        assert!(fx.published(2).is_none());
+        // Consummate Professional (`find_options`): not held.
+        let mut c = rig(&[2]);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::ConsummateProfessional);
+        c.pos.players[40].set_skills(skills);
+        let mut e = on_ball_entry();
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut Fx::new()), Flow::Unported);
         // His Sure Hands (find_player_reroll_source) re-rolls at once.
         let mut c = rig(&[2, 3]);
         let mut skills = SkillSet::EMPTY;

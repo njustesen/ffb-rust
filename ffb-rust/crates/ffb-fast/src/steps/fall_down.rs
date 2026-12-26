@@ -5,7 +5,8 @@
 //! fall next to an arm bar player, `injury::handle_drop_jump` for a failed jump, the square
 //! left being its vacated square; the armour and injury dice) published as a
 //! drop-player context (mode ATTACKER, eligible for Safe Pair of Hands, `end_turn` outside a
-//! pass block).
+//! pass block); the crowd push of a Ball and Chain player off the pitch
+//! (`injury::handle_crowd_fall`, no turnover).
 //!
 //! Unported: an acting player without a square, and an injury `handle_fall` does not hold
 //! (drawn first): a casualty, or a knock-out or casualty of a team with an apothecary, while a
@@ -52,16 +53,18 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             let vacated = crate::steps::word_sq(e.p[FROM]);
             crate::injury::handle_drop_jump(ctx, slot, vacated, tackler)
         }
+        (None, None) if t == fall::CROWD_PUSH => crate::injury::handle_crowd_fall(ctx, slot),
         (None, None) => {
             let kind = if t == fall::DODGE { crate::injury::kind::DODGE } else { crate::injury::kind::GFI };
             handle_fall(ctx, slot, ApothecaryMode::Attacker, kind)
         }
     };
     let Some(injury) = injury else { return Flow::Unported };
-    // All three types are a turnover outside a pass block.
+    // Every type but the crowd push (`fallingDownCausesTurnover` false) is a turnover outside a
+    // pass block.
     let context = DropCtx {
         injury,
-        end_turn: !is_pass_block(ctx.pos.g.turn_mode),
+        end_turn: t != fall::CROWD_PUSH && !is_pass_block(ctx.pos.g.turn_mode),
         eligible_for_safe_pair_of_hands: true,
         requires_armour_break: false,
         already_dropped: false,
@@ -210,6 +213,54 @@ mod tests {
         let d = DropCtx::unpack(v).unwrap();
         assert!(d.eligible_for_safe_pair_of_hands);
         assert_eq!(d.injury.defender, 3);
+    }
+
+    /// `seed27_ball_and_chain_crowd_push_no_turnover_and_rolls_bc_injury` (the context half; the
+    /// chain injury is HandleDropPlayerContext's drop): the crowd push of a Ball and Chain player
+    /// rolls the injury dice only, short of a knock-out is RESERVE, his knock-out gets no
+    /// apothecary, and the context ends no turn.
+    #[test]
+    fn a_ball_and_chain_crowd_push_rolls_the_injury_and_ends_no_turn() {
+        use crate::dice::RollKind;
+        use crate::enums::SkillId;
+        use crate::injury::{kind, Injury};
+        use crate::pstate::{PState, BIT_ACTIVE, KNOCKED_OUT, MOVING, RESERVE};
+        use crate::state::SkillSet;
+        struct Fixed(&'static [i32], usize);
+        impl Dice for Fixed {
+            fn die(&mut self, _sides: u32, kind: RollKind) -> i32 {
+                assert_eq!(kind, RollKind::Injury);
+                self.1 += 1;
+                self.0[self.1 - 1]
+            }
+            fn collections_next_int(&mut self, _bound: i32) -> i32 {
+                0
+            }
+            fn main_calls(&self) -> u64 {
+                self.1 as u64
+            }
+        }
+        for (dice, base) in [(&[3, 3][..], RESERVE), (&[4, 4][..], KNOCKED_OUT)] {
+            let mut c = Box::new(Ctx { pos: Position::blank(), dice: Fixed(dice, 0), path: Path::EMPTY });
+            c.pos.acting.slot = 3;
+            c.pos.board.set_coord(3, Coord::new(0, 5));
+            c.pos.board.set_state(3, PState(MOVING | BIT_ACTIVE));
+            c.pos.players[3].stats[crate::state::stat::AV] = 9;
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::BallAndChain);
+            c.pos.players[3].set_skills(skills);
+            c.pos.turn[0].apothecaries = 1;
+            let mut fx = Box::new(Fx::new());
+            let mut e = Entry::new(StepId::FallDown);
+            assert_eq!(set_param(&mut e, &Param { key: ParamKey::InjuryTypeName, v: fall::CROWD_PUSH }), Recv::Pass);
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+            assert_eq!(c.dice.main_calls(), 2);
+            let Some(Param { key: ParamKey::DropPlayerContext, v }) = fx.published(0) else { panic!("no context") };
+            let d = DropCtx::unpack(v).unwrap();
+            let want = Injury { defender: 3, mode: ApothecaryMode::Attacker, base, armor_broken: true, attacker: NO_SLOT, request: false, kind: kind::CROWD_PUSH };
+            assert_eq!(d.injury, want);
+            assert!(!d.end_turn && d.eligible_for_safe_pair_of_hands);
+        }
     }
 
     #[test]

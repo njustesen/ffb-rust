@@ -23,14 +23,18 @@
 //!     raises at once, several are put to the raising team's coach (SELECT_POSITION, RAISE_DEAD:
 //!     [`PH_RAISE_ASKED`]) and `Action::PositionSelection` raises the chosen one
 //!     (`raise_player`: the candidates are `Players::raise`); Pump Up the Crowd's team re-roll
-//!     (`pump_up`, 12-26).
+//!     (`pump_up`, 12-26);
+//!   - the Bretonnian Pastries for a knock-out (12-26): offered in the apothecary dialog
+//!     (WAIT_FOR_APOTHECARY_USE) or on their own (WAIT_FOR_PASTRIES_USE: no apothecary left, or
+//!     none asked), the pastries answer ([`pastries_answer`]), the decline of the offer alone.
 //!
 //! Unported (`Flow::Unported` at that branch):
 //!
 //! - a poisoned player (the flags belong to steps that are not ported);
 //! - a failed Regeneration roll (the roll itself is ported: one **D6**, 4 or more makes the
 //!   casualty a RESERVE in his box and no apothecary is asked) when a re-roll could be offered
-//!   by Pro or by two single-die skills, or the offer is not decided here. (The offer of the
+//!   by two single-die skills, or the offer is not decided here (Pro is never listed:
+//!   REGENERATION is a passive re-roll action at the newest revision). (The offer of the
 //!   team re-roll and of one unused single-die skill is ported: the step waits before the
 //!   regeneration mark, `failed_regeneration_asks`; declined, it goes on; used, the source is
 //!   spent and a fresh die rolled; the skill answer, CLIENT_USE_SKILL, is the accept naming the
@@ -38,8 +42,6 @@
 //!   team's REGENERATION inducement, which comes first, is ported: WAIT_FOR_IGOR_USE, answered
 //!   by `igor_answer`, the Mortuary Assistant's and the Plague Doctor's uses held as
 //!   `TurnData::mortuary_left` / `plague_regen_left`.)
-//! - a knock-out the Bretonnian Pastries could be offered for on their own (no apothecary left,
-//!   or none at all);
 //! - a result `injury::apply` does not hold (a partner property in play when a player goes
 //!   to a box, a stun of the other team in a bomb turn);
 //! - the tail: Getting Even with an attacker whose position has a keyword that is not held
@@ -47,7 +49,8 @@
 //!   the table does not hold (`Raise::held`: more than three raise positions, a full team, a
 //!   candidate keyword the match does not have) or whose slot is not free;
 //! - any other command than `Action::UseApothecary` for the injured player while the step waits
-//!   (the pastries answer, several keywords, a skill answer naming no single-die re-roll skill), any answer but a held position at the RAISE_DEAD
+//!   (several keywords, an acknowledge of the pastries, a skill answer naming no single-die
+//!   re-roll skill), any answer but a held position at the RAISE_DEAD
 //!   prompt, and a result of another kind (`Recv::Unknown`).
 //!
 //! The result is stored when its mode is the step's (not consumed).
@@ -112,6 +115,14 @@ pub mod status {
     /// After a failed Regeneration roll the team's REGENERATION inducement is offered
     /// (`regeneration_inducement_type`: the Mortuary Assistant, else the Plague Doctor).
     pub const WAIT_FOR_IGOR_USE: i16 = 6;
+    /// The Bretonnian Pastries offered on their own for a knock-out (12-26).
+    pub const WAIT_FOR_PASTRIES_USE: i16 = 7;
+    /// USE_PASTRIES and DO_NOT_USE_PASTRIES are held as [`RESULT_CHOICE`] and
+    /// [`DO_NOT_USE_APOTHECARY`] with `Injury::request` clear (a result whose status the step
+    /// changed is otherwise held with the request bit set): the engine step treats each like its
+    /// twin (the result applied), but for its report.
+    pub const USE_PASTRIES: i16 = RESULT_CHOICE;
+    pub const DO_NOT_USE_PASTRIES: i16 = DO_NOT_USE_APOTHECARY;
 }
 
 /// `ApothecaryType` + 1.
@@ -270,6 +281,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         return Flow::Next;
     }
     if matches!(a.kind, act::USE_INDUCEMENT | act::ACKNOWLEDGE) {
+        if e.p[STATE] & ST_STATUS != status::WAIT_FOR_IGOR_USE && a.kind == act::USE_INDUCEMENT && waits_for_knockout_reserve(e, injury) {
+            return pastries_answer(ctx, e, a, injury, fx);
+        }
         return igor_answer(ctx, e, a, injury, fx);
     }
     // CLIENT_USE_SKILL with a single-die re-roll skill at the regeneration re-roll prompt
@@ -346,7 +360,18 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if a.kind != act::USE_APOTHECARY || a.a != injury.defender as i16 {
         return Flow::Unported;
     }
-    if e.p[STATE] & ST_STATUS != status::WAIT_FOR_APOTHECARY_USE || knockout_reserve_on_offer(&ctx.pos, injury) {
+    if e.p[STATE] & ST_STATUS == status::WAIT_FOR_PASTRIES_USE {
+        // Only the pastries were offered: the answer can only decline them (DO_NOT_USE_PASTRIES,
+        // the knock-out applied); an accepting one leaves the dialog up.
+        if a.b & 1 != 0 {
+            return Flow::Continue;
+        }
+        injury.request = false;
+        set_result(e, injury);
+        set_status(e, status::DO_NOT_USE_PASTRIES);
+        return execute(ctx, e, fx);
+    }
+    if e.p[STATE] & ST_STATUS != status::WAIT_FOR_APOTHECARY_USE {
         return Flow::Unported;
     }
     let use_it = a.b & 1 != 0;
@@ -378,15 +403,11 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.phase & (PH_DEFENDER_POISONED | PH_ATTACKER_POISONED) != 0 {
         return Flow::Unported;
     }
-    // A knock-out with the Bretonnian Pastries left: they are offered in the apothecary dialog
-    // or on their own.
-    if knockout_reserve_on_offer(&ctx.pos, injury) {
-        return Flow::Unported;
-    }
     let defender = injury.defender;
     let home = is_home_slot(defender);
-    // Reached only from an entry loaded at the inducement offer and started.
-    if e.p[STATE] & ST_STATUS == status::WAIT_FOR_IGOR_USE {
+    // Reached only from an entry loaded at the inducement offer (or the pastries' offer) and
+    // started.
+    if matches!(e.p[STATE] & ST_STATUS, status::WAIT_FOR_IGOR_USE | status::WAIT_FOR_PASTRIES_USE) {
         return Flow::Unported;
     }
     // The pre-regeneration block, for the kinds that can use the apothecary (all but the eaten
@@ -435,13 +456,27 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if held == status::FRESH && injury.request {
         let t = &ctx.pos.turn[!home as usize];
         if t.apothecaries + t.plague_doctors <= 0 {
-            // Counts as declined.
+            // Counts as declined; a knock-out is offered the Bretonnian Pastries on their own
+            // (`offer_knockout_reserve`).
             set_status(e, status::DO_NOT_USE_APOTHECARY);
+            if knockout_reserve_on_offer(&ctx.pos, injury) {
+                set_status(e, status::WAIT_FOR_PASTRIES_USE);
+                share(e, fx);
+                return Flow::Continue;
+            }
         } else {
+            // The dialog (with the pastries for a knock-out, `knockoutReserveInducement`).
             set_status(e, status::WAIT_FOR_APOTHECARY_USE);
             share(e, fx);
             return Flow::Continue;
         }
+    } else if held == status::FRESH && knockout_reserve_on_offer(&ctx.pos, injury) {
+        // NO_APOTHECARY: the pastries on their own for a knock-out.
+        injury.request = true;
+        set_result(e, injury);
+        set_status(e, status::WAIT_FOR_PASTRIES_USE);
+        share(e, fx);
+        return Flow::Continue;
     } else if held == status::WAIT_FOR_APOTHECARY_USE {
         // Reached only from an entry loaded in this state and started: the prompt stays.
         return Flow::Unported;
@@ -560,6 +595,53 @@ fn regeneration_inducement(pos: &Position, home: bool) -> i16 {
     }
 }
 
+/// `is_waiting_for_knockout_reserve` (BRETONNIAN_PASTRIES on): the pastries offered on their
+/// own, or the apothecary dialog for a knock-out.
+fn waits_for_knockout_reserve(e: &Entry, injury: Injury) -> bool {
+    match e.p[STATE] & ST_STATUS {
+        status::WAIT_FOR_PASTRIES_USE => true,
+        status::WAIT_FOR_APOTHECARY_USE => injury.base == KNOCKED_OUT && e.p[STATE] & ST_NEW == 0,
+        _ => false,
+    }
+}
+
+/// `handle_command` with CLIENT_USE_INDUCEMENT while the pastries are offered
+/// (`knockout_reserve_service`): an answer for the injured player (`a.b` = his slot + 1) with
+/// the pastries (the one type of usage KNOCKOUT_RESERVE) is used: the offer is reset
+/// (WAIT_FOR_APOTHECARY_USE to DO_REQUEST, WAIT_FOR_PASTRIES_USE to NO_APOTHECARY), the use
+/// spent, a **D6**: 2 or more makes the injury a RESERVE (USE_PASTRIES); then `execute_step`
+/// (a failure asks again while a use is left). Any other answer leaves the dialog up.
+fn pastries_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, mut injury: Injury, fx: &mut Fx) -> Flow {
+    use crate::steps::init_inducement::ty;
+    let defender = injury.defender;
+    if a.a != ty::BRETONNIAN_PASTRIES || a.b != defender as i16 + 1 {
+        return Flow::Continue;
+    }
+    // `reset_offer`: the status `handle_injury` left (DO_REQUEST / NO_APOTHECARY).
+    injury.request = e.p[STATE] & ST_STATUS == status::WAIT_FOR_APOTHECARY_USE;
+    set_status(e, status::FRESH);
+    let td = &mut ctx.pos.turn[!is_home_slot(defender) as usize];
+    if td.inducements & ind::KNOCKOUT_RESERVE != 0 {
+        // A use spent (`TurnData::pastries_left`); the bit goes with the last.
+        td.pastries_left = (td.pastries_left - 1).max(0);
+        if td.pastries_left == 0 {
+            td.inducements &= !ind::KNOCKOUT_RESERVE;
+        }
+        if ctx.dice.d6(RollKind::Other) >= 2 {
+            injury.base = RESERVE;
+            injury.request = false;
+            set_status(e, status::USE_PASTRIES);
+        }
+    }
+    set_result(e, injury);
+    let before_unported = *e;
+    let flow = execute(ctx, e, fx);
+    if flow == Flow::Unported {
+        *e = before_unported;
+    }
+    flow
+}
+
 /// `handle_command` with CLIENT_USE_INDUCEMENT (or the decline, `Action::Acknowledge`) while
 /// WAIT_FOR_IGOR_USE: a REGENERATION type with a use left is spent (`use_inducement_in_set`; a
 /// Plague Doctor also spends a PLAGUE apothecary, `use_apothecary`) and Regeneration rolled
@@ -625,26 +707,23 @@ fn igor_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, mut injury:
 /// with usage REGENERATION left (`regeneration_inducement_type`), and
 /// `ask_for_reroll_if_available_for(player, "REGENERATION")` raises no prompt. No skill
 /// re-rolls that action, so its terms are: an unused skill of the player that re-rolls a
-/// single die once per period; then, for a player of the re-roll team only, the team re-roll,
-/// the Team Mascot and Pro. `false`: one of them could be offered, or it is not decided here
-/// (`reroll::team_offer_any`; Pro is not looked into).
-fn failed_regeneration_passes(pos: &Position, defender: Slot) -> bool {
-    let p = &pos.players[defender as usize];
+/// single die once per period; then, for a player of the re-roll team only, the team re-roll
+/// and the Team Mascot. Pro is never listed: REGENERATION is a passive re-roll action at the
+/// newest revision (`is_passive_re_roll_action` with REGENERATION_RE_ROLL_SOURCES). `false`:
+/// one of them could be offered, or it is not decided here (`reroll::team_offer_any`).
+pub(crate) fn failed_regeneration_passes(pos: &Position, defender: Slot) -> bool {
     pos.turn[!is_home_slot(defender) as usize].inducements & ind::REGENERATION == 0
         && !has_unused_skill_with(pos, defender, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
-        && !p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
         && team_offer_any(pos, defender) == Offer::None
 }
 
 /// After a failed Regeneration roll the re-roll prompt is raised, by the team re-roll or the
 /// Team Mascot (`reroll::team_offer_any` is `Asked`) or by the player's one unused single-die
 /// re-roll skill (Thinking Man's Troll; REGENERATION_RE_ROLL_SOURCES keeps it on the dialog):
-/// no Regeneration inducement (it is offered first), not two such skills and no Pro.
+/// no Regeneration inducement (it is offered first), not two such skills (Pro is never listed).
 fn failed_regeneration_asks(pos: &Position, defender: Slot) -> bool {
-    let p = &pos.players[defender as usize];
     let Ok(skill) = crate::reroll::unused_single_die_skill(pos, defender) else { return false };
     pos.turn[!is_home_slot(defender) as usize].inducements & ind::REGENERATION == 0
-        && !p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
         && match team_offer_any(pos, defender) {
             Offer::Asked => true,
             Offer::None => skill.is_some(),
@@ -927,7 +1006,8 @@ mod tests {
     }
 
     /// `no_apothecary_status_returns_next`: a knocked-out player or a casualty nobody is asked
-    /// about goes to the box of his state; the pastries on their own are not held.
+    /// about goes to the box of his state; a knock-out with the pastries left is offered them
+    /// on their own (`a_knock_out_without_apothecary_is_offered_the_pastries_from_the_switch_on`).
     #[test]
     fn without_an_apothecary_the_player_goes_to_his_box() {
         for (base, x) in [(KNOCKED_OUT, KO_HOME_X), (BADLY_HURT, BH_HOME_X), (SERIOUS_INJURY, SI_HOME_X), (RIP, RIP_HOME_X)] {
@@ -939,8 +1019,94 @@ mod tests {
         }
         let mut c = fallen(&[]);
         c.pos.turn[0].inducements = crate::state::ind::KNOCKOUT_RESERVE;
-        assert_eq!(started(&mut c, result_of(KNOCKED_OUT)).1, Flow::Unported);
+        let (e, flow) = started(&mut c, result_of(KNOCKED_OUT));
+        assert_eq!(flow, Flow::Continue);
+        assert_eq!(e.p[STATE] & ST_STATUS, status::WAIT_FOR_PASTRIES_USE);
         assert_eq!(c.pos.board.state(P), Some(PState(PRONE)));
+        // a casualty is not offered them
+        let mut c = fallen(&[]);
+        c.pos.turn[0].inducements = crate::state::ind::KNOCKOUT_RESERVE;
+        assert_eq!(started(&mut c, result_of(BADLY_HURT)).1, Flow::Next);
+    }
+
+    fn pastries(c: &mut Ctx<Fixed>, e: &mut Entry, player: Slot) -> Flow {
+        use crate::steps::init_inducement::ty;
+        let mut fx = Box::new(Fx::new());
+        command(c, e, &Action::new(act::USE_INDUCEMENT, ty::BRETONNIAN_PASTRIES, player as i16 + 1), &mut fx)
+    }
+
+    /// `used_pastries_on_a_two_put_the_player_in_reserves`: a 2+ puts the player in the reserves
+    /// (USE_PASTRIES, applied) and spends the pastries; an answer for another player, or of
+    /// another type, leaves the dialog up (`an_answer_names_the_injured_player_and_the_pastries`).
+    #[test]
+    fn used_pastries_on_a_two_put_the_player_in_reserves() {
+        let mut c = fallen(&[2]);
+        c.pos.turn[0].inducements = crate::state::ind::KNOCKOUT_RESERVE;
+        let (mut e, _) = started(&mut c, result_of(KNOCKED_OUT));
+        assert_eq!(pastries(&mut c, &mut e, 4), Flow::Continue);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_INDUCEMENT, crate::steps::init_inducement::ty::WIZARD, P as i16 + 1), &mut fx), Flow::Continue);
+        assert_eq!(c.dice.main_calls(), 0);
+        assert_eq!(pastries(&mut c, &mut e, P), Flow::Next);
+        assert_eq!(c.pos.board.state(P).map(|s| s.base()), Some(RESERVE));
+        assert_eq!(c.pos.turn[0].inducements & crate::state::ind::KNOCKOUT_RESERVE, 0);
+        assert_eq!(c.dice.main_calls(), 1);
+    }
+
+    /// `a_failed_pastries_roll_offers_them_again_while_any_are_left` (one use: the knock-out
+    /// stands) and `declining_the_pastries_alone_applies_the_knock_out`.
+    #[test]
+    fn a_failed_or_declined_pastries_offer_applies_the_knock_out() {
+        let mut c = fallen(&[1]);
+        c.pos.turn[0].inducements = crate::state::ind::KNOCKOUT_RESERVE;
+        let (mut e, _) = started(&mut c, result_of(KNOCKED_OUT));
+        assert_eq!(pastries(&mut c, &mut e, P), Flow::Next);
+        assert_eq!(c.pos.board.state(P), Some(PState(KNOCKED_OUT)));
+        assert_eq!(c.pos.turn[0].inducements & crate::state::ind::KNOCKOUT_RESERVE, 0);
+        // two uses: a failed roll offers them again with the one left, which a 2+ then uses
+        let mut c = fallen(&[1, 2]);
+        c.pos.turn[0].inducements = crate::state::ind::KNOCKOUT_RESERVE;
+        c.pos.turn[0].pastries_left = 2;
+        let (mut e, _) = started(&mut c, result_of(KNOCKED_OUT));
+        assert_eq!(pastries(&mut c, &mut e, P), Flow::Continue);
+        assert_eq!(e.p[STATE] & ST_STATUS, status::WAIT_FOR_PASTRIES_USE);
+        assert_eq!(c.pos.turn[0].pastries_left, 1);
+        assert_ne!(c.pos.turn[0].inducements & crate::state::ind::KNOCKOUT_RESERVE, 0);
+        assert_eq!(pastries(&mut c, &mut e, P), Flow::Next);
+        assert_eq!(c.pos.board.state(P).map(|s| s.base()), Some(RESERVE));
+        assert_eq!((c.pos.turn[0].pastries_left, c.pos.turn[0].inducements & crate::state::ind::KNOCKOUT_RESERVE), (0, 0));
+        // declined: an accepting UseApothecary keeps the dialog, the decline applies
+        let mut c = fallen(&[]);
+        c.pos.turn[0].inducements = crate::state::ind::KNOCKOUT_RESERVE;
+        let (mut e, _) = started(&mut c, result_of(KNOCKED_OUT));
+        assert_eq!(answer(&mut c, &mut e, true), Flow::Continue);
+        assert_eq!(e.p[STATE] & ST_STATUS, status::WAIT_FOR_PASTRIES_USE);
+        assert_eq!(answer(&mut c, &mut e, false), Flow::Next);
+        assert_eq!(c.pos.board.state(P), Some(PState(KNOCKED_OUT)));
+        assert_ne!(c.pos.turn[0].inducements & crate::state::ind::KNOCKOUT_RESERVE, 0);
+    }
+
+    /// `the_apothecary_dialog_carries_the_pastries_for_a_knock_out_from_the_switch_on`: a request
+    /// with an apothecary waits (the dialog names the pastries); the pastries answer is taken
+    /// there; a failed roll asks again (DO_REQUEST: the dialog). `a_request_without_apothecaries_
+    /// offers_the_pastries_alone`.
+    #[test]
+    fn the_apothecary_dialog_takes_the_pastries_answer() {
+        let mut c = fallen(&[1]);
+        c.pos.turn[0].apothecaries = 1;
+        c.pos.turn[0].inducements = crate::state::ind::KNOCKOUT_RESERVE;
+        let (mut e, flow) = started(&mut c, Injury { request: true, ..result_of(KNOCKED_OUT) });
+        assert_eq!(flow, Flow::Continue);
+        assert_eq!(e.p[STATE] & ST_STATUS, status::WAIT_FOR_APOTHECARY_USE);
+        assert_eq!(pastries(&mut c, &mut e, P), Flow::Continue);
+        assert_eq!(e.p[STATE] & ST_STATUS, status::WAIT_FOR_APOTHECARY_USE);
+        assert_eq!(c.dice.main_calls(), 1);
+        // no apothecary: the pastries alone
+        let mut c = fallen(&[]);
+        c.pos.turn[0].inducements = crate::state::ind::KNOCKOUT_RESERVE;
+        let (e, flow) = started(&mut c, Injury { request: true, ..result_of(KNOCKED_OUT) });
+        assert_eq!(flow, Flow::Continue);
+        assert_eq!(e.p[STATE] & ST_STATUS, status::WAIT_FOR_PASTRIES_USE);
     }
 
     /// `do_request_status_shows_prompt_and_continues`, `use_apothecary_command_false_sets_do_not_use`.
@@ -1132,6 +1298,21 @@ mod tests {
         assert_eq!(command(&mut c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
         assert_eq!(c.dice.main_calls(), 1);
         assert_eq!(c.pos.board.state(P).map(|s| s.base()), Some(BADLY_HURT));
+        // The engine's `bb2025_excludes_the_passive_swoop_actions_from_the_pro_offer` (REGENERATION from
+        // REGENERATION_RE_ROLL_SOURCES): the acting player with Pro, no team re-roll left: no
+        // prompt, the casualty is applied at once.
+        let mut c = regenerating(&[3]);
+        c.pos.g.home_playing = true;
+        c.pos.turn[0].rerolls = 0;
+        let mut skills = crate::state::SkillSet::EMPTY;
+        skills.insert(crate::enums::SkillId::Regeneration);
+        skills.insert(crate::enums::SkillId::Pro);
+        c.pos.players[P as usize].set_skills(skills);
+        c.pos.acting.slot = P;
+        c.pos.acting.flags |= crate::state::ap::HAS_MOVED;
+        let (_, flow) = started(&mut c, result_of(BADLY_HURT));
+        assert_eq!((flow, c.dice.main_calls()), (Flow::Next, 1));
+        assert_eq!(c.pos.board.state(P).map(|s| s.base()), Some(BADLY_HURT));
         // Used (the engine's `accepted_regen_reroll_spends_trr_and_rolls_fresh`):
         // the team re-roll is spent and a fresh die of 4 or more saves the player; a failed
         // one leaves the casualty.
@@ -1169,6 +1350,20 @@ mod tests {
             assert_eq!(c.pos.board.state(P).map(|s| s.base()), Some(base));
             assert_eq!(c.pos.used[P as usize].has(SkillId::ThinkingMansTroll), used);
         }
+        // With Pro as well (the merge of the two lanes): Pro is never listed for REGENERATION
+        // (`is_passive_re_roll_action`), so the skill alone raises the prompt and is spent.
+        let mut c = regenerating(&[3, 5]);
+        let mut skills = crate::state::SkillSet::EMPTY;
+        skills.insert(SkillId::Regeneration);
+        skills.insert(SkillId::ThinkingMansTroll);
+        skills.insert(SkillId::Pro);
+        c.pos.players[P as usize].set_skills(skills);
+        let (mut e, flow) = started(&mut c, result_of(BADLY_HURT));
+        assert_eq!((flow, e.p[STATE]), (Flow::Continue, status::FRESH));
+        let used = Action::new(act::USE_SKILL, 1, SkillId::ThinkingMansTroll as i16);
+        assert_eq!(command(&mut c, &mut e, &used, &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!((c.dice.main_calls(), c.pos.board.state(P).map(|s| s.base())), (2, Some(RESERVE)));
+        assert!(c.pos.used[P as usize].has(SkillId::ThinkingMansTroll));
         let mut c = regenerating(&[3]);
         let mut skills = crate::state::SkillSet::EMPTY;
         skills.insert(SkillId::Regeneration);

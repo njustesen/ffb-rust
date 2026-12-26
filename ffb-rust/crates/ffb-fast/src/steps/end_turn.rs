@@ -91,7 +91,8 @@
 //! in place of the first send-off; then the weapons still marked are BANNED and boxed.
 //!
 //! Unported, where it is met (see `start`, `command` and `drive_end_is_held`): the Star of the
-//! Show prompt and its answer; a zapped player at a drive end; an end of the game in a
+//! Show prompt and its answer; a zapped player at a drive end whose original the table does not
+//! hold (`unzap_is_held`; the held ones are put back by `unzap_players`, 12-26); an end of the game in a
 //! conceded game or in admin mode; a player set of the payload with more than
 //! [`SET_LEN`] players of a team, or a player of the other team named in an answer; the argue roll while `Scalars::argue_unheld`;
 //! the bribe question while `TurnData::bribes_used` is -1; a command that is not the answer to
@@ -577,9 +578,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 t.set_flag(td::TURN_STARTED, false);
                 t.set_flag(td::FIRST_TURN_AFTER_KICKOFF, false);
             }
-            // Any other mode keeps the play and goes on to the Kickoff sequence: not met in a
-            // ported flow.
-            _ => return Flow::Unported,
+            // Any other mode (a Quick Snap's, slann v underworld 63512 d130) keeps the play and
+            // the turn and goes on to the Kickoff sequence (`push_next_sequence`).
+            _ => {}
         }
     }
     if refresh_players_for_turn_start(pos).is_err() {
@@ -601,6 +602,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // sequence here, and no secret weapons removal flag.
     let golden_goal = !new_half && touchdown && pos.g.half == 3 && pos.g.options & opt::OVERTIME_GOLDEN_GOAL != 0;
     let ask_after_roll = pos.g.options & opt::ASK_FOR_KICK_AFTER_ROLL != 0;
+    // `push_next_sequence`'s third arm: no drive end, a turn of a mode other than REGULAR
+    // (after the KICKOFF arm above: a Quick Snap's, slann v underworld 63512 d130) ends in a
+    // kick-off too, with the secret weapons removal flag.
+    let other_mode_kickoff = !drive_end && pos.g.turn_mode != TurnMode::Regular;
     if end_game {
         // (The engine pushes it in its last pass; a game that ends asks nothing, so the first
         // pass is the last.)
@@ -610,8 +615,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     } else if new_half {
         // Half 1 ends (the kick-off), or half 2 drawn with overtime (with the coin toss).
         crate::seqs::kickoff(fx, pos.g.half == 2, ask_after_roll);
-    } else if drive_end {
-        // A touchdown: the kick-off.
+    } else if drive_end || other_mode_kickoff {
+        // A touchdown, or a turn of another mode: the kick-off.
         crate::seqs::kickoff(fx, false, ask_after_roll);
     } else {
         super::init_inducement::inducement(fx, super::init_inducement::phase::START_OF_OWN_TURN, pos.g.home_playing, false);
@@ -623,7 +628,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     s.new_half = new_half;
     s.end_game = end_game;
     // `push_next_sequence`: with every kick-off it pushes.
-    s.remove_used_secret_weapons = drive_end && !end_game && !golden_goal;
+    s.remove_used_secret_weapons = (drive_end || other_mode_kickoff) && !end_game && !golden_goal;
     // `report_secret_weapons_used`, at every drive end (the end of the game too).
     if drive_end {
         report_secret_weapons_used(ctx);
@@ -645,6 +650,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, _fx: &mut F
         // A step entered at the gate (converted from the engine) has not asked
         // `drive_end_is_held`: the zapped players' unzap is still not held.
         || ctx.pos.g.drive_end_unheld
+        || !unzap_is_held(&ctx.pos)
     {
         return Flow::Unported;
     }
@@ -987,6 +993,7 @@ fn finish<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, s: &mut State) -> Flow {
     // The weather stays (WEATHER_MAGE_STAYS); BB2025 prayers all last until the end of the
     // game; cards are not held.
     if drive_end {
+        unzap_players(&mut ctx.pos);
         recover_knockouts_and_fainting(ctx);
         let pos = &mut ctx.pos;
         // The Dodgy Snack lasts to the end of the drive.
@@ -1048,14 +1055,14 @@ fn draw_with_overtime(pos: &Position) -> bool {
 }
 
 /// Whether the end of this drive is made of state `Position` holds. Not held, and so unported:
-/// a zapped player; an end of the game (the second half not drawn with overtime, the end of
+/// a zapped player whose unzap is not held (`unzap_is_held`); an end of the game (the second half not drawn with overtime, the end of
 /// overtime, a golden goal) in a conceded game or in admin mode;
 /// at a new half a used skill whose usage type
 /// the generated table may not list, and the partner enhancement
 /// (`reducesLonerRollIfPartnerIsHurt`); a half that ends outside REGULAR mode without a
 /// touchdown.
 fn drive_end_is_held(pos: &Position, touchdown: bool, new_half: bool) -> bool {
-    if pos.g.drive_end_unheld {
+    if pos.g.drive_end_unheld || !unzap_is_held(pos) {
         return false;
     }
     if new_half {
@@ -1084,6 +1091,25 @@ fn drive_end_is_held(pos: &Position, touchdown: bool, new_half: bool) -> bool {
     } else {
         // A golden goal pushes the EndGame sequence.
         !(pos.g.half == 3 && pos.g.options & opt::OVERTIME_GOLDEN_GOAL != 0 && pos.g.end_unheld)
+    }
+}
+
+/// The unzap at the drive end is held (start lane, 12-26): no zapped player, or every zapped
+/// player's original held by the table (`Raise::zap_slot`) and the table without the zaps
+/// makeable (`Players::unzapped`).
+fn unzap_is_held(pos: &Position) -> bool {
+    pos.g.zapped == [0; 2] || (pos.players.raise().zap_bits() == pos.g.zapped && pos.players.unzapped().is_some())
+}
+
+/// `getFaintingCount`'s unzap (bb2025 :592-599) at a drive end: every zapped player gets his
+/// original player back (`Game::unzap_player`). Nothing it does reads or rolls dice, so it runs
+/// before the knock-out recovery.
+pub fn unzap_players(pos: &mut Position) {
+    if pos.g.zapped != [0; 2] {
+        if let Some(players) = pos.players.unzapped() {
+            pos.players = players;
+            pos.g.zapped = [0; 2];
+        }
     }
 }
 
@@ -1877,6 +1903,39 @@ mod tests {
         }
     }
 
+    /// `a_zapped_player_gets_his_original_player_back_at_the_half_end` (and at a touchdown):
+    /// the frog's slot holds the original player again, the zapped bits are cleared, the
+    /// original is marked plain again; a fork that was not zapped ends its drive untouched.
+    #[test]
+    fn a_zapped_player_gets_his_original_player_back_at_the_drive_end() {
+        use crate::steps::special_effect::zapped;
+        let mut c = ctx();
+        touchdown(&mut c);
+        let mut r = *c.pos.players.raise();
+        r.zap_plain = !0;
+        c.pos.players.set_raise(r);
+        let other = c.pos;
+        let frog = 43;
+        let orig = c.pos.players[frog];
+        let mut t = *c.pos.players;
+        t[frog] = zapped(&orig);
+        let r = c.pos.players.raise().with_zapped(frog as Slot, orig).unwrap();
+        c.pos.players = c.pos.players.remade(&t, &r).unwrap();
+        c.pos.g.zapped[1] = 1 << (frog - TEAM_SLOTS);
+        let m = crate::machine::Machine::<crate::rules::Action>::new();
+        assert_ne!(crate::state_hash::state_hash(&c.pos, &m, &Path::EMPTY), crate::state_hash::state_hash(&other, &m, &Path::EMPTY));
+        let mut d = Ctx { pos: other, dice: SeededDice::new(1), path: Path::EMPTY };
+        assert_eq!(run(&mut c).0, Flow::Next);
+        assert_eq!(c.pos.players[frog], orig);
+        assert_eq!(c.pos.g.zapped, [0; 2]);
+        assert_eq!(c.pos.players.raise().zap_slot, [NO_SLOT; crate::players::ZAP_HELD]);
+        assert_eq!(c.pos.players.raise().zap_plain >> frog & 1, 1);
+        // The fork that was not zapped: the same drive end, its players as they were.
+        assert_eq!(run(&mut d).0, Flow::Next);
+        assert_eq!(d.pos.players[frog], orig);
+        assert_eq!(*d.pos.players.raise(), *c.pos.players.raise());
+    }
+
     #[test]
     fn the_unported_branches_report_themselves() {
         // A golden goal in a conceded game; state of the drive end that is not held.
@@ -1889,6 +1948,11 @@ mod tests {
         let mut c = ctx();
         touchdown(&mut c);
         c.pos.g.drive_end_unheld = true;
+        assert_eq!(run(&mut c).0, Flow::Unported);
+        // A zapped player whose original the table does not hold.
+        let mut c = ctx();
+        touchdown(&mut c);
+        c.pos.g.zapped[1] = 1 << 3;
         assert_eq!(run(&mut c).0, Flow::Unported);
         // The end of the second half with a concession; drawn with overtime the game goes on.
         let mut c = ctx();
@@ -1918,10 +1982,16 @@ mod tests {
         assert_eq!(run(&mut c).0, Flow::Next);
         assert_eq!(c.pos.g.half, 2);
         assert_eq!(c.pos.turn[1].inducements, ind::CONDITIONAL_REROLL | ind::MASCOT);
-        // A turn mode that goes on to the Kickoff sequence.
+        // A turn mode that goes on to the Kickoff sequence (`push_next_sequence`, `turn_mode !=
+        // Regular`; a Quick Snap's, slann v underworld 63512 d130): the play, the turn and the
+        // mode stay; the kick-off is pushed.
         let mut c = ctx();
-        c.pos.g.turn_mode = TurnMode::Setup;
-        assert_eq!(run(&mut c).0, Flow::Unported);
+        c.pos.g.turn_mode = TurnMode::QuickSnap;
+        let (flow, _, fx) = run(&mut c);
+        assert_eq!(flow, Flow::Next);
+        assert!(c.pos.g.home_playing);
+        assert_eq!((c.pos.g.turn_mode, c.pos.turn[0].turn_nr, c.pos.turn[1].turn_nr), (TurnMode::QuickSnap, 3, 2));
+        assert_eq!(fx.pushed()[0].step, StepId::InitKickoff);
         // A secret weapon on the pitch; one in the reserve box is not marked.
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::SecretWeapon);

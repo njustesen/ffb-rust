@@ -59,6 +59,10 @@ pub fn proto(p: &Player) -> String {
     }
     assert!(own == skills, "{}: all_skill_ids is not the starting and extra skills", p.id);
     let keywords: Vec<String> = p.keywords.clone();
+    for k in &keywords {
+        assert!(crate::convert::canonical_keyword(k), "{}: keyword {k:?} is not its name or key in some case", p.id);
+    }
+    let hatred = crate::convert::hatred_value(p);
     let get_even: Vec<String> = p.keywords.iter().filter(|k| newest_keyword(k).is_can_get_even_with()).cloned().collect();
     let mut hates: Vec<String> = Vec::new();
     if p.has_skill_property_in(Rules::Bb2025, NamedProperties::CAN_REROLL_SINGLE_SKULL) {
@@ -93,7 +97,7 @@ pub fn proto(p: &Player) -> String {
     format!(
         "Proto {{ stats: [{}, {}, {}, {}, {}], base_agility: {}, base_strength: {}, skills: [{:#x}, {:#x}, {:#x}, {:#x}], \
          lineman: {}, thrall: {}, can_pass: {}, niggling: {}, mighty_blow: {}, blood_lust: {}, weapon_penalty: {}, loner: {}, \
-         star: {}, keywords: {}, get_even: {}, hates: {}, animosity: {animosity}, animosity_all: {animosity_all}, animosity_parts: {}, start: {start}, categories: {categories:#x} }}",
+         star: {}, keywords: {}, get_even: {}, hates: {}, hatred: {hatred:?}, animosity: {animosity}, animosity_all: {animosity_all}, animosity_parts: {}, start: {start}, categories: {categories:#x} }}",
         i8v(p.movement_with_modifiers(), "MA"),
         i8v(p.strength_with_modifiers(), "ST"),
         i8v(p.agility_with_modifiers(), "AG"),
