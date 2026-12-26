@@ -900,6 +900,18 @@ fn treacherous_build(seq: &mut Builder) {
     seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Defender as i32)]);
 }
 
+/// `generator/mixed/quick_bite.rs` `QuickBite::build_sequence` as StepCatchScatterThrowIn
+/// pushes it: QUICK_BITE, HANDLE_DROP_PLAYER_CONTEXT, APOTHECARY (QUICK_BITE).
+pub fn quick_bite(fx: &mut Fx) {
+    emit(fx, &templates!(1)[0], quick_bite_build);
+}
+
+fn quick_bite_build(seq: &mut Builder) {
+    seq.add(StepId::QuickBite, &[]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::QuickBite as i32)]);
+}
+
 /// `generator/bb2025/scatter_player.rs` `ScatterPlayerParams`. The state is the `PlayerState`
 /// id.
 pub struct ScatterPlayerParams {

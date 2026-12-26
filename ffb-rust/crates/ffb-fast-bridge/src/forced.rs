@@ -1,0 +1,243 @@
+//! Harness-forced actions: rules no agent ever plays (`docs/fast/COVERAGE_STATUS.md`, "the
+//! never-reached rules"), played by rewriting the agent's action at the right prompt. Both
+//! engines get the rewritten action (the runner hands the live engine's action to the fast core),
+//! so parity holds; no engine is edited.
+//!
+//! A matchup line asks for them with the option `harnessForce` (`opts=harnessForce=zap+bugman@2`,
+//! names joined by `+`, then the [`VERSION`]). The option goes into the game's options like any
+//! other; no rule reads it. It makes the job not plain, so its recordings lie apart.
+//!
+//! - `zap`: the wizard's Fireball (the Random agent casts one under `--coverage-bias`) becomes a
+//!   Zap on the same square.
+//! - `bugman`, `pastries`: the purchase adds one Josef Bugman / one Bretonnian Pastries when the
+//!   dialog offers it and the gold left (after the inducements the agent bought) pays for it.
+//!   With `bugman`, Dwarfen Wisdom's player choice (which the agents cannot answer) picks the
+//!   first eligible player, and the re-setup puts him back on his square before the agent ends
+//!   it. With `pastries`, the pastries offered for a knock-out are used. (The pastries' maximum
+//!   is 0 unless the game sets
+//!   `inducementBretonnianPastriesMax`.)
+//! - `rookies2`: the purchase buys two Riotous Rookies (one more when the agent bought one) when
+//!   offered and paid for.
+//!
+//! This file is not part of the cache keys: the games it changes are named by their option,
+//! whose [`VERSION`] moves when a rewrite changes.
+
+use crate::harness::AgentKind;
+use crate::jobs::{live_for, GameSpec};
+use crate::runner::{diff_game_on, Ledger};
+use ffb_engine::action::{Action as EngineAction, InducementPurchase, WizardSpellChoice};
+use ffb_engine::step::GameState;
+use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+use ffb_model::prompts::AgentPrompt;
+
+/// The option that names the forced actions.
+pub const KEY: &str = "harnessForce";
+
+pub mod force {
+    pub const ZAP: u32 = 1;
+    pub const BUGMAN: u32 = 2;
+    pub const PASTRIES: u32 = 4;
+    pub const ROOKIES2: u32 = 8;
+}
+
+/// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
+/// file is not part of the cache keys; the option value is part of a recording's identity, so a
+/// change to what a forced action does bumps this and the matchup lines
+/// (`gen_forced_matchups.py` `FORCE_VERSION`), and the old recordings are not read.
+pub const VERSION: u32 = 3;
+
+/// The forced actions of a job (0: none). Panics on a name it does not know or on a version
+/// other than [`VERSION`], so a mistyped or stale line stops the run.
+pub fn forces(spec: &GameSpec) -> u32 {
+    let mut f = 0;
+    for (k, v) in &spec.opts {
+        if k != KEY {
+            continue;
+        }
+        let (names, version) = v.split_once('@').unwrap_or((v, ""));
+        if version.parse::<u32>().ok() != Some(VERSION) {
+            panic!("{KEY}={v}: the version must be @{VERSION} (regenerate the matchups)");
+        }
+        for name in names.split('+').filter(|n| !n.is_empty()) {
+            f |= match name {
+                "zap" => force::ZAP,
+                "bugman" => force::BUGMAN,
+                "pastries" => force::PASTRIES,
+                "rookies2" => force::ROOKIES2,
+                other => panic!("{KEY}: unknown forced action {other:?}"),
+            };
+        }
+    }
+    f
+}
+
+/// The agent's action `a` at the game's current prompt, with the forced actions `f` applied.
+pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
+    if f == 0 {
+        return a;
+    }
+    // Josef Bugman's Dwarfen Wisdom: the agents answer its player choice with an empty
+    // SelectPlayer, which `StepDwarfenWisdom::handle_command` does not take (the game stalls);
+    // the first eligible player is chosen.
+    if f & force::BUGMAN != 0 {
+        if let Some(AgentPrompt::PlayerChoice { eligible_players, reason, .. }) = gs.current_prompt() {
+            if reason == "DWARFEN_WISDOM" && !eligible_players.is_empty() {
+                let first = eligible_players[0].clone();
+                return EngineAction::PlayerChoice { player_id: Some(first.clone()), player_ids: vec![first], mode: reason.clone() };
+            }
+        }
+        // The re-setup: the agents only end it, and a setup short of the chosen player is not
+        // valid; the chosen players go back to their squares (the step's `playersAtCoordinates`),
+        // one per action, before the agent's EndTurn.
+        if let Some(AgentPrompt::KickoffEventPlacement { mode, .. }) = gs.current_prompt() {
+            if mode == "DwarfenWisdom" {
+                if let Some(place) = wisdom_back_to_square(gs) {
+                    return place;
+                }
+            }
+        }
+    }
+    // The pastries offered for a knock-out (alone, or in the apothecary dialog: the dialog names
+    // them, the prompt does not): the agents answer with UseApothecary, which accepts nothing
+    // when the pastries are offered alone (the dialog stays up); they are used.
+    if f & force::PASTRIES != 0 {
+        if let (Some(AgentPrompt::UseApothecary { player_id, .. }), Some(DialogParameter::UseApothecary(d))) =
+            (gs.current_prompt(), gs.game.dialog_parameter.as_ref())
+        {
+            if let Some(t) = &d.knockout_reserve_inducement {
+                return EngineAction::UseInducement { inducement_type: Some(t.clone()), card_id: None, player_ids: vec![player_id.clone()] };
+            }
+        }
+    }
+    match a {
+        EngineAction::WizardSpell { spell: WizardSpellChoice::Fireball, coord } if f & force::ZAP != 0 => {
+            EngineAction::WizardSpell { spell: WizardSpellChoice::Zap, coord }
+        }
+        EngineAction::BuyInducements {
+            home,
+            mut purchases,
+            star_player_position_ids,
+            mercenary_position_ids,
+            mercenary_skills,
+            staff_position_ids,
+        } => {
+            let offer = match gs.current_prompt() {
+                Some(AgentPrompt::BuyInducements { available, budget, star_players, mercenaries, staff, mercenary_skill_cost, .. }) => {
+                    Some((available.clone(), *budget, star_players, mercenaries, staff, *mercenary_skill_cost))
+                }
+                Some(AgentPrompt::BuyPrayersAndInducements {
+                    available, prayers, budget, star_players, mercenaries, staff, mercenary_skill_cost, ..
+                }) => {
+                    let mut all = available.clone();
+                    all.extend(prayers.iter().cloned());
+                    Some((all, *budget, star_players, mercenaries, staff, *mercenary_skill_cost))
+                }
+                _ => None,
+            };
+            if let Some((available, budget, stars, mercs, staff, skill_cost)) = offer {
+                let cost = |id: &str| available.iter().find(|(n, _)| n == id).map(|(_, c)| *c);
+                let hired = |list: &Vec<(String, i32)>, ids: &Vec<String>| -> i32 {
+                    ids.iter().filter_map(|id| list.iter().find(|(n, _)| n == id).map(|(_, c)| *c)).sum()
+                };
+                // The gold spent: the inducements, the hires and their extra skills.
+                let mut left = budget
+                    - purchases.iter().map(|p| cost(&p.id).unwrap_or(0) * p.count as i32).sum::<i32>()
+                    - hired(stars, &star_player_position_ids)
+                    - hired(mercs, &mercenary_position_ids)
+                    - mercenary_skills.iter().filter(|s| s.is_some()).count() as i32 * skill_cost
+                    - hired(staff, &staff_position_ids);
+                for (bit, id, want) in [(force::BUGMAN, "josefBugman", 1), (force::PASTRIES, "bretonnianPastries", 1), (force::ROOKIES2, "riotousRookies", 2)] {
+                    if f & bit == 0 {
+                        continue;
+                    }
+                    let Some(c) = cost(id) else { continue };
+                    let have = purchases.iter().find(|p| p.id == id).map_or(0, |p| p.count);
+                    if have >= want {
+                        continue;
+                    }
+                    let extra = (want - have) as i32 * c;
+                    if extra > left {
+                        continue;
+                    }
+                    left -= extra;
+                    match purchases.iter_mut().find(|p| p.id == id) {
+                        Some(p) => p.count = want,
+                        None => purchases.push(InducementPurchase { id: id.to_string(), count: want }),
+                    }
+                }
+            }
+            EngineAction::BuyInducements { home, purchases, star_player_position_ids, mercenary_position_ids, mercenary_skills, staff_position_ids }
+        }
+        other => other,
+    }
+}
+
+/// The first player Dwarfen Wisdom took off the pitch who is not back on his square: the
+/// PlacePlayer that puts him there (from the current step's JSON).
+fn wisdom_back_to_square(gs: &GameState) -> Option<EngineAction> {
+    use ffb_model::types::FieldCoordinate;
+    let (current, _, _) = gs.step_stack_json();
+    let current = current?;
+    fn find<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+        match v {
+            serde_json::Value::Object(m) => m.get(key).or_else(|| m.values().find_map(|x| find(x, key))),
+            serde_json::Value::Array(a) => a.iter().find_map(|x| find(x, key)),
+            _ => None,
+        }
+    }
+    let squares = find(&current, "playersAtCoordinates")?.as_object()?;
+    let selected = find(&current, "playerIdsSelected")?.as_array()?;
+    for id in selected.iter().filter_map(|v| v.as_str()) {
+        let Some(square) = squares.get(id).and_then(FieldCoordinate::from_json) else { continue };
+        if gs.game.field_model.player_coordinate(id) != Some(square) {
+            // `UtilServerSetup::setup_player` mirrors an away player's square.
+            let coord = if gs.game.team_home.has_player(id) { square } else { square.transform() };
+            return Some(EngineAction::PlacePlayer { player_id: id.to_string(), coord });
+        }
+    }
+    None
+}
+
+/// `jobs::diff_game_spec` with the job's forced actions (the same game for a job without any).
+pub fn diff_game_spec(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledger) {
+    let f = forces(spec);
+    let tweak = move |g: &GameState, _: usize, a: EngineAction| apply(f, g, a);
+    let mut live = live_for(seed, spec, agent, &tweak);
+    if let Err(m) = diff_game_on(seed, &mut live, ledger) {
+        unreachable!("the live engine answers every question: {m:?}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ffb_model::types::FieldCoordinate;
+
+    fn spec(v: &str) -> GameSpec {
+        GameSpec { opts: vec![(KEY.into(), v.into())], ..GameSpec::plain("human", "orc") }
+    }
+
+    #[test]
+    fn the_forces_are_read_from_the_option() {
+        assert_eq!(forces(&GameSpec::plain("human", "orc")), 0);
+        let v = |names: &str| format!("{names}@{VERSION}");
+        assert_eq!(forces(&spec(&v("zap"))), force::ZAP);
+        assert_eq!(forces(&spec(&v("bugman+pastries+rookies2"))), force::BUGMAN | force::PASTRIES | force::ROOKIES2);
+        assert!(std::panic::catch_unwind(|| forces(&spec(&v("lightning")))).is_err());
+        // A stale or missing version stops the run.
+        assert!(std::panic::catch_unwind(|| forces(&spec("zap"))).is_err());
+        assert!(std::panic::catch_unwind(|| forces(&spec(&format!("zap@{}", VERSION - 1)))).is_err());
+    }
+
+    /// The Fireball becomes a Zap on the same square; other actions and other spells stay.
+    #[test]
+    fn the_fireball_becomes_a_zap() {
+        let gs = crate::harness::new_oracle_game(1, "lineman", "lineman");
+        let coord = FieldCoordinate::new(5, 6);
+        let fireball = EngineAction::WizardSpell { spell: WizardSpellChoice::Fireball, coord };
+        assert_eq!(apply(force::ZAP, &gs, fireball.clone()), EngineAction::WizardSpell { spell: WizardSpellChoice::Zap, coord });
+        assert_eq!(apply(0, &gs, fireball.clone()), fireball);
+        assert_eq!(apply(force::BUGMAN, &gs, fireball.clone()), fireball);
+        assert_eq!(apply(force::ZAP, &gs, EngineAction::EndTurn), EngineAction::EndTurn);
+    }
+}

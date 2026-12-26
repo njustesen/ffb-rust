@@ -265,50 +265,73 @@ mod tests {
     }
 
     /// Games from the differential cache (`FFB_SEARCH_API_CACHE`, default `D:/ffb_fast/cache2`,
-    /// the fast-core branch's cache; the recordings of the build's key, any matchup, the first
-    /// `FFB_SEARCH_API_GAMES` (default 40)). Skipped, with a line on stderr, when there is no
-    /// such directory.
+    /// the fast-core branch's cache): the plain jobs' recordings of the build's cache key, any
+    /// matchup, `FFB_SEARCH_API_GAMES` of them (default 40) spread over the matchups, read as
+    /// the runner reads them (`Cache::replay_of`: a recording of another conversion is converted
+    /// again first). Fails when it finds no recording or plays no game.
     #[test]
     fn cached_games_step_as_the_runner_and_their_forks_hash_by_their_state() {
         let dir = std::env::var("FFB_SEARCH_API_CACHE").unwrap_or_else(|_| "D:/ffb_fast/cache2".into());
         let want: usize = std::env::var("FFB_SEARCH_API_GAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
-        let mut files = Vec::new();
-        let mut stack = vec![std::path::PathBuf::from(&dir)];
-        while let Some(p) = stack.pop() {
-            let Ok(rd) = std::fs::read_dir(&p) else { continue };
-            let mut entries: Vec<_> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
-            entries.sort();
-            for e in entries.into_iter().rev() {
-                if e.is_dir() {
-                    stack.push(e);
-                } else if e.extension().is_some_and(|x| x == "rec") {
-                    files.push(e);
+        let cache = crate::cache_run::Cache::new(&dir, false);
+        // `DIR/KEY16/HOME-AWAY/AGENT-SEED.rec`; a job with a spec lies in `HOME-AWAY~TAG`.
+        let root = std::path::PathBuf::from(&dir).join(&cache.key()[..16]);
+        let walk_files = || {
+            let mut files = Vec::new();
+            let mut stack = vec![root.clone()];
+            while let Some(p) = stack.pop() {
+                let Ok(rd) = std::fs::read_dir(&p) else { continue };
+                let mut entries: Vec<_> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+                entries.sort();
+                for e in entries.into_iter().rev() {
+                    if e.is_dir() {
+                        if !e.file_name().is_some_and(|n| n.to_string_lossy().contains('~')) {
+                            stack.push(e);
+                        }
+                    } else if e.extension().is_some_and(|x| x == "rec") {
+                        files.push(e);
+                    }
                 }
             }
+            files
+        };
+        let mut files = walk_files();
+        // The cache key names the build profile, so a test build seldom finds the runs' own
+        // recordings: it records the games it lacks as the runner does (fixed jobs, the same
+        // every run, kept for the next run of the same key).
+        if files.len() < want {
+            const TEAMS: [&str; 6] = ["human", "orc", "dwarf", "skaven", "wood_elf", "chaos"];
+            let mut stats = crate::cache_run::CacheStats::default();
+            for i in 0..(want - files.len()) {
+                let spec = crate::jobs::GameSpec::plain(TEAMS[i % 6], TEAMS[(i / 6 + i + 1) % 6]);
+                let agent = if i % 2 == 0 { AgentKind::Random } else { HEURISTIC };
+                cache.diff_game_spec(990_001 + i as u64, &spec, agent, &mut crate::runner::Ledger::default(), &mut stats);
+            }
+            files = walk_files();
         }
-        if files.is_empty() {
-            eprintln!("SEARCH_API cache: no recordings under {dir}; skipped");
-            return;
-        }
+        assert!(!files.is_empty(), "SEARCH_API cache: no plain recordings under {}", root.display());
         // Spread over the matchups: every k-th file.
         let step = (files.len() / want).max(1);
         let mut seen = Seen::default();
-        let mut misses = 0;
+        let mut misses = Vec::new();
         for path in files.iter().step_by(step).take(want) {
             let bytes = std::fs::read(path).expect("readable");
             let raw = zstd::stream::decode_all(&bytes[..]).expect("a zstd stream");
             let rec = crate::cache::decode(&raw).expect("a recording");
-            // `key|home|away|agent|seed[|spec]` (`Cache::spec_identity`).
-            let seed: u64 = rec.identity.split('|').nth(4).and_then(|s| s.parse().ok()).expect("a seed in the identity");
-            let Ok(mut replay) = crate::cache::Replay::new(rec) else {
-                misses += 1;
-                continue;
+            let (seed, mut replay) = match cache.replay_of(rec) {
+                Ok(r) => r,
+                Err(why) => {
+                    misses.push(format!("{}: {why}", path.display()));
+                    continue;
+                }
             };
-            if walk(seed, &mut replay, 3, &mut seen).is_err() {
-                misses += 1;
+            if let Err(m) = walk(seed, &mut replay, 3, &mut seen) {
+                misses.push(format!("{}: {}", path.display(), m.0));
             }
         }
-        eprintln!("SEARCH_API cache {} files, {misses} misses, {seen:?}", files.len());
+        eprintln!("SEARCH_API cache {} files, {} misses {misses:?}, {seen:?}", files.len(), misses.len());
+        assert!(seen.games > 0 && seen.entered > 0, "SEARCH_API cache: no game played: {misses:?}");
+        assert!(misses.len() * 4 <= want.min(files.len()), "too many recordings missed: {misses:?}");
         assert!(seen.stepped > 1000 && seen.same_pairs_other_dice > 100 && seen.other_pairs > 100, "{seen:?}");
     }
 

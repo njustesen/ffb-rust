@@ -198,6 +198,7 @@ use multi_block::{
 };
 pub mod baleful_hex;
 pub mod treacherous;
+pub mod quick_bite;
 pub mod next_step;
 pub mod special_effect;
 // The kick-off.
@@ -657,6 +658,7 @@ wired! {
     AllYouCanEat => all_you_can_eat,
     BalefulHex => baleful_hex,
     Treacherous => treacherous,
+    QuickBite => quick_bite,
     FoulAppearanceMultiple => foul_appearance_multiple,
     DauntlessMultiple => dauntless_multiple,
     DispatchDumpOff => dispatch_dump_off,
@@ -687,6 +689,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 | StepId::AutoGazeZoat
                 | StepId::BlackInk
                 | StepId::BalefulHex
+                | StepId::QuickBite
                 // The Pile Driver choice declined (`select_player_empty_id_disables_pile_driver`).
                 | StepId::EndBlocking
         )
@@ -967,6 +970,7 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::AllYouCanEat => all_you_can_eat::command(ctx, e, a, fx),
         StepId::BalefulHex => baleful_hex::command(ctx, e, a, fx),
         StepId::Treacherous => treacherous::command(ctx, e, a, fx),
+        StepId::QuickBite => quick_bite::command(ctx, e, a, fx),
         StepId::KickoffScatterRoll => scatter_roll::command(ctx, e, a, fx),
         StepId::KickoffScatterRollAskAfter => scatter_roll_ask_after::command(ctx, e, a, fx),
         StepId::PileDriver => pile_driver::command(ctx, e, a, fx),

@@ -469,6 +469,8 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
         // The stab, mode DEFENDER (the round trip below refuses another).
         Some("stab") => kind::STAB,
         Some("stabForSpp") => kind::STAB_FOR_SPP,
+        // The Quick Bite, mode QUICK_BITE (the round trip refuses another).
+        Some("quickBite") => kind::QUICK_BITE,
         // The vomit, mode DEFENDER or ATTACKER (checked below).
         Some("projectileVomit") => kind::PROJECTILE_VOMIT,
         // The fire, mode DEFENDER or ATTACKER (checked below). The "for SPP" type is not made.
@@ -1715,6 +1717,12 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         // `StepDivingTackle::handle_command` reads the DIVING_TACKLE choice as it reads
         // `SelectPlayer`: a player dives, or nobody does.
         EngineAction::PlayerChoice { player_id, mode, .. } if mode == "DIVING_TACKLE" => match player_id {
+            Some(id) => Some(Action::new(act::SELECT_PLAYER, map.slot(id)? as i16, 0)),
+            None => Some(Action::new(act::SELECT_NONE, 0, 0)),
+        },
+        // `StepQuickBite::handle_command` reads the first of `player_ids` as it reads
+        // `SelectPlayer`: that player bites (when he is a candidate), or nobody does.
+        EngineAction::PlayerChoice { player_ids, mode, .. } if mode == "QUICK_BITE" => match player_ids.first() {
             Some(id) => Some(Action::new(act::SELECT_PLAYER, map.slot(id)? as i16, 0)),
             None => Some(Action::new(act::SELECT_NONE, 0, 0)),
         },
@@ -3421,7 +3429,7 @@ mod tests {
         assert!(load(&step(serde_json::json!({"gotoLabel": "next", "other": 0}))).is_err());
         assert!(load(&step(serde_json::json!({"gotoLabel": "next", "other": true}))).is_err());
         // An unported kind is taken as it is.
-        let unported = OracleStep { entry: Entry::new(StepId::QuickBite), json: serde_json::json!({"other": 3}) };
+        let unported = OracleStep { entry: Entry::new(StepId::LookIntoMyEyes), json: serde_json::json!({"other": 3}) };
         assert!(load(&unported).is_ok());
     }
 

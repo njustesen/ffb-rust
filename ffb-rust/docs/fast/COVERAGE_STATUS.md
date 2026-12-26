@@ -1212,6 +1212,64 @@ played natively.
 
 The sections below are the first run and are kept as they were.
 
+## 12-26 Quick Bite ported, the harness-forced actions, zap fixed (start lane, step 4, second hand-back)
+
+**The needs-a-forced-action list.** No agent plays these rules, whatever `--coverage-bias` or
+option is set: Zap (the Random agent's coverage spell, `random_agent.rs:1815-1833`, is always a
+Fireball; the heuristic agent casts no spell), the Josef Bugman purchase, the Bretonnian
+Pastries purchase (its maximum is also 0 unless `inducementBretonnianPastriesMax` is set: the
+engine sets 5 for local games only, `util_server_start_game.rs:52-55`), Riotous Rookies with a
+count of 2 or more (`COVERAGE_INDUCEMENTS` buys one), and Dwarfen Wisdom's player choice (the
+agents answer it with an empty SelectPlayer, which `StepDwarfenWisdom::handle_command` does not
+take: the game stalls with no prompt).
+
+**The harness-side forced action** (`crates/ffb-fast-bridge/src/forced.rs`, no engine edit): a
+matchup line's option `harnessForce=zap+bugman+pastries+rookies2@3` (the names, then
+`forced::VERSION`, which moves whenever a rewrite changes: `forced.rs` is not in the cache keys,
+the option value is in a recording's identity) makes the bridge rewrite the
+agent's action at the right prompt; everything else is the agent's own. The rewritten action is
+the one the live engine plays and the one the fast core is handed, so parity holds. `zap`: the
+Fireball becomes a Zap on the same square. `bugman` / `pastries` / `rookies2`: the purchase
+adds one Josef Bugman / one Bretonnian Pastries / Riotous Rookies up to 2 when offered and the
+gold left pays for it; with `bugman` the Dwarfen Wisdom choice picks the first eligible player
+and the re-setup puts him back on his square (the step's `playersAtCoordinates`; an away square
+mirrored as `setup_player` reads it) before the agent's EndTurn (the agents only end it, and a
+setup short of him is refused, forever); with `pastries` the pastries offered for a knock-out
+(the dialog's `knockoutReserveInducement`) are used (the agents answer UseApothecary, which takes
+nothing when the pastries are offered alone).
+The option is filtered out of the ledger's option count. forced2 has three such cells
+(`gen_forced_matchups.py` `FORCED2`): human v orc 46601-46640 (zap), dwarf v human 46641-46660
+(Bugman, pastries, `inducementBretonnianPastriesMax=1`), snotling v ogre 46661-46680 (two
+Rookies, Bugman). They reach Zap (SpecialEffect ZAP natively in most games), Josef Bugman and
+Dwarfen Wisdom (the step is the OUT `DwarfenWisdom`), the pastries purchase, and the Riotous
+Rookies count of 2 (the OUT `RiotousRookies`).
+
+**Zap, two fixes it exposed** (0 differences after): a zapped player's casualty is BADLY HURT
+after the casualty dice (bb2025 `RollMechanic` :145-147; `injury::casualty_roll`); and an EndTurn
+entered at its argue / bribe gate (converted from the engine) with a zapped player in the game
+now drops out (`drive_end_unheld`: the unzap is not held), as the step does when it runs itself.
+
+**Quick Bite**: `StepQuickBite` (`steps/quick_bite.rs`: the candidates, the SkillUse / QUICK_BITE
+player-choice answers, `InjuryTypeQuickBite` as `injury::handle_quick_bite` with the injury kind
+`QUICK_BITE` = 41, the ball to the biter or the touchback); `seqs::quick_bite`; the end of
+`catch_scatter_throw_in` pushes the sequence (a used Quick Bite no longer counts, as the engine
+asks for an unused one) — the hunk is that branch (`has_unused_prop`, publish CATCHER_ID, push,
+`Flow::Next`), its module doc lines and its test.
+
+Runs (`D:/ffb_fast/runs_start/r1_*`, 0 differences in every set): full 13,612 games, 0 OUTs;
+bias 2, skill_dir 16, options 191, star 457, inducement 9, inducement_same 3, forced 30 OUTs;
+forced2 (`r1_forced2_d`, now with the forced cells) 1,188 OUTs, most of them the newly reached
+DwarfenWisdom (720), the pastries in the Apothecary step (~200), Riotous Rookies 2 (40) and the
+zap drive end (EndTurn 97); no Quick Bite OUT is left (the 20 CatchScatterThrowIn OUTs are
+Monstrous Mouth catchers); options2 483. Ledger merge (`r1_ledger2`): steps 160 / 178, skills
+145 / 176, options 102 / 103, inducements 16 / 17. Speed: ratio 459, fastpath 87.5 %, 0
+mismatches.
+
+**The search_api test** (`cached_games_step_as_the_runner_and_their_forks_hash_by_their_state`)
+reads its recordings as the runner does (`Cache::replay_of`: a recording of another conversion
+key is played again and stored, as `--diff` does), records 40 fixed games when its key has
+fewer, and fails when it reads none.
+
 ## 12-26 The never-reached rules, classified (start lane, step 4)
 
 The ledger's zeros after the merged runs (m19 + the start lane's forced2 / options2: options

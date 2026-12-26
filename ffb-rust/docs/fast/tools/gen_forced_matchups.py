@@ -85,6 +85,19 @@ FIRST2 = 46001
 FIXED2 = [
     ("nurgle+star.guffle_pusmaw", "nurgle+star.guffle_pusmaw", 46401, 46500, "Quick Bite hunt range"),
 ]
+# Cells with harness-forced actions (ffb-fast-bridge src/forced.rs, the `harnessForce` option):
+# rules no agent plays. No agent casts Zap (the Random agent's coverage spell is a Fireball), and
+# none buys Josef Bugman, Bretonnian Pastries or a second Riotous Rookies (home, away, first, last,
+# forced actions[,more options], label). FORCE_VERSION is forced.rs `VERSION` (the option value
+# names the recordings; the bridge refuses another version).
+FORCE_VERSION = 3
+FORCED2 = [
+    ("human", "orc", 46601, 46640, "zap", "the wizard's Zap"),
+    # The pastries' maximum is 0 unless set (the engine sets 5 for local games only).
+    ("dwarf", "human", 46641, 46660, "bugman+pastries,inducementBretonnianPastriesMax=1",
+     "Josef Bugman, Bretonnian Pastries"),
+    ("snotling", "ogre", 46661, 46680, "rookies2+bugman", "two Riotous Rookies (Low Cost Linemen), Josef Bugman"),
+]
 
 # options2: the options no set had flipped (m19 ledger, 55 of 103). Every option named in `opts=`
 # counts in the ledger; the values here are off the default and keep the game playable.
@@ -132,6 +145,10 @@ def second():
         a += n
     for home, away, lo, hi, label in FIXED2:
         lines.append(f"{home} {away} {lo}-{hi}   # forced2 {label}")
+    for home, away, lo, hi, force, label in FORCED2:
+        names, _, rest = force.partition(",")
+        extra = f",{rest}" if rest else ""
+        lines.append(f"{home} {away} {lo}-{hi} opts=harnessForce={names}@{FORCE_VERSION}{extra}   # forced2 {label}")
     opts, a = [], FIRST_OPT2
     for home, away, n, o, label in OPTIONS2:
         opts.append(f"{home} {away} {a}-{a + n - 1} opts={o}   # options2 {label}")
