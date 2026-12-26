@@ -20,8 +20,11 @@ pub mod legal_probe;
 mod legal_routes_ref;
 pub mod props_gen;
 pub mod runner;
+pub mod search_api;
 pub mod speed;
 pub mod stack_convert;
+pub mod start_gen;
+pub mod start_run;
 pub mod view;
 
 #[cfg(test)]

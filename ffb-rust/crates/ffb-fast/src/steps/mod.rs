@@ -60,6 +60,7 @@ pub mod end_selecting;
 pub mod wisdom_of_the_white_dwarf;
 pub mod raiding_party;
 pub mod auto_gaze_zoat;
+pub mod black_ink;
 pub mod jump_up;
 pub mod reset_fumblerooskie;
 pub mod stand_up;
@@ -135,11 +136,14 @@ pub mod end_inducement;
 pub mod end_turn;
 pub mod forgone_stalling;
 pub mod init_inducement;
+pub mod weather_mage;
+pub mod wizard;
+pub mod throw_a_rock;
 pub mod kickoff;
 use kickoff::{
     animation, apply_kickoff_result, blitz_turn, dwarfen_wisdom, end_kickoff, init_kickoff, kick, kickoff_return, master_chef,
     result_roll,
-    scatter_roll, swarming, touchback,
+    scatter_roll, scatter_roll_ask_after, swarming, touchback,
 };
 pub mod pick_me_up;
 pub mod end_game;
@@ -166,6 +170,9 @@ pub mod foul_chainsaw;
 pub mod init_fouling;
 pub mod referee;
 pub mod reset_to_move;
+// The Pile Driver foul (12-26).
+pub mod drop_acting_player;
+pub mod pile_driver;
 pub mod dispatch_scatter_player;
 pub mod init_scatter_player;
 pub mod end_scatter_player;
@@ -191,8 +198,14 @@ pub mod special_effect;
 pub mod setup;
 // The start of the game.
 pub mod buy_inducements;
+pub mod prayer;
 pub mod prayers;
 pub mod riotous_rookies;
+// The standalone start of a game (F12.27; StepBuyInducements' `start` is in buy_inducements).
+pub mod init_start_game;
+pub mod petty_cash;
+pub mod spectators;
+pub mod weather;
 
 /// How a JSON field of an engine step maps to a payload word.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -479,6 +492,8 @@ macro_rules! wired {
 }
 
 wired! {
+    PileDriver => pile_driver,
+    DropActingPlayer => drop_acting_player,
     ResetFumblerooskie => reset_fumblerooskie,
     EndSelecting => end_selecting,
     JumpUp => jump_up,
@@ -555,6 +570,7 @@ wired! {
     InitKickoff => init_kickoff,
     Kickoff => kick,
     KickoffScatterRoll => scatter_roll,
+    KickoffScatterRollAskAfter => scatter_roll_ask_after,
     KickoffReturn => kickoff_return,
     KickoffResultRoll => result_roll,
     ApplyKickoffResult => apply_kickoff_result,
@@ -614,11 +630,20 @@ wired! {
     ConsumeParameter => consume_parameter,
     SpecialEffect => special_effect,
     BuyInducements => buy_inducements,
+    InitStartGame => init_start_game,
+    Spectators => spectators,
+    Weather => weather,
+    PettyCash => petty_cash,
     RiotousRookies => riotous_rookies,
     Prayers => prayers,
+    Prayer => prayer,
     WisdomOfTheWhiteDwarf => wisdom_of_the_white_dwarf,
     RaidingParty => raiding_party,
+    WeatherMage => weather_mage,
+    Wizard => wizard,
+    ThrowARock => throw_a_rock,
     AutoGazeZoat => auto_gaze_zoat,
+    BlackInk => black_ink,
     ThrowKeg => throw_keg,
     EndThrowKeg => end_throw_keg,
     ThenIStartedBlastin => blastin,
@@ -647,6 +672,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 | StepId::CatchScatterThrowIn
                 | StepId::RaidingParty
                 | StepId::AutoGazeZoat
+                | StepId::BlackInk
                 | StepId::BalefulHex
         )
     {
@@ -724,12 +750,25 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if a.kind == crate::rules::act::DECLARE_JUMP && !matches!(e.step, StepId::InitSelecting | StepId::InitMoving) {
         return Flow::Unported;
     }
-    // The skill choice: only StepWisdomOfTheWhiteDwarf reads it.
-    if a.kind == crate::rules::act::SELECT_SKILL && e.step != StepId::WisdomOfTheWhiteDwarf {
+    // The skill choice: only StepWisdomOfTheWhiteDwarf and StepPrayer (Intensive Training) read
+    // it; the prayer player choice only StepPrayer.
+    if a.kind == crate::rules::act::SELECT_SKILL && !matches!(e.step, StepId::WisdomOfTheWhiteDwarf | StepId::Prayer)
+        || a.kind == crate::rules::act::PRAYER_CHOICE && e.step != StepId::Prayer
+    {
         return Flow::Unported;
     }
     // The empty purchase: only StepBuyInducements reads it.
-    if a.kind == crate::rules::act::BUY_NOTHING && e.step != StepId::BuyInducements {
+    if matches!(a.kind, crate::rules::act::BUY_NOTHING | crate::rules::act::BUY_INDUCEMENTS) && e.step != StepId::BuyInducements {
+        return Flow::Unported;
+    }
+    // The inducement answers (12-25 inducement round): each only where its step was written
+    // for it.
+    if a.kind == crate::rules::act::USE_INDUCEMENT && !matches!(e.step, StepId::InitInducement | StepId::Apothecary)
+        || a.kind == crate::rules::act::ACKNOWLEDGE
+            && !matches!(e.step, StepId::InitInducement | StepId::WeatherMage | StepId::Wizard | StepId::Apothecary)
+        || a.kind == crate::rules::act::SELECT_WEATHER && e.step != StepId::WeatherMage
+        || a.kind == crate::rules::act::WIZARD_SPELL && e.step != StepId::Wizard
+    {
         return Flow::Unported;
     }
     // The keyword to get even with: only StepApothecary reads it (StepGettingEven runs again on
@@ -746,7 +785,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     // The throw and the hand-over of a player that declared the MOVE form: only StepInitMoving
     // reads them here.
     // The throw also answers the wait of StepInitPassing.
-    if a.kind == crate::rules::act::HAND_OFF && e.step != StepId::InitMoving
+    if matches!(a.kind, crate::rules::act::HAND_OFF | crate::rules::act::FOUL) && e.step != StepId::InitMoving
         || a.kind == crate::rules::act::PASS && !matches!(e.step, StepId::InitMoving | StepId::InitPassing)
     {
         return Flow::Unported;
@@ -827,6 +866,7 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::ReceiveChoice => receive_choice::command(ctx, e, a, fx),
         StepId::Mvp => mvp::command(ctx, e, a, fx),
         StepId::BuyInducements => buy_inducements::command(ctx, e, a, fx),
+        StepId::Prayer => prayer::command(ctx, e, a, fx),
         // The steps that wait for the answer to a re-roll offer (`reroll.rs`).
         StepId::ThrowTeamMate => throw_team_mate::command(ctx, e, a, fx),
         StepId::RightStuff => right_stuff::command(ctx, e, a, fx),
@@ -878,7 +918,11 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::EndPunt => end_punt::command(ctx, e, a, fx),
         StepId::WisdomOfTheWhiteDwarf => wisdom_of_the_white_dwarf::command(ctx, e, a, fx),
         StepId::RaidingParty => raiding_party::command(ctx, e, a, fx),
+        StepId::InitInducement => init_inducement::command(ctx, e, a, fx),
+        StepId::WeatherMage => weather_mage::command(ctx, e, a, fx),
+        StepId::Wizard => wizard::command(ctx, e, a, fx),
         StepId::AutoGazeZoat => auto_gaze_zoat::command(ctx, e, a, fx),
+        StepId::BlackInk => black_ink::command(ctx, e, a, fx),
         StepId::ThrowKeg => throw_keg::command(ctx, e, a, fx),
         StepId::EndThrowKeg => end_throw_keg::command(ctx, e, a, fx),
         StepId::ThenIStartedBlastin => blastin::command(ctx, e, a, fx),
@@ -886,6 +930,10 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::AllYouCanEat => all_you_can_eat::command(ctx, e, a, fx),
         StepId::BalefulHex => baleful_hex::command(ctx, e, a, fx),
         StepId::Treacherous => treacherous::command(ctx, e, a, fx),
+        StepId::KickoffScatterRoll => scatter_roll::command(ctx, e, a, fx),
+        StepId::KickoffScatterRollAskAfter => scatter_roll_ask_after::command(ctx, e, a, fx),
+        StepId::PileDriver => pile_driver::command(ctx, e, a, fx),
+        StepId::DropActingPlayer => drop_acting_player::command(ctx, e, a, fx),
         // step_next_step_and_repeat.rs `handle_command` = `start`.
         StepId::NextStepAndRepeat => Flow::NextAndRepeat,
         _ => Flow::Unported,

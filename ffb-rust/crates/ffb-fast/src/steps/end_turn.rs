@@ -2152,13 +2152,14 @@ mod tests {
         let mut fx = Box::new(Fx::new());
         let halt = m.run::<G>(&mut c, &mut fx);
         // INIT_INDUCEMENT has its phase (START_OF_OWN_TURN) and stops at the use-inducement prompt.
-        assert_eq!(halt, Halt::Unported(StepId::InitInducement));
+        assert_eq!(halt, Halt::Decision);
+        assert_eq!(m.current().map(|e| e.step), Some(StepId::InitInducement));
         assert!(!c.pos.g.home_playing);
         let mut c = ctx();
         c.pos.turn[1].inducements = crate::state::ind::WEATHER;
         let mut e = Entry::new(StepId::InitInducement);
         init_inducement::set_param(&mut e, &Param { key: ParamKey::InducementPhase, v: init_inducement::phase::START_OF_OWN_TURN as i32 });
-        assert_eq!(init_inducement::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        assert_eq!(init_inducement::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
     }
 
     #[test]

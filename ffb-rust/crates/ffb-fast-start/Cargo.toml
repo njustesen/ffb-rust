@@ -1,0 +1,10 @@
+[package]
+name = "ffb-fast-start"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone start of a fast-core game from team specs, options and a seed (docs/fast/STANDALONE_START.md). Depends on ffb-fast only."
+
+# No engine crate on purpose: the engine's tables are generated into src/data25.rs by
+# ffb-fast-bridge (`fast-bench --gen-data25`), which also holds the start equal to the engine.
+[dependencies]
+ffb-fast = { path = "../ffb-fast" }

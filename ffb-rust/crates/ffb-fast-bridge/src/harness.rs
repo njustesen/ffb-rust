@@ -11,8 +11,17 @@ use ffb_engine::step::GameState;
 use ffb_model::enums::Rules;
 use std::time::Instant;
 
-/// The oracle game for a seed and two roster names, BB2025.
+/// The oracle game for a seed and two roster names, BB2025. The teams are built under the
+/// process's team lock (`jobs::TEAMS`): `make_team` reads `FFB_TEAMS_DIR` and the star
+/// variables, which a job of `jobs.rs` sets for the time it builds its teams, so a game built
+/// beside it (another test thread) must not read them meanwhile.
 pub fn new_oracle_game(seed: u64, home: &str, away: &str) -> GameState {
+    let _lock = crate::jobs::TEAMS.lock().unwrap_or_else(|e| e.into_inner());
+    new_oracle_game_locked(seed, home, away)
+}
+
+/// [`new_oracle_game`] with the team lock already held.
+pub(crate) fn new_oracle_game_locked(seed: u64, home: &str, away: &str) -> GameState {
     let home = ffb_parity::harness_api::make_team(home, "home", "bb2025");
     let away = ffb_parity::harness_api::make_team(away, "away", "bb2025");
     GameState::new_full_pregame(home, away, Rules::Bb2025, seed, ffb_parity::harness_api::BASELINE_SETUP_OPTIONS)

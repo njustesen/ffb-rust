@@ -1538,10 +1538,18 @@ the batch's stars), native in the ledger.
 - [ ] **F12.26 Rosters.** All 36 rosters of `data/rosters/bb2025/` load into `Rules25` and
   field through `MatchStatic` with no existing-engine object. **Dep:** F3.2. **Done:** U;
   D(mirror25) all cells. (M)
-- [ ] **F12.27 Stand-alone start.** A game starts in the fast engine from two team
+- [x] **F12.27 Stand-alone start.** A game starts in the fast engine from two team
   specifications, options and a seed, with no existing-engine object in the process. **Dep:**
   F12.1–F12.26, F7.1. **Done:** the game equals the bridged game at every decision on
   D(mirror25). (M)
+  Status 12-25: `ffb_fast_start::start` (P1-P10 of `docs/fast/PREGAME_DESIGN.md`, no purchases)
+  in `crates/ffb-fast-start` and `crates/ffb-fast-io`; 189 whole games from the start, 0
+  differences (`docs/fast/STANDALONE_START.md`). Status 12-26: advancement skills and stat
+  increases, drafted rosters and catalogue stars start too; `fast-bench --standalone` reads the
+  differential cache. Done: the full BB2025 matrix (`full.txt`, both agents) from the start,
+  13,612 games, 10,310,090 decisions, 0 differences; skill set 862 and star set 6,560 games,
+  0 differences (games end as outs at unported steps). Open, elsewhere: purchases (P11-P13,
+  the inducement worktree; the hire gate is refused).
 
 ### F13 — Legal actions and routes
 

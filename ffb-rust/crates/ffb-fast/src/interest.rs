@@ -29,6 +29,9 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::Kickoff, &[]),
     (StepId::Setup, &[]),
     (StepId::KickoffScatterRoll, &[K::KickoffStartCoordinate]),
+    (StepId::KickoffScatterRollAskAfter, &[K::KickoffStartCoordinate]),
+    (StepId::PileDriver, &[K::PlayerId, K::TargetPlayerId, K::GotoLabelOnEnd]),
+    (StepId::DropActingPlayer, &[]),
     (StepId::KickoffResultRoll, &[]),
     (StepId::ApplyKickoffResult, &[K::GotoLabelOnEnd, K::KickoffResult, K::Touchback, K::KickoffBounds, K::GotoLabelOnBlitz]),
     (StepId::EndKickoff, &[]),
@@ -125,6 +128,7 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::WisdomOfTheWhiteDwarf, &[]),
     (StepId::RaidingParty, &[K::EndTurn, K::EndPlayerAction, K::GotoLabelOnFailure, K::GotoLabelOnSuccess]),
     (StepId::AutoGazeZoat, &[K::EndTurn, K::EndPlayerAction, K::GotoLabelOnFailure, K::OldPlayerState]),
+    (StepId::BlackInk, &[K::EndTurn, K::EndPlayerAction, K::GotoLabelOnFailure, K::OldPlayerState]),
     (StepId::NextStepAndRepeat, &[]),
     (StepId::ThrowKeg, &[K::TargetPlayerId]),
     (StepId::EndThrowKeg, &[K::EndTurn]),
@@ -153,6 +157,9 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::DumpOff, &[K::DefenderPosition]),
     (StepId::InitInducement, &[K::InducementPhase, K::HomeTeam]),
     (StepId::EndInducement, &[K::EndTurn, K::CheckForgo, K::InducementPhase, K::EndInducementPhase, K::HomeTeam]),
+    (StepId::WeatherMage, &[]),
+    (StepId::Wizard, &[K::HomeTeam]),
+    (StepId::ThrowARock, &[K::HomeTeam]),
     (StepId::AssignTouchdowns, &[K::Touchdowns, K::TeamId]),
     (StepId::InitEndGame, &[K::GotoLabelOnEnd, K::AdminMode]),
     (StepId::Winnings, &[]),
@@ -177,6 +184,12 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::BuyInducements, &[]),
     (StepId::RiotousRookies, &[]),
     (StepId::Prayers, &[K::TvHome, K::TvAway, K::PrayersBoughtHome, K::PrayersBoughtAway]),
+    (StepId::Prayer, &[K::PrayerRoll, K::TeamId]),
+    // The standalone start (F12.27).
+    (StepId::InitStartGame, &[]),
+    (StepId::Spectators, &[]),
+    (StepId::Weather, &[]),
+    (StepId::PettyCash, &[]),
 ];
 
 const fn build() -> [StepSet; K::COUNT] {

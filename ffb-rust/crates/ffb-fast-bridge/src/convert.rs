@@ -178,7 +178,14 @@ fn turn_data(t: &ffb_model::model::turn_data::TurnData, map: &SlotMap) -> Result
         acted |= 1 << (s as usize % TEAM_SLOTS);
     }
     mascot_uses_ok(&t.inducement_set)?;
+    let (wizards, rocks) = spell_uses(&t.inducement_set)?;
+    let (mortuary_left, plague_regen_left) = regeneration_uses(&t.inducement_set)?;
     Ok(TurnData {
+        mortuary_left,
+        plague_regen_left,
+        wizards,
+        rocks,
+        biased_refs: small(t.inducement_set.value(ffb_model::inducement::usage::Usage::SPOT_FOUL), "biased referees")?,
         turn_nr: small(t.turn_nr, "turn_nr")?,
         rerolls: small(t.rerolls, "rerolls")?,
         single_use_rerolls: small(t.single_use_rerolls, "single_use_rerolls")?,
@@ -246,6 +253,56 @@ fn mascot_uses_ok(set: &ffb_model::model::inducement_set::InducementSet) -> Resu
         }
     }
     Ok(())
+}
+
+/// `TurnData::wizards` and `TurnData::rocks`: the uses left of the inducement "wizard" (-1 for
+/// none in the set) and of "throwARock". The entry refusals: an inducement of the usage SPELL,
+/// THROW_ROCK or CHANGE_WEATHER by another name (the steps name these types), and more than one
+/// Weather Mage use left (`StepWeatherMage` spends a use by clearing `ind::WEATHER`).
+fn spell_uses(set: &ffb_model::model::inducement_set::InducementSet) -> Result<(i8, i8), String> {
+    use ffb_model::inducement::usage::Usage;
+    let (mut wizards, mut rocks) = (-1, 0);
+    for i in set.get_inducements() {
+        let named = |want: &str, usage: Usage| -> Result<bool, String> {
+            if !i.has_usage(usage) {
+                return Ok(false);
+            }
+            if i.type_id != want {
+                return Err(format!("an inducement {} of the usage {usage:?}", i.type_id));
+            }
+            Ok(true)
+        };
+        if named("wizard", Usage::SPELL)? {
+            wizards = small(i.get_uses_left().max(0), "wizard uses")?;
+        }
+        if named("throwARock", Usage::THROW_ROCK)? {
+            rocks = small(i.get_uses_left().max(0), "throw a rock uses")?;
+        }
+        if named("weatherMage", Usage::CHANGE_WEATHER)? && i.get_uses_left() > 1 {
+            return Err(format!("{} weather mage uses left", i.get_uses_left()));
+        }
+    }
+    Ok((wizards, rocks))
+}
+
+/// `TurnData::mortuary_left` and `plague_regen_left`: the uses left of "mortuaryAssistant" and
+/// "plagueDoctor" (0 without one). The entry refusal: an inducement of the usage REGENERATION
+/// by another name (`StepApothecary::regeneration_inducement_type` would offer it).
+fn regeneration_uses(set: &ffb_model::model::inducement_set::InducementSet) -> Result<(i8, i8), String> {
+    use ffb_model::inducement::usage::Usage;
+    let (mut mortuary, mut plague) = (0, 0);
+    for i in set.get_inducements() {
+        if !i.has_usage(Usage::REGENERATION) {
+            continue;
+        }
+        let left = small(i.get_uses_left().max(0), "regeneration inducement uses")?;
+        match i.type_id.as_str() {
+            "mortuaryAssistant" => mortuary = left,
+            "plagueDoctor" => plague = left,
+            other => return Err(format!("an inducement {other} of the usage REGENERATION")),
+        }
+    }
+    Ok((mortuary, plague))
 }
 
 /// The `ind::*` bits: what bb2025 `StepInitInducement::find_useable_inducements` reads of the
@@ -391,11 +448,26 @@ fn pregame(game: &Game) -> ffb_fast::state::Pregame {
     {
         flags |= pg::PRAYERS_FOR_UNDERDOG;
     }
-    if game.turn_data_home.inducement_set.for_usage(Usage::ADD_LINEMEN).is_some() {
-        flags |= pg::ADD_LINEMEN_HOME;
+    for (set, bit, more) in [
+        (&game.turn_data_home.inducement_set, pg::ADD_LINEMEN_HOME, pg::ADD_LINEMEN_MORE_HOME),
+        (&game.turn_data_away.inducement_set, pg::ADD_LINEMEN_AWAY, pg::ADD_LINEMEN_MORE_AWAY),
+    ] {
+        if let Some(id) = set.for_usage(Usage::ADD_LINEMEN) {
+            flags |= bit;
+            // `hire_riotous_rookies` reads the value as `get(type).map_or(0, get_value)`.
+            if set.get(id).map_or(0, |i| i.get_value()) != 1 {
+                flags |= more;
+            }
+        }
     }
-    if game.turn_data_away.inducement_set.for_usage(Usage::ADD_LINEMEN).is_some() {
-        flags |= pg::ADD_LINEMEN_AWAY;
+    {
+        use ffb_model::model::server_revision::sw;
+        if game.server_revision.is_on(sw::PRAYER_BLESSING_OF_NUFFLE) && !game.server_revision.is_on(sw::PRAYER_ROLL_NOT_HARD_CODED) {
+            flags |= pg::PRAYER_ROLL_8;
+        }
+        if game.server_revision.is_on(sw::PRAYER_BLESSING_OF_NUFFLE) {
+            flags |= pg::BLESSING_OF_NUFFLE;
+        }
     }
     // `StepPrayers`: the option, the default for a value not above 0, and none at all for a
     // value set to 0 or less from PRAYER_COST_ZERO_SKIPS on.
@@ -418,7 +490,36 @@ fn pregame(game: &Game) -> ffb_fast::state::Pregame {
         free_cash: get_int_option(game, id::FREE_INDUCEMENT_CASH),
         prayers_cost,
         flags,
+        costs: [inducement_costs(game, &game.team_home), inducement_costs(game, &game.team_away)],
     }
+}
+
+/// `Pregame::costs` of a team: per `ity::NAMES` type what `StepBuyInducements::apply_purchase`
+/// charges for one (`inducementCosts`: `get_int_option(getActualCostId(team))`, 0 for a type
+/// without a cost id) in thousands, `ity::UNHELD` for a type the game's collection lacks or a
+/// cost that is no whole thousand or does not fit.
+fn inducement_costs(game: &Game, team: &ffb_model::model::team::Team) -> [u16; ffb_fast::state::ity::N] {
+    use ffb_fast::state::ity;
+    let types = {
+        let _loading = ffb_model::model::server_revision::LoadingRevision::set(game.server_revision);
+        ffb_model::factory::inducement_type_factory::all_types_in(ffb_model::enums::Rules::Bb2025)
+    };
+    let mut costs = [ity::UNHELD; ity::N];
+    for (k, name) in ity::NAMES.iter().enumerate() {
+        let Some(t) = types.iter().find(|t| t.id == *name) else { continue };
+        let cost = t.actual_cost_id(team).map_or(0, |id| ffb_model::option::util_game_option::get_int_option(game, id));
+        if cost >= 0 && cost % 1000 == 0 && cost / 1000 < ity::UNHELD as i32 {
+            costs[k] = (cost / 1000) as u16;
+        }
+    }
+    costs
+}
+
+/// The table maker of the fast core (`ffb_fast::players::set_remake`): the table of
+/// [`shared_table`] (one per distinct content, kept for the life of the process) with its
+/// grants.
+fn remake(t: &Table, raise: &ffb_fast::players::Raise) -> Option<Players> {
+    shared_table(*t, *raise, None, None).ok().map(players_of)
 }
 
 /// The engine's game as a fast-core position.
@@ -565,6 +666,17 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
             if game.options.is_enabled("extraMvp") {
                 bits |= opt::EXTRA_MVP;
             }
+            // `foul_armour_roll`: `game.options.is_enabled(..)`.
+            if game.options.is_enabled(id::FOUL_BONUS) {
+                bits |= opt::FOUL_BONUS;
+            }
+            if game.options.is_enabled(id::FOUL_BONUS_OUTSIDE_TACKLEZONE) {
+                bits |= opt::FOUL_BONUS_OUTSIDE_TACKLEZONE;
+            }
+            // `SneakyGitBehaviour` (both hooks): `game.options.is_enabled("sneakyGitBanToKo")`.
+            if game.options.is_enabled("sneakyGitBanToKo") {
+                bits |= opt::SNEAKY_GIT_BAN_TO_KO;
+            }
             // `StepEndMoving::ask_for_block_kind`, the throw team-mate test of a prone thrower:
             // `game.options.is_enabled(..)`.
             if game.options.is_enabled(id::ALLOW_SPECIAL_BLOCKS_WITH_BALL_AND_CHAIN) {
@@ -709,24 +821,19 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         // What `InjuryTypeFoul`, `StepFoul` and the referee (`sneaky_git_behaviour::referee`)
         // read outside the players and the board, each asked as they ask it.
         foul_unheld: {
-            use ffb_model::inducement::usage::Usage;
             use ffb_model::model::property::named_properties::NamedProperties;
-            use ffb_model::option::{game_option_id as id, game_option_string as text};
-            game.options.is_enabled(id::FOUL_BONUS)
-                || game.options.is_enabled(id::FOUL_BONUS_OUTSIDE_TACKLEZONE)
-                || game.options.is_enabled("sneakyGitBanToKo")
-                || game
-                    .options
-                    .get(id::CHAINSAW_TURNOVER)
-                    .unwrap_or(text::CHAINSAW_TURNOVER_KICKBACK)
-                    .eq_ignore_ascii_case(text::CHAINSAW_TURNOVER_ALL_AV_BREAKS)
-                || game.is_active(NamedProperties::FOUL_BREAKS_ARMOUR_WITHOUT_ROLL)
-                || [&game.team_home.id, &game.team_away.id]
-                    .into_iter()
-                    .any(|t| game.prayer_state.has_fouling_frenzy(t) || game.prayer_state.is_under_scrutiny(t))
-                || game.turn_data_home.inducement_set.value(Usage::SPOT_FOUL) > 0
-                || game.turn_data_away.inducement_set.value(Usage::SPOT_FOUL) > 0
+            game.is_active(NamedProperties::FOUL_BREAKS_ARMOUR_WITHOUT_ROLL)
         },
+        // `StepFoul`: `has_fouling_frenzy(acting team)`; the referee: `is_under_scrutiny(the
+        // fouler's team)`.
+        fouling_frenzy: [
+            game.prayer_state.has_fouling_frenzy(&game.team_home.id),
+            game.prayer_state.has_fouling_frenzy(&game.team_away.id),
+        ],
+        under_scrutiny: [
+            game.prayer_state.is_under_scrutiny(&game.team_home.id),
+            game.prayer_state.is_under_scrutiny(&game.team_away.id),
+        ],
         // CHAINSAW_TURNOVER as `StepBlockChainsaw` and `StepFoulChainsaw` compare it.
         chainsaw_turnover: {
             use ffb_fast::state::chainsaw_turnover as ct;
@@ -948,6 +1055,27 @@ pub fn raise_of(game: &Game, map: &SlotMap, players: &Table, g: &Scalars) -> Res
         r.slot[t] = (t * TEAM_SLOTS + team.players.len()) as Slot;
         r.cands[t] = cands;
     }
+    // The pre-game's view (`players::Hires`): every player's Intensive Training count, and in
+    // the start of the game the hire candidates.
+    for s in 0..SLOTS {
+        if let Some(p) = map.id(s as Slot).and_then(|id| game.player(id)) {
+            use ffb_fast::players::{hire, name_key};
+            use ffb_model::enums::PlayerType;
+            r.hires.trainable_slots[s] = trainable(p);
+            let kind = match p.player_type {
+                PlayerType::Star => hire::STAR,
+                PlayerType::InfamousStaff => hire::STAFF,
+                _ => 0,
+            };
+            if kind != 0 {
+                r.hires.kind_slots[s] = kind;
+                r.hires.name_slots[s] = name_key(p.name.as_bytes());
+            }
+        }
+    }
+    if game.turn_mode == ffb_model::enums::TurnMode::StartGame {
+        hires_of(game, map, &mut r.hires)?;
+    }
     Ok(r)
 }
 
@@ -1009,7 +1137,7 @@ pub(crate) fn keep_table(
 ) -> Result<&'static TableX, String> {
     let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut |x| &*Box::leak(Box::new(x));
     match grant {
-        None if raise.held == [false; 2] => Ok(Box::leak(Box::new(TableX::plain(*players)))),
+        None if *raise == ffb_fast::players::Raise::NONE => Ok(Box::leak(Box::new(TableX::plain(*players)))),
         None => TableX::build(players, raise, keep).ok_or_else(|| "raise candidates out of range".to_string()),
         Some((g, d)) => {
             let mut t = *players;
@@ -1036,8 +1164,13 @@ pub(crate) fn keep_wisdom_table(
 
 /// The players of a table with the grants of its root (the table, or the table without its
 /// grant: `ffb_fast::players::build_grants`), made once per root for the life of the process.
+/// Every position the bridge makes goes through here, so the fast core's table maker is set
+/// here ([`remake`]).
 pub(crate) fn players_of(t: &'static TableX) -> Players {
     use std::collections::HashMap;
+    if !ffb_fast::players::remake_set() {
+        ffb_fast::players::set_remake(remake);
+    }
     static GRANTS: std::sync::Mutex<Option<HashMap<usize, Option<&'static ffb_fast::players::Grants>>>> = std::sync::Mutex::new(None);
     let root = if t.grant.is_some() || t.wisdom.is_some() { t.base() } else { Some(t) };
     let Some(root) = root else { return Players::shared(t) };
@@ -1253,6 +1386,7 @@ fn player_data_with_enhancements(p: &ffb_model::model::player::Player, map: &Slo
     d.wisdom_granted = p.has_active_enhancement("Granted by Wisdom of the White Dwarf");
     d.lineman = p.is_lineman;
     d.thrall = p.is_thrall;
+    d.star = p.player_type == ffb_model::enums::PlayerType::Star;
     d.can_pass = p.passing != 0;
     d.niggling = small(p.niggling_injury_count(), "niggling injuries")?;
     // `getting_even_keywords`: the attacker's half (the newest revision's keyword table).
@@ -1319,6 +1453,151 @@ fn player_data_with_enhancements(p: &ffb_model::model::player::Player, map: &Slo
         "Loner value",
     )?;
     Ok(d)
+}
+
+/// `Hires::trainable_slots`: the length of `IntensiveTrainingHandler::eligible_skills` (bb2025)
+/// for the player with his starting and extra skills only (no temporary skill, no temporary
+/// property), capped at 254: the skills of the ruleset in his position's normal categories he
+/// does not have and `can_be_assigned_to` him (StrongArm and Bullseye need canThrowTeamMates,
+/// LethalFlight canBeThrown, Saboteur getsSentOffAtEndOfDrive, every other skill no property of
+/// his it conflicts with). Read without `has_skill`, which records coverage.
+pub(crate) fn trainable(p: &ffb_model::model::player::Player) -> u8 {
+    use ffb_model::enums::{Rules, SkillId};
+    use ffb_model::factory::skill_factory::SkillFactory;
+    use ffb_model::model::property::named_properties::NamedProperties as N;
+    let categories = &p.skill_categories_normal;
+    if categories.is_empty() {
+        return 0;
+    }
+    let rules = Rules::Bb2025;
+    let own = || p.starting_skills.iter().chain(p.extra_skills.iter()).map(|s| s.skill_id);
+    let has = |s: SkillId| own().any(|o| o == s);
+    let prop_in = |prop: &str| own().any(|o| o.properties_for(rules).contains(&prop));
+    let prop_any = |prop: &str| own().any(|o| o.properties().contains(&prop));
+    // The skills of the ruleset (`SkillFactory::get_skills` with `name_in`), made once.
+    static RULESET: std::sync::OnceLock<Vec<SkillId>> = std::sync::OnceLock::new();
+    let all = RULESET.get_or_init(|| {
+        let mut v: Vec<SkillId> = SkillFactory::new().get_skills().filter(|s| SkillFactory::name_in(rules, *s).is_some()).collect();
+        v.sort_by_key(|s| *s as u16);
+        v.dedup();
+        v
+    });
+    let mut seen = 0usize;
+    for &s in all {
+        if !categories.contains(&s.category_and_name_for(rules).0) || has(s) {
+            continue;
+        }
+        let assignable = match s {
+            SkillId::StrongArm | SkillId::Bullseye => prop_any(N::CAN_THROW_TEAM_MATES),
+            SkillId::LethalFlight => prop_any(N::CAN_BE_THROWN),
+            SkillId::Saboteur => prop_any(N::GETS_SENT_OFF_AT_END_OF_DRIVE),
+            _ => !s.conflicting_properties_for(rules).iter().any(|c| prop_in(c)),
+        };
+        if assignable {
+            seen += 1;
+        }
+    }
+    seen.min(254) as u8
+}
+
+/// `Hires`' candidates (bb2025 `StepBuyInducements`): the roster's STAR positions
+/// (`add_star_players`), INFAMOUS_STAFF positions (`add_staff`) and every other position but
+/// IRREGULAR as a mercenary (`add_mercenaries`: the type MERCENARY and Loner), each made by the
+/// engine's own `Player::from_position`, in the roster's order. Not held for a team: a roster of
+/// more than `HIRE_CANDIDATES`, a repeated key or name within a kind, a cost that is no whole
+/// thousand. Not hireable (`Hires::hireable`): a candidate with a custom keyword the match does
+/// not have, or one `player_data` refuses.
+fn hires_of(game: &Game, map: &SlotMap, h: &mut ffb_fast::players::Hires) -> Result<(), String> {
+    use ffb_fast::players::{hire, hire_key, name_key, HIRE_CANDIDATES};
+    use ffb_model::enums::PlayerType;
+    use ffb_model::option::game_option_id as o;
+    use ffb_model::option::util_game_option::{get_int_option, is_option_enabled};
+    let thousands = |v: i32| (v >= 0 && v % 1000 == 0 && v / 1000 <= u16::MAX as i32 - 1).then_some((v / 1000) as u16);
+    let extra = get_int_option(game, o::INDUCEMENT_MERCENARIES_EXTRA_COST);
+    h.merc_skill_cost = thousands(get_int_option(game, o::INDUCEMENT_MERCENARIES_SKILL_COST)).unwrap_or(u16::MAX);
+    h.both = [is_option_enabled(game, o::ALLOW_STAR_ON_BOTH_TEAMS), is_option_enabled(game, o::ALLOW_STAFF_ON_BOTH_TEAMS)];
+    for (t, team) in [&game.team_home, &game.team_away].into_iter().enumerate() {
+        let Some(roster) = ffb_engine::step::game::start::util_inducement_catalog::roster_of(game, team) else {
+            // No roster: no rookie position (the dice are rolled, nobody joins); no hire.
+            h.rookies_held[t] = true;
+            continue;
+        };
+        let mut n = 0usize;
+        let mut held = true;
+        for pos in &roster.positions {
+            let kind = match pos.player_type {
+                PlayerType::Star => hire::STAR,
+                PlayerType::InfamousStaff => hire::STAFF,
+                PlayerType::Irregular => continue,
+                _ => hire::MERCENARY,
+            };
+            if n >= HIRE_CANDIDATES {
+                held = false;
+                break;
+            }
+            let mut p = ffb_model::model::player::Player::from_position("hire candidate", pos.name.clone(), 0, pos);
+            if kind == hire::MERCENARY {
+                p.player_type = PlayerType::Mercenary;
+                p.add_skill(ffb_model::enums::SkillId::Loner);
+            }
+            let custom = p.keywords.iter().any(|k| matches!(newest_keyword(k), ffb_model::enums::Keyword::CUSTOM(_)) && map.keyword(k).is_none());
+            let cost = if kind == hire::MERCENARY { pos.cost + extra } else { pos.cost };
+            let Some(cost) = thousands(cost) else {
+                held = false;
+                break;
+            };
+            let (key, name) = (hire_key(pos.id.as_bytes()), name_key(pos.name.as_bytes()));
+            // (A name matters only for a star or staff hired by both teams: a mercenary's may repeat.)
+            if (0..n).any(|i| h.kind[t][i] == kind && (h.key[t][i] == key || (kind != hire::MERCENARY && h.name[t][i] == name))) {
+                held = false;
+                break;
+            }
+            h.kind[t][n] = kind;
+            h.key[t][n] = key;
+            h.name[t][n] = name;
+            h.cost[t][n] = cost;
+            let d = if custom { Err(String::new()) } else { player_data(&p, map) };
+            h.hireable[t][n] = d.is_ok();
+            h.trainable[t][n] = trainable(&p);
+            h.data[t][n] = d.unwrap_or(PlayerData::EMPTY);
+            n += 1;
+        }
+        // `StepRiotousRookies::riotous_player` of each rookie position
+        // (`GameMechanic::riotous_rookies_position`'s candidates).
+        let mut rookies = 0usize;
+        h.rookies_held[t] = true;
+        for pos in roster.positions.iter().filter(|p| (p.quantity == 12 || p.quantity == 16) && p.player_type != PlayerType::Irregular) {
+            let mut p = ffb_model::model::player::Player::from_position("rookie", "rookie", 0, pos);
+            p.player_type = PlayerType::RiotousRookie;
+            p.add_skill(ffb_model::enums::SkillId::Loner);
+            p.player_status = ffb_model::model::player_status::PlayerStatus::JOURNEYMAN;
+            let custom = p.keywords.iter().any(|k| matches!(newest_keyword(k), ffb_model::enums::Keyword::CUSTOM(_)) && map.keyword(k).is_none());
+            match player_data(&p, map) {
+                Ok(d) if rookies < ffb_fast::players::ROOKIE_CANDIDATES && !custom => {
+                    h.rookie[t][rookies] = d;
+                    h.rookie_trainable[t][rookies] = trainable(&p);
+                    rookies += 1;
+                }
+                _ => {
+                    h.rookies_held[t] = false;
+                    break;
+                }
+            }
+        }
+        h.rookie_n[t] = if h.rookies_held[t] { rookies as u8 } else { 0 };
+        h.held[t] = held;
+        h.n[t] = if held { n as u8 } else { 0 };
+        if !held {
+            h.kind[t] = [0; HIRE_CANDIDATES];
+            h.key[t] = [0; HIRE_CANDIDATES];
+            h.name[t] = [0; HIRE_CANDIDATES];
+            h.cost[t] = [0; HIRE_CANDIDATES];
+            h.trainable[t] = [0; HIRE_CANDIDATES];
+            h.data[t] = [PlayerData::EMPTY; HIRE_CANDIDATES];
+            h.hireable[t] = [false; HIRE_CANDIDATES];
+        }
+    }
+    Ok(())
 }
 
 /// The fields in which two positions differ, as text; empty when they are equal.
@@ -1879,6 +2158,11 @@ mod tests {
             ("base agility", Box::new(|x| x.team_home.players[0].agility += 1)),
             ("base strength", Box::new(|x| x.team_home.players[0].strength += 1)),
             ("thrall", Box::new(|x| x.team_home.players[1].is_thrall ^= true)),
+            ("star", Box::new(|x| {
+                use ffb_model::enums::PlayerType;
+                let p = &mut x.team_home.players[1];
+                p.player_type = if p.player_type == PlayerType::Star { PlayerType::Regular } else { PlayerType::Star };
+            })),
             ("pastries", Box::new(|x| x.turn_data_home.inducement_set.add_inducement(
                 ffb_model::inducement::inducement::Inducement::new("bretonnianPastries", 1, vec![ffb_model::inducement::usage::Usage::KNOCKOUT_RESERVE])))),
             ("mascot", Box::new(|x| x.turn_data_home.inducement_set.add_inducement(
@@ -1918,6 +2202,213 @@ mod tests {
             change(&mut game);
             let pos = position_of(&game, &map).unwrap();
             assert!(!diff(&base, &pos, &map).is_empty(), "{name} changed, the diff is empty");
+        }
+    }
+
+    /// The PRAYER steps the fast `StepPrayers` pushes are the engine's, roll for roll and team
+    /// for team, on the same collections stream (`step_prayers.rs`
+    /// `prayer_rolls_are_unique_within_sequence`, `tv_gap_awards_prayers_to_underdog`); and the
+    /// bb2025 prayer table is the one `steps::prayer::roll` names.
+    #[test]
+    fn the_prayer_rolls_are_the_engines() {
+        use ffb_engine::step::{Step, StepParameter};
+        use ffb_fast::dice::SeededDice;
+        use ffb_fast::steps::prayer;
+        use ffb_model::factory::prayer_factory::PrayerFactory as _;
+        for (n, (tv_home, tv_away, bought_home, bought_away)) in
+            [(800_000, 1_000_000, 0, 0), (1_000_000, 1_000_000, 2, 3), (1_400_000, 1_000_000, 1, 0), (0, 2_000_000, 0, 16)].into_iter().enumerate()
+        {
+            for seed in 0..8i64 {
+                let collections_seed = seed * 7919 + n as i64;
+                let mut state = new_oracle_game(3, "goblin", "human");
+                let game = &mut state.game;
+                game.collections_rng = ffb_model::model::game::CollectionsRng::new(ffb_model::util::java_random::JavaRandom::new(collections_seed));
+                let mut step = ffb_engine::step::bb2025::start::step_prayers::StepPrayers::new();
+                for p in [
+                    StepParameter::TvHome(tv_home),
+                    StepParameter::TvAway(tv_away),
+                    StepParameter::PrayersBoughtHome(bought_home),
+                    StepParameter::PrayersBoughtAway(bought_away),
+                ] {
+                    assert!(step.set_parameter(&p));
+                }
+                let out = step.start(game, &mut ffb_model::util::rng::GameRng::new(0));
+                let want: Vec<(i16, i16)> = out
+                    .pushes
+                    .iter()
+                    .flatten()
+                    .map(|e| {
+                        let roll = e.params.iter().find_map(|p| if let StepParameter::PrayerRoll(r) = p { Some(*r as i16) } else { None }).unwrap();
+                        let home = e.params.iter().any(|p| matches!(p, StepParameter::TeamId(t) if *t == game.team_home.id));
+                        (roll, 1 + home as i16)
+                    })
+                    .collect();
+                let mut pos = ffb_fast::state::Position::blank();
+                pos.g.pregame = pregame(game);
+                let mut ctx = ffb_fast::rules::Ctx { pos, dice: SeededDice::with_collections_seed(0, collections_seed), path: ffb_fast::geom::Path::EMPTY };
+                let mut e = ffb_fast::stack::Entry::new(ffb_fast::enums::StepId::Prayers);
+                for (key, v) in [
+                    (ffb_fast::enums::ParamKey::TvHome, tv_home),
+                    (ffb_fast::enums::ParamKey::TvAway, tv_away),
+                    (ffb_fast::enums::ParamKey::PrayersBoughtHome, bought_home),
+                    (ffb_fast::enums::ParamKey::PrayersBoughtAway, bought_away),
+                ] {
+                    ffb_fast::steps::prayers::set_param(&mut e, &ffb_fast::machine::Param { key, v });
+                }
+                let mut fx = ffb_fast::machine::Fx::new();
+                assert_eq!(ffb_fast::steps::prayers::start(&mut ctx, &mut e, &mut fx), ffb_fast::machine::Flow::Next);
+                let got: Vec<(i16, i16)> = fx.pushed().iter().map(|e| (e.p[prayer::ROLL], e.p[prayer::TEAM])).collect();
+                assert_eq!(got, want, "case {n} seed {seed}");
+                if bought_home + bought_away > 0 {
+                    assert!(!want.is_empty(), "case {n}");
+                }
+            }
+        }
+        let mut factory = ffb_model::factory::bb2025::prayer_factory::PrayerFactory::new();
+        factory.initialize();
+        use prayer::roll as r;
+        for (roll, name) in [
+            (r::TREACHEROUS_TRAPDOOR, "TREACHEROUS_TRAPDOOR"),
+            (r::FRIENDS_WITH_THE_REF, "FRIENDS_WITH_THE_REF"),
+            (r::STILETTO, "STILETTO"),
+            (r::IRON_MAN, "IRON_MAN"),
+            (r::KNUCKLE_DUSTERS, "KNUCKLE_DUSTERS"),
+            (r::BAD_HABITS, "BAD_HABITS"),
+            (r::GREASY_CLEATS, "GREASY_CLEATS"),
+            (r::BLESSED_STATUE_OF_NUFFLE, "BLESSED_STATUE_OF_NUFFLE"),
+            (r::MOLES_UNDER_THE_PITCH, "MOLES_UNDER_THE_PITCH"),
+            (r::PERFECT_PASSING, "PERFECT_PASSING"),
+            (r::DAZZLING_CATCHING, "DAZZLING_CATCHING"),
+            (r::FAN_INTERACTION, "FAN_INTERACTION"),
+            (r::FOULING_FRENZY, "FOULING_FRENZY"),
+            (r::THROW_A_ROCK, "THROW_A_ROCK"),
+            (r::UNDER_SCRUTINY, "UNDER_SCRUTINY"),
+            (r::INTENSIVE_TRAINING, "INTENSIVE_TRAINING"),
+        ] {
+            assert_eq!(factory.for_roll(roll as i32).map(|p| p.name()), Some(name), "roll {roll}");
+        }
+    }
+
+    /// `ity::NAMES` is the BB2025 collection of the newest revision in `all_types_in` order;
+    /// `Pregame::costs` is each type's `inducementCosts` price (the reduced bribe for a team with
+    /// Bribery and Corruption, 0 for a type without a cost id, unheld for a type an older
+    /// revision lacks).
+    #[test]
+    fn the_inducement_types_and_their_costs_are_the_engines() {
+        use ffb_fast::state::ity;
+        use ffb_model::model::server_revision::{LoadingRevision, ServerRevision};
+        let names: Vec<String> = {
+            let _loading = LoadingRevision::set(ServerRevision::newest());
+            ffb_model::factory::inducement_type_factory::all_types_in(ffb_model::enums::Rules::Bb2025)
+                .into_iter()
+                .map(|t| t.id)
+                .collect()
+        };
+        assert_eq!(names, ity::NAMES);
+        assert_eq!(ity::NAMES.len(), ity::N);
+        let g = new_oracle_game(3, "goblin", "human");
+        let mut game = g.game().clone();
+        game.server_revision = ServerRevision::newest();
+        let bnc = ffb_model::model::special_rule::SpecialRule::BRIBERY_AND_CORRUPTION.get_rule_name().to_string();
+        game.team_home.special_rules.retain(|r| *r != bnc);
+        game.team_away.special_rules.retain(|r| *r != bnc);
+        game.team_home.special_rules.push(bnc);
+        let p = pregame(&game);
+        let opt = |id| ffb_model::option::util_game_option::get_int_option(&game, id) / 1000;
+        use ffb_model::option::game_option_id as id;
+        assert_eq!(p.costs[1][ity::BRIBES] as i32, opt(id::INDUCEMENT_BRIBES_COST));
+        assert_eq!(p.costs[0][ity::BRIBES] as i32, opt(id::INDUCEMENT_BRIBES_REDUCED_COST));
+        assert_eq!(p.costs[1][ity::WIZARD] as i32, opt(id::INDUCEMENT_WIZARDS_COST));
+        assert_eq!((p.costs[0][ity::STAR_PLAYERS], p.costs[1][ity::MERCENARIES], p.costs[0][ity::INFAMOUS_STAFF]), (0, 0, 0));
+        game.server_revision = ServerRevision::base();
+        assert_eq!(pregame(&game).costs[0][ity::JOSEF_BUGMAN], ity::UNHELD);
+    }
+
+    /// `StepBuyInducements::add_star_players` / `add_mercenaries` (`hiring_one_star_player`,
+    /// `hiring_mercenaries_with_an_extra_skill`): the hire candidates are the roster's stars and
+    /// mercenaries as the engine makes them, at their costs; a mercenary's extra skill
+    /// (`Player::add_skill`) gives the player `buy_inducements::merc_skill` makes, for every
+    /// skill it does not refuse (the coverage agent's four among them).
+    #[test]
+    fn the_hire_candidates_are_the_players_the_engine_hires() {
+        use ffb_fast::players::{hire, hire_key, Hires};
+        use ffb_fast::steps::buy_inducements::merc_skill;
+        use ffb_model::enums::{PlayerType, SkillId};
+        use ffb_model::option::game_option_id as id;
+        use ffb_model::option::util_game_option::get_int_option;
+        let g = new_oracle_game(3, "goblin", "human");
+        let game = g.game();
+        let map = SlotMap::of(game).unwrap();
+        let mut h = Hires::NONE;
+        hires_of(game, &map, &mut h).unwrap();
+        let rules = ffb_model::enums::Rules::Bb2025;
+        let skills: Vec<SkillId> = ffb_model::factory::skill_factory::SkillFactory::new()
+            .get_skills()
+            .filter(|s| ffb_model::factory::skill_factory::SkillFactory::name_in(rules, *s).is_some())
+            .collect();
+        let extra = get_int_option(game, id::INDUCEMENT_MERCENARIES_EXTRA_COST);
+        assert_eq!(h.merc_skill_cost as i32 * 1000, get_int_option(game, id::INDUCEMENT_MERCENARIES_SKILL_COST));
+        let (mut stars, mut checked) = (0, 0);
+        for (t, team) in [&game.team_home, &game.team_away].into_iter().enumerate() {
+            assert!(h.held[t]);
+            let roster = ffb_engine::step::game::start::util_inducement_catalog::roster_of(game, team).unwrap();
+            for pos in roster.positions.iter().filter(|p| p.player_type != PlayerType::Irregular) {
+                let mut p = ffb_model::model::player::Player::from_position(format!("{}S1", team.id), pos.name.clone(), 9, pos);
+                let kind = match pos.player_type {
+                    PlayerType::Star => hire::STAR,
+                    PlayerType::InfamousStaff => hire::STAFF,
+                    _ => hire::MERCENARY,
+                };
+                let c = h.find(t, kind, hire_key(pos.id.as_bytes())).unwrap();
+                if kind == hire::MERCENARY {
+                    p.player_type = PlayerType::Mercenary;
+                    p.add_skill(SkillId::Loner);
+                    assert_eq!(h.cost[t][c] as i32 * 1000, pos.cost + extra);
+                } else {
+                    assert_eq!(h.cost[t][c] as i32 * 1000, pos.cost);
+                    stars += (kind == hire::STAR) as usize;
+                }
+                assert_eq!(h.data[t][c], player_data(&p, &map).unwrap(), "{}", pos.id);
+                assert_eq!(h.trainable[t][c], trainable(&p));
+                if kind != hire::MERCENARY || t == 1 {
+                    continue;
+                }
+                for &s in &skills {
+                    let fast = merc_skill(&h.data[t][c], fe::SkillId::from_u8(s as u8));
+                    if [SkillId::Block, SkillId::Dodge, SkillId::Guard, SkillId::Accurate].contains(&s) {
+                        assert!(fast.is_some(), "{s:?}");
+                    }
+                    let Some(d) = fast else { continue };
+                    let mut q = p.clone();
+                    q.add_skill(s);
+                    assert_eq!(d, player_data(&q, &map).unwrap(), "{} + {s:?}", pos.id);
+                    checked += 1;
+                }
+            }
+        }
+        // (The oracle game's rosters have no star: the inducement sets' games check those.)
+        assert!(checked > 100, "{stars} {checked}");
+    }
+
+    /// The inducement set's squads hold their hire candidates and rookies.
+    #[test]
+    fn the_inducement_squads_hold_their_hires() {
+        for (home, away) in [("human_sk", "orc_sk"), ("necromantic_sk", "nurgle_sk"), ("vampire_sk", "lizardman_sk"), ("goblin_sk", "chaos_dwarf_sk")] {
+            let spec = crate::jobs::GameSpec::plain(home, away);
+            let g = crate::jobs::new_oracle_game_with(1, &spec, &[]);
+            let game = g.game();
+            let map = SlotMap::of(game).unwrap();
+            let mut h = ffb_fast::players::Hires::NONE;
+            hires_of(game, &map, &mut h).unwrap();
+            let sizes: Vec<usize> = [&game.team_home, &game.team_away]
+                .iter()
+                .map(|t| {
+                    let r = ffb_engine::step::game::start::util_inducement_catalog::roster_of(game, t);
+                    r.map_or(0, |r| r.positions.iter().filter(|p| p.player_type != ffb_model::enums::PlayerType::Irregular).count())
+                })
+                .collect();
+            assert!(h.held == [true; 2] && h.rookies_held == [true; 2], "{home} {away}: {:?} {:?} n {:?} roster {sizes:?}", h.held, h.rookies_held, h.n);
+            assert_eq!(h.n.map(usize::from).to_vec(), sizes, "{home} {away}");
         }
     }
 }

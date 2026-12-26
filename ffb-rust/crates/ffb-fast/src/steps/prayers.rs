@@ -3,9 +3,10 @@
 //! Ported: the count of prayers each team gets (the bought ones, and the additional ones of
 //! the team with the lower team value: one per `Pregame::prayers_cost` of the difference, at
 //! most the 16 rolls less those it bought, when `pg::PRAYERS_FOR_UNDERDOG`); no prayer for
-//! either team → NEXT_STEP.
-//! Unported: any prayer (the PRAYER steps it pushes are drawn from the collections stream, and
-//! are not ported); a team value that is no whole thousand or does not fit the payload word.
+//! either team → NEXT_STEP; else the PRAYER steps (`steps::prayer`), home then away, each roll
+//! drawn from the team's list of the 16 rolls left by `Collections.shuffle` on the collections
+//! stream and its first element (roll 8 between the §U1.5 commits, `pg::PRAYER_ROLL_8`).
+//! Unported: a team value that is no whole thousand or does not fit the payload word.
 //!
 //! Not carried: the prayer amount report and its event.
 //!
@@ -39,11 +40,11 @@ pub const FIELDS: &[Field] = &[
 pub const UNSET: &[&str] = &[];
 
 /// `start` (`execute_step`).
-pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[UNHELD] != 0 {
         return Flow::Unported;
     }
-    let pg = &ctx.pos.g.pregame;
+    let pg = ctx.pos.g.pregame;
     let (tv_home, tv_away) = (e.p[TV_HOME] as i32 * 1000, e.p[TV_AWAY] as i32 * 1000);
     let (bought_home, bought_away) = (e.p[BOUGHT_HOME] as i32, e.p[BOUGHT_AWAY] as i32);
     let additional = if pg.prayers_cost > 0 { (tv_away - tv_home).abs() / pg.prayers_cost } else { 0 };
@@ -59,8 +60,34 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         }
     }
     if total_home + total_away > 0 {
-        // The PRAYER steps.
-        return Flow::Unported;
+        // `add_prayer_sequence_entries`, home then away: per prayer the team's list of the
+        // rolls left is shuffled on the collections stream and its first roll taken.
+        let hard_coded_roll_8 = pg.flags & pg::PRAYER_ROLL_8 != 0;
+        let mut seq = [Entry::new(crate::enums::StepId::Prayer); 2 * PRAYER_ROLLS as usize];
+        let mut n = 0;
+        for (home, total) in [(true, total_home), (false, total_away)] {
+            let mut rolls: [i16; PRAYER_ROLLS as usize] = core::array::from_fn(|i| i as i16 + 1);
+            let mut left = PRAYER_ROLLS as usize;
+            for _ in 0..total {
+                if left == 0 {
+                    break;
+                }
+                crate::dice::collections_shuffle(&mut rolls[..left], &mut ctx.dice);
+                // §U1.5 `availablePrayerRolls.add(0, 8)` then `remove(0)`: roll 8, the list as
+                // shuffled.
+                let r = if hard_coded_roll_8 {
+                    8
+                } else {
+                    let r = rolls[0];
+                    rolls.copy_within(1..left, 0);
+                    left -= 1;
+                    r
+                };
+                seq[n] = super::prayer::entry(r, home);
+                n += 1;
+            }
+        }
+        fx.push(&seq[..n]);
     }
     Flow::Next
 }
@@ -114,8 +141,60 @@ mod tests {
         e
     }
 
-    fn run(c: &mut Ctx<SeededDice>, mut e: Entry) -> Flow {
-        start(c, &mut e, &mut Fx::new())
+    /// The flow and the rolls of the PRAYER steps pushed, home ones as `r`, away ones as
+    /// `100 + r`.
+    fn draw(c: &mut Ctx<SeededDice>, mut e: Entry) -> (Flow, Vec<i16>) {
+        let mut fx = Fx::new();
+        let flow = start(c, &mut e, &mut fx);
+        let rolls = fx
+            .pushed()
+            .iter()
+            .map(|p| {
+                assert_eq!((p.step, p.p[super::super::prayer::FIRST_RUN]), (StepId::Prayer, 1));
+                p.p[super::super::prayer::ROLL] + if p.p[super::super::prayer::TEAM] == 2 { 0 } else { 100 }
+            })
+            .collect();
+        (flow, rolls)
+    }
+
+    /// The flow, with Next as Unported when it pushes prayers (the count tests below).
+    fn run(c: &mut Ctx<SeededDice>, e: Entry) -> Flow {
+        match draw(c, e) {
+            (Flow::Next, rolls) if !rolls.is_empty() => Flow::Unported,
+            (flow, _) => flow,
+        }
+    }
+
+    /// `step_prayers.rs` `tv_gap_awards_prayers_to_underdog`, `prayer_rolls_are_unique_within_sequence`
+    /// (per team), `prayers_capped_by_available_rolls` (all 16 for one team), and
+    /// `the_hard_coded_roll_8_lives_between_its_two_commits` (`pg::PRAYER_ROLL_8`); bought
+    /// prayers of both teams, home first.
+    #[test]
+    fn the_prayer_steps_are_drawn_from_the_collections_stream() {
+        let mut c = ctx();
+        let (flow, rolls) = draw(&mut c, step(1_000_000, 1_000_000, 2, 3));
+        assert_eq!((flow, rolls.len()), (Flow::Next, 5));
+        assert!(rolls[..2].iter().all(|r| (1..=16).contains(r)) && rolls[2..].iter().all(|r| (101..=116).contains(r)));
+        assert!(rolls[0] != rolls[1] && rolls[2] != rolls[3] && rolls[3] != rolls[4] && rolls[2] != rolls[4]);
+        // The draw by hand: shuffle the rolls left, take the first.
+        let mut d = SeededDice::new(0);
+        let mut want = Vec::new();
+        for (off, n) in [(0, 2), (100, 3)] {
+            let mut list: Vec<i16> = (1..=16).collect();
+            for _ in 0..n {
+                crate::dice::collections_shuffle(&mut list, &mut d);
+                want.push(list.remove(0) + off);
+            }
+        }
+        assert_eq!(rolls, want);
+        // All 16 for one team: every roll once.
+        let (_, mut rolls) = draw(&mut ctx(), step(0, 2_000_000, 0, 0));
+        assert_eq!(rolls.len(), 16);
+        rolls.sort();
+        assert_eq!(rolls, (1..=16).collect::<Vec<_>>());
+        let mut c = ctx();
+        c.pos.g.pregame.flags |= pg::PRAYER_ROLL_8;
+        assert_eq!(draw(&mut c, step(1_000_000, 1_000_000, 3, 1)).1, [8, 8, 8, 108]);
     }
 
     /// `equal_tv_no_prayers_returns_next_step`, `tv_gap_awards_prayers_to_underdog`,

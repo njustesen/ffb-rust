@@ -140,6 +140,15 @@ pub(crate) fn report_rows(id: &str, json: Option<&serde_json::Value>, out: &mut 
     out.push(("report", id.to_string()));
 }
 
+// The inducement rows (`set_counts`, `inducement_rows`, `ledger_id`) live in `cache.rs`: a
+// recording keeps them (`INDUCEMENT_ROW`), so they belong to the cache's slow key, and this file
+// does not (an edit of the ledger re-records nothing). The rows are sorted there (the set's own
+// order changes from process to process), so the set itself needs no sort.
+pub use crate::cache::ledger_id;
+pub(crate) use crate::cache::{inducement_rows, set_counts};
+#[cfg(test)]
+use crate::cache::SetCounts;
+
 /// The reports added since `seen`, as (kind, id) rows ([`report_rows`]).
 fn new_reports(g: &GameState, seen: &mut usize) -> Vec<(&'static str, String)> {
     let reports = g.game.report_list.get_reports();
@@ -250,8 +259,10 @@ impl EngineSide for Counting<'_> {
         let prompt = prompt_name(&self.live.g);
         let _ = ffb_engine::step::take_step_counts();
         let _ = ffb_model::skill_touch::take();
+        let before = set_counts(&self.live.g.game);
         let r = self.live.apply(side, action)?;
-        let reports = new_reports(&self.live.g, &mut self.reports_seen);
+        let mut reports = new_reports(&self.live.g, &mut self.reports_seen);
+        reports.extend(inducement_rows(&before, &set_counts(&self.live.g.game)));
         self.intervals.push(Interval {
             d: self.d,
             steps: ffb_engine::step::take_step_counts(),
@@ -300,6 +311,44 @@ pub fn diff_game_ledger(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &m
 mod tests {
     use super::*;
     use crate::runner::diff_game;
+
+    /// The itemised inducement rows: a type bought twice is two rows, a use one, an unchanged
+    /// type none, the other team's set apart; a star hired is `starPlayer` once (the set's
+    /// `starPlayers`, not again from the roster), and the set ids the denominator names otherwise
+    /// take its ids (12-25: `biasedRef`, `bloodweiserBabes`, `starPlayers` had counted as EXTRA
+    /// rows beside the denominator's never-reached ids). A recording keeps a row as the report
+    /// `cache.rs` `INDUCEMENT_ROW`, which `cache::engine_work` gives back as the row alone.
+    #[test]
+    fn inducements_bought_and_used_are_itemised() {
+        let before: SetCounts = (vec![(0, "bribes".into(), 1, 0), (1, "bribes".into(), 1, 0)], 0);
+        let after: SetCounts = (
+            vec![
+                (0, "bribes".into(), 1, 1),
+                (1, "bribes".into(), 1, 0),
+                (1, "teamMascot".into(), 2, 0),
+                (0, "starPlayers".into(), 1, 0),
+                (1, "biasedRef".into(), 1, 0),
+                (1, "bloodweiserBabes".into(), 1, 0),
+            ],
+            1,
+        );
+        let rows = inducement_rows(&before, &after);
+        let ids: Vec<&str> = rows.iter().map(|(k, id)| {
+            assert_eq!(*k, "inducement");
+            id.as_str()
+        }).collect();
+        // Sorted: the engine's set iterates in an order of its own in every process.
+        assert_eq!(ids, ["biasedReferee", "bloodweiserKegs", "bribes", "starPlayer", "teamMascot", "teamMascot"]);
+        assert!(inducement_rows(&after, &after).is_empty());
+        // Every id of the denominator is a type id of the collection under `ledger_id`, or a
+        // type the newest collection has.
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/inducements/bb2025_inducements.json")).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        for d in json["inducements"].as_array().unwrap() {
+            let id = d["id"].as_str().unwrap();
+            assert!(ffb_fast::state::ity::NAMES.iter().any(|n| ledger_id(n) == id), "{id}");
+        }
+    }
 
     /// The ledger game gives the runner's own ledger, and its intervals add up: every decision
     /// is one interval, the native ones are the runner's native count.

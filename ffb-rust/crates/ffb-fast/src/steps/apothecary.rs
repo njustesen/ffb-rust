@@ -29,14 +29,15 @@
 //!
 //! - a poisoned player (the flags belong to steps that are not ported);
 //! - a failed Regeneration roll (the roll itself is ported: one **D6**, 4 or more makes the
-//!   casualty a RESERVE in his box and no apothecary is asked) when the team has a
-//!   Regeneration inducement left, or a re-roll could be offered by a skill or Pro, or the
-//!   offer is not decided here. (The offer of the team re-roll alone is ported: the step waits
-//!   before the regeneration mark, `failed_regeneration_asks`; declined, it goes on; used, the
-//!   source is spent and a fresh die rolled.)
+//!   casualty a RESERVE in his box and no apothecary is asked) when a re-roll could be offered
+//!   by a skill or Pro, or the offer is not decided here. (The offer of the team re-roll alone
+//!   is ported: the step waits before the regeneration mark, `failed_regeneration_asks`;
+//!   declined, it goes on; used, the source is spent and a fresh die rolled. The offer of the
+//!   team's REGENERATION inducement, which comes first, is ported: WAIT_FOR_IGOR_USE, answered
+//!   by `igor_answer`, the Mortuary Assistant's and the Plague Doctor's uses held as
+//!   `TurnData::mortuary_left` / `plague_regen_left`.)
 //! - a knock-out the Bretonnian Pastries could be offered for on their own (no apothecary left,
 //!   or none at all);
-//! - a Plague Doctor as the apothecary used (the inducement's uses are not held);
 //! - a result `injury::apply` does not hold (a partner property in play when a player goes
 //!   to a box, a stun of the other team in a bomb turn);
 //! - the tail: Getting Even with an attacker whose position has a keyword that is not held
@@ -64,7 +65,9 @@
 use crate::board::{is_home_slot, Slot, NO_SLOT, TEAM_SLOTS};
 use crate::dice::{Dice, RollKind};
 use crate::enums::{ApothecaryMode, ParamKey, PlayerAction};
-use crate::injury::{apply, casualty_modifier, kind, knockout_reserve_on_offer, put_into_box, regenerate, Injury};
+use crate::injury::{
+    apply, casualty_modifier, is_zapped, kind, knockout_reserve_on_offer, put_into_box, regenerate, team_has_apothecary, Injury,
+};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
 use crate::pstate::{PState, BADLY_HURT, KNOCKED_OUT, MISSING, RESERVE, RIP, SERIOUS_INJURY, STUNNED};
@@ -105,6 +108,9 @@ pub mod status {
     pub const RESULT_CHOICE: i16 = 4;
     /// The coach of the injured player chooses the keyword to get even with.
     pub const WAIT_FOR_GETTING_EVEN: i16 = 5;
+    /// After a failed Regeneration roll the team's REGENERATION inducement is offered
+    /// (`regeneration_inducement_type`: the Mortuary Assistant, else the Plague Doctor).
+    pub const WAIT_FOR_IGOR_USE: i16 = 6;
 }
 
 /// `ApothecaryType` + 1.
@@ -262,6 +268,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         e.p[STATE] = 0;
         return Flow::Next;
     }
+    if matches!(a.kind, act::USE_INDUCEMENT | act::ACKNOWLEDGE) {
+        return igor_answer(ctx, e, a, injury, fx);
+    }
     if a.kind == act::USE_RE_ROLL {
         // The re-roll of a failed Regeneration, accepted (CLIENT_USE_RE_ROLL with
         // `regen_reroll_pending`; REGENERATION_RE_ROLL_SOURCES: any source the command names
@@ -357,6 +366,10 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let defender = injury.defender;
     let home = is_home_slot(defender);
+    // Reached only from an entry loaded at the inducement offer and started.
+    if e.p[STATE] & ST_STATUS == status::WAIT_FOR_IGOR_USE {
+        return Flow::Unported;
+    }
     // The pre-regeneration block, for the kinds that can use the apothecary (all but the eaten
     // player and the Saboteur, `can_use_apo` false: no Regeneration roll).
     if e.p[STATE] & ST_PASSED == 0 {
@@ -378,6 +391,15 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 injury.request = true;
                 set_result(e, injury);
                 set_status(e, status::RESULT_CHOICE);
+            } else if regeneration_inducement(&ctx.pos, home) != 0 {
+                // The team's REGENERATION inducement is offered first (WAIT_FOR_IGOR_USE); the
+                // answer is `igor_answer`. A result whose status the step changed is held with
+                // the request bit set.
+                injury.request = true;
+                set_result(e, injury);
+                set_status(e, status::WAIT_FOR_IGOR_USE);
+                share(e, fx);
+                return Flow::Continue;
             } else if !failed_regeneration_passes(&ctx.pos, defender) {
                 // The re-roll prompt for the team re-roll alone: the step waits before the
                 // regeneration mark. Anything else (the inducement, a skill, Pro, an offer not
@@ -407,15 +429,30 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     } else if held == status::USE_APOTHECARY {
         // `roll_apothecary`. `use_apo`: a Plague Doctor also spends his inducement.
         let ty = (e.p[STATE] & ST_TYPE) >> ST_TYPE_SHIFT;
-        if ty == apo::PLAGUE || ty == 0 {
+        if ty == 0 {
             return Flow::Unported;
         }
         let t = &mut ctx.pos.turn[!home as usize];
-        if (t.apothecaries <= t.wandering_apothecaries || ty == apo::WANDERING) && t.wandering_apothecaries > 0 {
-            t.wandering_apothecaries -= 1;
-        }
-        if t.apothecaries > 0 {
-            t.apothecaries -= 1;
+        if ty == apo::PLAGUE {
+            // `TurnData::use_apothecary(PLAGUE)` and the Plague Doctor's use
+            // (`use_inducement_in_set` of the REGENERATION + APOTHECARY_JOURNEYMEN type with a
+            // use left: "plagueDoctor", the only one the conversion lets in).
+            if t.plague_doctors > 0 {
+                t.plague_doctors -= 1;
+            }
+            if t.plague_regen_left > 0 {
+                t.plague_regen_left -= 1;
+                if t.mortuary_left <= 0 && t.plague_regen_left <= 0 {
+                    t.inducements &= !ind::REGENERATION;
+                }
+            }
+        } else {
+            if (t.apothecaries <= t.wandering_apothecaries || ty == apo::WANDERING) && t.wandering_apothecaries > 0 {
+                t.wandering_apothecaries -= 1;
+            }
+            if t.apothecaries > 0 {
+                t.apothecaries -= 1;
+            }
         }
         let first = injury.base;
         if first != BADLY_HURT && first != KNOCKED_OUT {
@@ -433,8 +470,10 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             }
         }
         // Healed: a knock-out is a stun, anything else a reserve; a player in the crowd
-        // (`can_apo_ko_into_stun` is false for the crowd types) is a reserve either way.
-        injury.base = if first == KNOCKED_OUT && injury.kind != kind::CROWD_PUSH { STUNNED } else { RESERVE };
+        // or down a trap door (`can_apo_ko_into_stun` is false for the crowd and trap door types)
+        // is a reserve either way.
+        let ko_into_stun = !matches!(injury.kind, kind::CROWD_PUSH | kind::TRAP_DOOR_FALL);
+        injury.base = if first == KNOCKED_OUT && ko_into_stun { STUNNED } else { RESERVE };
         set_result(e, injury);
         set_status(e, status::RESULT_CHOICE);
     }
@@ -478,6 +517,82 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     e.p[RESULT + 1] = 0;
     e.p[STATE] = 0;
     Flow::Next
+}
+
+/// `regeneration_inducement_type`: of the team's inducements with usage REGENERATION and a use
+/// left, the first by priority (the Mortuary Assistant 1, the Plague Doctor 2): one of
+/// `init_inducement::ty`, 0 for none.
+fn regeneration_inducement(pos: &Position, home: bool) -> i16 {
+    use crate::steps::init_inducement::ty;
+    let t = &pos.turn[!home as usize];
+    if t.mortuary_left > 0 {
+        ty::MORTUARY_ASSISTANT
+    } else if t.plague_regen_left > 0 {
+        ty::PLAGUE_DOCTOR
+    } else {
+        0
+    }
+}
+
+/// `handle_command` with CLIENT_USE_INDUCEMENT (or the decline, `Action::Acknowledge`) while
+/// WAIT_FOR_IGOR_USE: a REGENERATION type with a use left is spent (`use_inducement_in_set`; a
+/// Plague Doctor also spends a PLAGUE apothecary, `use_apothecary`) and Regeneration rolled
+/// again (one **D6**, 4 or more: the player a RESERVE in his box, RESULT_CHOICE; else DO_REQUEST,
+/// or NO_APOTHECARY when no apothecary type serves him); no type (the decline) takes the
+/// failure's status. Then `passed_regeneration` and `execute_step`. Unported: a type of another
+/// usage (the engine leaves the mark unset and rolls again), and one without a use left (the
+/// status stays at the offer).
+fn igor_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, mut injury: Injury, fx: &mut Fx) -> Flow {
+    use crate::steps::init_inducement::ty;
+    if e.p[STATE] & (ST_STATUS | ST_PASSED) != status::WAIT_FOR_IGOR_USE {
+        return Flow::Unported;
+    }
+    let defender = injury.defender;
+    let t = !is_home_slot(defender) as usize;
+    let named = if a.kind == act::USE_INDUCEMENT { a.a } else { ty::NONE };
+    let before = *e;
+    let failure = |pos: &Position| team_has_apothecary(pos, defender) && !is_zapped(pos, defender);
+    match named {
+        ty::NONE => {
+            injury.request = failure(&ctx.pos);
+            set_result(e, injury);
+            set_status(e, status::FRESH);
+        }
+        ty::MORTUARY_ASSISTANT | ty::PLAGUE_DOCTOR => {
+            let td = &mut ctx.pos.turn[t];
+            let left = if named == ty::MORTUARY_ASSISTANT { &mut td.mortuary_left } else { &mut td.plague_regen_left };
+            if *left <= 0 {
+                return Flow::Unported;
+            }
+            *left -= 1;
+            if named == ty::PLAGUE_DOCTOR && td.plague_doctors > 0 {
+                td.plague_doctors -= 1;
+            }
+            if td.mortuary_left <= 0 && td.plague_regen_left <= 0 {
+                td.inducements &= !ind::REGENERATION;
+            }
+            if ctx.dice.d6(RollKind::Other) >= 4 {
+                if regenerate(&mut ctx.pos, defender).is_err() {
+                    return Flow::Unported;
+                }
+                injury.base = RESERVE;
+                injury.request = true;
+                set_result(e, injury);
+                set_status(e, status::RESULT_CHOICE);
+            } else {
+                injury.request = failure(&ctx.pos);
+                set_result(e, injury);
+                set_status(e, status::FRESH);
+            }
+        }
+        _ => return Flow::Unported,
+    }
+    e.p[STATE] |= ST_PASSED;
+    let flow = execute(ctx, e, fx);
+    if flow == Flow::Unported {
+        *e = before;
+    }
+    flow
 }
 
 /// After a failed Regeneration roll nothing is put to a coach: the team has no inducement
@@ -833,6 +948,24 @@ mod tests {
         }
     }
 
+    /// `roll_apothecary` with `can_apo_ko_into_stun` false (injury.rs
+    /// `can_apo_ko_into_stun_false_for_crowd_and_trapdoor`): a knock-out of a player in the
+    /// crowd or down a trap door heals to a reserve in his box.
+    #[test]
+    fn a_healed_knock_out_off_the_pitch_is_a_reserve() {
+        for (mode, k) in [(ApothecaryMode::CrowdPush, kind::CROWD_PUSH), (ApothecaryMode::TrapDoor, kind::TRAP_DOOR_FALL)] {
+            let mut c = fallen(&[]);
+            c.pos.board.remove_coord(P);
+            c.pos.turn[0].apothecaries = 1;
+            let injury = Injury { request: true, mode, kind: k, armor_broken: true, ..result_of(KNOCKED_OUT) };
+            let (mut e, flow) = started(&mut c, injury);
+            assert_eq!(flow, Flow::Continue);
+            assert_eq!(answer(&mut c, &mut e, true), Flow::Next);
+            assert_eq!(c.pos.turn[0].apothecaries, 0);
+            assert_eq!((c.pos.board.state(P), c.pos.board.coord(P)), (Some(PState(RESERVE)), Coord::new(RSV_HOME_X, 0)));
+        }
+    }
+
     /// `roll_apothecary` for a SERIOUS INJURY or RIP: the casualty again (D16, D6); BADLY HURT
     /// heals to a reserve, anything else is the coach's choice between the two results.
     #[test]
@@ -874,7 +1007,9 @@ mod tests {
     }
 
     /// The wandering apothecary is the one spent when the team has no other
-    /// (`TurnData::use_apothecary`), and a Plague Doctor is not held.
+    /// (`TurnData::use_apothecary`); a Plague Doctor (`use_apo` with PLAGUE, the engine's
+    /// bb2020 `a_plague_apothecary_spends_the_plague_doctor_inducement`, the same `use_apo`) spends a plague doctor and a use of
+    /// the inducement, its REGENERATION bit gone with the last use.
     #[test]
     fn the_apothecary_type_of_the_answer() {
         let mut c = fallen(&[]);
@@ -883,11 +1018,23 @@ mod tests {
         let (mut e, _) = started(&mut c, Injury { request: true, ..result_of(KNOCKED_OUT) });
         assert_eq!(answer(&mut c, &mut e, true), Flow::Next);
         assert_eq!((c.pos.turn[0].apothecaries, c.pos.turn[0].wandering_apothecaries), (0, 0));
-        let mut c = fallen(&[]);
-        c.pos.turn[0].plague_doctors = 1;
-        let (mut e, flow) = started(&mut c, Injury { request: true, ..result_of(KNOCKED_OUT) });
-        assert_eq!(flow, Flow::Continue);
-        assert_eq!(answer(&mut c, &mut e, true), Flow::Unported);
+        for (mortuary, left) in [(0, 1), (0, 2), (1, 1)] {
+            let mut c = fallen(&[]);
+            c.pos.turn[0].apothecaries = 1;
+            c.pos.turn[0].plague_doctors = 1;
+            c.pos.turn[0].plague_regen_left = left;
+            c.pos.turn[0].mortuary_left = mortuary;
+            c.pos.turn[0].inducements = ind::REGENERATION;
+            let (mut e, flow) = started(&mut c, Injury { request: true, ..result_of(KNOCKED_OUT) });
+            assert_eq!(flow, Flow::Continue);
+            let a = Action { kind: act::USE_APOTHECARY, a: P as i16, b: 1 | apo::PLAGUE << 1, path: Path::EMPTY };
+            assert_eq!(command(&mut c, &mut e, &a, &mut Fx::new()), Flow::Next);
+            let t = &c.pos.turn[0];
+            assert_eq!((t.apothecaries, t.plague_doctors, t.plague_regen_left), (1, 0, left - 1));
+            let gone = mortuary == 0 && left == 1;
+            assert_eq!(t.inducements & ind::REGENERATION == 0, gone, "{mortuary} {left}");
+            assert_eq!(c.pos.board.state(P), Some(PState(STUNNED)));
+        }
     }
 
     /// The tail and the regeneration: what the fast core does not hold.
@@ -953,7 +1100,7 @@ mod tests {
             assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 1));
             assert_eq!(c.pos.board.state(P).map(|s| s.base()), Some(base));
         }
-        // With a Regeneration inducement: the offer is not ported (after the die).
+        // The REGENERATION bit without a held use left: not entered by the bridge, unported.
         let mut c = regenerating(&[3]);
         c.pos.turn[0].inducements = crate::state::ind::REGENERATION;
         assert_eq!((started(&mut c, result_of(BADLY_HURT)).1, c.dice.main_calls()), (Flow::Unported, 1));
@@ -976,6 +1123,70 @@ mod tests {
         let mut c = fallen(&[]);
         c.pos.g.masters_of_undeath = [false, true];
         assert_eq!(started(&mut c, block(RIP)).1, Flow::Unported);
+    }
+
+    /// The engine's `a_failed_regeneration_offers_the_regeneration_inducement`: a failed
+    /// Regeneration with a Mortuary Assistant left offers it ahead of the team re-roll; used, it
+    /// is spent and Regeneration rolled again; declined, nothing is spent and the team re-roll is
+    /// not asked for. The Plague Doctor comes second and spends a PLAGUE apothecary too.
+    #[test]
+    fn a_failed_regeneration_offers_the_regeneration_inducement() {
+        use crate::state::ind;
+        use crate::steps::init_inducement::ty;
+        let regenerating = |rolls, mortuary: i8, plague: i8| {
+            let mut c = fallen(rolls);
+            let mut skills = crate::state::SkillSet::EMPTY;
+            skills.insert(crate::enums::SkillId::Regeneration);
+            c.pos.players[P as usize].set_skills(skills);
+            c.pos.turn[0].rerolls = 1;
+            c.pos.turn[0].mortuary_left = mortuary;
+            c.pos.turn[0].plague_regen_left = plague;
+            c.pos.turn[0].plague_doctors = plague;
+            c.pos.turn[0].inducements = ind::REGENERATION;
+            c
+        };
+        let answer = |c: &mut Ctx<Fixed>, e: &mut Entry, a: Action| {
+            let mut fx = Box::new(Fx::new());
+            command(c, e, &a, &mut fx)
+        };
+        // Offered, used, a 6: a RESERVE in his box, the assistant spent, no re-roll asked.
+        let mut c = regenerating(&[1, 6], 1, 0);
+        let (mut e, flow) = started(&mut c, result_of(RIP));
+        assert_eq!((flow, c.dice.main_calls()), (Flow::Continue, 1));
+        assert_eq!(e.p[STATE], status::WAIT_FOR_IGOR_USE);
+        assert!(result(&e).unwrap().request);
+        // Another type is not held; an answer elsewhere is not either.
+        assert_eq!(answer(&mut c, &mut e.clone(), Action::new(act::USE_INDUCEMENT, ty::WIZARD, 0)), Flow::Unported);
+        assert_eq!(answer(&mut c, &mut e, Action::new(act::USE_INDUCEMENT, ty::MORTUARY_ASSISTANT, 0)), Flow::Next);
+        assert_eq!(c.dice.main_calls(), 2);
+        assert_eq!((c.pos.turn[0].mortuary_left, c.pos.turn[0].inducements, c.pos.turn[0].rerolls), (0, 0, 1));
+        assert_eq!((c.pos.board.state(P), c.pos.board.coord(P)), (Some(PState(RESERVE)), Coord::new(RSV_HOME_X, 0)));
+        // Used, a 3: the casualty, no apothecary to ask.
+        let mut c = regenerating(&[1, 3], 2, 0);
+        let (mut e, _) = started(&mut c, result_of(RIP));
+        assert_eq!(answer(&mut c, &mut e, Action::new(act::USE_INDUCEMENT, ty::MORTUARY_ASSISTANT, 0)), Flow::Next);
+        assert_eq!((c.pos.turn[0].mortuary_left, c.pos.turn[0].inducements), (1, ind::REGENERATION));
+        assert_eq!(c.pos.board.state(P), Some(PState(RIP)));
+        // Declined: nothing spent, no die, the casualty.
+        let mut c = regenerating(&[1], 1, 0);
+        let (mut e, _) = started(&mut c, result_of(BADLY_HURT));
+        assert_eq!(answer(&mut c, &mut e, Action::new(act::ACKNOWLEDGE, 0, 0)), Flow::Next);
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].mortuary_left, c.pos.turn[0].rerolls), (1, 1, 1));
+        assert_eq!(c.pos.board.state(P), Some(PState(BADLY_HURT)));
+        // The Plague Doctor: offered without an assistant; used and failed, the apothecary
+        // (the doctor's other use) is asked for.
+        let mut c = regenerating(&[1, 2], 0, 2);
+        let (mut e, _) = started(&mut c, result_of(SERIOUS_INJURY));
+        assert_eq!(e.p[STATE], status::WAIT_FOR_IGOR_USE);
+        assert_eq!(answer(&mut c, &mut e, Action::new(act::USE_INDUCEMENT, ty::PLAGUE_DOCTOR, 0)), Flow::Continue);
+        assert_eq!((c.pos.turn[0].plague_regen_left, c.pos.turn[0].plague_doctors), (1, 1));
+        assert_eq!(e.p[STATE], status::WAIT_FOR_APOTHECARY_USE | ST_PASSED);
+        // Any REGENERATION type with a use left answers (here the doctor, not the one offered).
+        let mut c = regenerating(&[1, 6], 1, 1);
+        let (mut e, _) = started(&mut c, result_of(RIP));
+        assert_eq!(answer(&mut c, &mut e, Action::new(act::USE_INDUCEMENT, ty::PLAGUE_DOCTOR, 0)), Flow::Next);
+        assert_eq!((c.pos.turn[0].mortuary_left, c.pos.turn[0].plague_regen_left), (1, 0));
+        assert_eq!(c.pos.turn[0].inducements, ind::REGENERATION);
     }
 
     /// `finish_tail`, Getting Even (the engine's `getting_even_keywords` tests and

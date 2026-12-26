@@ -68,8 +68,9 @@ pub mod td {
 
 /// What the rules read of `TurnData.inducement_set`, one bit each (`TurnData::inducements`).
 /// The bits change only where an inducement is bought, granted (the Throw a Rock prayer) or
-/// used (the Wizard, Weather Mage and Throw a Rock steps, a mascot re-roll); of that only the
-/// mascot re-roll is ported (`reroll::named`).
+/// used (the Wizard, Weather Mage and Throw a Rock steps, a mascot re-roll); of that the mascot
+/// re-roll (`reroll::named`), the Wizard (`steps::wizard`, with `TurnData::wizards` and
+/// `rocks`) and the Weather Mage (`steps::weather_mage`) are ported.
 pub mod ind {
     /// An inducement with usage SPELL or THROW_ROCK has a use left (`wizard`, `throwARock`).
     pub const SPELL_OR_ROCK: u8 = 1 << 0;
@@ -146,6 +147,23 @@ pub struct TurnData {
     /// What a knock-out recovery roll adds: `inducement_set.value(Usage::KNOCKOUT_RECOVERY)` +
     /// `value(Usage::ADD_TO_KO_RECOVERY)`.
     pub ko_recovery_bonus: i8,
+    /// The uses left of the team's inducement "wizard" (the one type with usage SPELL), -1 when
+    /// the set does not hold it (`StepWizard` casts only with the type in the set, whatever its
+    /// uses).
+    pub wizards: i8,
+    /// The uses left of the team's inducement "throwARock" (the one type with usage
+    /// THROW_ROCK), 0 without one. With `wizards` it says whether `ind::SPELL_OR_ROCK` stays
+    /// set when a wizard is used.
+    pub rocks: i8,
+    /// `inducement_set.value(Usage::SPOT_FOUL)`: the team's Biased Referees, whose dice the
+    /// referee of an opponent's foul rolls (`sneaky_git_behaviour::referee`).
+    pub biased_refs: i8,
+    /// The uses left of the team's "mortuaryAssistant" and of its "plagueDoctor", the types
+    /// with usage REGENERATION (0 without one): what `StepApothecary` offers after a failed
+    /// Regeneration roll (WAIT_FOR_IGOR_USE, the Mortuary Assistant first) and spends. With
+    /// them `ind::REGENERATION` is "either above 0".
+    pub mortuary_left: i8,
+    pub plague_regen_left: i8,
 }
 
 impl TurnData {
@@ -335,16 +353,29 @@ pub struct PlayerData {
     /// `Player.is_thrall`: a team-mate a hungry player may feed on
     /// (`UtilPlayer::find_adjacent_players_to_feed_on`). [`PlayerData::new`] sets it to false.
     pub thrall: bool,
+    /// `Player.player_type == PlayerType::Star`: an opponent a hungry player with
+    /// `canBiteOpponents` may not feed on (`FeedingVictimService::find_opponents_to_feed_on`),
+    /// and a player the bb2025 prayer `PlayerSelector` passes over. [`PlayerData::new`] sets it
+    /// to false.
+    pub star: bool,
     /// `Player::get_skill_int_value(getsSentOffAtEndOfDrive)`: the penalty value of the
     /// player's secret weapon (`StepEndTurn::report_secret_weapons_used` rolls 2d6 against it
     /// when it is above 0), 0 without a value (and without the skill).
     pub weapon_penalty: i8,
 }
 
+/// The Intensive Training count of a player (`players::Hires::trainable_slots`: how many skills
+/// Intensive Training would offer him without his temporary skills) from which it surely offers
+/// a skill after the prayers of a pre-game: each gives a player at most one skill, which takes
+/// at most itself and the skills it conflicts with off the list. The fast core reads only
+/// whether the count is 0 (a gain gives none back) or at least this.
+pub const TRAINABLE_SURE: u8 = 8;
+
 impl PlayerData {
     pub const EMPTY: PlayerData = PlayerData {
         can_pass: false,
         thrall: false,
+        star: false,
         weapon_penalty: 0,
         lineman: false,
         loner: 0,
@@ -386,6 +417,7 @@ impl PlayerData {
             animosity_all: false,
             can_pass: stats[stat::PA] != 0,
             thrall: false,
+            star: false,
             weapon_penalty: 0,
         };
         p.refresh();
@@ -515,6 +547,14 @@ pub mod opt {
     pub const BOMBER_PLACED_PRONE_IGNORES_TURNOVER: u32 = 1 << 22;
     /// `allowBrawlerOnBothBlocks` (`is_option_enabled`, default off: `StepBlockRoll`).
     pub const ALLOW_BRAWLER_ON_BOTH_BLOCKS: u32 = 1 << 23;
+    /// `sneakyGitBanToKo` (`game.options.is_enabled`: the referee looks at a Sneaky Git's armour
+    /// dice, `StepEjectPlayer` knocks him out instead of the ban).
+    pub const SNEAKY_GIT_BAN_TO_KO: u32 = 1 << 29;
+    /// `foulBonus` (`game.options.is_enabled`: `foul_armour_roll`'s Foul +1).
+    pub const FOUL_BONUS: u32 = 1 << 30;
+    /// `foulBonusOutsideTacklezone` (`game.options.is_enabled`: the Foul +1 of a fouler in no
+    /// tackle zone).
+    pub const FOUL_BONUS_OUTSIDE_TACKLEZONE: u32 = 1 << 31;
 }
 
 /// `Scalars::chainsaw_turnover`: the value of the option CHAINSAW_TURNOVER as
@@ -534,19 +574,30 @@ pub mod chainsaw_turnover {
 /// `Pregame::flags` bits.
 pub mod pg {
     /// The option `inducementsAlwaysUseTreasury`.
-    pub const ALWAYS_USE_TREASURY: u8 = 1 << 0;
+    pub const ALWAYS_USE_TREASURY: u16 = 1 << 0;
     /// The option `inducementsAllowUnderdogSpending` (on by default).
-    pub const ALLOW_UNDERDOG_SPENDING: u8 = 1 << 1;
+    pub const ALLOW_UNDERDOG_SPENDING: u16 = 1 << 1;
     /// The home / the away team has the special rule Bribery and Corruption (`<< 1` for away).
-    pub const BRIBERY_AND_CORRUPTION_HOME: u8 = 1 << 2;
-    pub const BRIBERY_AND_CORRUPTION_AWAY: u8 = 1 << 3;
+    pub const BRIBERY_AND_CORRUPTION_HOME: u16 = 1 << 2;
+    pub const BRIBERY_AND_CORRUPTION_AWAY: u16 = 1 << 3;
     /// The option `inducementPrayersAvailableForUnderdog` (on by default).
-    pub const PRAYERS_FOR_UNDERDOG: u8 = 1 << 4;
+    pub const PRAYERS_FOR_UNDERDOG: u16 = 1 << 4;
     /// The home / the away team's inducement set holds an inducement with usage ADD_LINEMEN
-    /// (`StepRiotousRookies`). Not fixed: it is what the sets hold (nothing in the fast core
-    /// adds one: only a purchase would, which it does not play).
-    pub const ADD_LINEMEN_HOME: u8 = 1 << 5;
-    pub const ADD_LINEMEN_AWAY: u8 = 1 << 6;
+    /// (`StepRiotousRookies`). Not fixed: it is what the sets hold (a purchase of
+    /// `riotousRookies` adds one, `steps::buy_inducements`).
+    pub const ADD_LINEMEN_HOME: u16 = 1 << 5;
+    pub const ADD_LINEMEN_AWAY: u16 = 1 << 6;
+    /// `StepPrayers` draws roll 8 for every prayer (the server revision has
+    /// PRAYER_BLESSING_OF_NUFFLE and not PRAYER_ROLL_NOT_HARD_CODED).
+    pub const PRAYER_ROLL_8: u16 = 1 << 7;
+    /// Roll 8 of the prayer table is Blessing of Nuffle (one random player gains Pro), not the
+    /// Blessed Statue of Nuffle (a player dialog): the server revision has
+    /// PRAYER_BLESSING_OF_NUFFLE (`Prayers::new_at`).
+    pub const BLESSING_OF_NUFFLE: u16 = 1 << 8;
+    /// With `ADD_LINEMEN_*`: the inducement's value is not 1 (`StepRiotousRookies` hires a
+    /// batch per value; unported).
+    pub const ADD_LINEMEN_MORE_HOME: u16 = 1 << 9;
+    pub const ADD_LINEMEN_MORE_AWAY: u16 = 1 << 10;
 }
 
 /// What the pre-game steps read that no other step does (`StepBuyInducements`,
@@ -568,7 +619,12 @@ pub struct Pregame {
     /// less, `PRAYER_COST_ZERO_SKIPS`).
     pub prayers_cost: i32,
     /// The `pg::*` bits.
-    pub flags: u8,
+    pub flags: u16,
+    /// Per team (home, away) and inducement type (`ity::NAMES`) what `StepBuyInducements`
+    /// charges for one (`inducementCosts`: the option of `getActualCostId(team)`, 0 for a type
+    /// without one) in thousands; [`ity::UNHELD`] for a cost that is no whole thousand, does not
+    /// fit, or a type the game's collection does not have.
+    pub costs: [[u16; ity::N]; 2],
 }
 
 impl Pregame {
@@ -580,7 +636,72 @@ impl Pregame {
         free_cash: 0,
         prayers_cost: 50_000,
         flags: pg::ALLOW_UNDERDOG_SPENDING | pg::PRAYERS_FOR_UNDERDOG,
+        costs: [[ity::UNHELD; ity::N]; 2],
     };
+}
+
+/// The inducement types of the BB2025 collection at the newest server revision
+/// (`InducementTypeFactory::all_types_in(Bb2025)`, sorted by name), by index: what a purchase
+/// (`act::BUY_INDUCEMENTS`) names and [`Pregame::costs`] prices.
+pub mod ity {
+    pub const NAMES: &[&str] = &[
+        "biasedRef",
+        "bloodweiserBabes",
+        "bretonnianPastries",
+        "briberyAndCorruption",
+        "bribes",
+        "bugmansXXXXXX",
+        "dwarfenWisdom",
+        "extraTeamTraining",
+        "halflingMasterChef",
+        "infamousStaff",
+        "josefBugman",
+        "mercenaries",
+        "mortuaryAssistant",
+        "partTimeCoach",
+        "plagueDoctor",
+        "prayers",
+        "riotousRookies",
+        "starPlayers",
+        "teamMascot",
+        "tempCheerleader",
+        "throwARock",
+        "wanderingApothecaries",
+        "weatherMage",
+        "wizard",
+    ];
+    pub const N: usize = 24;
+    pub const BIASED_REF: usize = 0;
+    pub const BLOODWEISER_BABES: usize = 1;
+    pub const BRETONNIAN_PASTRIES: usize = 2;
+    pub const BRIBERY_AND_CORRUPTION: usize = 3;
+    pub const BRIBES: usize = 4;
+    pub const BUGMANS_XXXXXX: usize = 5;
+    pub const DWARFEN_WISDOM: usize = 6;
+    pub const EXTRA_TEAM_TRAINING: usize = 7;
+    pub const HALFLING_MASTER_CHEF: usize = 8;
+    pub const INFAMOUS_STAFF: usize = 9;
+    pub const JOSEF_BUGMAN: usize = 10;
+    pub const MERCENARIES: usize = 11;
+    pub const MORTUARY_ASSISTANT: usize = 12;
+    pub const PART_TIME_COACH: usize = 13;
+    pub const PLAGUE_DOCTOR: usize = 14;
+    pub const PRAYERS: usize = 15;
+    pub const RIOTOUS_ROOKIES: usize = 16;
+    pub const STAR_PLAYERS: usize = 17;
+    pub const TEAM_MASCOT: usize = 18;
+    pub const TEMP_CHEERLEADER: usize = 19;
+    pub const THROW_A_ROCK: usize = 20;
+    pub const WANDERING_APOTHECARIES: usize = 21;
+    pub const WEATHER_MAGE: usize = 22;
+    pub const WIZARD: usize = 23;
+    /// A cost [`super::Pregame::costs`] does not hold.
+    pub const UNHELD: u16 = u16::MAX;
+
+    /// The index of a type name.
+    pub fn of_name(name: &str) -> Option<usize> {
+        NAMES.iter().position(|n| *n == name)
+    }
 }
 
 /// One `MoveSquare`: a square the acting player may step to, with the minimum dodge roll and
@@ -754,11 +875,19 @@ pub struct Scalars {
     /// State the end of a drive changes that `Position` does not hold: a zapped player.
     /// `StepEndTurn` is unported at a drive end while it is set.
     pub drive_end_unheld: bool,
-    /// State a foul reads that `Position` does not hold: the options FOUL_BONUS,
-    /// FOUL_BONUS_OUTSIDE_TACKLEZONE, SNEAKY_GIT_BAN_TO_KO, CHAINSAW_TURNOVER "allAvBreaks", an
-    /// active card that breaks armour without a roll, the prayers Fouling Frenzy and Under
-    /// Scrutiny, a Biased Referee. `StepFoul` and `StepReferee` are unported while it is set.
+    /// State a foul reads that `Position` does not hold: an active card that breaks armour
+    /// without a roll. `StepFoul` and `StepReferee` are unported while it is set. (Held: a
+    /// Biased Referee, `TurnData::biased_refs`; the options FOUL_BONUS /
+    /// FOUL_BONUS_OUTSIDE_TACKLEZONE, `opt::FOUL_BONUS*`, and SNEAKY_GIT_BAN_TO_KO,
+    /// `opt::SNEAKY_GIT_BAN_TO_KO`; CHAINSAW_TURNOVER, `chainsaw_turnover`; the prayers
+    /// Fouling Frenzy and Under Scrutiny, `fouling_frenzy` / `under_scrutiny`.)
     pub foul_unheld: bool,
+    /// `PrayerState::has_fouling_frenzy` of the home / the away team: the team's fouls are
+    /// `InjuryTypeFoulForSpp` (kind `injury::kind::FOUL_FOR_SPP`).
+    pub fouling_frenzy: [bool; 2],
+    /// `PrayerState::is_under_scrutiny` of the home / the away team: the referee spots a foul of
+    /// the team that broke the armour.
+    pub under_scrutiny: [bool; 2],
     /// The option CHAINSAW_TURNOVER (default "kickback") as the chainsaw steps compare it, one
     /// of [`chainsaw_turnover`]. Fixed for a game.
     pub chainsaw_turnover: u8,
@@ -1142,6 +1271,11 @@ impl TurnData {
         add_coaches: 0,
         cheering_fans_block_assist: 0,
         ko_recovery_bonus: 0,
+        wizards: -1,
+        rocks: 0,
+        biased_refs: 0,
+        mortuary_left: 0,
+        plague_regen_left: 0,
     };
 }
 
@@ -1208,6 +1342,8 @@ impl Position {
                 mvp_ineligible: [0; 2],
                 drive_end_unheld: false,
                 foul_unheld: false,
+                fouling_frenzy: [false; 2],
+                under_scrutiny: [false; 2],
                 chainsaw_turnover: chainsaw_turnover::KICKBACK,
                 friends_with_ref: [false; 2],
                 fan_interaction: [false; 2],

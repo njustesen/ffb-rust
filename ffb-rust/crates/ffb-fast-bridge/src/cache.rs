@@ -937,8 +937,14 @@ impl EngineSide for Recorder<'_> {
         let prompt = prompt_name(&self.live.g);
         let _ = ffb_engine::step::take_step_counts();
         let _ = ffb_model::skill_touch::take();
+        let before = set_counts(self.live.g.game());
         let r = self.live.apply(side, action)?;
-        let reports = self.new_reports();
+        let mut reports = self.new_reports();
+        // The inducement rows of [`inducement_rows`] (bought and used inducements, from the
+        // sets, not from the reports), kept as reports named INDUCEMENT_ROW.
+        for (_, id) in inducement_rows(&before, &set_counts(self.live.g.game())) {
+            reports.push((self.string(INDUCEMENT_ROW), Some(self.string(&id))));
+        }
         let steps = ffb_engine::step::take_step_counts();
         let skills = ffb_model::skill_touch::take();
         let rec = match &r {
@@ -969,6 +975,56 @@ impl EngineSide for Recorder<'_> {
 // ---------------------------------------------------------------------------------------------
 // The engine's work (the coverage ledger) and the engine's answers of a recording.
 
+/// The report name under which a recording keeps an inducement row of the coverage ledger
+/// ([`inducement_rows`]), the row's id as its "JSON". No report has this name.
+const INDUCEMENT_ROW: &str = "\u{1}inducementRow";
+
+/// Both teams' inducement sets: (team, type, value, uses), and the stars on the rosters.
+pub(crate) type SetCounts = (Vec<(usize, String, i32, i32)>, usize);
+
+pub(crate) fn set_counts(g: &ffb_model::model::game::Game) -> SetCounts {
+    let mut v = Vec::new();
+    for (t, td) in [&g.turn_data_home, &g.turn_data_away].into_iter().enumerate() {
+        for i in td.inducement_set.get_inducements() {
+            v.push((t, i.type_id.clone(), i.value, i.uses));
+        }
+    }
+    let stars = [&g.turn_data_home, &g.turn_data_away].iter().map(|td| td.inducement_set.get_star_player_position_ids().len()).sum();
+    (v, stars)
+}
+
+/// The itemised inducement rows of one interval: each type whose count went up (bought) or
+/// whose uses went up (used), once per unit, under the id of the denominator
+/// (`data/inducements/bb2025_inducements.json`, [`ledger_id`]). A hired star is the set's
+/// `starPlayers` count (one row a star, as `starPlayer`); the stars on the rosters are not
+/// counted again. A recording keeps these rows with its reports (`INDUCEMENT_ROW`), which is
+/// why they are here, in the slow key's files, and not in `ledger.rs`, which counts them. The
+/// rows are sorted: the engine's inducement set iterates in an order that changes from process
+/// to process, and a recording must equal the live game's rows (`--cache-confirm`).
+pub(crate) fn inducement_rows(before: &SetCounts, after: &SetCounts) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    for (t, id, value, uses) in &after.0 {
+        let (v0, u0) = before.0.iter().find(|(t0, id0, _, _)| t0 == t && id0 == id).map(|b| (b.2, b.3)).unwrap_or((0, 0));
+        for _ in 0..(value - v0).max(0) + (uses - u0).max(0) {
+            out.push(("inducement", ledger_id(id).to_string()));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The denominator's id of an inducement type: the set's type ids `biasedRef`,
+/// `bloodweiserBabes` and `starPlayers` are `biasedReferee`, `bloodweiserKegs` and `starPlayer`
+/// there; every other id is the same.
+pub fn ledger_id(type_id: &str) -> &str {
+    match type_id {
+        "biasedRef" => "biasedReferee",
+        "bloodweiserBabes" => "bloodweiserKegs",
+        "starPlayers" => "starPlayer",
+        other => other,
+    }
+}
+
 /// What the engine did before the first decision and in the first `applied` intervals, as the
 /// coverage ledger counts it (`ledger::account`); `Err` when the recording does not hold it.
 pub(crate) fn engine_work(rec: &GameRec, applied: usize) -> Result<(Interval, Vec<Interval>), String> {
@@ -976,6 +1032,11 @@ pub(crate) fn engine_work(rec: &GameRec, applied: usize) -> Result<(Interval, Ve
     let interval = |iv: &IntervalRec, d: usize| -> Result<Interval, String> {
         let mut reports = Vec::new();
         for (id, json) in &iv.reports {
+            if s(*id)? == INDUCEMENT_ROW {
+                let id = (*json).ok_or("an inducement row without its id")?;
+                reports.push(("inducement", s(id)?.clone()));
+                continue;
+            }
             let v = match json {
                 Some(j) => Some(serde_json::from_str::<Value>(s(*j)?).map_err(|e| format!("report JSON: {e}"))?),
                 None => None,
@@ -1597,10 +1658,12 @@ mod tests {
         assert_eq!(env!("FFB_CACHE_KEY_SLOW_FAST"), "", "the slow key holds fast-core files");
         let slow = env!("FFB_CACHE_KEY_BRIDGE");
         let names = |list: &'static str| list.split(' ').map(|p| p.rsplit("/src/").next().unwrap_or(p)).collect::<Vec<_>>();
+        // A recording keeps the inducement rows (INDUCEMENT_ROW): they are computed in
+        // `cache.rs` (`inducement_rows`), so `ledger.rs`, which only counts them, is not in it.
         for f in ["cache.rs", "view.rs", "stack_convert.rs", "harness.rs", "jobs.rs"] {
             assert!(names(slow).contains(&f), "{f} not in the slow key: {slow}");
         }
-        for f in ["convert.rs", "codec.rs", "enum_maps.rs", "cache_run.rs", "runner.rs", "ledger.rs", "speed.rs", "bin/fast_bench.rs"] {
+        for f in ["convert.rs", "codec.rs", "enum_maps.rs", "cache_run.rs", "runner.rs", "speed.rs", "bin/fast_bench.rs", "ledger.rs"] {
             assert!(!names(slow).contains(&f), "{f} in the slow key: {slow}");
         }
         // The converted position's types are in the conversion key, the rules are not.

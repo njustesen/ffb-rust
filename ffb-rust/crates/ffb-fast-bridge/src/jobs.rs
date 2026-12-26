@@ -20,7 +20,9 @@
 //! builds a team, and nowhere else; so every team of this process is built here under one lock,
 //! with those variables set for the job and put back after it.
 
-use crate::harness::{new_oracle_game, AgentKind};
+use crate::harness::AgentKind;
+#[cfg(test)]
+use crate::harness::new_oracle_game;
 use crate::runner::{diff_game_on, Ledger};
 use crate::view::Live;
 use ffb_engine::action::Action as EngineAction;
@@ -88,8 +90,13 @@ impl Side {
         Side { name: name.to_string(), star: None, dir: None }
     }
 
+    /// No star and no team directory of its own: a name ending in `_sk` / `_st` has one (its
+    /// squad directory) even without `@dir`. (Until 12-26 such a name counted as plain, and
+    /// `harness::new_oracle_game`, which reads `FFB_TEAMS_DIR` whatever the name, fielded the
+    /// lineman fallback team for it: the plain squad lines of the skill and forced sets played
+    /// lineman games.)
     pub fn is_plain(&self) -> bool {
-        self.star.is_none() && self.dir.is_none()
+        self.star.is_none() && self.team_dir().is_none()
     }
 
     /// The text of the side as a line writes it.
@@ -189,7 +196,13 @@ pub fn inducement_cash() -> Option<String> {
 }
 
 /// Every team of this process is built under this lock (see the module text).
-static TEAMS: Mutex<()> = Mutex::new(());
+pub(crate) static TEAMS: Mutex<()> = Mutex::new(());
+
+/// `harness_api::make_team` under the team lock (for a caller outside a job).
+pub fn make_team(name: &str, which: &str) -> Team {
+    let _lock = TEAMS.lock().unwrap_or_else(|e| e.into_inner());
+    ffb_parity::harness_api::make_team(name, which, "bb2025")
+}
 
 /// Sets environment variables for the life of the value, and puts the old values back.
 struct EnvGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
@@ -239,6 +252,22 @@ pub fn side_team(side: &Side, which: &str) -> Team {
     side_team_locked(side, which)
 }
 
+/// Whether a team is the parity harness's lineman fallback (`make_lineman_team`: eleven players
+/// named `"{side} Player {nr}"`, every one of the position `lineman`), which `make_team` fields
+/// silently when it finds neither a team file nor a roster for the name.
+pub fn is_lineman_team(team: &Team) -> bool {
+    !team.players.is_empty()
+        && team.players.iter().all(|p| p.position_id == "lineman" && p.name.ends_with(&format!(" Player {}", p.nr)))
+}
+
+/// The guard against a matchup line that names a team the harness cannot find: a side whose
+/// name is not the lineman team's must not be fielded as the lineman fallback (12-26: the plain
+/// squad lines had played lineman games in every run). Panics, so the run stops.
+fn not_the_fallback(side: &Side, team: &Team) {
+    let lineman_name = side.name == "lineman" || side.name.starts_with("teamLinemanParity");
+    assert!(lineman_name || !is_lineman_team(team), "matchup side {:?} was fielded as the lineman fallback team (no team file or roster for it)", side.text());
+}
+
 /// The oracle game of a job: `harness::new_oracle_game` for a plain job without inducement
 /// cash; otherwise the same construction with the job's teams and the base options followed by
 /// [`GameSpec::options`] and `extra_opts`.
@@ -248,10 +277,15 @@ pub fn new_oracle_game_with(seed: u64, spec: &GameSpec, extra_opts: &[(String, S
     let (home, away) = {
         let _lock = TEAMS.lock().unwrap_or_else(|e| e.into_inner());
         if spec.is_plain() && opts.is_empty() {
-            return new_oracle_game(seed, &spec.home.name, &spec.away.name);
+            let g = crate::harness::new_oracle_game_locked(seed, &spec.home.name, &spec.away.name);
+            not_the_fallback(&spec.home, &g.game.team_home);
+            not_the_fallback(&spec.away, &g.game.team_away);
+            return g;
         }
         (side_team_locked(&spec.home, "home"), side_team_locked(&spec.away, "away"))
     };
+    not_the_fallback(&spec.home, &home);
+    not_the_fallback(&spec.away, &away);
     let mut options: Vec<(&str, &str)> = ffb_parity::harness_api::BASELINE_SETUP_OPTIONS.to_vec();
     options.extend(opts.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     GameState::new_full_pregame(home, away, Rules::Bb2025, seed, &options)
@@ -286,6 +320,25 @@ mod tests {
     use super::*;
     use crate::runner::diff_game;
     use ffb_engine::game_engine::GameEngine;
+
+    /// A squad name (`_sk`, `_st`) is not plain even without `@dir`, and its game fields the
+    /// squad (12-26: the plain squad lines had fielded the lineman fallback); a name the harness
+    /// cannot find stops the run instead of playing the fallback.
+    #[test]
+    fn a_squad_line_fields_its_squad_and_an_unknown_name_stops() {
+        // The defect: with FFB_TEAMS_DIR at `data/teams` (as `fast-bench --diff` sets it) the
+        // harness's own game of a squad name was the lineman fallback. Not asserted here: what
+        // `new_oracle_game` finds depends on the process environment, which other tests share.
+        let spec = GameSpec::plain("human_sk", "orc_sk");
+        assert!(!spec.is_plain());
+        let g = new_oracle_game_with(1, &spec, &[]);
+        assert!(!is_lineman_team(&g.game.team_home) && !is_lineman_team(&g.game.team_away));
+        assert!(g.game.team_home.players.iter().any(|p| !p.extra_skills.is_empty()), "the skill squad's advancements");
+        assert!(is_lineman_team(&make_team("lineman", "home")));
+        assert!(GameSpec::plain("human", "orc").is_plain());
+        let unknown = std::panic::catch_unwind(|| new_oracle_game_with(1, &GameSpec::plain("no_such_team", "human"), &[]));
+        assert!(unknown.is_err());
+    }
 
     #[test]
     fn a_side_reads_its_star_and_directory() {

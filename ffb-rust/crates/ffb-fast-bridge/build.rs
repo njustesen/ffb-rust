@@ -51,7 +51,9 @@ const ENGINE_OTHER: &[&str] = &["data", "Cargo.lock", "Cargo.toml"];
 /// The bridge files that build the games and read the engine's side (relative to this crate's
 /// `src`), hashed as text without their test module. Their references to the conversion
 /// (`convert`, `codec`, `runner::stack_view`, the fast core) are not followed: the conversion
-/// is the other key's.
+/// is the other key's. A recording keeps the engine's inducement rows (`cache.rs`
+/// `inducement_rows`, `INDUCEMENT_ROW`); they are computed in `cache.rs`, so `ledger.rs`, which
+/// only counts them, is not one of these files.
 const SLOW_FILES: &[&str] = &["harness.rs", "jobs.rs", "view.rs", "stack_convert.rs", "cache.rs"];
 /// The bridge files of the conversion (relative to this crate's `src`).
 const CONV_FILES: &[&str] = &["convert.rs", "codec.rs", "enum_maps.rs"];

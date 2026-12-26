@@ -56,6 +56,136 @@ pub struct Raise {
     pub slot: [Slot; 2],
     /// The candidates' `PlayerData`, in the order of `n`.
     pub cands: [[PlayerData; RAISE_CANDIDATES]; 2],
+    /// What the pre-game reads of the table besides: the players a team may hire and each
+    /// player's Intensive Training count ([`Hires`]). Not compared with the engine (derived, as
+    /// the raise candidates are).
+    pub hires: Hires,
+}
+
+/// The most hire candidates (star, staff and mercenary positions) a team's roster may have for
+/// its hires to be held.
+pub const HIRE_CANDIDATES: usize = 32;
+
+/// [`Hires::trainable_slots`] of a player whose count is not known (a mercenary hired with an extra
+/// skill): an Intensive Training drawing him is unported.
+pub const TRAINABLE_UNKNOWN: u8 = u8::MAX;
+
+/// [`Hires::kind`]: the kind of a hire candidate (`StepBuyInducements::add_star_players`,
+/// `add_staff`, `add_mercenaries`).
+pub mod hire {
+    pub const STAR: u8 = 1;
+    pub const STAFF: u8 = 2;
+    pub const MERCENARY: u8 = 3;
+}
+
+/// The key of a player's name (FNV-1a, 32 bits): how a star or staff member of the same name
+/// on the other team is found (`add_star_players`' and `add_staff`'s maps by name).
+pub const fn name_key(s: &[u8]) -> u32 {
+    let mut h: u32 = 0x811c_9dc5;
+    let mut i = 0;
+    while i < s.len() {
+        h ^= s[i] as u32;
+        h = h.wrapping_mul(0x0100_0193);
+        i += 1;
+    }
+    h
+}
+
+/// The key of a hire candidate's position id ([`name_key`] folded to 16 bits): how the command
+/// names a candidate (`act::BUY_INDUCEMENTS`, two path squares).
+pub const fn hire_key(s: &[u8]) -> u16 {
+    let h = name_key(s);
+    (h ^ (h >> 16)) as u16
+}
+
+/// The pre-game's view of a table: who a team may hire (bb2025 `StepBuyInducements`: the roster's
+/// STAR, INFAMOUS_STAFF and mercenary positions, each player made by the engine's own
+/// `Player::from_position`, a mercenary with his type and Loner), and each player's Intensive
+/// Training count. The bridge fills the candidates while the game is in its start
+/// (`TurnMode::StartGame`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Hires {
+    /// The team's candidates are held: the roster has at most [`HIRE_CANDIDATES`] of them, their
+    /// keys and names are distinct per kind, and their costs fit.
+    pub held: [bool; 2],
+    pub n: [u8; 2],
+    /// `hire::*`.
+    pub kind: [[u8; HIRE_CANDIDATES]; 2],
+    /// [`hire_key`] of the position id.
+    pub key: [[u16; HIRE_CANDIDATES]; 2],
+    /// [`name_key`] of the position name (the player's name for a star or a staff member).
+    pub name: [[u32; HIRE_CANDIDATES]; 2],
+    /// The position's cost in thousands; a mercenary's with `INDUCEMENT_MERCENARIES_EXTRA_COST`.
+    pub cost: [[u16; HIRE_CANDIDATES]; 2],
+    /// The candidate's Intensive Training count (as [`Hires::trainable_slots`]).
+    pub trainable: [[u8; HIRE_CANDIDATES]; 2],
+    pub data: [[PlayerData; HIRE_CANDIDATES]; 2],
+    /// The candidate's player is held: his keywords are the match's (a new custom keyword would
+    /// renumber them) and the conversion holds him. A hire of one that is not is unported.
+    pub hireable: [[bool; HIRE_CANDIDATES]; 2],
+    /// `INDUCEMENT_MERCENARIES_SKILL_COST` in thousands.
+    pub merc_skill_cost: u16,
+    /// The options `allowStarOnBothTeams`, `allowStaffOnBothTeams`.
+    pub both: [bool; 2],
+    /// Per slot the length of `IntensiveTrainingHandler::eligible_skills` (bb2025) for the player
+    /// with his starting and extra skills, capped at 254; [`TRAINABLE_UNKNOWN`] not known.
+    pub trainable_slots: [u8; SLOTS],
+    /// Per slot: `hire::STAR` for a player of the type STAR, `hire::STAFF` for one of the type
+    /// INFAMOUS_STAFF, 0 for any other (or none).
+    pub kind_slots: [u8; SLOTS],
+    /// Per slot with a `kind_slots` kind: [`name_key`] of the player's name.
+    pub name_slots: [u32; SLOTS],
+    /// The team's riotous rookies are held (`StepRiotousRookies`): its roster's rookie positions
+    /// (`GameMechanic::riotous_rookies_position`'s candidates: quantity 12 or 16, no IRREGULAR,
+    /// in the roster's order) are at most [`ROOKIE_CANDIDATES`] and their keywords the match's.
+    /// Held with none for a team without a roster (no rookie is made).
+    pub rookies_held: [bool; 2],
+    pub rookie_n: [u8; 2],
+    /// The rookie of each position as `riotous_player` makes him (the type RIOTOUS_ROOKIE,
+    /// Loner), and his Intensive Training count.
+    pub rookie: [[PlayerData; ROOKIE_CANDIDATES]; 2],
+    pub rookie_trainable: [[u8; ROOKIE_CANDIDATES]; 2],
+}
+
+/// The most rookie positions a team's roster may have for its riotous rookies to be held.
+pub const ROOKIE_CANDIDATES: usize = 4;
+
+impl Hires {
+    pub const NONE: Hires = Hires {
+        held: [false; 2],
+        n: [0; 2],
+        kind: [[0; HIRE_CANDIDATES]; 2],
+        key: [[0; HIRE_CANDIDATES]; 2],
+        name: [[0; HIRE_CANDIDATES]; 2],
+        cost: [[0; HIRE_CANDIDATES]; 2],
+        trainable: [[0; HIRE_CANDIDATES]; 2],
+        data: [[PlayerData::EMPTY; HIRE_CANDIDATES]; 2],
+        hireable: [[false; HIRE_CANDIDATES]; 2],
+        merc_skill_cost: 0,
+        both: [false; 2],
+        trainable_slots: [0; SLOTS],
+        kind_slots: [0; SLOTS],
+        name_slots: [0; SLOTS],
+        rookies_held: [false; 2],
+        rookie_n: [0; 2],
+        rookie: [[PlayerData::EMPTY; ROOKIE_CANDIDATES]; 2],
+        rookie_trainable: [[0; ROOKIE_CANDIDATES]; 2],
+    };
+
+    /// The candidate of `team` of the kind and key, if held.
+    pub fn find(&self, team: usize, kind: u8, key: u16) -> Option<usize> {
+        if team >= 2 || !self.held[team] {
+            return None;
+        }
+        let mut i = 0;
+        while i < self.n[team] as usize && i < HIRE_CANDIDATES {
+            if self.kind[team][i] == kind && self.key[team][i] == key {
+                return Some(i);
+            }
+            i += 1;
+        }
+        None
+    }
 }
 
 impl Raise {
@@ -66,6 +196,7 @@ impl Raise {
         missing: [false; 2],
         slot: [NO_SLOT; 2],
         cands: [[PlayerData::EMPTY; RAISE_CANDIDATES]; 2],
+        hires: Hires::NONE,
     };
 
     /// Whether the candidates are consistent: `n` within its bound, the slot of a held team its
@@ -73,7 +204,10 @@ impl Raise {
     pub fn valid(&self) -> bool {
         let mut t = 0;
         while t < 2 {
-            if self.n[t] as usize > RAISE_CANDIDATES {
+            if self.n[t] as usize > RAISE_CANDIDATES
+                || self.hires.n[t] as usize > HIRE_CANDIDATES
+                || self.hires.rookie_n[t] as usize > ROOKIE_CANDIDATES
+            {
                 return false;
             }
             if self.held[t] {
@@ -401,6 +535,26 @@ impl TableX {
 /// Every player with no stats and no skills, in a match that raises nobody.
 pub static BLANK: TableX = TableX::plain([PlayerData::EMPTY; SLOTS]);
 
+/// What makes the table of a match whose players changed in the pre-game (a prayer's
+/// enhancement, a hired player): the players `t` with the raise candidates `raise`, kept for the
+/// life of the process with every table a raise leads to and the grants of the table
+/// (`TableX::build`, [`build_grants`]). Whoever builds the positions sets it once ([`set_remake`]:
+/// the bridge keeps one table per distinct content); a fast-alone game would keep the tables in
+/// its own arena. `None` from it: the table cannot be made (the change is then unported).
+pub type Remake = fn(&Table, &Raise) -> Option<Players>;
+
+static REMAKE: std::sync::OnceLock<Remake> = std::sync::OnceLock::new();
+
+/// Sets the table maker of [`Players::remade`] (the first call wins).
+pub fn set_remake(f: Remake) {
+    let _ = REMAKE.set(f);
+}
+
+/// Whether a table maker is set.
+pub fn remake_set() -> bool {
+    REMAKE.get().is_some()
+}
+
 #[cfg(not(test))]
 #[derive(Clone, Copy)]
 pub struct Players(&'static TableX, Option<&'static Grants>);
@@ -484,10 +638,32 @@ impl Players {
         }
     }
 
+    /// Which table the position reads, for the state hash: the table's address. A table lives
+    /// as long as the process and whoever makes tables keeps one per content
+    /// ([`set_remake`], the bridge's and the standalone start's `shared_players`), so two
+    /// positions read the same players exactly when they read the same table; a table the
+    /// pre-game remade (a prayer's skill, a hire, a rookie) is another table.
+    #[inline]
+    pub fn identity(&self) -> u64 {
+        self.0 as *const TableX as usize as u64
+    }
+
     /// The raise candidates of the match.
     #[inline]
     pub fn raise(&self) -> &Raise {
         &self.0.raise
+    }
+
+    /// The players with `t` as the table of the match and `raise` as its raise candidates, made
+    /// by the table maker ([`set_remake`]). Only for the table of the match itself (no grant, no
+    /// Wisdom grant, nobody raised: a change in the pre-game). `None`: not such a table, no
+    /// maker, or the maker could not make it (nothing changed).
+    pub fn remade(&self, t: &Table, raise: &Raise) -> Option<Players> {
+        if self.0.grant.is_some() || self.0.wisdom.is_some() || self.0.cell != [0; 2] {
+            return None;
+        }
+        let f = REMAKE.get()?;
+        f(t, raise)
     }
 
     /// The candidate each team's raise slot holds (`TableX::cell`).
@@ -688,6 +864,25 @@ impl Players {
     #[inline]
     pub fn raise(&self) -> &Raise {
         &self.raise
+    }
+
+    /// A test position owns its table (no address to tell tables apart): 0. The state hash
+    /// then tells a test position's tables apart by the raise cell and the grants only.
+    #[inline]
+    pub fn identity(&self) -> u64 {
+        0
+    }
+
+    /// As the shared table's: the test position's own table becomes `t` (no maker needed).
+    pub fn remade(&self, t: &Table, raise: &Raise) -> Option<Players> {
+        if self.grant.is_some() || self.wisdom.is_some() || self.cell != [0; 2] || !raise.valid() {
+            return None;
+        }
+        let mut p = *self;
+        p.t = *t;
+        p.raise = *raise;
+        p.grants = None;
+        Some(p)
     }
 
     #[inline]

@@ -1,0 +1,751 @@
+//! bb2025 `StepPrayer`: `ffb-engine/src/step/bb2025/step_prayer.rs`, with the bb2025 prayer
+//! handlers (`ffb-engine/src/inducements/bb2025/prayers/`).
+//!
+//! The step applies the prayer of its roll (`PrayerFactory::for_roll`, the bb2025 table of
+//! rolls 1 to 16) for its team. Ported, on the first run: a roll without a prayer (no handler:
+//! NEXT_STEP), and the prayers whose effect is a flag of the game:
+//! - 1 Treacherous Trapdoor: the two trap doors (`g.trap_doors`);
+//! - 2 Friends with the Ref (`g.friends_with_ref` of the team);
+//! - 9 Moles under the Pitch (`g.moles` of the team);
+//! - 10 Perfect Passing and 11 Dazzling Catching: the team's additional completion / catch
+//!   SPP, which no ported rule reads and `Position` does not hold (the bridge does not hold
+//!   them either: entering never reads them);
+//! - 12 Fan Interaction (`g.fan_interaction` of the team);
+//! - 13 Fouling Frenzy (`g.fouling_frenzy` of the team);
+//! - 14 Throw a Rock: the team's `throwARock` inducement one value more (`TurnData::rocks`,
+//!   `ind::SPELL_OR_ROCK`);
+//! - 15 Under Scrutiny (`g.under_scrutiny` of the OPPONENT).
+//!
+//!
+//! The prayers that change a player (the player enhancements of `apply_prayer_player_effect`;
+//! a changed player is a new players' table, `Players::remade`):
+//! - 3 Stiletto (one own player, Stab), 6 Bad Habits (a **D3**, then that many opponents, Loner
+//!   "2"), 7 Greasy Cleats (one opponent, MA - 1), 8 Blessing of Nuffle (from the server
+//!   revision PRAYER_BLESSING_OF_NUFFLE, `pg::BLESSING_OF_NUFFLE`: one own player, Pro): the
+//!   random draw of `RandomSelectionPrayerHandler` with the bb2025 `PlayerSelector` (own or
+//!   opposing reserves that are no star and lack the added skill), one collections shuffle of
+//!   the remaining list a pick;
+//! - 4 Iron Man (AV + 1, base armour below 11), 5 Knuckle Dusters (Mighty Blow without a
+//!   value) and 8 Blessed Statue of Nuffle (Pro, the older revisions): the player dialog of
+//!   `SelectPlayerPrayerHandler` (`act::PRAYER_CHOICE`), wasted without an eligible player;
+//! - 16 Intensive Training: one own player drawn as above, wasted without one or when he has
+//!   nothing to learn (`Hires::trainable_slots` 0); else the skill dialog (`act::SELECT_SKILL`)
+//!   with the player stored. Unported: a player with fewer than `TRAINABLE_SURE` skills to
+//!   learn (whether a skill a prayer gave him empties the list is not worked out) or with a
+//!   count not known (a mercenary hired with an extra skill), and a chosen
+//!   skill whose value a rule reads that the fast core does not hold for a temporary skill.
+//! - the second run (`handle_command`, or `start` on a step loaded after its first run): the
+//!   chosen player (`playerId`) gets the dialog prayer's enhancement, or the chosen skill
+//!   (`skill`) for Intensive Training; the other handlers do nothing (`apply_selection` and
+//!   `apply_skill_selection` default to nothing); then NEXT_STEP.
+//!
+//! Unported: a step without a team; a stat change on a player whose stat has a modifier already
+//! is read as one without (no player of a pre-game has one); a table that cannot be remade (a
+//! tracked skill enhancement, a raised player: none in a pre-game).
+//!
+//! Not carried: the prayer roll report and its event, the animation, the prayer added to the
+//! team's inducement set (`add_prayer`: read at the end of the game only), the prayer
+//! enhancements of the field model and the enhancement sources of the players (the BB2025
+//! prayers last for the game: nothing removes them), the reports of a wasted prayer and of the
+//! players' events, the player markings update.
+//!
+//! Payload: the roll, the team (0 none, 1 away, 2 home), 1 while it is the first run, the chosen
+//! player (slot + 1, 0 none) and the chosen skill (`SkillId` + 1, 0 none).
+
+use crate::board::{Slot, SLOTS, TEAM_SLOTS};
+use crate::dice::{collections_shuffle, Dice, RollKind};
+use crate::enums::{ParamKey, SkillId};
+use crate::machine::{Flow, Fx, Param, Recv};
+use crate::pstate::RESERVE;
+use crate::rules::{act, Action, Ctx};
+use crate::stack::Entry;
+use crate::players::TRAINABLE_UNKNOWN;
+use crate::state::{ind, pg, stat, PlayerData, Position, TRAINABLE_SURE};
+use crate::steps::{Field, FieldKind, NO_PLAYER};
+
+pub const ROLL: usize = 0;
+/// 0: no team; 1: the away team; 2: the home team.
+pub const TEAM: usize = 1;
+/// 1 on the first run (`firstRun`).
+pub const FIRST_RUN: usize = 2;
+/// The chosen player (`playerId`): slot + 1, 0 for none.
+pub const PLAYER: usize = 3;
+/// The chosen skill (`skill`): `SkillId` + 1, 0 for none.
+pub const SKILL: usize = 4;
+
+pub const FIELDS: &[Field] = &[
+    Field::new("roll", ROLL, FieldKind::Int, 0),
+    Field::new("teamId", TEAM, FieldKind::HomeTeam, 0).plus_one(),
+    Field::new("firstRun", FIRST_RUN, FieldKind::Bool, 0),
+    Field::new("playerId", PLAYER, FieldKind::Player, 0).plus_one(),
+    Field::new("skill", SKILL, FieldKind::Skill, 0).plus_one(),
+];
+pub const UNSET: &[&str] = &[];
+
+/// `b` of `act::PRAYER_CHOICE`: the dialog's `PlayerChoiceMode`.
+pub mod mode {
+    pub const IRON_MAN: i16 = 0;
+    pub const KNUCKLE_DUSTERS: i16 = 1;
+    pub const BLESSED_STATUE_OF_NUFFLE: i16 = 2;
+}
+
+/// The bb2025 prayer rolls.
+pub mod roll {
+    pub const TREACHEROUS_TRAPDOOR: i16 = 1;
+    pub const FRIENDS_WITH_THE_REF: i16 = 2;
+    pub const STILETTO: i16 = 3;
+    pub const IRON_MAN: i16 = 4;
+    pub const KNUCKLE_DUSTERS: i16 = 5;
+    pub const BAD_HABITS: i16 = 6;
+    pub const GREASY_CLEATS: i16 = 7;
+    pub const BLESSED_STATUE_OF_NUFFLE: i16 = 8;
+    pub const MOLES_UNDER_THE_PITCH: i16 = 9;
+    pub const PERFECT_PASSING: i16 = 10;
+    pub const DAZZLING_CATCHING: i16 = 11;
+    pub const FAN_INTERACTION: i16 = 12;
+    pub const FOULING_FRENZY: i16 = 13;
+    pub const THROW_A_ROCK: i16 = 14;
+    pub const UNDER_SCRUTINY: i16 = 15;
+    pub const INTENSIVE_TRAINING: i16 = 16;
+}
+
+/// A fresh step of `StepPrayers::add_prayer_sequence_entries`: `roll` for the home team or not.
+pub const fn entry(roll: i16, home: bool) -> Entry {
+    let mut e = Entry::new(crate::enums::StepId::Prayer);
+    e.p[ROLL] = roll;
+    e.p[TEAM] = 1 + home as i16;
+    e.p[FIRST_RUN] = 1;
+    e
+}
+
+/// `start` (`execute_step`).
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
+    if e.p[TEAM] == 0 {
+        return Flow::Unported;
+    }
+    // The second run: the dialog's answer as the step holds it.
+    if e.p[FIRST_RUN] == 0 {
+        return second_run(&mut ctx.pos, e);
+    }
+    let t = (e.p[TEAM] == 1) as usize;
+    let blessing = ctx.pos.g.pregame.flags & pg::BLESSING_OF_NUFFLE != 0;
+    match e.p[ROLL] {
+        // `RandomSelectionPrayerHandler`: the players drawn get the enhancement, NEXT_STEP.
+        roll::STILETTO | roll::GREASY_CLEATS | roll::BAD_HABITS => {
+            let (team, added, n) = match e.p[ROLL] {
+                roll::STILETTO => (t, None, 1),
+                roll::GREASY_CLEATS => (1 - t, None, 1),
+                _ => (1 - t, Some(SkillId::Loner), ctx.dice.d3(RollKind::Other) as usize),
+            };
+            let (picked, k) = draw(ctx, team, added, n);
+            if !enhance_all(&mut ctx.pos, &picked[..k], e.p[ROLL]) {
+                return Flow::Unported;
+            }
+        }
+        roll::BLESSED_STATUE_OF_NUFFLE if blessing => {
+            let (picked, k) = draw(ctx, t, None, 1);
+            if !enhance_all(&mut ctx.pos, &picked[..k], e.p[ROLL]) {
+                return Flow::Unported;
+            }
+        }
+        // `SelectPlayerPrayerHandler`: the dialog when a player is eligible, else wasted.
+        roll::IRON_MAN | roll::KNUCKLE_DUSTERS | roll::BLESSED_STATUE_OF_NUFFLE => {
+            e.p[FIRST_RUN] = 0;
+            let mut s = t * TEAM_SLOTS;
+            while s < t * TEAM_SLOTS + ctx.pos.g.team_players[t] as usize {
+                if dialog_eligible(&ctx.pos, s as Slot, e.p[ROLL]) {
+                    return Flow::Continue;
+                }
+                s += 1;
+            }
+            return Flow::Next;
+        }
+        roll::INTENSIVE_TRAINING => {
+            let (picked, k) = draw(ctx, t, None, 1);
+            if k == 1 {
+                let n = ctx.pos.players.raise().hires.trainable_slots[picked[0] as usize];
+                if n == TRAINABLE_UNKNOWN {
+                    return Flow::Unported;
+                }
+                if n >= TRAINABLE_SURE {
+                    // The skill dialog for the drawn player; the step keeps him.
+                    e.p[FIRST_RUN] = 0;
+                    e.p[PLAYER] = picked[0] as i16 + 1;
+                    return Flow::Continue;
+                }
+                if n != 0 {
+                    return Flow::Unported;
+                }
+            }
+            // Nobody drawn, or nothing to learn: wasted.
+        }
+        _ => return flag_prayer(ctx, e, t),
+    }
+    e.p[FIRST_RUN] = 0;
+    Flow::Next
+}
+
+/// `handle_command`: a player choice of the step's dialog (`act::PRAYER_CHOICE` of its mode)
+/// sets the chosen player, a skill choice (`act::SELECT_SKILL`) the chosen skill; then the
+/// step runs (its second run). Any other command is unported.
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, _fx: &mut Fx) -> Flow {
+    if e.p[TEAM] == 0 || e.p[FIRST_RUN] != 0 {
+        return Flow::Unported;
+    }
+    let before = *e;
+    match a.kind {
+        act::PRAYER_CHOICE => {
+            let want = match e.p[ROLL] {
+                roll::IRON_MAN => mode::IRON_MAN,
+                roll::KNUCKLE_DUSTERS => mode::KNUCKLE_DUSTERS,
+                roll::BLESSED_STATUE_OF_NUFFLE => mode::BLESSED_STATUE_OF_NUFFLE,
+                _ => return Flow::Unported,
+            };
+            if a.b != want {
+                return Flow::Unported;
+            }
+            e.p[PLAYER] = if a.a == NO_PLAYER {
+                0
+            } else if (0..SLOTS as i16).contains(&a.a) {
+                a.a + 1
+            } else {
+                return Flow::Unported;
+            };
+        }
+        act::SELECT_SKILL if (0..SkillId::COUNT as i16).contains(&a.a) => e.p[SKILL] = a.a + 1,
+        _ => return Flow::Unported,
+    }
+    let flow = second_run(&mut ctx.pos, e);
+    if flow == Flow::Unported {
+        *e = before;
+    }
+    flow
+}
+
+/// The second run of `execute_step`: `apply_skill_selection` with a chosen skill (Intensive
+/// Training adds it to the chosen player), else `apply_selection` (a dialog prayer's
+/// enhancement for the chosen player); nothing for no player or another handler. NEXT_STEP.
+fn second_run(pos: &mut Position, e: &mut Entry) -> Flow {
+    let player = e.p[PLAYER] - 1;
+    let blessing = pos.g.pregame.flags & pg::BLESSING_OF_NUFFLE != 0;
+    let held = |pos: &Position| (0..SLOTS as i16).contains(&player) && in_team(pos, player as Slot);
+    if e.p[SKILL] != 0 {
+        if e.p[ROLL] == roll::INTENSIVE_TRAINING && held(pos) {
+            let skill = SkillId::from_u8((e.p[SKILL] - 1) as u8);
+            let mut t = *pos.players;
+            if !learn(&mut t[player as usize], skill) || !remake(pos, &t) {
+                return Flow::Unported;
+            }
+        } else if e.p[ROLL] == roll::INTENSIVE_TRAINING && player >= 0 {
+            return Flow::Unported;
+        }
+    } else if matches!(e.p[ROLL], roll::IRON_MAN | roll::KNUCKLE_DUSTERS)
+        || e.p[ROLL] == roll::BLESSED_STATUE_OF_NUFFLE && !blessing
+    {
+        if held(pos) {
+            if !enhance_all(pos, &[player as Slot], e.p[ROLL]) {
+                return Flow::Unported;
+            }
+        } else if player >= 0 {
+            return Flow::Unported;
+        }
+    }
+    Flow::Next
+}
+
+/// The slot holds a player of his team.
+fn in_team(pos: &Position, s: Slot) -> bool {
+    let t = s as usize / TEAM_SLOTS;
+    (s as usize % TEAM_SLOTS) < pos.g.team_players[t] as usize
+}
+
+/// The bb2025 `PlayerSelector::eligible_players` for one player: a reserve, no star, and
+/// without the added skill.
+fn eligible(pos: &Position, s: Slot, added: Option<SkillId>) -> bool {
+    let p = &pos.players[s as usize];
+    pos.board.state(s).is_some_and(|st| st.base() == RESERVE) && !p.star && added.map_or(true, |k| !p.has_skill(k))
+}
+
+/// The players a dialog prayer offers (`eligible_dialog_players`): Iron Man's
+/// `IronManPlayerSelector` (base armour below 11), Knuckle Dusters' and the Blessed Statue's
+/// selector with the added skill (Mighty Blow, Pro).
+fn dialog_eligible(pos: &Position, s: Slot, r: i16) -> bool {
+    match r {
+        roll::IRON_MAN => eligible(pos, s, None) && pos.players[s as usize].stats[stat::AV] < 11,
+        roll::KNUCKLE_DUSTERS => eligible(pos, s, Some(SkillId::MightyBlow)),
+        _ => eligible(pos, s, Some(SkillId::Pro)),
+    }
+}
+
+/// `PlayerSelector::select_players`: from the team's eligible players in team order, while
+/// fewer than `min(n, remaining)` are picked, one collections shuffle of the remaining list and
+/// its first player. The picks and their number.
+fn draw<D: Dice>(ctx: &mut Ctx<D>, team: usize, added: Option<SkillId>, n: usize) -> ([Slot; TEAM_SLOTS], usize) {
+    let mut list = [0 as Slot; TEAM_SLOTS];
+    let mut len = 0;
+    let mut s = team * TEAM_SLOTS;
+    while s < team * TEAM_SLOTS + ctx.pos.g.team_players[team] as usize {
+        if eligible(&ctx.pos, s as Slot, added) {
+            list[len] = s as Slot;
+            len += 1;
+        }
+        s += 1;
+    }
+    let mut picked = [0 as Slot; TEAM_SLOTS];
+    let mut k = 0;
+    while k < n.min(len) {
+        collections_shuffle(&mut list[..len], &mut ctx.dice);
+        picked[k] = list[0];
+        list.copy_within(1..len, 0);
+        len -= 1;
+        k += 1;
+    }
+    (picked, k)
+}
+
+/// The prayer's enhancement (`apply_prayer_player_effect`) for each of the players, in one new
+/// table. `false`: one the fast core does not hold, or no table (nothing changed).
+fn enhance_all(pos: &mut Position, players: &[Slot], r: i16) -> bool {
+    if players.is_empty() {
+        return true;
+    }
+    let mut t = *pos.players;
+    for &s in players {
+        if !enhance(&mut t[s as usize], r) {
+            return false;
+        }
+    }
+    remake(pos, &t)
+}
+
+/// The position's players become `t` (`Players::remade`). `false`: no table.
+fn remake(pos: &mut Position, t: &crate::players::Table) -> bool {
+    let raise = *pos.players.raise();
+    match pos.players.remade(t, &raise) {
+        Some(p) => {
+            pos.players = p;
+            true
+        }
+        None => false,
+    }
+}
+
+/// `TemporaryStatIncrementer` / `Decrementer` with the bb2025 limit (`stat_limit`) on a stat
+/// without modifiers: `stat_with_modifiers` of the one modifier.
+fn limited(v: i8, delta: i8, min: i8, max: i8) -> i8 {
+    let sum = (v + delta).min(max);
+    sum.max(if v == 0 { 0 } else { min })
+}
+
+/// `Prayer.enhancements` of the prayer of roll `r` on one player. `false`: what the fast core
+/// does not hold (a skill whose value would stand next to one the player has).
+fn enhance(p: &mut PlayerData, r: i16) -> bool {
+    let mut skills = *p.skills();
+    match r {
+        roll::STILETTO => skills.insert(SkillId::Stab),
+        roll::IRON_MAN => p.stats[stat::AV] = limited(p.stats[stat::AV], 1, 3, 11),
+        roll::GREASY_CLEATS => p.stats[stat::MA] = limited(p.stats[stat::MA], -1, 1, 9),
+        roll::KNUCKLE_DUSTERS => {
+            // Mighty Blow without a value: `get_skill_value_int(MightyBlow, 1)` is 1.
+            if p.has_skill(SkillId::MightyBlow) {
+                return false;
+            }
+            skills.insert(SkillId::MightyBlow);
+        }
+        roll::BAD_HABITS => {
+            // Loner "2": the Loner roll's minimum (`get_skill_int_value`).
+            if p.loner != 0 || p.has_skill(SkillId::Loner) {
+                return false;
+            }
+            skills.insert(SkillId::Loner);
+            p.loner = 2;
+        }
+        roll::BLESSED_STATUE_OF_NUFFLE => skills.insert(SkillId::Pro),
+        _ => return false,
+    }
+    p.set_skills(skills);
+    true
+}
+
+/// `IntensiveTrainingHandler::apply_skill_selection`: the skill with its default value
+/// (`SkillFactory::default_skill_value_in`: Mighty Blow 1, Loner 4, Blood Lust 2, else 0).
+/// `false`: a skill the player has, or one whose value a rule reads that the fast core does not
+/// hold for it (Dirty Player 0, Animosity, Hatred, Working in Tandem).
+fn learn(p: &mut PlayerData, k: SkillId) -> bool {
+    if p.has_skill(k) || matches!(k, SkillId::DirtyPlayer | SkillId::Animosity | SkillId::Hatred | SkillId::WorkingInTandem) {
+        return false;
+    }
+    match k {
+        SkillId::MightyBlow => p.mighty_blow = 1,
+        SkillId::BloodLust => p.blood_lust = 2,
+        SkillId::Loner => {
+            if p.loner != 0 {
+                return false;
+            }
+            p.loner = 4;
+        }
+        _ => {}
+    }
+    let mut skills = *p.skills();
+    skills.insert(k);
+    p.set_skills(skills);
+    true
+}
+
+/// The prayers whose effect is a flag of the game, and a roll without a prayer.
+fn flag_prayer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, t: usize) -> Flow {
+    let g = &mut ctx.pos.g;
+    match e.p[ROLL] {
+        roll::TREACHEROUS_TRAPDOOR => g.trap_doors = true,
+        roll::FRIENDS_WITH_THE_REF => g.friends_with_ref[t] = true,
+        roll::MOLES_UNDER_THE_PITCH => g.moles[t] = true,
+        // The team's additional completion / catch SPP: not held (see the module doc).
+        roll::PERFECT_PASSING | roll::DAZZLING_CATCHING => {}
+        roll::FAN_INTERACTION => g.fan_interaction[t] = true,
+        roll::FOULING_FRENZY => g.fouling_frenzy[t] = true,
+        roll::THROW_A_ROCK => {
+            let td = &mut ctx.pos.turn[t];
+            if td.rocks == i8::MAX {
+                return Flow::Unported;
+            }
+            td.rocks += 1;
+            td.inducements |= ind::SPELL_OR_ROCK;
+        }
+        roll::UNDER_SCRUTINY => g.under_scrutiny[1 - t] = true,
+        // (The player prayers are `start`'s.)
+        roll::STILETTO..=roll::BLESSED_STATUE_OF_NUFFLE | roll::INTENSIVE_TRAINING => return Flow::Unported,
+        // No prayer for the roll: no handler, the report only.
+        _ => {}
+    }
+    e.p[FIRST_RUN] = 0;
+    Flow::Next
+}
+
+/// `set_parameter`: PRAYER_ROLL is stored (the step has no `consumes_parameter`: the parameter
+/// goes on); TEAM_ID (a team id the parameter value does not carry) is not known.
+pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+    match p.key {
+        ParamKey::PrayerRoll => match i16::try_from(p.v) {
+            Ok(v) => {
+                e.p[ROLL] = v;
+                Recv::Pass
+            }
+            Err(_) => Recv::Unknown,
+        },
+        ParamKey::TeamId => Recv::Unknown,
+        _ => Recv::Pass,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dice::SeededDice;
+    use crate::enums::StepId;
+    use crate::geom::Path;
+    use crate::state::Position;
+
+    fn ctx() -> Ctx<SeededDice> {
+        Ctx { pos: Position::blank(), dice: SeededDice::new(0), path: Path::EMPTY }
+    }
+
+    fn run(c: &mut Ctx<SeededDice>, roll: i16, home: bool) -> Flow {
+        start(c, &mut entry(roll, home), &mut Fx::new())
+    }
+
+    /// `step_prayer.rs` `init_reads_prayer_roll_and_team_id` (the roll stored; the team id is
+    /// a string the fast parameter does not carry).
+    #[test]
+    fn the_roll_is_stored() {
+        let mut e = Entry::new(StepId::Prayer);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::PrayerRoll, v: 5 }), Recv::Pass);
+        assert_eq!(e.p[ROLL], 5);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::TeamId, v: 0 }), Recv::Unknown);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::EndTurn, v: 1 }), Recv::Pass);
+        let e = entry(12, true);
+        assert_eq!(e.p[..FIRST_RUN + 1], [12, 2, 1]);
+        assert_eq!(entry(1, false).p[TEAM], 1);
+    }
+
+    /// The flag prayers: `treacherous_trapdoor_handler.rs`, `friends_with_the_ref_handler.rs`,
+    /// `moles_under_the_pitch_handler.rs` `init_effect_adds_moles`,
+    /// `fan_interaction_handler.rs`, `fouling_frenzy_handler.rs`
+    /// `init_effect_adds_fouling_frenzy`, `under_scrutiny_handler.rs`
+    /// `init_effect_scrutinises_opponent` (the opponent, not the praying team).
+    #[test]
+    fn the_flag_prayers_set_their_flag() {
+        for home in [true, false] {
+            let (t, o) = if home { (0, 1) } else { (1, 0) };
+            let mut c = ctx();
+            assert_eq!(run(&mut c, roll::TREACHEROUS_TRAPDOOR, home), Flow::Next);
+            assert!(c.pos.g.trap_doors);
+            assert_eq!(run(&mut c, roll::FRIENDS_WITH_THE_REF, home), Flow::Next);
+            assert!(c.pos.g.friends_with_ref[t] && !c.pos.g.friends_with_ref[o]);
+            assert_eq!(run(&mut c, roll::MOLES_UNDER_THE_PITCH, home), Flow::Next);
+            assert!(c.pos.g.moles[t] && !c.pos.g.moles[o]);
+            assert_eq!(run(&mut c, roll::FAN_INTERACTION, home), Flow::Next);
+            assert!(c.pos.g.fan_interaction[t] && !c.pos.g.fan_interaction[o]);
+            assert_eq!(run(&mut c, roll::FOULING_FRENZY, home), Flow::Next);
+            assert!(c.pos.g.fouling_frenzy[t] && !c.pos.g.fouling_frenzy[o]);
+            assert_eq!(run(&mut c, roll::UNDER_SCRUTINY, home), Flow::Next);
+            assert!(c.pos.g.under_scrutiny[o] && !c.pos.g.under_scrutiny[t]);
+        }
+    }
+
+    /// `throw_a_rock_handler.rs` `init_effect_returns_true`: a `throwARock` of value 1, or one
+    /// value more on the one the team holds.
+    #[test]
+    fn throw_a_rock_adds_a_rock() {
+        let mut c = ctx();
+        assert_eq!(run(&mut c, roll::THROW_A_ROCK, false), Flow::Next);
+        assert_eq!((c.pos.turn[1].rocks, c.pos.turn[1].inducements & ind::SPELL_OR_ROCK), (1, ind::SPELL_OR_ROCK));
+        assert_eq!((c.pos.turn[0].rocks, c.pos.turn[0].inducements), (0, 0));
+        assert_eq!(run(&mut c, roll::THROW_A_ROCK, false), Flow::Next);
+        assert_eq!(c.pos.turn[1].rocks, 2);
+    }
+
+    /// `dazzling_catching_handler.rs` `init_effect_adds_catches_spp_teams`,
+    /// `perfect_passing_handler.rs` `init_effect_adds_completion_spp_teams` (not held), and
+    /// `step_prayer.rs` `a_roll_with_no_prayer_goes_to_the_next_step`: nothing held changes.
+    #[test]
+    fn the_spp_prayers_and_a_roll_without_a_prayer_change_nothing_held() {
+        for r in [roll::PERFECT_PASSING, roll::DAZZLING_CATCHING, 0, 17] {
+            let mut c = ctx();
+            let before = c.pos.g;
+            assert_eq!(run(&mut c, r, true), Flow::Next);
+            assert!(c.pos.g == before && c.pos.turn == ctx().pos.turn, "{r}");
+        }
+    }
+
+    /// A step without a team is unported; a second run of a prayer without a dialog does
+    /// nothing (`apply_selection` defaults to nothing) and goes to the next step.
+    #[test]
+    fn a_step_without_a_team_is_unported_and_a_second_run_without_a_dialog_does_nothing() {
+        let mut e = entry(roll::MOLES_UNDER_THE_PITCH, true);
+        e.p[TEAM] = 0;
+        assert_eq!(start(&mut ctx(), &mut e, &mut Fx::new()), Flow::Unported);
+        let mut e = entry(roll::MOLES_UNDER_THE_PITCH, true);
+        e.p[FIRST_RUN] = 0;
+        let mut c = ctx();
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        assert!(!c.pos.g.moles[0]);
+    }
+
+    use crate::pstate::{PState, STANDING};
+    use crate::state::SkillSet;
+
+    fn player(ma: i8, av: i8) -> PlayerData {
+        PlayerData::new([ma, 3, 3, 4, av], SkillSet::EMPTY, crate::props::PropSet::EMPTY)
+    }
+
+    /// A pre-game: `n` players a team, all reserves with MA 6 and AV 8.
+    fn pregame(n: u8) -> Ctx<SeededDice> {
+        let mut c = ctx();
+        c.pos.g.team_players = [n, n];
+        for t in 0..2 {
+            for i in 0..n as usize {
+                let s = t * TEAM_SLOTS + i;
+                c.pos.players[s] = player(6, 8);
+                c.pos.board.set_state(s as Slot, PState(RESERVE));
+            }
+        }
+        c
+    }
+
+    /// The engine's `PlayerSelector::select_players` on the same collections stream.
+    fn reference_draw(dice: &mut SeededDice, mut list: std::vec::Vec<Slot>, n: usize) -> std::vec::Vec<Slot> {
+        let mut out = std::vec::Vec::new();
+        let mut i = 0;
+        while i < n.min(list.len()) {
+            collections_shuffle(&mut list[..], dice);
+            out.push(list.remove(0));
+            i += 1;
+        }
+        out
+    }
+
+    fn with_skill(p: &PlayerData, k: SkillId) -> bool {
+        p.has_skill(k)
+    }
+
+    /// bb2025 `player_selector.rs` `selects_reserve_regular_player`, `excludes_non_reserve_player`,
+    /// `excludes_star_players`; `stiletto_handler.rs` `init_effect_selects_from_own_team`;
+    /// `prayer_player_effect.rs` `stiletto_grants_stab_skill`: one reserve of the praying team
+    /// that is no star gains Stab, drawn as the engine draws him.
+    #[test]
+    fn stiletto_gives_stab_to_one_drawn_own_reserve() {
+        let mut c = pregame(5);
+        c.pos.board.set_state(1, PState(STANDING));
+        c.pos.players[2].star = true;
+        let mut dice = c.dice;
+        let want = reference_draw(&mut dice, std::vec![0, 3, 4], 1);
+        assert_eq!(run(&mut c, roll::STILETTO, true), Flow::Next);
+        let stabbed: std::vec::Vec<Slot> = (0..SLOTS as Slot).filter(|s| with_skill(&c.pos.players[*s as usize], SkillId::Stab)).collect();
+        assert_eq!(stabbed, want);
+        assert_eq!(c.dice, dice);
+        // Nobody eligible: wasted, nothing changes.
+        let mut c = pregame(1);
+        c.pos.players[0].star = true;
+        let before = c.pos.players[0];
+        assert_eq!(run(&mut c, roll::STILETTO, true), Flow::Next);
+        assert_eq!(c.pos.players[0], before);
+    }
+
+    /// `greasy_cleats_handler.rs` `init_effect_selects_from_opponent_team`,
+    /// `prayer_player_effect.rs` `greasy_cleats_reduces_movement_by_one` (the bb2025 limit 1 to
+    /// 9 of `stat_limit`).
+    #[test]
+    fn greasy_cleats_takes_one_movement_from_one_opponent() {
+        let mut c = pregame(3);
+        assert_eq!(run(&mut c, roll::GREASY_CLEATS, true), Flow::Next);
+        let slowed: std::vec::Vec<usize> = (0..SLOTS).filter(|s| c.pos.players[*s].stats[stat::MA] == 5).collect();
+        assert_eq!(slowed.len(), 1);
+        assert!(slowed[0] >= TEAM_SLOTS);
+        assert_eq!(c.pos.players[slowed[0]].stats[stat::AV], 8);
+        assert_eq!((limited(1, -1, 1, 9), limited(0, -1, 1, 9), limited(11, 1, 3, 11), limited(10, 1, 3, 11)), (1, 0, 11, 11));
+    }
+
+    /// bb2025 `bad_habits_handler.rs` `init_effect_selects_from_opponent_team`,
+    /// `prayer_player_effect.rs` `bad_habits_grants_loner_with_2_value`: a **D3** on the main
+    /// stream, then that many opponents without Loner gain Loner (2+).
+    #[test]
+    fn bad_habits_gives_loner_two_to_a_d3_of_opponents() {
+        let mut c = pregame(6);
+        let mut loner = *c.pos.players[TEAM_SLOTS].skills();
+        loner.insert(SkillId::Loner);
+        c.pos.players[TEAM_SLOTS].set_skills(loner);
+        c.pos.players[TEAM_SLOTS].loner = 4;
+        let mut dice = c.dice;
+        let n = dice.d3(RollKind::Other) as usize;
+        let want = reference_draw(&mut dice, (TEAM_SLOTS as Slot + 1..TEAM_SLOTS as Slot + 6).collect(), n);
+        assert_eq!(run(&mut c, roll::BAD_HABITS, true), Flow::Next);
+        let mut got: std::vec::Vec<Slot> = (0..SLOTS as Slot).filter(|s| c.pos.players[*s as usize].loner == 2).collect();
+        let mut want_sorted = want.clone();
+        want_sorted.sort();
+        got.sort();
+        assert_eq!(got, want_sorted);
+        assert!(got.iter().all(|s| with_skill(&c.pos.players[*s as usize], SkillId::Loner)));
+        assert_eq!(c.pos.players[TEAM_SLOTS].loner, 4);
+    }
+
+    /// bb2025 `iron_man_handler.rs` `init_effect_excludes_players_with_armour_already_at_11`,
+    /// `init_effect_selects_only_eligible_armour_player_from_mixed_pool`,
+    /// `init_effect_grants_av_bonus_to_reserve_player`; `step_prayer.rs`
+    /// `player_choice_is_stored_and_the_second_run_ends_the_step`: the dialog when a player
+    /// qualifies, wasted otherwise; the chosen player gains AV + 1.
+    #[test]
+    fn iron_man_asks_for_a_player_and_gives_him_armour() {
+        let mut c = pregame(1);
+        c.pos.players[0].stats[stat::AV] = 11;
+        assert_eq!(run(&mut c, roll::IRON_MAN, true), Flow::Next);
+        let mut c = pregame(2);
+        c.pos.players[0].stats[stat::AV] = 11;
+        let mut e = entry(roll::IRON_MAN, true);
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(e.p[FIRST_RUN], 0);
+        // Another dialog's answer, or one for another mode, is not this step's.
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::PRAYER_CHOICE, 1, mode::KNUCKLE_DUSTERS), &mut Fx::new()), Flow::Unported);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::PRAYER_CHOICE, 1, mode::IRON_MAN), &mut Fx::new()), Flow::Next);
+        assert_eq!((c.pos.players[1].stats[stat::AV], e.p[PLAYER]), (9, 2));
+        // No player chosen: nothing.
+        let mut c = pregame(2);
+        let mut e = entry(roll::IRON_MAN, true);
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        let before = *c.pos.players;
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::PRAYER_CHOICE, NO_PLAYER, mode::IRON_MAN), &mut Fx::new()), Flow::Next);
+        assert!(*c.pos.players == before);
+    }
+
+    /// bb2025 `knuckle_dusters_handler.rs` `init_effect_grants_mighty_blow_to_reserve_player`
+    /// (the dialog offers the players without Mighty Blow).
+    #[test]
+    fn knuckle_dusters_gives_mighty_blow_to_the_chosen_player() {
+        let mut c = pregame(1);
+        let mut mb = SkillSet::EMPTY;
+        mb.insert(SkillId::MightyBlow);
+        c.pos.players[0].set_skills(mb);
+        assert_eq!(run(&mut c, roll::KNUCKLE_DUSTERS, true), Flow::Next);
+        let mut c = pregame(2);
+        let mut e = entry(roll::KNUCKLE_DUSTERS, false);
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        let s = TEAM_SLOTS as i16 + 1;
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::PRAYER_CHOICE, s, mode::KNUCKLE_DUSTERS), &mut Fx::new()), Flow::Next);
+        let p = &c.pos.players[s as usize];
+        assert!(p.has_skill(SkillId::MightyBlow) && p.mighty_blow == 1);
+    }
+
+    /// bb2025 `blessed_statue_of_nuffle_handler.rs`
+    /// `init_effect_opens_a_dialog_and_apply_selection_grants_pro`,
+    /// `with_nobody_eligible_the_prayer_is_wasted`, and
+    /// `blessing_of_nuffle_grants_pro_to_a_random_player_without_a_dialog` (from the revision
+    /// PRAYER_BLESSING_OF_NUFFLE).
+    #[test]
+    fn roll_eight_is_the_statue_dialog_or_the_blessing_by_revision() {
+        let mut c = pregame(2);
+        let mut e = entry(roll::BLESSED_STATUE_OF_NUFFLE, true);
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::PRAYER_CHOICE, 0, mode::BLESSED_STATUE_OF_NUFFLE), &mut Fx::new()), Flow::Next);
+        assert!(c.pos.players[0].has_skill(SkillId::Pro) && !c.pos.players[1].has_skill(SkillId::Pro));
+        let mut c = pregame(1);
+        let mut pro = SkillSet::EMPTY;
+        pro.insert(SkillId::Pro);
+        c.pos.players[0].set_skills(pro);
+        assert_eq!(run(&mut c, roll::BLESSED_STATUE_OF_NUFFLE, true), Flow::Next);
+        let mut c = pregame(3);
+        c.pos.g.pregame.flags |= pg::BLESSING_OF_NUFFLE;
+        assert_eq!(run(&mut c, roll::BLESSED_STATUE_OF_NUFFLE, true), Flow::Next);
+        assert_eq!((0..SLOTS).filter(|s| c.pos.players[*s].has_skill(SkillId::Pro)).count(), 1);
+        // The blessing shows no dialog: a player choice at its second run is not its.
+        let mut e = entry(roll::BLESSED_STATUE_OF_NUFFLE, true);
+        e.p[FIRST_RUN] = 0;
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::PRAYER_CHOICE, 0, mode::BLESSED_STATUE_OF_NUFFLE), &mut Fx::new()), Flow::Next);
+    }
+
+    /// mixed `intensive_training_handler.rs` `a_player_with_nothing_to_learn_reports_the_prayer_wasted`,
+    /// `the_dialog_names_the_player_this_prayer_picked`, `apply_skill_selection_grants_the_chosen_skill`:
+    /// the drawn player is kept and the chosen skill added; nothing to learn wastes the prayer;
+    /// a short list is unported.
+    #[test]
+    fn intensive_training_asks_the_drawn_player_for_a_skill() {
+        fn set_trainable<D: Dice>(c: &mut Ctx<D>, s: usize, n: u8) {
+            let mut r = *c.pos.players.raise();
+            r.hires.trainable_slots[s] = n;
+            c.pos.players.set_raise(r);
+        }
+        let mut c = pregame(1);
+        set_trainable(&mut c, 0, 0);
+        let mut e = entry(roll::INTENSIVE_TRAINING, true);
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        assert_eq!(e.p[PLAYER], 0);
+        let mut c = pregame(1);
+        set_trainable(&mut c, 0, 3);
+        assert_eq!(run(&mut c, roll::INTENSIVE_TRAINING, true), Flow::Unported);
+        // A count not known (a mercenary hired with a skill) is unported too.
+        let mut c = pregame(1);
+        set_trainable(&mut c, 0, TRAINABLE_UNKNOWN);
+        assert_eq!(run(&mut c, roll::INTENSIVE_TRAINING, true), Flow::Unported);
+        let mut c = pregame(3);
+        for s in 0..3 {
+            set_trainable(&mut c, s, 20);
+        }
+        let mut dice = c.dice;
+        let want = reference_draw(&mut dice, std::vec![0, 1, 2], 1)[0];
+        let mut e = entry(roll::INTENSIVE_TRAINING, true);
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(e.p[PLAYER], want as i16 + 1);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_SKILL, SkillId::Block as i16, 0), &mut Fx::new()), Flow::Next);
+        assert!(c.pos.players[want as usize].has_skill(SkillId::Block));
+        assert_eq!(e.p[SKILL], SkillId::Block as i16 + 1);
+        // A skill whose value is not held for a temporary skill is unported, and nothing changes.
+        let mut c = pregame(1);
+        set_trainable(&mut c, 0, 20);
+        let mut e = entry(roll::INTENSIVE_TRAINING, true);
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        let held = e;
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_SKILL, SkillId::DirtyPlayer as i16, 0), &mut Fx::new()), Flow::Unported);
+        assert_eq!(e, held);
+        // Mighty Blow learnt has its default value.
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_SKILL, SkillId::MightyBlow as i16, 0), &mut Fx::new()), Flow::Next);
+        assert_eq!(c.pos.players[0].mighty_blow, 1);
+    }
+}

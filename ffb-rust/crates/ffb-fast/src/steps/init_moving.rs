@@ -3,7 +3,8 @@
 //! Ported: `start` / `execute_step` in full (end of turn, end of the action, the gaze victim,
 //! the pop of the first path square with the move-square check and the per-action turn flags,
 //! the emptied path, the wait), and the commands `Action::Move`, `Action::EndPlayerAction`,
-//! `Action::EndTurn`. Every other command reports itself unported.
+//! `Action::EndTurn`, the throw and hand-over of a MOVE form and `Action::Foul` (12-25). Every
+//! other command reports itself unported.
 //!
 //! Payload: the label to go to at the end, whether the step holds a move stack (the squares
 //! are `Ctx::path`), the gaze victim ([`NO_PLAYER`] = none; the Move sequence always gives it),
@@ -112,6 +113,20 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             execute_step(ctx, e, fx, None)
         }
         act::PASS | act::HAND_OFF => throw(ctx, e, a, fx),
+        // CLIENT_FOUL: a FOUL_MOVE player who has not fouled dispatches FOUL with the target;
+        // otherwise `execute_step`.
+        act::FOUL => {
+            let pos = &ctx.pos;
+            if pos.acting.action == Some(PlayerAction::FoulMove) && !pos.acting.flag(ap::HAS_FOULED) {
+                if a.a < 0 || a.a >= crate::board::SLOTS as i16 {
+                    return Flow::Unported;
+                }
+                fx.publish(ParamKey::DispatchPlayerAction, PlayerAction::Foul as i32);
+                fx.publish(ParamKey::BlockDefenderId, a.a as i32);
+                return Flow::Goto(Label::from_u8(e.p[GOTO_ON_END] as u8));
+            }
+            execute_step(ctx, e, fx, None)
+        }
         act::DECLARE_JUMP => {
             // `change_player_action(acting, its action, true)`, then `execute_step`.
             let pos = &mut ctx.pos;
@@ -784,6 +799,25 @@ mod tests {
         assert_eq!((g.pass_coordinate, g.thrower, g.thrower_action), (Coord::new(6, 5), P, Some(PlayerAction::HandOver)));
         let mut ctx = mover(PlayerAction::PassMove);
         assert_eq!(command(&mut ctx, &mut entry(), &a, &mut Fx::new()), Flow::Unported);
+    }
+
+    /// step_init_moving.rs `handle_command_foul_on_foul_move_dispatches_foul`: a FOUL_MOVE
+    /// player who has not fouled dispatches FOUL with the target as the block defender; one who
+    /// has fouled, or another action, runs `execute_step` (no dispatch).
+    #[test]
+    fn a_foul_of_a_foul_move_player_is_dispatched() {
+        let mut ctx = mover(PlayerAction::FoulMove);
+        let mut fx = Box::new(Fx::new());
+        let a = Action::new(act::FOUL, 4, 0);
+        assert_eq!(command(&mut ctx, &mut entry(), &a, &mut fx), Flow::Goto(Label::END_MOVING));
+        assert_eq!(published(&fx), vec![(ParamKey::DispatchPlayerAction, PlayerAction::Foul as i32), (ParamKey::BlockDefenderId, 4)]);
+        for (action, fouled) in [(PlayerAction::FoulMove, true), (PlayerAction::Move, false)] {
+            let mut ctx = mover(action);
+            ctx.pos.acting.set_flag(ap::HAS_FOULED, fouled);
+            let mut fx = Box::new(Fx::new());
+            command(&mut ctx, &mut entry(), &a, &mut fx);
+            assert!(!published(&fx).iter().any(|(k, _)| *k == ParamKey::DispatchPlayerAction));
+        }
     }
 
     /// `set_parameter`: the six keys, nothing consumed; a real re-roll setting cannot be held.

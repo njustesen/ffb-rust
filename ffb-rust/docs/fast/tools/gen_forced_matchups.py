@@ -29,8 +29,10 @@ CELLS = [
     ("skaven+star.glart_smashrip", "halfling+star.jordell_freshbreeze"),  # Frenzied Rush / Steady Footing
     ("undead+star.ivan_the_animal_deathshroud", "ogre+star.josef_bugman"),  # Strip Ball / Taunt
     ("underworld+star.fungus_the_loon", "nurgle+star.lord_borak_the_despoiler"),  # Whirling Dervish / Leader
-    ("khemri_sk", "undead_sk"),  # Multiple Block squads
-    ("old_world_alliance_treeman_sk", "old_world_alliance_treeman_sk"),  # Pile Driver
+    # The squad directory named (12-26): without it the two cells were plain jobs and played the
+    # lineman fallback team (their seeds were hunted on those lineman games; kept as they are).
+    ("khemri_sk@data/teams_skills", "undead_sk@data/teams_skills"),  # Multiple Block squads
+    ("old_world_alliance_treeman_sk@data/teams_skills", "old_world_alliance_treeman_sk@data/teams_skills"),  # Pile Driver
 ]
 FIRST = 45001
 PER_CELL = 40

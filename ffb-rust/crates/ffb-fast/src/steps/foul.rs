@@ -1,8 +1,10 @@
 //! `StepFoul`: `ffb-engine/src/step/mixed/foul/step_foul.rs` (the class `make_step_for` builds
 //! for BB2025).
 //!
-//! Ported: no defender, the next step; else the foul's injury (`injury::handle_foul`) and the
-//! drop-player context of a player that is already down.
+//! Ported: no defender, the next step; else the foul's injury (`injury::handle_foul`, with the
+//! Fouling Frenzy prayer `InjuryTypeFoulForSpp`), END_TURN when the armour broke and the option
+//! CHAINSAW_TURNOVER is "allAvBreaks", and the drop-player context of a player that is already
+//! down.
 //!
 //! Besides the engine's parameters the step publishes `ParamKey::FoulDoubles` first: what the
 //! referee reads of the dice the fast `Injury` does not keep.
@@ -13,9 +15,8 @@
 //! (`InjuryTypeFoulChainsaw`: the chainsaw's armour modifier, kind FOUL_CHAINSAW); a victim
 //! with Iron Hard Skin as `injury::handle_foul` describes.
 //!
-//! Unported: a foul without an acting player, and what
-//! `injury::handle_foul` does not hold (`Scalars::foul_unheld` covers END_TURN of the option
-//! CHAINSAW_TURNOVER "allAvBreaks" and the Fouling Frenzy injury type).
+//! Unported: a foul without an acting player, and what `injury::handle_foul` does not hold
+//! (`Scalars::foul_unheld`: a card that breaks armour without a roll).
 //!
 //! Payload: the chainsaw flag.
 
@@ -45,6 +46,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let Some((injury, doubles)) = handle_foul(ctx, fouler, defender, e.p[USING_CHAINSAW] != 0) else { return Flow::Unported };
     fx.publish(ParamKey::FoulDoubles, doubles);
+    // CHAINSAW_TURNOVER "allAvBreaks" (ignoring case): a broken armour ends the turn.
+    if injury.armor_broken && ctx.pos.g.chainsaw_turnover == crate::state::chainsaw_turnover::ALL_AV_BREAKS {
+        fx.publish(ParamKey::EndTurn, 1);
+    }
     let context = DropCtx {
         injury,
         end_turn: false,
@@ -230,6 +235,34 @@ mod tests {
             }
             let (injury, dice) = foul(&mut c);
             assert_eq!((injury.armor_broken, dice), (false, 2), "{fouler} {victim}");
+        }
+    }
+
+    /// `chainsaw_turnover_never_option_suppresses_end_turn_on_armor_break` and its
+    /// "allAvBreaks" counterpart: END_TURN between the doubles and the context exactly when the
+    /// armour broke under "allAvBreaks"; "kickback" and "never" publish none.
+    #[test]
+    fn all_av_breaks_ends_the_turn_on_a_broken_armour() {
+        use crate::state::chainsaw_turnover as ct;
+        for (option, rolls, want) in [
+            (ct::ALL_AV_BREAKS, &[5, 5, 1, 2][..], true),
+            (ct::ALL_AV_BREAKS, &[1, 2][..], false),
+            (ct::NEVER, &[5, 5, 1, 2][..], false),
+            (ct::KICKBACK, &[5, 5, 1, 2][..], false),
+        ] {
+            let rolls: &'static [i32] = Box::leak(rolls.to_vec().into_boxed_slice());
+            let mut c = ctx(rolls);
+            c.pos.g.chainsaw_turnover = option;
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut Entry::new(StepId::Foul), &mut fx), Flow::Next);
+            assert_eq!(fx.published(0).unwrap().key, ParamKey::FoulDoubles);
+            let p = fx.published(1).unwrap();
+            if want {
+                assert_eq!((p.key, p.v), (ParamKey::EndTurn, 1));
+                assert_eq!(fx.published(2).unwrap().key, ParamKey::DropPlayerContext);
+            } else {
+                assert_eq!(p.key, ParamKey::DropPlayerContext);
+            }
         }
     }
 

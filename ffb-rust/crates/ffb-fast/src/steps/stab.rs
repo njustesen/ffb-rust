@@ -9,15 +9,20 @@
 //! context of the defender (eligible for Safe Pair of Hands, requires an armour break, the
 //! label on success, no end of turn) is published, and the next step.
 //!
+//! The attacker's Toxin Connoisseur (`injury::handle_stab_modified`, 12-25): its alternate
+//! result is held in `Scalars::modified` (index 0) for `StepHandleDropPlayerContext`, which
+//! asks whether to use it.
+//!
 //! Unported: the label on success is not DEFENDER_DROPPED (the context's label is the one its
-//! kind names, `injury::kind::context_label`); a stab `injury::handle_stab` does not hold.
+//! kind names, `injury::kind::context_label`); a stab `injury::handle_stab_modified` does not
+//! hold (Master Assassin among them); an alternate of an earlier context still held.
 //!
 //! Payload: the label on success, `using_stab` (unset and false are the same word).
 
 use crate::board::NO_SLOT;
 use crate::dice::Dice;
 use crate::enums::{ApothecaryMode, Label, ParamKey};
-use crate::injury::{handle_stab, kind, DropCtx};
+use crate::injury::{handle_stab_modified, kind, DropCtx};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
 use crate::rules::Ctx;
@@ -44,7 +49,16 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if Some(Label::from_u8(e.p[GOTO_ON_SUCCESS] as u8)) != kind::context_label(kind::STAB, ApothecaryMode::Defender) {
         return Flow::Unported;
     }
-    let Some(injury) = handle_stab(ctx, slot, defender) else { return Flow::Unported };
+    let Some((injury, alternate)) = handle_stab_modified(ctx, slot, defender) else { return Flow::Unported };
+    // Toxin Connoisseur's alternate result rides along with the context
+    // (`InjuryContext::modified_injury_context`) to `StepHandleDropPlayerContext`, held in
+    // `Scalars::modified` (index 0, mode DEFENDER) as the block's is.
+    if let Some(alt) = alternate {
+        if ctx.pos.g.modified[0] != 0 {
+            return Flow::Unported;
+        }
+        ctx.pos.g.modified[0] = alt.pack();
+    }
     let context = DropCtx {
         injury,
         end_turn: false,

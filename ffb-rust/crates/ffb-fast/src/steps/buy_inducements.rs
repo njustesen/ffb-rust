@@ -1,40 +1,99 @@
 //! bb2025 `StepBuyInducements`: `ffb-engine/src/step/bb2025/start/step_buy_inducements.rs`.
 //!
-//! Ported: the answer that buys nothing and hires nobody (`act::BUY_NOTHING`) at a dialog of
-//! the HOME or AWAY phase: `execute_step` swaps to the team not asked yet (its gold, then its
-//! dialog when it can afford the cheapest inducement) or leaves the step: the opening kick-off,
-//! the two AFTER_INDUCEMENTS_PURCHASED windows (the team with the higher new team value
-//! first), RIOTOUS_ROOKIES and PRAYERS are pushed, Bribery and Corruption is granted, and
-//! TV_HOME, TV_AWAY, PRAYERS_BOUGHT_HOME and PRAYERS_BOUGHT_AWAY are published.
+//! Ported: the answer at a dialog of the HOME or AWAY phase, the empty one (`act::BUY_NOTHING`)
+//! and a purchase (`act::BUY_INDUCEMENTS`, `apply_purchase`): the command's set (one inducement
+//! a type, the last of a repeated type) joins the team's set, which the fast core holds as what
+//! the rules read of it ([`add_to_set`]), its cost (`inducementCosts`, [`Pregame::costs`]) plus
+//! the hires' gold is the team's used gold, and the prayers leave the set as the team's prayers
+//! bought. The hires (`add_star_players`, `add_staff`, `add_mercenaries`, [`hire_players`]): each
+//! candidate (`players::Hires`, the player the engine's `Player::from_position` makes, a
+//! mercenary with Loner and his extra skill) takes the team's next slot as a RESERVE in his box,
+//! and the table is remade (`Players::remade`); a star or staff member whose name a player of
+//! that type on the other team has is, without `allowStarOnBothTeams` / `allowStaffOnBothTeams`,
+//! removed from the other team instead (charged all the same), the slots of that team's later
+//! players closing up. Then `execute_step` swaps to the team not asked yet (its gold, with the
+//! other team's used gold, then its dialog when it can afford the cheapest inducement) or
+//! leaves the step: the opening kick-off, the two AFTER_INDUCEMENTS_PURCHASED windows (the team
+//! with the higher new team value first), RIOTOUS_ROOKIES and PRAYERS are pushed, a bought
+//! Josef Bugman is replaced by Bugman's XXXXXX and Dwarfen Wisdom, Bribery and Corruption is
+//! granted, and TV_HOME, TV_AWAY (team value + used gold), PRAYERS_BOUGHT_HOME and
+//! PRAYERS_BOUGHT_AWAY are published.
 //!
-//! The step holds the used gold and the prayers bought of both teams outside its JSON. With
-//! nothing bought they stay 0, which is what they are at the first dialog; the bridge enters a
-//! waiting step only there (`enter` refuses one whose two gold fields are both set) and only
-//! with empty inducement sets, so the sets the leave works on hold nothing but what it grants.
+//! The step holds the used gold, the prayers bought and the Josef Bugman bought of both teams
+//! outside its JSON (`USED_HOME`, `USED_AWAY`, the high bits of `PARALLEL`). At the first
+//! dialog they are 0; the bridge enters a waiting step only there (`enter` refuses one whose
+//! two gold fields are both set) and only with empty inducement sets, so each team's set holds
+//! nothing but its own purchase and what the leave grants.
 //!
-//! Unported: a purchase (any other command); `start` (`init`: the step is built by the start
-//! of the game, before the first decision); a phase other than HOME or AWAY at a command; gold
-//! that is no whole thousand or does not fit the payload word.
+//! `start` = `execute_step` in INIT (`init`, F12.27, `docs/fast/STANDALONE_START.md`), whole
+//! when nothing has been bought yet (the only way the step starts):
+//! - INDUCEMENTS off, or USE_PREDEFINED_INDUCEMENTS on: DONE, the leave (no gold is set);
+//! - the team without petty cash (the overdog) is asked first: the away team when the home team
+//!   has petty cash, the home team when the away team has; with equal team values and
+//!   INDUCEMENTS_ALLOW_SPENDING_TREASURY_ON_EQUAL_CTV on or free inducement cash above 0, the
+//!   home team first, in parallel mode; otherwise DONE with both golds 0, the leave;
+//! - `show_dialog` for that team (unlimited treasury; spending allowed when
+//!   INDUCEMENTS_ALLOW_OVERDOG_SPENDING is on or the values are equal): its gold, and its
+//!   dialog (the step waits) when it can afford the cheapest inducement, else `swap_team`.
+//!
+//! The options `init` reads that the position does not hold come with the entry: the
+//! `INIT_*` bits of `Entry::phase`, set by the start sequence (`init_start_game::sequence`,
+//! from [`init_bits`]) and cleared by `start` (no decision shows them).
+//!
+//! Unported: a hire of a team whose candidates are not held, of a position that is no candidate
+//! or not hireable (`Hires::hireable`), into a full team, of a player that raises infected
+//! players into a match where none did, of a mercenary skill
+//! [`merc_skill`] refuses; a double hire whose removal meets an overlay entry, a used skill, a
+//! chomp or the acting player among the slots that move, takes the match's last player that
+//! raises infected players, or frees a slot of a full team that could raise; a table that cannot be remade;
+//! a `start` with a gold already set or a phase other than INIT; a
+//! phase other than HOME or AWAY at a command; gold that is no whole thousand or does not fit
+//! the payload word; a purchase of a count of 0 (the type joins the set without a use), of a
+//! type whose cost is not held, of more than one Team Mascot or Weather Mage (the bridge
+//! refuses those sets too), of Bribery and Corruption (the leave's grant replaces it), of a
+//! Josef Bugman with Bugman's XXXXXX or Dwarfen Wisdom, or of more than 15 prayers; a set the
+//! held words cannot count.
 //!
 //! Not carried: the dialogs, the reports, the treasury and petty-cash bookkeeping of the game
-//! result (`set_under_dog_cash_values`: not held, no rule of the game reads it).
+//! result (`set_under_dog_cash_values`: not held, no rule of the game reads it), the STAR,
+//! LONER and STAFF inducements (only the purchase report counts them; so a double hire's
+//! `remove_duplicate_player_inducements` changes nothing held), the hired players' ids, names
+//! and shirt numbers, the double-hire reports, the added and removed player commands.
 //!
 //! Payload: the phase (index of [`PHASE_NAMES`]), the available gold of the home and of the
 //! away team in thousands (`PH_GOLD_HOME` / `PH_GOLD_AWAY` say a value is set), the parallel
-//! flag.
+//! flag (bit 0 of `PARALLEL`; above it the prayers bought by the home team in bits 1-4, by the
+//! away team in bits 5-8, a Josef Bugman bought by the home team bit 9, by the away team bit
+//! 10), the used gold of the home and of the away team in thousands.
 
 use crate::dice::Dice;
-use crate::enums::{ParamKey, StepId};
+use crate::enums::{ParamKey, SkillId, StepId};
 use crate::machine::{Flow, Fx, Param, Recv};
+use crate::players::{hire, TRAINABLE_UNKNOWN};
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
-use crate::state::{opt, pg, Position};
+use crate::state::{ind, ity, opt, pg, PlayerData, Position};
 use crate::steps::{init_inducement, Field, FieldKind};
 
 pub const PHASE: usize = 0;
 pub const GOLD_HOME: usize = 1;
 pub const GOLD_AWAY: usize = 2;
+/// Bit 0 the parallel flag; the bits [`HIDDEN`] are outside the engine step's JSON.
 pub const PARALLEL: usize = 3;
+/// `usedInducementGoldHome` / `usedInducementGoldAway` in thousands (no JSON key).
+pub const USED_HOME: usize = 4;
+pub const USED_AWAY: usize = 5;
+
+/// `PARALLEL`: `prayersBoughtHome` at bit 1 (4 bits), `prayersBoughtAway` at bit 5, and a
+/// Josef Bugman bought by the home / the away team (the set's BUGMAN inducement, which no other
+/// held word shows).
+pub const PRAYERS_HOME_SHIFT: u8 = 1;
+pub const PRAYERS_AWAY_SHIFT: u8 = 5;
+pub const PRAYERS_MASK: i16 = 15;
+pub const JOSEF_HOME: i16 = 1 << 9;
+pub const JOSEF_AWAY: i16 = 1 << 10;
+/// The bits of `PARALLEL` the engine's JSON does not carry.
+pub const HIDDEN: i16 = !1;
 
 /// `Entry::phase`: the home team's / the away team's available gold is set.
 pub const PH_GOLD_HOME: u8 = 1 << 0;
@@ -54,36 +113,580 @@ pub const FIELDS: &[Field] = &[
     Field::new("stepPhase", PHASE, FieldKind::Names(PHASE_NAMES), INIT),
     Field::new("inducementGoldHome", GOLD_HOME, FieldKind::Thousands, 0).written(PH_GOLD_HOME),
     Field::new("inducementGoldAway", GOLD_AWAY, FieldKind::Thousands, 0).written(PH_GOLD_AWAY),
-    Field::flag("inducementsSelectedParallel", PARALLEL),
+    Field::bit("inducementsSelectedParallel", PARALLEL, 0),
 ];
 /// The buffered commands of the parallel mode (none in this translation, which never fills
 /// the list).
 pub const UNSET: &[&str] = &["inducementCommands"];
 
-/// `start`: `execute_step` in INIT (`init`), which runs before the first decision of a game.
-pub fn start<D: Dice>(_ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
-    Flow::Unported
+/// `Entry::phase` bits of an INIT entry: INDUCEMENTS is off or USE_PREDEFINED_INDUCEMENTS on.
+pub const INIT_NO_INDUCEMENTS: u8 = 1 << 4;
+/// INDUCEMENTS_ALLOW_SPENDING_TREASURY_ON_EQUAL_CTV is on.
+pub const INIT_EVEN_CTV: u8 = 1 << 5;
+/// INDUCEMENTS_ALLOW_OVERDOG_SPENDING is on.
+pub const INIT_OVERDOG_SPENDING: u8 = 1 << 6;
+pub const INIT_MASK: u8 = INIT_NO_INDUCEMENTS | INIT_EVEN_CTV | INIT_OVERDOG_SPENDING;
+
+/// The `INIT_*` bits of the three options as `is_option_enabled` reads them.
+pub const fn init_bits(inducements: bool, predefined: bool, even_ctv: bool, overdog_spending: bool) -> u8 {
+    let mut b = 0;
+    if !inducements || predefined {
+        b |= INIT_NO_INDUCEMENTS;
+    }
+    if even_ctv {
+        b |= INIT_EVEN_CTV;
+    }
+    if overdog_spending {
+        b |= INIT_OVERDOG_SPENDING;
+    }
+    b
 }
 
-/// `handle_command`: CLIENT_BUY_INDUCEMENTS with nothing bought (`apply_purchase` changes
-/// nothing: the set gains no inducement, the used gold stays 0, no prayers), then
-/// `execute_step`.
+/// `start` = `execute_step` in INIT (`init`), which runs before the first decision of a game.
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    if e.p[PHASE] != INIT || e.phase & (PH_GOLD_HOME | PH_GOLD_AWAY) != 0 {
+        return Flow::Unported;
+    }
+    // Every check before the first change.
+    let mut next = *e;
+    let bits = next.phase & INIT_MASK;
+    next.phase &= !INIT_MASK;
+    let pos = &ctx.pos;
+    if bits & INIT_NO_INDUCEMENTS != 0 {
+        next.p[PHASE] = DONE;
+        *e = next;
+        return leave_step(&mut ctx.pos, e, fx);
+    }
+    let free_cash = pos.g.pregame.free_cash;
+    let even = bits & INIT_EVEN_CTV != 0 || free_cash > 0;
+    let petty = pos.g.pregame.petty_cash_from_tv_diff;
+    let mut same_tv = false;
+    let overdog_home = if petty[0] > 0 {
+        next.p[PHASE] = AWAY;
+        false
+    } else if petty[1] > 0 {
+        next.p[PHASE] = HOME;
+        true
+    } else if even {
+        next.p[PHASE] = HOME;
+        next.p[PARALLEL] |= 1;
+        same_tv = true;
+        true
+    } else {
+        next.p[PHASE] = DONE;
+        next.p[GOLD_HOME] = 0;
+        next.p[GOLD_AWAY] = 0;
+        next.phase |= PH_GOLD_HOME | PH_GOLD_AWAY;
+        *e = next;
+        return leave_step(&mut ctx.pos, e, fx);
+    };
+    let allow_spending = bits & INIT_OVERDOG_SPENDING != 0 || same_tv;
+    // `show_dialog(overdog, free_cash, true, allow_spending)`: `get_available_gold` with the
+    // unlimited treasury.
+    let t = !overdog_home as usize;
+    let available = if allow_spending { free_cash + pos.g.pregame.treasury[t] } else { 0 };
+    if !set_gold(&mut next, overdog_home, available) {
+        return Flow::Unported;
+    }
+    if pos.g.pregame.min_inducement_cost[t] > available && !swap_team(pos, &mut next) {
+        return Flow::Unported;
+    }
+    *e = next;
+    if e.p[PHASE] == DONE {
+        return leave_step(&mut ctx.pos, e, fx);
+    }
+    // The dialog of the team whose phase it is.
+    Flow::Continue
+}
+
+/// The team's available gold in the payload. `false`: no whole thousand, or too large.
+fn set_gold(e: &mut Entry, home: bool, available: i32) -> bool {
+    if available % 1000 != 0 || available / 1000 > i16::MAX as i32 || available / 1000 < i16::MIN as i32 {
+        return false;
+    }
+    if home {
+        e.p[GOLD_HOME] = (available / 1000) as i16;
+        e.phase |= PH_GOLD_HOME;
+    } else {
+        e.p[GOLD_AWAY] = (available / 1000) as i16;
+        e.phase |= PH_GOLD_AWAY;
+    }
+    true
+}
+
+/// `handle_command`: CLIENT_BUY_INDUCEMENTS (`apply_purchase` for the command's team; nothing
+/// bought changes nothing: the set gains no inducement, the used gold stays 0, no prayers),
+/// then `execute_step`.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
-    if a.kind != act::BUY_NOTHING {
+    if a.kind != act::BUY_NOTHING && a.kind != act::BUY_INDUCEMENTS {
         return Flow::Unported;
     }
     // `execute_step`: HOME / AWAY → `swap_team`.
     if e.p[PHASE] != HOME && e.p[PHASE] != AWAY {
         return Flow::Unported;
     }
-    if !swap_team(&ctx.pos, e) {
+    // Every check before the first change.
+    let mut next = *e;
+    let mut pos = ctx.pos;
+    if a.kind == act::BUY_INDUCEMENTS && !apply_purchase(&mut pos, &mut next, a) {
         return Flow::Unported;
     }
+    if !swap_team(&pos, &mut next) {
+        return Flow::Unported;
+    }
+    if next.p[PHASE] == DONE && !leave_holds(&pos, &next) {
+        return Flow::Unported;
+    }
+    *e = next;
+    ctx.pos = pos;
     if e.p[PHASE] == DONE {
         return leave_step(&mut ctx.pos, e, fx);
     }
     // The other team's dialog.
     Flow::Continue
+}
+
+/// The counts of a purchase by type (`ity`), -1 for a type it does not name; the last of a
+/// repeated type wins (`InducementSet::add_inducement` keys by type). `None`: a square that
+/// names no type or a count below 0.
+pub fn purchase_counts(a: &Action) -> Option<[i16; ity::N]> {
+    let mut counts = [-1i16; ity::N];
+    let sq = a.path.as_slice();
+    for c in &sq[..sq.len() - hire_squares(a)?] {
+        if c.x < 0 || c.x as usize >= ity::N || c.y < 0 {
+            return None;
+        }
+        counts[c.x as usize] = c.y as i16;
+    }
+    Some(counts)
+}
+
+/// `act::BUY_INDUCEMENTS`' hires: after the purchases, per hire two path squares, the first
+/// `(HIRE_X + code, skill)` (code [`hcode`]; the skill a mercenary's extra skill as
+/// `SkillId as u8 as i8`, else 0), the second the candidate's key (`players::hire_key` of the
+/// position id) as `(low byte, high byte)`, each as `u8 as i8`.
+pub const HIRE_X: i8 = 100;
+
+/// The codes of a hire.
+pub mod hcode {
+    pub const STAR: i8 = 1;
+    pub const STAFF: i8 = 2;
+    pub const MERCENARY: i8 = 3;
+    /// A mercenary with an extra skill.
+    pub const MERCENARY_SKILL: i8 = 4;
+}
+
+/// The squares of a purchase's hires (an even count from the first square at or above
+/// [`HIRE_X`]). `None`: a hire square out of its form.
+fn hire_squares(a: &Action) -> Option<usize> {
+    let sq = a.path.as_slice();
+    let first = sq.iter().position(|c| c.x >= HIRE_X).unwrap_or(sq.len());
+    let n = sq.len() - first;
+    let mut k = first;
+    while k < sq.len() {
+        let code = sq[k].x - HIRE_X;
+        if n % 2 != 0 || !(hcode::STAR..=hcode::MERCENARY_SKILL).contains(&code) {
+            return None;
+        }
+        k += 2;
+    }
+    Some(n)
+}
+
+/// One hire of a command: the candidate kind (`players::hire`), the key and a mercenary's extra
+/// skill.
+#[derive(Clone, Copy)]
+struct Hire {
+    kind: u8,
+    key: u16,
+    skill: Option<SkillId>,
+}
+
+/// The hires of `a` in its order. `None`: out of form, more than fit.
+fn hires_of(a: &Action) -> Option<(usize, [Hire; HIRES_CAP])> {
+    let n = hire_squares(a)?;
+    let sq = a.path.as_slice();
+    let mut out = [Hire { kind: 0, key: 0, skill: None }; HIRES_CAP];
+    let mut k = sq.len() - n;
+    let mut i = 0;
+    while k < sq.len() {
+        let code = sq[k].x - HIRE_X;
+        let skill = if code == hcode::MERCENARY_SKILL {
+            let s = sq[k].y as u8;
+            if s as usize >= SkillId::COUNT {
+                return None;
+            }
+            Some(SkillId::from_u8(s))
+        } else {
+            None
+        };
+        let kind = match code {
+            hcode::STAR => hire::STAR,
+            hcode::STAFF => hire::STAFF,
+            _ => hire::MERCENARY,
+        };
+        out[i] = Hire { kind, key: sq[k + 1].x as u8 as u16 | (sq[k + 1].y as u8 as u16) << 8, skill };
+        i += 1;
+        k += 2;
+    }
+    Some((i, out))
+}
+
+/// The most hires a path holds.
+const HIRES_CAP: usize = crate::geom::Path::CAP / 2;
+
+/// A mercenary's extra skill (`Player::add_skill`: nothing when he has it, else the skill
+/// without a value). `None`: a skill whose valueless form the fast core does not read as the
+/// engine's conversion does (Animosity: "all"; Loner: its value).
+pub fn merc_skill(p: &PlayerData, k: SkillId) -> Option<PlayerData> {
+    if p.has_skill(k) {
+        return Some(*p);
+    }
+    if matches!(k, SkillId::Animosity | SkillId::Loner) {
+        return None;
+    }
+    let mut d = *p;
+    let mut skills = *d.skills();
+    skills.insert(k);
+    d.set_skills(skills);
+    Some(d)
+}
+
+/// `add_star_players`, `add_staff`, `add_mercenaries` (in that order, each kind's double hires
+/// removed at its end) for team `t` on copies: the gold in thousands. `None`: a hire the fast
+/// core does not play.
+fn hire_players(pos: &mut Position, t: usize, n: usize, hires: &[Hire; HIRES_CAP]) -> Option<i32> {
+    use crate::board::{Slot, TEAM_SLOTS};
+    let mut table = *pos.players;
+    let mut raise = *pos.players.raise();
+    let o = 1 - t;
+    let mut gold = 0i32;
+    for kind in [hire::STAR, hire::STAFF, hire::MERCENARY] {
+        // The other team's players of the kind by name, as the maps of the engine take them
+        // before the kind's hires (the last of a name wins).
+        let mut removed: [Slot; HIRES_CAP] = [0; HIRES_CAP];
+        let mut n_removed = 0;
+        for h in &hires[..n] {
+            if h.kind != kind {
+                continue;
+            }
+            let c = raise.hires.find(t, kind, h.key)?;
+            gold += raise.hires.cost[t][c] as i32;
+            let name = raise.hires.name[t][c];
+            if kind != hire::MERCENARY && !raise.hires.both[(kind - 1) as usize] {
+                let base = o * TEAM_SLOTS;
+                let mut s = base + pos.g.team_players[o] as usize;
+                let mut hit = None;
+                while s > base {
+                    s -= 1;
+                    if raise.hires.kind_slots[s] == kind && raise.hires.name_slots[s] == name {
+                        hit = Some(s as Slot);
+                        break;
+                    }
+                }
+                if let Some(s) = hit {
+                    if removed[..n_removed].contains(&s) {
+                        return None;
+                    }
+                    removed[n_removed] = s;
+                    n_removed += 1;
+                    continue;
+                }
+            }
+            if !raise.hires.hireable[t][c] {
+                return None;
+            }
+            let mut d = raise.hires.data[t][c];
+            let mut trainable = raise.hires.trainable[t][c];
+            if let Some(k) = h.skill {
+                if kind != hire::MERCENARY {
+                    return None;
+                }
+                gold += raise.hires.merc_skill_cost as i32;
+                d = merc_skill(&d, k)?;
+                if d != raise.hires.data[t][c] {
+                    trainable = TRAINABLE_UNKNOWN;
+                }
+            }
+            let slot = add_player(pos, &mut table, &mut raise, t, &d, trainable)? as usize;
+            raise.hires.kind_slots[slot] = if kind == hire::MERCENARY { 0 } else { kind };
+            raise.hires.name_slots[slot] = if kind == hire::MERCENARY { 0 } else { name };
+            // `StepMvp::find_eligible_player_ids`: a star, a mercenary, a staff member is none.
+            pos.g.mvp_ineligible[t] |= 1 << (slot % TEAM_SLOTS);
+        }
+        // The double hires leave the other team, from the highest slot down (the slots of the
+        // players after one move down as the list closes up).
+        removed[..n_removed].sort_unstable();
+        for &s in removed[..n_removed].iter().rev() {
+            remove_player(pos, &mut table, &mut raise, o, s)?;
+        }
+    }
+    remake_with(pos, &table, raise)?;
+    Some(gold)
+}
+
+/// A player joins team `t` (`team.players.push`, `set_player_state(RESERVE)`,
+/// `put_player_into_box`): the team's next slot holds `d` with the Intensive Training count
+/// `trainable`, a RESERVE in his box. `None`: a full team, or a player that raises infected
+/// players in a match where none did (the raise candidates the engine's conversion holds would
+/// be another set).
+pub(crate) fn add_player(
+    pos: &mut Position,
+    table: &mut crate::players::Table,
+    raise: &mut crate::players::Raise,
+    t: usize,
+    d: &PlayerData,
+    trainable: u8,
+) -> Option<crate::board::Slot> {
+    use crate::board::{Slot, TEAM_SLOTS};
+    // (A match that has such a player already holds its raise candidates, `raise_of`.)
+    let raises = |p: &PlayerData| p.has_prop(crate::props::prop::ALLOWS_RAISING_LINEMAN);
+    if raises(d) && !table.iter().any(raises) {
+        return None;
+    }
+    let k = pos.g.team_players[t] as usize;
+    if k >= TEAM_SLOTS {
+        return None;
+    }
+    let slot = t * TEAM_SLOTS + k;
+    table[slot] = *d;
+    raise.hires.trainable_slots[slot] = trainable;
+    raise.hires.kind_slots[slot] = 0;
+    raise.hires.name_slots[slot] = 0;
+    pos.board.set_state(slot as Slot, RESERVE_STATE);
+    crate::injury::put_into_box(pos, slot as Slot);
+    pos.g.team_players[t] += 1;
+    Some(slot as Slot)
+}
+
+/// The position's players become `table` with `raise` (`Players::remade`), the raise
+/// candidates' slot first moved to each team's first slot after its players (`raise_of`; none
+/// for a full team). `None`: no table (nothing changed).
+pub(crate) fn remake_with(pos: &mut Position, table: &crate::players::Table, mut raise: crate::players::Raise) -> Option<()> {
+    use crate::board::{Slot, TEAM_SLOTS};
+    for u in 0..2 {
+        let k = pos.g.team_players[u] as usize;
+        if !raise.held[u] {
+            continue;
+        }
+        if k >= TEAM_SLOTS {
+            raise.held[u] = false;
+            raise.n[u] = 0;
+            raise.slot[u] = crate::board::NO_SLOT;
+        } else {
+            raise.slot[u] = (u * TEAM_SLOTS + k) as Slot;
+        }
+    }
+    pos.players = pos.players.remade(table, &raise)?;
+    Some(())
+}
+
+const RESERVE_STATE: crate::pstate::PState = crate::pstate::PState(crate::pstate::RESERVE);
+
+/// The player of slot `s` of team `o` leaves (`players.retain`, `remove_player`): the team's
+/// later players move down a slot. `None`: something of a later slot the fast core does not
+/// move (an overlay entry, a used skill, a chomp, the acting player), or the match's last
+/// player that raises infected players.
+fn remove_player(pos: &mut Position, table: &mut crate::players::Table, raise: &mut crate::players::Raise, o: usize, s: crate::board::Slot) -> Option<()> {
+    use crate::board::{Slot, NO_SLOT, TEAM_SLOTS};
+    let end = o * TEAM_SLOTS + pos.g.team_players[o] as usize;
+    let s = s as usize;
+    if s >= end || pos.g.overlay.any() || (pos.acting.slot != NO_SLOT && (pos.acting.slot as usize) >= s && (pos.acting.slot as usize) < end) {
+        return None;
+    }
+    if pos.used[s..end].iter().any(|u| *u != crate::state::SkillSet::EMPTY) {
+        return None;
+    }
+    // The match's last player that raises infected players (its raise candidates would go).
+    let raises = |p: &PlayerData| p.has_prop(crate::props::prop::ALLOWS_RAISING_LINEMAN);
+    if raises(&table[s]) && table.iter().filter(|p| raises(p)).count() == 1 {
+        return None;
+    }
+    // A full team that could raise gets its raise candidates back (`raise_of` holds none for it).
+    let could_raise = (pos.g.masters_of_undeath[o] || table.iter().any(raises)) && !pos.g.raised[o];
+    if end == (o + 1) * TEAM_SLOTS && could_raise {
+        return None;
+    }
+    if !pos.board.remove_and_close(s as Slot, end as Slot) {
+        return None;
+    }
+    let h = &mut raise.hires;
+    let mut k = s;
+    while k + 1 < end {
+        table[k] = table[k + 1];
+        h.trainable_slots[k] = h.trainable_slots[k + 1];
+        h.kind_slots[k] = h.kind_slots[k + 1];
+        h.name_slots[k] = h.name_slots[k + 1];
+        k += 1;
+    }
+    table[end - 1] = PlayerData::EMPTY;
+    h.trainable_slots[end - 1] = 0;
+    h.kind_slots[end - 1] = 0;
+    h.name_slots[end - 1] = 0;
+    pos.g.team_players[o] -= 1;
+    // The team's slot masks close up as its list does.
+    let k = s % TEAM_SLOTS;
+    let close = |m: u32| m & ((1u32 << k) - 1) | m.checked_shr(k as u32 + 1).unwrap_or(0) << k;
+    pos.g.mvp_ineligible[o] = close(pos.g.mvp_ineligible[o]);
+    pos.g.leaders[o] = close(pos.g.leaders[o]);
+    pos.g.zapped[o] = close(pos.g.zapped[o]);
+    pos.turn[o].acted = close(pos.turn[o].acted);
+    Some(())
+}
+
+/// `apply_purchase` for the team of `a.b`, on copies; `false`: a purchase the fast core does
+/// not play (nothing is to be kept).
+fn apply_purchase(pos: &mut Position, e: &mut Entry, a: &Action) -> bool {
+    let home = a.b != 0;
+    let t = !home as usize;
+    let Some(counts) = purchase_counts(a) else { return false };
+    let Some((n_hires, hires)) = hires_of(a) else { return false };
+    // `inducementCosts(team, set)`: value × the cost of the type (prayers included).
+    let mut cost: i32 = 0;
+    for (k, &n) in counts.iter().enumerate() {
+        if n < 0 {
+            continue;
+        }
+        // A count of 0 adds the type without a use (not held).
+        if n == 0 {
+            return false;
+        }
+        let c = pos.g.pregame.costs[t][k];
+        if c == ity::UNHELD {
+            return false;
+        }
+        cost += n as i32 * c as i32;
+    }
+    // The prayers leave the set: their value is the prayers bought.
+    let prayers = counts[ity::PRAYERS].max(0);
+    if prayers > PRAYERS_MASK {
+        return false;
+    }
+    if !add_to_set(pos, home, &counts) {
+        return false;
+    }
+    // `starCost + staffCost + mercCost`.
+    if n_hires > 0 {
+        match hire_players(pos, t, n_hires, &hires) {
+            Some(g) => cost += g,
+            None => return false,
+        }
+    }
+    if cost > i16::MAX as i32 {
+        return false;
+    }
+    let (shift, josef) = if home { (PRAYERS_HOME_SHIFT, JOSEF_HOME) } else { (PRAYERS_AWAY_SHIFT, JOSEF_AWAY) };
+    e.p[PARALLEL] = e.p[PARALLEL] & !(PRAYERS_MASK << shift | josef)
+        | prayers << shift
+        | if counts[ity::JOSEF_BUGMAN] > 0 { josef } else { 0 };
+    e.p[if home { USED_HOME } else { USED_AWAY }] = cost as i16;
+    true
+}
+
+/// `turnData.getInducementSet().add(set)` on an empty set, as the fast core holds the set: the
+/// words the rules read of it (each as `convert::turn_data` and `position_of` read them from the
+/// engine's set). `false`: a set those words cannot hold. The prayers, STAR, LONER, STAFF and
+/// BUGMAN inducements leave no word (the BUGMAN one is kept by the step).
+pub fn add_to_set(pos: &mut Position, home: bool, counts: &[i16; ity::N]) -> bool {
+    let t = !home as usize;
+    let n = |k: usize| counts[k].max(0);
+    let has = |k: usize| counts[k] > 0;
+    // Refused sets: more than one mascot or Weather Mage (the uses the held bits cannot count),
+    // Bribery and Corruption (the leave's grant replaces it), a Josef Bugman with the types its
+    // replacement adds.
+    if n(ity::TEAM_MASCOT) > 1 || n(ity::WEATHER_MAGE) > 1 || counts[ity::BRIBERY_AND_CORRUPTION] >= 0 {
+        return false;
+    }
+    if has(ity::JOSEF_BUGMAN) && (counts[ity::BUGMANS_XXXXXX] >= 0 || counts[ity::DWARFEN_WISDOM] >= 0) {
+        return false;
+    }
+    let fits = |v: i16| v <= i8::MAX as i16;
+    let td = pos.turn[t];
+    let sums = [
+        td.chefs as i16 + n(ity::HALFLING_MASTER_CHEF),
+        td.bribes as i16 + n(ity::BRIBES),
+        td.argue_bonus as i16 + n(ity::BIASED_REF),
+        td.biased_refs as i16 + n(ity::BIASED_REF),
+        td.add_cheerleaders as i16 + n(ity::TEMP_CHEERLEADER),
+        td.add_coaches as i16 + n(ity::PART_TIME_COACH),
+        td.ko_recovery_bonus as i16 + n(ity::BLOODWEISER_BABES) + n(ity::BUGMANS_XXXXXX),
+        n(ity::WIZARD),
+        n(ity::THROW_A_ROCK),
+        n(ity::EXTRA_TEAM_TRAINING),
+        n(ity::WANDERING_APOTHECARIES),
+        n(ity::PLAGUE_DOCTOR),
+        n(ity::MORTUARY_ASSISTANT),
+    ];
+    if !sums.iter().all(|&v| fits(v)) {
+        return false;
+    }
+    let td = &mut pos.turn[t];
+    td.chefs = sums[0] as i8;
+    td.bribes = sums[1] as i8;
+    td.argue_bonus = sums[2] as i8;
+    td.biased_refs = sums[3] as i8;
+    td.add_cheerleaders = sums[4] as i8;
+    td.add_coaches = sums[5] as i8;
+    td.ko_recovery_bonus = sums[6] as i8;
+    // `wizards`: the uses left of "wizard" (-1 without it); `rocks` those of "throwARock".
+    if has(ity::WIZARD) {
+        td.wizards = sums[7] as i8;
+    }
+    if has(ity::THROW_A_ROCK) {
+        td.rocks = sums[8] as i8;
+    }
+    // The `ind::*` bits: a use left (every bought type has its count as uses left).
+    let mut bits = 0;
+    if has(ity::WIZARD) || has(ity::THROW_A_ROCK) {
+        bits |= ind::SPELL_OR_ROCK;
+    }
+    if has(ity::WEATHER_MAGE) {
+        bits |= ind::WEATHER;
+    }
+    if has(ity::BRETONNIAN_PASTRIES) {
+        bits |= ind::KNOCKOUT_RESERVE;
+    }
+    if has(ity::TEAM_MASCOT) {
+        bits |= ind::MASCOT | ind::CONDITIONAL_REROLL | ind::REROLL_CHEERING_FANS;
+    }
+    if has(ity::DWARFEN_WISDOM) {
+        bits |= ind::RESETUP;
+    }
+    if has(ity::MORTUARY_ASSISTANT) || has(ity::PLAGUE_DOCTOR) {
+        bits |= ind::REGENERATION;
+    }
+    // Their uses left (`TurnData::mortuary_left`, `plague_regen_left`).
+    if has(ity::MORTUARY_ASSISTANT) {
+        td.mortuary_left = sums[12] as i8;
+    }
+    if has(ity::PLAGUE_DOCTOR) {
+        td.plague_regen_left = sums[11] as i8;
+    }
+    td.inducements |= bits;
+    // `StateMechanic::add_re_rolls` / `add_apothecaries`: the first inducement with the usage.
+    if has(ity::EXTRA_TEAM_TRAINING) {
+        pos.g.extra_rerolls[t] = sums[9] as i8;
+    }
+    if has(ity::WANDERING_APOTHECARIES) {
+        pos.g.extra_apothecaries[t] = sums[10] as i8;
+    }
+    if has(ity::PLAGUE_DOCTOR) {
+        pos.g.extra_plague_doctors[t] = sums[11] as i8;
+    }
+    if has(ity::RIOTOUS_ROOKIES) {
+        pos.g.pregame.flags |= if home { pg::ADD_LINEMEN_HOME } else { pg::ADD_LINEMEN_AWAY };
+        if n(ity::RIOTOUS_ROOKIES) != 1 {
+            pos.g.pregame.flags |= if home { pg::ADD_LINEMEN_MORE_HOME } else { pg::ADD_LINEMEN_MORE_AWAY };
+        }
+    }
+    true
+}
+
+/// `leave_step`'s grants on the held words: whether they fit (`false`: the step is unported).
+fn leave_holds(pos: &Position, e: &Entry) -> bool {
+    [(0usize, JOSEF_HOME), (1, JOSEF_AWAY)]
+        .iter()
+        .all(|&(t, bit)| e.p[PARALLEL] & bit == 0 || pos.turn[t].ko_recovery_bonus < i8::MAX)
 }
 
 /// `swap_team`: to the team whose gold is not set yet, which gets its dialog when it can
@@ -98,8 +701,10 @@ fn swap_team(pos: &Position, e: &mut Entry) -> bool {
         return true;
     };
     let pg = &pos.g.pregame;
-    let unlimited = e.p[PARALLEL] != 0 || pg.flags & pg::ALWAYS_USE_TREASURY != 0;
-    let available = available_gold(pos, to_home, unlimited, 0);
+    let unlimited = e.p[PARALLEL] & 1 != 0 || pg.flags & pg::ALWAYS_USE_TREASURY != 0;
+    // `get_available_gold` with the other team's used gold.
+    let other_used = e.p[if to_home { USED_AWAY } else { USED_HOME }] as i32 * 1000;
+    let available = available_gold(pos, to_home, unlimited, other_used);
     if available % 1000 != 0 || available / 1000 > i16::MAX as i32 || available / 1000 < i16::MIN as i32 {
         return false;
     }
@@ -135,10 +740,10 @@ pub fn available_gold(pos: &Position, home: bool, unlimited: bool, other_used: i
     }
 }
 
-/// `leave_step` with nothing bought by either team.
+/// `leave_step`.
 fn leave_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
-    let new_tv_home = pos.g.pregame.team_value[0];
-    let new_tv_away = pos.g.pregame.team_value[1];
+    let new_tv_home = pos.g.pregame.team_value[0] + e.p[USED_HOME] as i32 * 1000;
+    let new_tv_away = pos.g.pregame.team_value[1] + e.p[USED_AWAY] as i32 * 1000;
     // The opening kick-off (`opening_kickoff_sequence_for`, `apply_ask_for_kick_after_roll`,
     // `apply_dwarfen_wisdom`).
     crate::seqs::kickoff(fx, true, pos.g.options & opt::ASK_FOR_KICK_AFTER_ROLL != 0);
@@ -148,17 +753,24 @@ fn leave_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     fx.push(&[Entry::new(StepId::RiotousRookies)]);
     fx.push(&[Entry::new(StepId::Prayers)]);
     // `grant_special_rule_inducements`: Bribery and Corruption, one use ("briberyAndCorruption",
-    // value 1, REROLL_ARGUE; the sets held nothing). No inducement with usage BUGMAN was bought.
-    for (t, bit) in [(0, pg::BRIBERY_AND_CORRUPTION_HOME), (1, pg::BRIBERY_AND_CORRUPTION_AWAY)] {
+    // value 1, REROLL_ARGUE; no set holds one: none is bought). Then, from DWARFEN_WISDOM on,
+    // `replace_bugman_inducement`: a bought Josef Bugman leaves the set, Bugman's XXXXXX
+    // (ADD_TO_KO_RECOVERY, value 1) and Dwarfen Wisdom (RESETUP_D3_PLAYERS, value 1) join it
+    // (neither was bought with him: `add_to_set`).
+    for (t, bit, josef) in [(0, pg::BRIBERY_AND_CORRUPTION_HOME, JOSEF_HOME), (1, pg::BRIBERY_AND_CORRUPTION_AWAY, JOSEF_AWAY)] {
         if pos.g.pregame.flags & bit != 0 {
             pos.turn[t].bribery_left = 1;
+        }
+        if e.p[PARALLEL] & josef != 0 {
+            pos.turn[t].ko_recovery_bonus += 1;
+            pos.turn[t].inducements |= ind::RESETUP;
         }
     }
     e.p[PHASE] = DONE;
     fx.publish(ParamKey::TvHome, new_tv_home);
     fx.publish(ParamKey::TvAway, new_tv_away);
-    fx.publish(ParamKey::PrayersBoughtHome, 0);
-    fx.publish(ParamKey::PrayersBoughtAway, 0);
+    fx.publish(ParamKey::PrayersBoughtHome, (e.p[PARALLEL] >> PRAYERS_HOME_SHIFT & PRAYERS_MASK) as i32);
+    fx.publish(ParamKey::PrayersBoughtAway, (e.p[PARALLEL] >> PRAYERS_AWAY_SHIFT & PRAYERS_MASK) as i32);
     Flow::Next
 }
 
@@ -286,6 +898,176 @@ mod tests {
         assert_eq!(fx.pushed()[11].step, StepId::KickoffScatterRoll);
     }
 
+    /// A purchase of `(type, count)` pairs for the home (`true`) or away team.
+    fn buy(home: bool, items: &[(usize, i8)]) -> Action {
+        let squares: Vec<crate::geom::Coord> = items.iter().map(|&(k, n)| crate::geom::Coord::new(k as i8, n)).collect();
+        Action { kind: act::BUY_INDUCEMENTS, a: 0, b: home as i16, path: Path::from_slice(&squares).unwrap() }
+    }
+
+    /// The engine test's costs (the factory defaults): bribes 100k, prayers 50k, extra team
+    /// training 100k, wizard 150k, Master Chef 300k, Biased Referee 120k, mascot 30k.
+    fn priced() -> Ctx<SeededDice> {
+        let mut c = ctx();
+        let mut costs = [0u16; ity::N];
+        for (k, v) in [
+            (ity::BRIBES, 100),
+            (ity::PRAYERS, 50),
+            (ity::EXTRA_TEAM_TRAINING, 100),
+            (ity::WIZARD, 150),
+            (ity::HALFLING_MASTER_CHEF, 300),
+            (ity::BIASED_REF, 120),
+            (ity::TEAM_MASCOT, 30),
+            (ity::JOSEF_BUGMAN, 100),
+        ] {
+            costs[k] = v;
+        }
+        c.pos.g.pregame.costs = [costs, costs];
+        c
+    }
+
+    /// `both_sides_submitting_advances_to_next_step`, `purchase_tracks_used_gold_and_leaves_the_treasury_alone`,
+    /// `empty_hire_lists_behave_as_before`: the underdog's bribe joins its set (AVOID_BAN 1) and
+    /// costs 100k; the step leaves with the team value + the used gold published.
+    #[test]
+    fn a_purchase_joins_the_set_and_is_charged() {
+        let mut c = priced();
+        c.pos.g.pregame.team_value = [1_000_000, 1_300_000];
+        c.pos.g.pregame.treasury = [500_000, 0];
+        let mut e = waiting(HOME, Some(300), Some(0));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &buy(true, &[(ity::BRIBES, 1)]), &mut fx), Flow::Next);
+        assert_eq!((c.pos.turn[0].bribes, c.pos.turn[0].bribes_used, c.pos.turn[1].bribes), (1, 0, 0));
+        assert_eq!(e.p[USED_HOME], 100);
+        assert_eq!(c.pos.g.pregame.treasury, [500_000, 0]);
+        assert_eq!(fx.published(0).map(|p| (p.key, p.v)), Some((ParamKey::TvHome, 1_100_000)));
+        assert_eq!(fx.published(1).map(|p| (p.key, p.v)), Some((ParamKey::TvAway, 1_300_000)));
+        // The new team values order the windows: 1,100,000 < 1,300,000, the away team first.
+        assert_eq!(fx.pushed()[22].p[init_inducement::HOME_TEAM], 0);
+    }
+
+    /// `prayers_purchase_tracked_separately_from_inducement_set`, `prayers_purchase_value_is_taken_as_sent`,
+    /// `leave_step_publishes_prayers_bought_parameters`: prayers are charged (2 × 50k) and leave
+    /// the set as the prayers bought, published at the leave.
+    #[test]
+    fn prayers_are_charged_and_published() {
+        let mut c = priced();
+        let mut e = waiting(HOME, Some(300), Some(0));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &buy(true, &[(ity::PRAYERS, 2)]), &mut fx), Flow::Next);
+        assert_eq!(e.p[USED_HOME], 100);
+        assert_eq!(e.p[PARALLEL] >> PRAYERS_HOME_SHIFT & PRAYERS_MASK, 2);
+        assert_eq!(fx.published(2).map(|p| (p.key, p.v)), Some((ParamKey::PrayersBoughtHome, 2)));
+        assert_eq!(fx.published(3).map(|p| (p.key, p.v)), Some((ParamKey::PrayersBoughtAway, 0)));
+        // A count as sent (4); the away team's bits.
+        let mut c = priced();
+        let mut e = waiting(AWAY, Some(0), Some(500));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &buy(false, &[(ity::PRAYERS, 4)]), &mut fx), Flow::Next);
+        assert_eq!(fx.published(3).map(|p| (p.key, p.v)), Some((ParamKey::PrayersBoughtAway, 4)));
+        assert_eq!(e.p[USED_AWAY], 200);
+    }
+
+    /// `get_available_gold` of the second team adds the first team's spend above the free cash
+    /// (`underdog_is_asked_second_with_petty_cash_plus_capped_treasury` with a purchase): the
+    /// overdog's 150k wizard raises the underdog's petty cash.
+    #[test]
+    fn the_first_teams_spend_raises_the_second_teams_gold() {
+        let mut c = priced();
+        c.pos.g.pregame.petty_cash_from_tv_diff = [100_000, 0];
+        c.pos.g.pregame.treasury = [80_000, 400_000];
+        let mut e = waiting(AWAY, None, Some(400));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &buy(false, &[(ity::WIZARD, 1)]), &mut fx), Flow::Continue);
+        assert_eq!((e.p[PHASE], e.p[GOLD_HOME], e.p[USED_AWAY]), (HOME, 150 + 100 + 50, 150));
+        assert_eq!((c.pos.turn[1].wizards, c.pos.turn[1].inducements & ind::SPELL_OR_ROCK), (1, ind::SPELL_OR_ROCK));
+        assert_eq!(c.pos.turn[0].wizards, -1);
+    }
+
+    /// `apply_purchase` builds the command's set with `add_inducement` (the last of a repeated
+    /// type) and the rules read it as `convert::turn_data` does: the words of each usage.
+    #[test]
+    fn the_set_is_held_as_the_rules_read_it() {
+        let mut c = priced();
+        let mut e = waiting(HOME, Some(900), Some(0));
+        let items = [
+            (ity::HALFLING_MASTER_CHEF, 1),
+            (ity::BIASED_REF, 1),
+            (ity::EXTRA_TEAM_TRAINING, 3),
+            (ity::EXTRA_TEAM_TRAINING, 2),
+            (ity::TEAM_MASCOT, 1),
+        ];
+        assert_eq!(command(&mut c, &mut e, &buy(true, &items), &mut Box::new(Fx::new())), Flow::Next);
+        let td = c.pos.turn[0];
+        assert_eq!((td.chefs, td.argue_bonus, td.biased_refs), (1, 1, 1));
+        assert_eq!(c.pos.g.extra_rerolls, [2, 0]);
+        assert_eq!(td.inducements, ind::MASCOT | ind::CONDITIONAL_REROLL | ind::REROLL_CHEERING_FANS);
+        assert_eq!(e.p[USED_HOME], 300 + 120 + 200 + 30);
+        // Each other type's words.
+        let mut pos = Position::blank();
+        let mut counts = [-1i16; ity::N];
+        for (k, n) in [
+            (ity::BLOODWEISER_BABES, 2),
+            (ity::BUGMANS_XXXXXX, 1),
+            (ity::TEMP_CHEERLEADER, 2),
+            (ity::PART_TIME_COACH, 1),
+            (ity::WANDERING_APOTHECARIES, 1),
+            (ity::PLAGUE_DOCTOR, 2),
+            (ity::RIOTOUS_ROOKIES, 1),
+            (ity::WEATHER_MAGE, 1),
+            (ity::BRETONNIAN_PASTRIES, 1),
+            (ity::THROW_A_ROCK, 1),
+            (ity::STAR_PLAYERS, 2),
+            (ity::MERCENARIES, 1),
+        ] {
+            counts[k] = n;
+        }
+        assert!(add_to_set(&mut pos, false, &counts));
+        let td = pos.turn[1];
+        assert_eq!((td.ko_recovery_bonus, td.add_cheerleaders, td.add_coaches, td.rocks, td.wizards), (3, 2, 1, 1, -1));
+        assert_eq!(td.inducements, ind::REGENERATION | ind::WEATHER | ind::KNOCKOUT_RESERVE | ind::SPELL_OR_ROCK);
+        assert_eq!((pos.g.extra_apothecaries, pos.g.extra_plague_doctors), ([0, 1], [0, 2]));
+        assert_eq!(pos.g.pregame.flags & (pg::ADD_LINEMEN_HOME | pg::ADD_LINEMEN_AWAY), pg::ADD_LINEMEN_AWAY);
+        assert_eq!(pos.turn[0], Position::blank().turn[0]);
+    }
+
+    /// `a_bought_josef_bugman_is_replaced_from_the_dwarfen_wisdom_switch_on`: the leave replaces
+    /// a bought Josef Bugman by Bugman's XXXXXX (KO recovery +1) and Dwarfen Wisdom (a re-setup
+    /// use); the other team's set is untouched.
+    #[test]
+    fn a_bought_josef_bugman_is_replaced_at_the_leave() {
+        let mut c = priced();
+        let mut e = waiting(HOME, Some(300), Some(0));
+        assert_eq!(command(&mut c, &mut e, &buy(true, &[(ity::JOSEF_BUGMAN, 1)]), &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!((c.pos.turn[0].ko_recovery_bonus, c.pos.turn[0].inducements), (1, ind::RESETUP));
+        assert_eq!((c.pos.turn[1].ko_recovery_bonus, c.pos.turn[1].inducements), (0, 0));
+        assert_eq!(e.p[PARALLEL] & (JOSEF_HOME | JOSEF_AWAY), JOSEF_HOME);
+    }
+
+    /// What a purchase does not play: a count of 0, an unheld cost, two mascots, Bribery and
+    /// Corruption, a Josef Bugman with Bugman's XXXXXX; nothing changes.
+    #[test]
+    fn the_purchases_not_played_change_nothing() {
+        let mut c = priced();
+        c.pos.g.pregame.costs[0][ity::WIZARD] = ity::UNHELD;
+        for items in [
+            &[(ity::BRIBES, 0)][..],
+            &[(ity::WIZARD, 1)],
+            &[(ity::TEAM_MASCOT, 2)],
+            &[(ity::BRIBERY_AND_CORRUPTION, 1)],
+            &[(ity::JOSEF_BUGMAN, 1), (ity::BUGMANS_XXXXXX, 1)],
+            &[(ity::PRAYERS, 16)],
+        ] {
+            let mut e = waiting(HOME, Some(300), Some(0));
+            let (before_e, before_pos) = (e, c.pos);
+            assert_eq!(command(&mut c, &mut e, &buy(true, items), &mut Fx::new()), Flow::Unported, "{items:?}");
+            assert_eq!(e, before_e);
+            assert!(c.pos.turn == before_pos.turn && c.pos.g == before_pos.g);
+        }
+        // A wizard is held for the away team (its cost is).
+        let mut e = waiting(HOME, Some(300), Some(0));
+        assert_eq!(command(&mut c, &mut e, &buy(false, &[(ity::WIZARD, 1)]), &mut Box::new(Fx::new())), Flow::Next);
+    }
+
     /// A purchase, any other command, and a step that is not at a dialog are not played; gold
     /// that is no whole thousand is not held.
     #[test]
@@ -295,7 +1077,13 @@ mod tests {
         assert_eq!(command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut Fx::new()), Flow::Unported);
         let mut e = waiting(INIT, None, None);
         assert_eq!(command(&mut c, &mut e, &nothing(), &mut Fx::new()), Flow::Unported);
-        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        // `start` with a gold already set, or past INIT, is not played; nothing changes.
+        for mut e in [waiting(INIT, Some(0), None), waiting(HOME, None, None)] {
+            e.phase |= INIT_OVERDOG_SPENDING;
+            let before = e;
+            assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+            assert_eq!(e, before);
+        }
         c.pos.g.pregame.treasury = [0, 12_345];
         c.pos.g.pregame.flags |= pg::ALWAYS_USE_TREASURY;
         let mut e = waiting(HOME, Some(0), None);
@@ -303,5 +1091,395 @@ mod tests {
         assert_eq!(command(&mut c, &mut e, &nothing(), &mut Fx::new()), Flow::Unported);
         assert_eq!(e, before);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::TvHome, v: 1 }), Recv::Pass);
+    }
+
+    // `start` (`init`), F12.27: the standalone start's entry.
+
+    fn start_ctx(petty: [i32; 2], treasury: [i32; 2]) -> Ctx<SeededDice> {
+        let mut c = ctx();
+        c.pos.g.pregame.petty_cash_from_tv_diff = petty;
+        c.pos.g.pregame.treasury = treasury;
+        c
+    }
+
+    fn init_entry(bits: u8) -> Entry {
+        let mut e = Entry::new(StepId::BuyInducements);
+        e.phase = bits;
+        e
+    }
+
+    const DEFAULT: u8 = init_bits(true, false, false, true);
+
+    /// `inducements_disabled_skips_to_next_step`: DONE and the leave, no gold set.
+    #[test]
+    fn inducements_off_leaves_at_once() {
+        let mut c = start_ctx([100_000, 0], [0, 0]);
+        let mut e = init_entry(init_bits(false, false, false, true));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(e.p[PHASE], DONE);
+        assert_eq!(e.phase, 0);
+        assert_eq!(fx.published(0).map(|p| p.key), Some(ParamKey::TvHome));
+        assert_eq!(c.dice.calls, 0);
+    }
+
+    /// `equal_tv_no_treasury_spending_skips_to_next_step`: both golds 0, the leave.
+    #[test]
+    fn equal_values_leave_with_both_golds_zero() {
+        let mut c = start_ctx([0, 0], [10_000, 20_000]);
+        let mut e = init_entry(DEFAULT);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!((e.p[PHASE], e.p[GOLD_HOME], e.p[GOLD_AWAY]), (DONE, 0, 0));
+        assert_eq!(e.phase, PH_GOLD_HOME | PH_GOLD_AWAY);
+        // The opening kick-off with the coin toss is on the push list.
+        assert!(fx.pushed().iter().any(|x| x.step == StepId::CoinChoice));
+    }
+
+    /// `overdog_is_asked_first_from_its_treasury`, `overdog_with_no_gold_is_still_shown_its_dialog`:
+    /// the team without petty cash waits at its dialog with its treasury.
+    #[test]
+    fn the_overdog_is_asked_first() {
+        for (petty, treasury, phase, gold) in [
+            ([100_000, 0], [0, 30_000], AWAY, (GOLD_AWAY, 30)),
+            ([5_000, 0], [0, 0], AWAY, (GOLD_AWAY, 0)),
+            ([0, 70_000], [40_000, 0], HOME, (GOLD_HOME, 40)),
+        ] {
+            let mut c = start_ctx(petty, treasury);
+            let mut e = init_entry(DEFAULT);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+            assert_eq!(e.p[PHASE], phase);
+            assert_eq!(e.p[gold.0], gold.1);
+            assert_eq!(e.p[PARALLEL], 0);
+            assert!(fx.pushed().is_empty());
+        }
+    }
+
+    /// Without overdog spending the overdog has 0 gold; with equal values and free cash the home
+    /// team goes first in parallel mode with free cash and treasury.
+    #[test]
+    fn spending_rules_of_the_first_dialog() {
+        let mut c = start_ctx([100_000, 0], [0, 30_000]);
+        let mut e = init_entry(init_bits(true, false, false, false));
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(e.p[GOLD_AWAY], 0);
+        let mut c = start_ctx([0, 0], [20_000, 0]);
+        c.pos.g.pregame.free_cash = 50_000;
+        let mut e = init_entry(init_bits(true, false, false, false));
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!((e.p[PHASE], e.p[PARALLEL], e.p[GOLD_HOME]), (HOME, 1, 70));
+    }
+
+    /// The first team cannot afford the cheapest inducement: `swap_team` to the other team, and
+    /// DONE when that one cannot either.
+    #[test]
+    fn an_unaffordable_dialog_swaps_the_team() {
+        let mut c = start_ctx([100_000, 0], [0, 0]);
+        c.pos.g.pregame.min_inducement_cost = [20_000, 20_000];
+        let mut e = init_entry(DEFAULT);
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!((e.p[PHASE], e.p[GOLD_HOME]), (HOME, 100));
+        c.pos.g.pregame.min_inducement_cost = [200_000, 200_000];
+        let mut e = init_entry(DEFAULT);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(e.p[PHASE], DONE);
+    }
+
+    /// The one step end to end: `start` asks the overdog, its purchase is charged and raises
+    /// the underdog's gold, the underdog's answer leaves with the used gold published.
+    #[test]
+    fn the_start_and_a_purchase_are_one_step() {
+        let mut c = priced();
+        c.pos.g.pregame.petty_cash_from_tv_diff = [100_000, 0];
+        c.pos.g.pregame.treasury = [0, 400_000];
+        c.pos.g.pregame.team_value = [1_000_000, 1_100_000];
+        let mut e = init_entry(DEFAULT);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!((e.p[PHASE], e.p[GOLD_AWAY]), (AWAY, 400));
+        assert_eq!(command(&mut c, &mut e, &buy(false, &[(ity::WIZARD, 1)]), &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!((e.p[PHASE], e.p[GOLD_HOME]), (HOME, 100 + 150));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &nothing(), &mut fx), Flow::Next);
+        assert_eq!(fx.published(1).map(|p| (p.key, p.v)), Some((ParamKey::TvAway, 1_250_000)));
+    }
+
+    // The hires (the engine tests' `hire_game`: both teams with `test_hire_roster`'s star
+    // "griff" (Griff Oberwald, 280k), the mercenary lineman (50k + 30k) and, for the staff test,
+    // the staff member "coach" (Infamous Coach, 100k); the extra skill 50k).
+
+    use crate::board::{Slot, TEAM_SLOTS};
+    use crate::geom::{Coord, RSV_AWAY_X, RSV_HOME_X};
+    use crate::players::{hire_key, name_key, Raise};
+    use crate::pstate::{PState, RESERVE};
+    use crate::state::SkillSet;
+
+    fn griff() -> PlayerData {
+        let mut s = SkillSet::EMPTY;
+        s.insert(SkillId::Block);
+        s.insert(SkillId::Dodge);
+        let mut d = PlayerData::new([7, 4, 2, 4, 9], s, crate::props::PropSet::EMPTY);
+        d.star = true;
+        d
+    }
+
+    fn merc_lineman() -> PlayerData {
+        let mut s = SkillSet::EMPTY;
+        s.insert(SkillId::Loner);
+        let mut d = PlayerData::new([6, 3, 3, 4, 9], s, crate::props::PropSet::EMPTY);
+        d.loner = 4;
+        d
+    }
+
+    fn coach() -> PlayerData {
+        PlayerData::new([0, 0, 0, 0, 0], SkillSet::EMPTY, crate::props::PropSet::EMPTY)
+    }
+
+    /// Both teams' candidates: griff, the mercenary lineman, the coach.
+    fn hire_ctx() -> Ctx<SeededDice> {
+        let mut c = ctx();
+        let mut r = Raise::NONE;
+        for t in 0..2 {
+            let h = &mut r.hires;
+            h.held[t] = true;
+            h.n[t] = 3;
+            for (i, (kind, id, name, cost, d)) in [
+                (hire::STAR, "griff", "Griff Oberwald", 280, griff()),
+                (hire::MERCENARY, "lineman", "Human Lineman", 80, merc_lineman()),
+                (hire::STAFF, "coach", "Infamous Coach", 100, coach()),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                h.kind[t][i] = kind;
+                h.key[t][i] = hire_key(id.as_bytes());
+                h.name[t][i] = name_key(name.as_bytes());
+                h.cost[t][i] = cost;
+                h.trainable[t][i] = 9 + i as u8;
+                h.data[t][i] = d;
+                h.hireable[t][i] = true;
+            }
+        }
+        r.hires.merc_skill_cost = 50;
+        // The home team can raise (no candidate): its raise slot follows its players.
+        r.held[0] = true;
+        r.slot[0] = 0;
+        c.pos.players.set_raise(r);
+        c
+    }
+
+    /// The command of the engine tests' `hire`: the hires as the bridge maps them, after the
+    /// purchases (none here: the STAR / LONER / STAFF counts leave no word).
+    fn hire_cmd(home: bool, hires: &[(i8, Option<SkillId>, &str)]) -> Action {
+        let mut squares = std::vec::Vec::new();
+        for &(code, skill, id) in hires {
+            let key = hire_key(id.as_bytes());
+            squares.push(Coord::new(HIRE_X + code, skill.map_or(0, |s| s as u8 as i8)));
+            squares.push(Coord::new(key as u8 as i8, (key >> 8) as u8 as i8));
+        }
+        Action { kind: act::BUY_INDUCEMENTS, a: 0, b: home as i16, path: Path::from_slice(&squares).unwrap() }
+    }
+
+    /// `hiring_one_star_player`: gold = the position's cost; the player takes the team's next
+    /// slot as a RESERVE in its box; the table holds him and his Intensive Training count. The
+    /// path squares are read back as written (`purchase_counts` skips the hire squares).
+    #[test]
+    fn hiring_one_star_player() {
+        let mut c = hire_ctx();
+        let mut e = waiting(HOME, Some(300), Some(0));
+        let a = hire_cmd(true, &[(hcode::STAR, None, "griff")]);
+        assert_eq!(purchase_counts(&a), Some([-1; ity::N]));
+        assert_eq!(command(&mut c, &mut e, &a, &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!(e.p[USED_HOME], 280);
+        assert_eq!(c.pos.g.team_players, [1, 0]);
+        assert_eq!(c.pos.players[0], griff());
+        assert_eq!(c.pos.board.state(0), Some(PState(RESERVE)));
+        assert_eq!(c.pos.board.coord(0), Coord::new(RSV_HOME_X, 0));
+        let h = &c.pos.players.raise().hires;
+        assert_eq!((h.trainable_slots[0], h.kind_slots[0], h.name_slots[0]), (9, hire::STAR, name_key(b"Griff Oberwald")));
+        assert_eq!(c.pos.players.raise().slot[0], 1);
+        assert_eq!(c.pos.g.mvp_ineligible, [1, 0]);
+        // The next one goes below him in the box.
+        let mut c2 = c;
+        let mut e = waiting(HOME, Some(300), Some(0));
+        assert_eq!(command(&mut c2, &mut e, &hire_cmd(true, &[(hcode::STAFF, None, "coach")]), &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!((c2.pos.board.coord(1), c2.pos.players[1]), (Coord::new(RSV_HOME_X, 1), coach()));
+    }
+
+    /// `hiring_a_mercenary_without_an_extra_skill`, `hiring_mercenaries_with_an_extra_skill`:
+    /// position cost + the extra cost (80k), + the skill cost (50k) for an extra skill, which the
+    /// player then has (his Intensive Training count no longer known); a second mercenary of the
+    /// same position takes the next slot.
+    #[test]
+    fn hiring_mercenaries_with_an_extra_skill() {
+        let mut c = hire_ctx();
+        let mut e = waiting(HOME, Some(300), Some(0));
+        let a = hire_cmd(true, &[(hcode::MERCENARY_SKILL, Some(SkillId::Block), "lineman"), (hcode::MERCENARY, None, "lineman")]);
+        assert_eq!(command(&mut c, &mut e, &a, &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!(e.p[USED_HOME], 80 + 50 + 80);
+        assert!(c.pos.players[0].has_skill(SkillId::Block) && c.pos.players[0].has_skill(SkillId::Loner));
+        assert_eq!(c.pos.players[1], merc_lineman());
+        let h = &c.pos.players.raise().hires;
+        assert_eq!((h.trainable_slots[0], h.trainable_slots[1], h.kind_slots[0]), (TRAINABLE_UNKNOWN, 10, 0));
+        // `Player::add_skill` of a skill he has adds nothing (and is charged).
+        let mut c = hire_ctx();
+        let mut e = waiting(HOME, Some(300), Some(0));
+        let a = hire_cmd(true, &[(hcode::MERCENARY_SKILL, Some(SkillId::Loner), "lineman")]);
+        assert_eq!(command(&mut c, &mut e, &a, &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!((e.p[USED_HOME], c.pos.players[0]), (130, merc_lineman()));
+        assert_eq!(c.pos.players.raise().hires.trainable_slots[0], 10);
+    }
+
+    /// `merc_skill`: a skill is added without a value; Animosity (read as "all" without one) and
+    /// Loner (its value) are refused.
+    #[test]
+    fn a_mercenarys_extra_skill() {
+        let d = merc_skill(&merc_lineman(), SkillId::Guard).unwrap();
+        assert!(d.has_skill(SkillId::Guard) && d.has_skill(SkillId::Loner));
+        assert_eq!(merc_skill(&coach(), SkillId::Animosity), None);
+        assert_eq!(merc_skill(&coach(), SkillId::Loner), None);
+        assert_eq!(merc_skill(&merc_lineman(), SkillId::Loner), Some(merc_lineman()));
+    }
+
+    /// `hiring_a_mercenary_without_an_extra_skill` with a mercenary that raises infected players
+    /// (`allowsRaisingLineman`): joins a match that has such a player already (its raise
+    /// candidates are held); unported in one that has none (they would change).
+    #[test]
+    fn a_hire_that_raises_infected_players() {
+        let mut plague = crate::props::PropSet::EMPTY;
+        let p = crate::props::prop::ALLOWS_RAISING_LINEMAN;
+        plague.0[p.0 as usize >> 6] |= 1 << (p.0 as usize & 63);
+        for already in [false, true] {
+            let mut c = hire_ctx();
+            let mut r = *c.pos.players.raise();
+            for t in 0..2 {
+                r.hires.data[t][1].set_temp_props(plague);
+            }
+            c.pos.players.set_raise(r);
+            if already {
+                away_with_griff(&mut c, 1, 1);
+                c.pos.players[TEAM_SLOTS].set_temp_props(plague);
+            }
+            let mut e = waiting(HOME, Some(300), Some(0));
+            let a = hire_cmd(true, &[(hcode::MERCENARY, None, "lineman")]);
+            let want = if already { Flow::Next } else { Flow::Unported };
+            assert_eq!(command(&mut c, &mut e, &a, &mut Box::new(Fx::new())), want, "{already}");
+            if already {
+                assert!(c.pos.players[0].has_prop(p));
+            }
+        }
+    }
+
+    /// Away with `n` players (slot 32 + k), griff at slot 32 + `at`, each other player's MA his
+    /// slot (to see them move), all RESERVES in the box.
+    fn away_with_griff(c: &mut Ctx<SeededDice>, n: usize, at: usize) {
+        let mut r = *c.pos.players.raise();
+        for k in 0..n {
+            let s = TEAM_SLOTS + k;
+            c.pos.players[s] = if k == at { griff() } else { merc_lineman() };
+            if k != at {
+                c.pos.players[s].stats[crate::state::stat::MA] = s as i8;
+            }
+            r.hires.trainable_slots[s] = s as u8;
+            if k == at {
+                r.hires.kind_slots[s] = hire::STAR;
+                r.hires.name_slots[s] = name_key(b"Griff Oberwald");
+            }
+            // Griff and the last player are no MVP (to see the mask close up).
+            if k == at || k + 1 == n {
+                c.pos.g.mvp_ineligible[1] |= 1 << k;
+            }
+            c.pos.board.set_state(s as Slot, PState(RESERVE));
+            crate::injury::put_into_box(&mut c.pos, s as Slot);
+        }
+        c.pos.g.team_players[1] = n as u8;
+        c.pos.players.set_raise(r);
+    }
+
+    /// `a_star_both_teams_hire_is_lost_to_both_when_not_allowed_on_both_teams`: the other team's
+    /// star leaves (its later players move down a slot), the hiring team does not get him, and
+    /// his cost is charged all the same.
+    #[test]
+    fn a_star_both_teams_hire_is_lost_to_both_when_not_allowed_on_both_teams() {
+        let mut c = hire_ctx();
+        away_with_griff(&mut c, 3, 1);
+        let mut e = waiting(HOME, Some(300), Some(0));
+        assert_eq!(command(&mut c, &mut e, &hire_cmd(true, &[(hcode::STAR, None, "griff")]), &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!(e.p[USED_HOME], 280);
+        assert_eq!(c.pos.g.team_players, [0, 2]);
+        let s = TEAM_SLOTS;
+        assert_eq!((c.pos.players[s].stats[0], c.pos.players[s + 1].stats[0]), (s as i8, s as i8 + 2));
+        assert_eq!(c.pos.players[s + 2], PlayerData::EMPTY);
+        // The moved player keeps his square, state and stamp.
+        assert_eq!(c.pos.board.coord(s as Slot + 1), Coord::new(RSV_AWAY_X, 2));
+        assert_eq!(c.pos.board.state(s as Slot + 1), Some(PState(RESERVE)));
+        assert_eq!((c.pos.board.coord(s as Slot + 2), c.pos.board.state(s as Slot + 2)), (Coord::NONE, None));
+        assert_eq!(c.pos.board.check(), Ok(()));
+        let h = &c.pos.players.raise().hires;
+        assert_eq!((h.trainable_slots[s + 1], h.kind_slots[s + 1], h.kind_slots[s + 2]), (s as u8 + 2, 0, 0));
+        assert_eq!(c.pos.board.state(0), None);
+        assert_eq!(c.pos.g.mvp_ineligible, [0, 0b10]);
+    }
+
+    /// `infamous_staff_join_and_are_lost_to_both_when_hired_twice`: the same for a staff member
+    /// (the type INFAMOUS_STAFF, matched by name).
+    #[test]
+    fn infamous_staff_join_and_are_lost_to_both_when_hired_twice() {
+        let mut c = hire_ctx();
+        let mut e = waiting(AWAY, Some(300), Some(300));
+        e.p[PHASE] = AWAY;
+        assert_eq!(command(&mut c, &mut e, &hire_cmd(false, &[(hcode::STAFF, None, "coach")]), &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!((c.pos.g.team_players, e.p[USED_AWAY]), ([0, 1], 100));
+        assert_eq!(c.pos.players.raise().hires.kind_slots[TEAM_SLOTS], hire::STAFF);
+        let mut e = waiting(HOME, Some(300), Some(300));
+        assert_eq!(command(&mut c, &mut e, &hire_cmd(true, &[(hcode::STAFF, None, "coach")]), &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!((c.pos.g.team_players, e.p[USED_HOME]), ([0, 0], 100));
+        assert_eq!(c.pos.board.state(TEAM_SLOTS as Slot), None);
+    }
+
+    /// `a_star_both_teams_hire_plays_for_both_when_allowed`: with ALLOW_STAR_ON_BOTH_TEAMS both
+    /// teams field him.
+    #[test]
+    fn a_star_both_teams_hire_plays_for_both_when_allowed() {
+        let mut c = hire_ctx();
+        away_with_griff(&mut c, 1, 0);
+        let mut r = *c.pos.players.raise();
+        r.hires.both[0] = true;
+        c.pos.players.set_raise(r);
+        let mut e = waiting(HOME, Some(300), Some(0));
+        assert_eq!(command(&mut c, &mut e, &hire_cmd(true, &[(hcode::STAR, None, "griff")]), &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!(c.pos.g.team_players, [1, 1]);
+        assert_eq!((c.pos.players[0], c.pos.players[TEAM_SLOTS]), (griff(), griff()));
+    }
+
+    /// Not played (nothing changes): a position that is no candidate, a team whose candidates are
+    /// not held, a full team, hire squares out of form, an extra skill on a star.
+    #[test]
+    fn hires_that_are_not_played() {
+        let unknown = hire_cmd(true, &[(hcode::STAR, None, "nobody")]);
+        let mut bad = hire_cmd(true, &[(hcode::STAR, None, "griff")]);
+        bad.path = Path::from_slice(&bad.path.as_slice()[..1]).unwrap();
+        let star_skill = hire_cmd(true, &[(hcode::MERCENARY_SKILL, Some(SkillId::Block), "griff")]);
+        let griff_cmd = hire_cmd(true, &[(hcode::STAR, None, "griff")]);
+        for (k, a) in [unknown, bad, star_skill, griff_cmd, griff_cmd].iter().enumerate() {
+            let mut c = hire_ctx();
+            let mut r = *c.pos.players.raise();
+            match k {
+                3 => r.hires.held[0] = false,
+                // A candidate that is not hireable (a custom keyword the match lacks).
+                4 => r.hires.hireable[0][0] = false,
+                _ => {}
+            }
+            c.pos.players.set_raise(r);
+            let mut e = waiting(HOME, Some(300), Some(0));
+            let (before_e, before_g) = (e, c.pos.g);
+            assert_eq!(command(&mut c, &mut e, a, &mut Fx::new()), Flow::Unported, "{k}");
+            assert!(e == before_e && c.pos.g == before_g);
+        }
+        let mut c = hire_ctx();
+        c.pos.g.team_players[0] = TEAM_SLOTS as u8;
+        let mut e = waiting(HOME, Some(300), Some(0));
+        assert_eq!(command(&mut c, &mut e, &hire_cmd(true, &[(hcode::STAR, None, "griff")]), &mut Fx::new()), Flow::Unported);
     }
 }

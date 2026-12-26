@@ -22,16 +22,16 @@
 //!
 //! Unported:
 //! - any action other than BLOCK, BLITZ, STAB, PROJECTILE_VOMIT, BREATHE_FIRE, CHAINSAW, CHOMP,
-//!   MOVE, MAXIMUM_CARNAGE and the Putrid Regurgitation ones (Kick 'em, Vicious Vines, The
-//!   Flashing Blade, Multiple Block);
+//!   MOVE, MAXIMUM_CARNAGE, THE_FLASHING_BLADE (12-25: its skill marked used, then it moves on
+//!   as MOVE like a blitzer) and the Putrid Regurgitation ones (Kick 'em, Vicious Vines,
+//!   Multiple Block);
 //! - ALLOW_SECOND_BLOCK_ACTION. (A stab, a chainsaw, a vomit or a fire: no blitz moves on after
 //!   it; a Frenzy block after a stab is a stab again, after a vomit, a fire or a chomp a plain
 //!   block; Hit and Run is not asked after a vomit, a fire or a chomp; a chomp is no regular
 //!   block, so no Watch Out! is marked, and a blitz moves on after it.)
 //! - a second chainsaw attack granted as a temporary property (the engine reads the player's
 //!   own skills), and a Watch Out! skill that is not the one skill with its property;
-//! - an attacker whose Horns / Dauntless strength would be taken back, or with a skill that
-//!   fouls after the block (Pile Driver): a dialog, a new sequence and a mark on a skill;
+//! - an attacker whose Horns / Dauntless strength would be taken back;
 //! - `canUseVomitAfterBlock` on a skill other than Putrid Regurgitation or as a temporary
 //!   property;
 //!
@@ -40,6 +40,12 @@
 //! the action is PUTRID_REGURGITATION_BLOCK, the target selection goes and a Block sequence that
 //! publishes its defender follows; a blitzer who moves on moves as PUTRID_REGURGITATION_MOVE.
 //! The three Putrid Regurgitation actions and MAXIMUM_CARNAGE end as a plain block does.
+//!
+//! Pile Driver (12-26): a MOVING attacker with `canFoulAfterBlock`, after a regular block of a
+//! defender who was not down, with a knocked-down player left (the filtered list) and no Blitz
+//! turn, is asked after Hit and Run (a player choice, the step waits); a chosen player makes
+//! the action FOUL and pushes the Pile Driver sequence (`seqs::pile_driver`) with him as the
+//! target; nobody chosen, the block ends as without the skill.
 //!
 //! Hit and Run: asked on a regular block or a stab (the step waits); used, the answer becomes
 //! "no" and the step waits under the HitAndRun step it pushes (`push_self`), then runs again.
@@ -187,6 +193,12 @@ pub fn remove_player_block_states(pos: &mut Position, old_defender_state: PState
 
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    run(ctx, e, fx, NO_SLOT)
+}
+
+/// `execute_step`; `pile_target` the Pile Driver target of the command this run answers
+/// (`NO_SLOT` without one: the engine's `targetPlayerId` is read only in that run).
+fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, pile_target: Slot) -> Flow {
     let pos = &mut ctx.pos;
     let attacker = pos.acting.slot;
     let is_blitz = pos.acting.action == Some(PlayerAction::Blitz);
@@ -205,6 +217,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 | Some(PlayerAction::PutridRegurgitationBlock)
                 | Some(PlayerAction::PutridRegurgitationMove)
                 | Some(PlayerAction::PutridRegurgitationBlitz)
+                | Some(PlayerAction::TheFlashingBlade)
         ))
         || attacker == NO_SLOT
     {
@@ -230,7 +243,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if let Some(s) = stumbles_skill {
         pos.used[defender as usize].insert(s);
     }
-    let flow = rest(ctx, e, fx, is_blitz, regular_block, using_stab, using_chainsaw, using_vomit);
+    let flow = rest(ctx, e, fx, is_blitz, regular_block, using_stab, using_chainsaw, using_vomit, pile_target);
     if flow == Flow::Unported {
         if let Some(s) = stumbles_skill {
             ctx.pos.used[defender as usize].remove(s);
@@ -250,6 +263,7 @@ fn rest<D: Dice>(
     using_stab: bool,
     using_chainsaw: bool,
     using_vomit: bool,
+    pile_target: Slot,
 ) -> Flow {
     let pos = &mut ctx.pos;
     let attacker = pos.acting.slot;
@@ -307,9 +321,19 @@ fn rest<D: Dice>(
     if lifts_strength && pos.acting.strength != p.stats[stat::ST] as i16 {
         return Flow::Unported;
     }
-    if p.has_prop(prop::CAN_FOUL_AFTER_BLOCK) {
-        return Flow::Unported;
-    }
+    let fouls_after_block = p.has_prop(prop::CAN_FOUL_AFTER_BLOCK);
+    // The Flashing Blade: the skill with `canStabAndMoveAfterwards` is marked used before the
+    // blade moves on (`skill_id_with_property`: the one skill that has it).
+    let flashes_blade = pos.acting.action == Some(PlayerAction::TheFlashingBlade);
+    let blade_skill = if flashes_blade {
+        match crate::reroll::only_skill_with(pos, attacker, prop::CAN_STAB_AND_MOVE_AFTERWARDS) {
+            Some(s) => s,
+            None => return Flow::Unported,
+        }
+    } else {
+        None
+    };
+    let p = &pos.players[attacker as usize];
     // Putrid Regurgitation (`canUseVomitAfterBlock`, the skill the engine names by the property:
     // only Putrid Regurgitation itself is taken), unused in the activation and by the player.
     let vomit_after = p.has_prop(prop::CAN_USE_VOMIT_AFTER_BLOCK);
@@ -340,7 +364,8 @@ fn rest<D: Dice>(
         return Flow::Unported;
     }
     // The attacker's state as it is before the BLOCKED states are taken back.
-    let attacker_tacklezones = pos.board.state(attacker).unwrap_or(PState(0)).has_tacklezones();
+    let attacker_state = pos.board.state(attacker).unwrap_or(PState(0));
+    let attacker_tacklezones = attacker_state.has_tacklezones();
     // An unused Frenzy: the rush flag is set, and a defender who was pushed, can be blocked
     // and stands next to an attacker with tackle zones and a move left is blocked again.
     if frenzy && !pos.used[attacker as usize].has(SkillId::Frenzy) &&!pos.acting.used_skills.has(SkillId::Frenzy) {
@@ -373,7 +398,18 @@ fn rest<D: Dice>(
     let rush = is_next_move_going_for_it(pos);
     pos.acting.set_flag(ap::GOES_FOR_IT, rush);
     filter_knocked(pos, e, attacker);
-    // Pile Driver: no skill, the answer is "no". Putrid Regurgitation: "no" unless a BLOCK-kind
+    // Pile Driver (`canFoulAfterBlock`): a MOVING attacker with the property, after a regular
+    // block of a defender who was not down (an old defender state is always held here), with a
+    // knocked-down player left and no Blitz turn; else the answer is "no".
+    let old_state_down =
+        e.p[OLD_DEFENDER_STATE] != 0 && crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]).is_prone_or_stunned();
+    let can_pile_drive = fouls_after_block
+        && attacker_state.base() == MOVING
+        && (e.p[OLD_DEFENDER_STATE] == 0 || (regular_block && !old_state_down))
+        && knocked(e)[0] != 0
+        && pos.g.turn_mode != crate::enums::TurnMode::Blitz;
+    let pile = if can_pile_drive { e.p[FLAGS] >> 8 & 3 } else { 1 };
+    // Putrid Regurgitation: "no" unless a BLOCK-kind
     // action (`is_block_action`) made a regular block and a blockable opponent stands next to
     // the attacker (the block states are taken back by now); else asked, or answered.
     let block_action = matches!(
@@ -392,7 +428,7 @@ fn rest<D: Dice>(
         && pos.board.coord(attacker).is_some()
         && other_blockable_opponent(pos, attacker, NO_SLOT);
     let putrid = if can_use_putrid { e.p[FLAGS] >> 12 & 3 } else { 1 };
-    e.p[FLAGS] = (e.p[FLAGS] & !(3 << 8) & !(3 << 12)) | (1 << 8) | (putrid << 12);
+    e.p[FLAGS] = (e.p[FLAGS] & !(3 << 8) & !(3 << 12)) | (pile << 8) | (putrid << 12);
     if putrid == 0 {
         // The Putrid Regurgitation question.
         return Flow::Continue;
@@ -421,18 +457,48 @@ fn rest<D: Dice>(
         return Flow::Next;
     }
     e.p[FLAGS] |= 1 << 10;
-    // A blitzer who can still move moves on (not after a stab or a vomit, `can_move_on`): the
-    // selection goes, the action is BLITZ_MOVE and the Move sequence follows. The last defender
-    // stays.
+    if pile == 0 {
+        // The Pile Driver question (a player choice among the knocked-down players).
+        return Flow::Continue;
+    }
+    if pile == 2 {
+        // Used: the action is FOUL and the Pile Driver sequence fouls the target. (The fouls
+        // count of the player's result and the dice decorations are not held.)
+        if pile_target == NO_SLOT {
+            return Flow::Unported;
+        }
+        let jumping = pos.acting.flag(ap::JUMPING);
+        if change_player_action(pos, attacker, PlayerAction::Foul, jumping).is_err() {
+            return Flow::Unported;
+        }
+        seqs::pile_driver(fx, pile_target);
+        return Flow::Next;
+    }
+    if let Some(s) = blade_skill {
+        mark_skill_used(pos, attacker, s);
+    }
+    // A blitzer who can still move moves on (not after a stab or a vomit, `can_move_on`), and so
+    // does the Flashing Blade (after its stab): the selection goes, the action is BLITZ_MOVE (the
+    // blade: MOVE) and the Move sequence follows. The last defender stays.
     let next_move_possible = is_next_move_possible(pos, false);
-    if is_blitz && !using_stab && !using_chainsaw && !using_vomit && !flag(e, F_USING_BREATHE_FIRE) && attacker_tacklezones && next_move_possible {
+    let can_move_on = !using_stab && !using_chainsaw && !using_vomit && !flag(e, F_USING_BREATHE_FIRE);
+    if (is_blitz && can_move_on || flashes_blade) && attacker_tacklezones && next_move_possible {
         pos.g.defender = NO_SLOT;
         pos.target = None;
         let jumping = pos.acting.flag(ap::JUMPING);
         // An unused Putrid Regurgitation makes it PUTRID_REGURGITATION_MOVE.
-        let next = if putrid_unused { PlayerAction::PutridRegurgitationMove } else { PlayerAction::BlitzMove };
+        let next = if flashes_blade {
+            PlayerAction::Move
+        } else if putrid_unused {
+            PlayerAction::PutridRegurgitationMove
+        } else {
+            PlayerAction::BlitzMove
+        };
         if change_player_action(pos, attacker, next, jumping).is_err() {
             return Flow::Unported;
+        }
+        if flashes_blade {
+            let _ = crate::moves::update_move_squares(pos, jumping);
         }
         seqs::move_(
             fx,
@@ -563,11 +629,26 @@ fn filter_knocked(pos: &Position, e: &mut Entry, attacker: Slot) {
     set_knocked(e, kept);
 }
 
-/// `handle_command`: CLIENT_USE_SKILL for the Hit and Run question, declined or used. (The
+/// `handle_command`: the Pile Driver choice; CLIENT_USE_SKILL for the Hit and Run question, declined or used. (The
 /// engine takes the answer by the skill's property; only the skill itself is taken here.) The
 /// step then runs again from its start, as in the engine.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     let attacker = ctx.pos.acting.slot;
+    // CLIENT_PILE_DRIVER (`SelectPlayer`): a player is the target and the answer "yes", nobody
+    // the answer "no" (`usePileDriver = isProvided(targetPlayerId)`).
+    if a.kind == act::SELECT_PLAYER || a.kind == act::SELECT_NONE {
+        let target = if a.kind == act::SELECT_PLAYER { a.a } else { -1 };
+        if target >= SLOTS as i16 {
+            return Flow::Unported;
+        }
+        let before = *e;
+        e.p[FLAGS] = (e.p[FLAGS] & !(3 << 8)) | (if target >= 0 { 2 } else { 1 }) << 8;
+        let flow = run(ctx, e, fx, if target >= 0 { target as Slot } else { NO_SLOT });
+        if flow == Flow::Unported {
+            *e = before;
+        }
+        return flow;
+    }
     // The answer's place: Hit and Run (`canMoveAfterBlock`) or Putrid Regurgitation
     // (`canUseVomitAfterBlock`).
     let (skill, property, shift) = if a.b == SkillId::PutridRegurgitation as i16 {
@@ -774,6 +855,43 @@ mod tests {
         assert_eq!(c.pos.acting.action, Some(PlayerAction::Blitz));
         assert!(c.pos.target.is_some());
         assert_eq!((c.pos.g.defender, c.pos.g.last_defender), (NO_SLOT, NO_SLOT));
+    }
+
+    /// The engine step has no test of The Flashing Blade; this follows
+    /// `blitz_with_move_left_pushes_move` and the engine's `flashes_blade` branch: after the
+    /// stab the skill with `canStabAndMoveAfterwards` is marked used and the blade moves on as
+    /// MOVE (the selection goes, the last defender stays); a stab of a STAB action ends the
+    /// action; a blade without a move left ends it with the skill marked.
+    #[test]
+    fn the_flashing_blade_moves_on_after_its_stab() {
+        use crate::state::{ts, TargetSel};
+        let blade = |action: PlayerAction, current_move: i16| {
+            let mut c = game();
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::TheFlashingBlade);
+            c.pos.players[ATT as usize].set_skills(skills);
+            c.pos.acting.action = Some(action);
+            c.pos.acting.current_move = current_move;
+            c.pos.target = Some(TargetSel { status: ts::SELECTED, selected: DEF, ..TargetSel::NEW });
+            let mut e = step();
+            give(&mut e, ParamKey::UsingStab, 1);
+            let (flow, pushed) = run(&mut c, &mut e);
+            assert_eq!(flow, Flow::Next);
+            (c, pushed)
+        };
+        let (c, pushed) = blade(PlayerAction::TheFlashingBlade, 2);
+        assert_eq!(pushed[0].step, StepId::InitMoving);
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::Move));
+        assert!(c.pos.acting.used_skills.has(SkillId::TheFlashingBlade));
+        assert!(c.pos.target.is_none());
+        assert_eq!((c.pos.g.defender, c.pos.g.last_defender), (NO_SLOT, DEF));
+        let (c, pushed) = blade(PlayerAction::Stab, 2);
+        assert_eq!(pushed, end_seq(false, false));
+        assert!(!c.pos.acting.used_skills.has(SkillId::TheFlashingBlade));
+        let (c, pushed) = blade(PlayerAction::TheFlashingBlade, 8);
+        assert_eq!(pushed, end_seq(false, false));
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::TheFlashingBlade));
+        assert!(c.pos.acting.used_skills.has(SkillId::TheFlashingBlade));
     }
 
     /// `frenzy_forces_second_block`, `frenzy_blitz_pushes_blitz_block`,
@@ -1210,16 +1328,55 @@ mod tests {
         assert_eq!(c.pos.acting.action, Some(PlayerAction::Move));
     }
 
+    /// `pile_driver_disabled_when_no_knocked_down_players`,
+    /// `pile_driver_true_pushes_pile_driver_sequence_and_returns_early`,
+    /// `select_player_empty_id_disables_pile_driver`: a Pile Driver attacker with a knocked-down
+    /// opponent next to him is asked; nobody chosen ends the block, a chosen player makes the
+    /// action FOUL and pushes the Pile Driver sequence on him. No knocked-down player, or a
+    /// Blitz turn: not asked.
     #[test]
-    fn the_unported_branches_change_nothing() {
-        let skilled = |id: SkillId, slot: Slot| {
+    fn pile_driver_fouls_a_knocked_down_player() {
+        let pile = || {
             let mut c = game();
             let mut skills = SkillSet::EMPTY;
-            skills.insert(id);
-            c.pos.players[slot as usize].set_skills(skills);
-            c
+            skills.insert(SkillId::PileDriver);
+            c.pos.players[ATT as usize].set_skills(skills);
+            c.pos.board.set_coord(41, Coord::new(6, 5));
+            c.pos.board.set_state(41, PState(crate::pstate::PRONE));
+            let mut e = step();
+            set_knocked(&mut e, [42, 0, 0, 0, 0, 0]);
+            (c, e)
         };
-        let mut cases: Vec<(Ctx<SeededDice>, Entry)> = vec![(skilled(SkillId::PileDriver, ATT), step())];
+        let (mut c, mut e) = pile();
+        assert_eq!(run(&mut c, &mut e), (Flow::Continue, Vec::new()));
+        assert_eq!(e.p[FLAGS] >> 8 & 3, 0);
+        // nobody: the block ends
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_NONE, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(fx.pushed().to_vec(), end_seq(false, false));
+        // a player: the foul
+        let (mut c, mut e) = pile();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_PLAYER, 41, 0), &mut fx), Flow::Next);
+        let mut want = Box::new(Fx::new());
+        seqs::pile_driver(&mut want, 41);
+        assert_eq!(fx.pushed().to_vec(), want.pushed().to_vec());
+        assert_eq!(want.pushed()[0].step, StepId::PileDriver);
+        assert_eq!(want.pushed()[0].p[crate::steps::pile_driver::TARGET], 41);
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::Foul));
+        // no knocked-down player, a Blitz turn: no question
+        let (mut c, mut e) = pile();
+        set_knocked(&mut e, [0; KNOCKED_MAX]);
+        assert_eq!(run(&mut c, &mut e).0, Flow::Next);
+        let (mut c, mut e) = pile();
+        c.pos.g.turn_mode = crate::enums::TurnMode::Blitz;
+        assert_eq!(run(&mut c, &mut e).0, Flow::Next);
+    }
+
+    #[test]
+    fn the_unported_branches_change_nothing() {
+        // (Pile Driver is played since 12-26: `pile_driver_fouls_a_knocked_down_player`.)
+        let mut cases: Vec<(Ctx<SeededDice>, Entry)> = Vec::new();
         let mut c = game();
         c.pos.acting.action = Some(PlayerAction::BlitzMove);
         cases.push((c, step()));
