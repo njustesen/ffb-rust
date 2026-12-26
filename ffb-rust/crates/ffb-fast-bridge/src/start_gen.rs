@@ -7,6 +7,9 @@
 //!   `apply_player_modifiers_from_behaviours`) and as a raise makes him (`from_position` alone),
 //!   read as `convert::player_data` reads a player, the keywords left as names (`Kw`);
 //! - the raise positions of each roster (`InjuryMechanic::raise_positions`, the engine's order);
+//! - per position the pre-game's view (`convert::hires_of`, `convert::trainable`): the hire
+//!   candidate (a mercenary with his type and Loner), the riotous rookie, and the Intensive
+//!   Training counts of the team's player, the candidate and the rookie;
 //! - the synthetic lineman of `harness_api::make_team("lineman", ..)`;
 //! - every game option with its kind and factory default (`GameOptionFactory`), the names of
 //!   the option ids, the CHAINSAW_TURNOVER values, the cost options of
@@ -159,13 +162,43 @@ pub fn generate() -> String {
             ffb_engine::skill_behaviour::registry::apply_player_modifiers_from_behaviours(&mut team, rules);
             let raise = Player::from_position("raise candidate", "raise candidate", 0, &rp);
             let mvp_never = matches!(rp.player_type, PlayerType::Star | PlayerType::Mercenary | PlayerType::InfamousStaff);
+            // `convert::hires_of`: the hire candidate (a mercenary with his type and Loner) and
+            // the riotous rookie of the position.
+            use ffb_fast::players::hire;
+            let hire_kind = match rp.player_type {
+                PlayerType::Star => hire::STAR,
+                PlayerType::InfamousStaff => hire::STAFF,
+                PlayerType::Irregular => 0,
+                _ => hire::MERCENARY,
+            };
+            let mut cand = Player::from_position("hire candidate", rp.name.clone(), 0, &rp);
+            if hire_kind == hire::MERCENARY {
+                cand.player_type = PlayerType::Mercenary;
+                cand.add_skill(SkillId::Loner);
+            }
+            let mut rookie = Player::from_position("rookie", "rookie", 0, &rp);
+            rookie.player_type = PlayerType::RiotousRookie;
+            rookie.add_skill(SkillId::Loner);
+            rookie.player_status = ffb_model::model::player_status::PlayerStatus::JOURNEYMAN;
+            let team_kind = match rp.player_type {
+                PlayerType::Star => hire::STAR,
+                PlayerType::InfamousStaff => hire::STAFF,
+                _ => 0,
+            };
             position_rows.push(format!(
-                "    PositionRow {{ id: {:?}, roster: {ri}, mvp_never: {mvp_never}, quantity: {}, cost: {}, team: {}, raise: {} }},\n",
+                "    PositionRow {{ id: {:?}, name: {:?}, roster: {ri}, mvp_never: {mvp_never}, quantity: {}, cost: {}, team: {}, raise: {}, \
+                 team_kind: {team_kind}, team_trainable: {}, hire_kind: {hire_kind}, hire: {}, hire_trainable: {}, rookie: {}, rookie_trainable: {} }},\n",
                 rp.id,
+                rp.name,
                 rp.quantity,
                 rp.cost,
                 proto(&team),
-                proto(&raise)
+                proto(&raise),
+                crate::convert::trainable(&team),
+                proto(&cand),
+                crate::convert::trainable(&cand),
+                proto(&rookie),
+                crate::convert::trainable(&rookie),
             ));
             ids.push(rp.id.clone());
         }
@@ -179,7 +212,7 @@ pub fn generate() -> String {
             .collect();
         let rules_text: Vec<&str> = rj.special_rules.iter().map(String::as_str).collect();
         roster_rows.push(format!(
-            "    RosterRow {{ id: {:?}, name: {:?}, undead: {}, apothecary: {}, necromancer: {}, vampire_lord: {}, special_rules: {}, first: {first}, count: {}, raise: &[{}] }},\n",
+            "    RosterRow {{ id: {:?}, name: {:?}, undead: {}, apothecary: {}, necromancer: {}, vampire_lord: {}, special_rules: {}, first: {first}, count: {}, positions: {}, raise: &[{}] }},\n",
             rj.id,
             rj.name,
             rj.undead,
@@ -188,6 +221,7 @@ pub fn generate() -> String {
             rj.has_vampire_lord(),
             str_list(&rules_text),
             ids.len(),
+            rj.positions.len(),
             raise.join(", ")
         ));
     }
@@ -200,7 +234,8 @@ pub fn generate() -> String {
 
     // The synthetic lineman.
     let lineman = ffb_parity::harness_api::make_team("lineman", "home", "bb2025");
-    writeln!(s, "/// The player of the synthetic lineman team (`make_lineman_team`).\npub const LINEMAN: Proto = {};\n", proto(&lineman.players[0])).unwrap();
+    writeln!(s, "/// The player of the synthetic lineman team (`make_lineman_team`).\npub const LINEMAN: Proto = {};", proto(&lineman.players[0])).unwrap();
+    writeln!(s, "/// His Intensive Training count (`convert::trainable`).\npub const LINEMAN_TRAINABLE: u8 = {};\n", crate::convert::trainable(&lineman.players[0])).unwrap();
 
     // Options.
     let factory = ffb_model::factory::game_option_factory::GameOptionFactory::new();

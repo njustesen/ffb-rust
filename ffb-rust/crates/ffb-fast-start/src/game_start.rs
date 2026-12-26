@@ -15,7 +15,9 @@ use ffb_fast::dice::SeededDice;
 use ffb_fast::enums::{GameStatus, TurnMode};
 use ffb_fast::geom::{Coord, Path, RSV_AWAY_X, RSV_HOME_X};
 use ffb_fast::machine::{Fx, Halt, Machine};
-use ffb_fast::players::{build_grants, Players, Raise, Table, TableX, RAISE_CANDIDATES};
+use ffb_fast::players::{
+    build_grants, hire, hire_key, name_key, Hires, Players, Raise, Table, TableX, HIRE_CANDIDATES, RAISE_CANDIDATES, ROOKIE_CANDIDATES,
+};
 use ffb_fast::props::{prop, PropSet};
 use ffb_fast::pstate::{PState, RESERVE};
 use ffb_fast::rules::{Action, Bb25, Ctx};
@@ -129,8 +131,8 @@ pub fn player_data(proto: &Proto, slots: &Slots) -> PlayerData {
     d
 }
 
-/// `convert::raise_of` for a match no team has raised in yet.
-pub fn raise_of(teams: [&TeamSpec; 2], slots: &Slots, players: &Table) -> Result<Raise, String> {
+/// `convert::raise_of` for a match no team has raised in yet, in its start (with the hires).
+pub fn raise_of(teams: [&TeamSpec; 2], slots: &Slots, players: &Table, o: &Options) -> Result<Raise, String> {
     let infected = players.iter().any(|p| p.has_prop(prop::ALLOWS_RAISING_LINEMAN));
     if infected && !data25::PLAGUE_RIDDEN_BLOCK_ONLY {
         return Err("a player that raises infected players in a revision without PLAGUE_RIDDEN_BLOCK_ONLY".into());
@@ -165,22 +167,130 @@ pub fn raise_of(teams: [&TeamSpec; 2], slots: &Slots, players: &Table) -> Result
         r.slot[t] = (t * TEAM_SLOTS + team.players.len()) as Slot;
         r.cands[t] = cands;
     }
+    // The pre-game's view (`players::Hires`): every player's Intensive Training count, kind and
+    // name, and (the game is in its start) the hire candidates and the rookies.
+    for (t, team) in teams.into_iter().enumerate() {
+        let side = if t == 0 { "home" } else { "away" };
+        for (i, p) in team.players.iter().enumerate() {
+            let s = t * TEAM_SLOTS + i;
+            match p.pos {
+                Pos::Lineman => r.hires.trainable_slots[s] = data25::LINEMAN_TRAINABLE,
+                Pos::Roster(k) => {
+                    let row = team::position(k);
+                    r.hires.trainable_slots[s] = row.team_trainable;
+                    if row.team_kind != 0 {
+                        r.hires.kind_slots[s] = row.team_kind;
+                        // The team file's player name (`make_team_from_file`).
+                        r.hires.name_slots[s] = name_key(format!("{side} {} {}", row.name, p.nr).as_bytes());
+                    }
+                }
+            }
+        }
+    }
+    hires_of(teams, slots, o, &mut r.hires);
     Ok(r)
+}
+
+/// `convert::hires_of`: per team its roster's positions (no infamous staff, as `find_roster`
+/// gives them) but IRREGULAR as hire candidates, and the rookie positions.
+fn hires_of(teams: [&TeamSpec; 2], slots: &Slots, o: &Options, h: &mut Hires) {
+    let thousands = |v: i32| (v >= 0 && v % 1000 == 0 && v / 1000 <= u16::MAX as i32 - 1).then_some((v / 1000) as u16);
+    let extra = o.get_int_option(id::INDUCEMENT_MERCENARIES_EXTRA_COST);
+    h.merc_skill_cost = thousands(o.get_int_option(id::INDUCEMENT_MERCENARIES_SKILL_COST)).unwrap_or(u16::MAX);
+    h.both = [o.is_option_enabled(id::ALLOW_STAR_ON_BOTH_TEAMS), o.is_option_enabled(id::ALLOW_STAFF_ON_BOTH_TEAMS)];
+    let custom = |p: &Proto| p.keywords.iter().any(|k| matches!(k, Kw::Custom(_)) && slots.keyword(k).is_none());
+    for (t, team) in teams.into_iter().enumerate() {
+        let Some(roster) = team.roster_row() else {
+            // No roster: no rookie position; no hire.
+            h.rookies_held[t] = true;
+            continue;
+        };
+        let positions = roster.first..roster.first + roster.positions;
+        let mut n = 0usize;
+        let mut held = true;
+        for k in positions.clone() {
+            let row = team::position(k);
+            let kind = row.hire_kind;
+            if kind == 0 {
+                continue;
+            }
+            if n >= HIRE_CANDIDATES {
+                held = false;
+                break;
+            }
+            let cost = if kind == hire::MERCENARY { row.cost + extra } else { row.cost };
+            let Some(cost) = thousands(cost) else {
+                held = false;
+                break;
+            };
+            let (key, name) = (hire_key(row.id.as_bytes()), name_key(row.name.as_bytes()));
+            if (0..n).any(|i| h.kind[t][i] == kind && (h.key[t][i] == key || (kind != hire::MERCENARY && h.name[t][i] == name))) {
+                held = false;
+                break;
+            }
+            h.kind[t][n] = kind;
+            h.key[t][n] = key;
+            h.name[t][n] = name;
+            h.cost[t][n] = cost;
+            let ok = !custom(&row.hire);
+            h.hireable[t][n] = ok;
+            h.trainable[t][n] = row.hire_trainable;
+            h.data[t][n] = if ok { player_data(&row.hire, slots) } else { PlayerData::EMPTY };
+            n += 1;
+        }
+        let mut rookies = 0usize;
+        h.rookies_held[t] = true;
+        for k in positions {
+            let row = team::position(k);
+            if !(row.quantity == 12 || row.quantity == 16) || row.hire_kind == 0 {
+                continue;
+            }
+            if rookies < ROOKIE_CANDIDATES && !custom(&row.rookie) {
+                h.rookie[t][rookies] = player_data(&row.rookie, slots);
+                h.rookie_trainable[t][rookies] = row.rookie_trainable;
+                rookies += 1;
+            } else {
+                h.rookies_held[t] = false;
+                break;
+            }
+        }
+        h.rookie_n[t] = if h.rookies_held[t] { rookies as u8 } else { 0 };
+        h.held[t] = held;
+        h.n[t] = if held { n as u8 } else { 0 };
+        if !held {
+            h.kind[t] = [0; HIRE_CANDIDATES];
+            h.key[t] = [0; HIRE_CANDIDATES];
+            h.name[t] = [0; HIRE_CANDIDATES];
+            h.cost[t] = [0; HIRE_CANDIDATES];
+            h.trainable[t] = [0; HIRE_CANDIDATES];
+            h.data[t] = [PlayerData::EMPTY; HIRE_CANDIDATES];
+            h.hireable[t] = [false; HIRE_CANDIDATES];
+        }
+    }
 }
 
 /// The table of a match with its raise candidates, made once per content for the life of the
 /// process (`convert::shared_table` without a grant), with the grants of its root
 /// (`convert::players_of`).
+///
+/// It is also the fast core's table maker (`players::set_remake`, as `convert::players_of`
+/// sets the bridge's), so a game of the standalone start can remake its table in the pre-game
+/// (a prayer's skill, a hire, a rookie). The first maker set wins.
 pub fn shared_players(players: &Table, raise: &Raise) -> Result<Players, String> {
     use std::sync::Mutex;
     type Kept = (&'static TableX, Option<&'static ffb_fast::players::Grants>);
     static TABLES: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
+    if !ffb_fast::players::remake_set() {
+        ffb_fast::players::set_remake(|t, r| shared_players(t, r).ok());
+    }
     let mut tables = TABLES.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((t, g)) = tables.iter().rev().find(|(t, _)| t.t == *players && t.raise == *raise && t.grant.is_none() && t.wisdom.is_none()) {
         return Ok(Players::with_grants(t, *g));
     }
     let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut |x| &*Box::leak(Box::new(x));
-    let t: &'static TableX = if raise.held == [false; 2] {
+    // (`convert::shared_table`: a match that raises nobody and holds no hire view keeps the plain
+    // table.)
+    let t: &'static TableX = if *raise == Raise::NONE {
         Box::leak(Box::new(TableX::plain(*players)))
     } else {
         TableX::build(players, raise, keep).ok_or("raise candidates out of range")?
@@ -294,6 +404,11 @@ pub fn pregame(home: &TeamSpec, away: &TeamSpec, o: &Options) -> Pregame {
     if data25::PRAYER_BLESSING_OF_NUFFLE && !data25::PRAYER_ROLL_NOT_HARD_CODED {
         flags |= pg::PRAYER_ROLL_8;
     }
+    if data25::PRAYER_BLESSING_OF_NUFFLE {
+        flags |= pg::BLESSING_OF_NUFFLE;
+    }
+    // (`pg::ADD_LINEMEN_*`, the Riotous Rookies marks, and the regeneration uses of
+    // `TurnData` come from the inducement sets, which are empty at the start.)
     Pregame {
         team_value: [home.team_value, away.team_value],
         treasury: [home.treasury, away.treasury],
@@ -400,7 +515,7 @@ pub fn build(home: &TeamSpec, away: &TeamSpec, o: &Options) -> Result<Built, Str
         }
     }
     pos.g.mvp_ineligible = mvp_ineligible;
-    let raise = raise_of([home, away], &slots, &players)?;
+    let raise = raise_of([home, away], &slots, &players, o)?;
     pos.players = shared_players(&players, &raise)?;
     // `UtilBox::box_all_players_at_game_start`: home then away, in list order, each a RESERVE
     // put into the first free row of his team's reserve box.

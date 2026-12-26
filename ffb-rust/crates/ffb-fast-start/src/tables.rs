@@ -60,6 +60,22 @@ pub struct PositionRow {
     pub team: Proto,
     /// The raised player: `Player::from_position` alone (`convert::raise_of`).
     pub raise: Proto,
+    /// The position's name (`RosterPosition.name`): a hire candidate's name, and part of the
+    /// name of a team file's player (`"{side} {name} {nr}"`).
+    pub name: &'static str,
+    /// `players::hire::STAR` / `STAFF` for a position of the type STAR / INFAMOUS_STAFF, else 0
+    /// (`Hires::kind_slots` of a team's player).
+    pub team_kind: u8,
+    /// The team's player's Intensive Training count (`convert::trainable`).
+    pub team_trainable: u8,
+    /// The kind of the position's hire candidate (`players::hire::*`), 0 for IRREGULAR (none).
+    pub hire_kind: u8,
+    /// The hire candidate as `convert::hires_of` makes him (a mercenary with his type and Loner).
+    pub hire: Proto,
+    pub hire_trainable: u8,
+    /// The riotous rookie of the position (`StepRiotousRookies::riotous_player`).
+    pub rookie: Proto,
+    pub rookie_trainable: u8,
 }
 
 /// One bb2025 roster (`bb2025_rosters()`).
@@ -75,6 +91,9 @@ pub struct RosterRow {
     /// Its positions in `POSITIONS`: `first .. first + count`, the infamous staff last.
     pub first: u16,
     pub count: u16,
+    /// Of those, the roster's positions without the infamous staff (`find_roster`'s
+    /// `Roster.positions`, which the hires and the rookies read): `first .. first + positions`.
+    pub positions: u16,
     /// `InjuryMechanic::raise_positions` (bb2025): indexes into `POSITIONS`, the engine's order.
     pub raise: &'static [u16],
 }

@@ -509,51 +509,98 @@ pub const BOUNDS_HALF_AWAY: i32 = 2;
 /// pitch square of the flight, moving, not in play; a flight that ends outside the receiving
 /// half is a touchback (`out_of_bounds`). Publishes KICKING_PLAYER_COORDINATE, TOUCHBACK and,
 /// inside the half, KICKOFF_BOUNDS.
-/// Unported: a kicker with `canReduceKickDistance` (the skill-use dialog and the d3).
+/// A kicker with `canReduceKickDistance` (Kick): the skill-use question (`act::USE_SKILL`) first;
+/// used (a command naming a skill with the property), the distance is a d3. Any other command
+/// asks again.
 ///
-/// Payload: the kick square with its phase bit. What the step writes when it rolls is not
-/// held: it leaves in the same run.
+/// Payload: the kick square with its phase bit, and the kicker's square while the question
+/// waits ([`crate::steps::sq_word`]; the kicker is the player on it, nobody moves while the
+/// question waits). The rest of what the step writes when it rolls is not held: it leaves in
+/// the same run.
 pub mod scatter_roll {
     use super::{team_slots, within, BOUNDS_HALF_AWAY, BOUNDS_HALF_HOME};
     use crate::board::{Slot, NO_SLOT};
     use crate::dice::{Dice, RollKind};
-    use crate::enums::ParamKey;
+    use crate::enums::{ParamKey, SkillId};
     use crate::geom::Coord;
     use crate::machine::{Flow, Fx, Param, Recv};
     use crate::props::prop;
-    use crate::rules::Ctx;
+    use crate::rules::{act, Action, Ctx};
     use crate::stack::Entry;
     use crate::steps::catch_scatter_throw_in::DIRECTIONS;
-    use crate::steps::{Field, FieldKind};
+    use crate::steps::{sq_word, word_sq, Field, FieldKind};
 
     pub const START: usize = 0;
+    /// The kicker's square while the Kick question waits ([`sq_word`]; 0 = not found yet).
+    pub const KICKER: usize = 1;
     pub const PH_START: u8 = 1;
 
-    pub const FIELDS: &[Field] = &[Field::new("kickoffStartCoordinate", START, FieldKind::Coord, 0).written(PH_START)];
-    pub const UNSET: &[&str] =
-        &["useKickChoice", "scatterDirection", "scatterDistance", "kickingPlayerCoordinate", "kickoffBounds", "touchback"];
+    pub const FIELDS: &[Field] = &[
+        Field::new("kickoffStartCoordinate", START, FieldKind::Coord, 0).written(PH_START),
+        Field::square("kickingPlayerCoordinate", KICKER),
+    ];
+    pub const UNSET: &[&str] = &["useKickChoice", "scatterDirection", "scatterDistance", "kickoffBounds", "touchback"];
 
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+        roll(ctx, e, fx, None)
+    }
+
+    /// `handle_command`: a `UseSkill` naming a skill with `canReduceKickDistance` is the
+    /// answer; then `execute_step`, which asks again without one.
+    pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+        let kick = a.kind == act::USE_SKILL
+            && a.b >= 0
+            && (a.b as usize) < SkillId::COUNT
+            && crate::props::skill_props(SkillId::from_u8(a.b as u8)).has(prop::CAN_REDUCE_KICK_DISTANCE);
+        roll(ctx, e, fx, if kick { Some(a.a != 0) } else { None })
+    }
+
+    /// `execute_step` with `useKickChoice` (`None` while unset).
+    fn roll<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, use_kick: Option<bool>) -> Flow {
         if e.phase & PH_START == 0 {
             return Flow::Continue;
         }
         let start = Coord::unpack(e.p[START]);
         let home = ctx.pos.g.home_playing;
-        // `findKickingPlayer`
+        // Asked before: the kicker stands on his square.
+        if e.p[KICKER] != 0 {
+            let at = word_sq(e.p[KICKER]);
+            let kicker = ctx.pos.board.player_at(at);
+            if kicker == NO_SLOT {
+                return Flow::Unported;
+            }
+            return match use_kick {
+                None => Flow::Continue,
+                Some(used) => scatter(ctx, fx, start, home, at, used),
+            };
+        }
+        let (kicker, kicking_coordinate) = find_kicker(&ctx.pos, home);
+        if kicker != NO_SLOT && ctx.pos.players[kicker as usize].has_prop(prop::CAN_REDUCE_KICK_DISTANCE) {
+            // The skill-use question (the kicker's square is now set).
+            e.p[KICKER] = sq_word(kicking_coordinate);
+            return Flow::Continue;
+        }
+        scatter(ctx, fx, start, home, kicking_coordinate, false)
+    }
+
+    /// `findKickingPlayer`: the kicking team's players in its centre field, else on its line of
+    /// scrimmage; one with `canReduceKickDistance` first, else the first of the team. The kicker
+    /// (`NO_SLOT` for none) and his square (none: the default square).
+    pub(super) fn find_kicker(pos: &crate::state::Position, home: bool) -> (Slot, Coord) {
         let (centre, los) = if home { ((0, 4, 11, 10), (12, 4, 12, 10)) } else { ((14, 4, 25, 10), (13, 4, 13, 10)) };
         let mut kicker = NO_SLOT;
         for bounds in [centre, los] {
             let mut first = NO_SLOT;
             let mut with_kick = NO_SLOT;
             for s in team_slots(home) {
-                let c = ctx.pos.board.coord(s as Slot);
+                let c = pos.board.coord(s as Slot);
                 if c.is_none() || !within(c, bounds.0, bounds.1, bounds.2, bounds.3) {
                     continue;
                 }
                 if first == NO_SLOT {
                     first = s as Slot;
                 }
-                if with_kick == NO_SLOT && ctx.pos.players[s].has_prop(prop::CAN_REDUCE_KICK_DISTANCE) {
+                if with_kick == NO_SLOT && pos.players[s].has_prop(prop::CAN_REDUCE_KICK_DISTANCE) {
                     with_kick = s as Slot;
                 }
             }
@@ -562,20 +609,35 @@ pub mod scatter_roll {
                 break;
             }
         }
-        let kicking_coordinate = if kicker != NO_SLOT {
-            ctx.pos.board.coord(kicker)
+        let coord = if kicker != NO_SLOT {
+            pos.board.coord(kicker)
         } else if home {
             Coord::new(0, 7)
         } else {
             Coord::new(25, 7)
         };
-        if kicker != NO_SLOT && ctx.pos.players[kicker as usize].has_prop(prop::CAN_REDUCE_KICK_DISTANCE) {
-            // The skill-use dialog.
-            return Flow::Unported;
-        }
+        (kicker, coord)
+    }
+
+    /// The d8 and the d6 (a d3 with Kick used), the ball, the touchback.
+    fn scatter<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, start: Coord, home: bool, kicking_coordinate: Coord, use_kick: bool) -> Flow {
         let dir_roll = ctx.dice.scatter_direction();
+        let raw_distance = if use_kick { ctx.dice.d3(RollKind::Kickoff) } else { ctx.dice.d6(RollKind::Kickoff) };
+        land(ctx, fx, start, home, kicking_coordinate, dir_roll, raw_distance)
+    }
+
+    /// The flight of `raw_distance` squares in the direction of `dir_roll` from `start`: the
+    /// ball on its last pitch square, moving, not in play; the touchback; the parameters.
+    pub(super) fn land<D: Dice>(
+        ctx: &mut Ctx<D>,
+        fx: &mut Fx,
+        start: Coord,
+        home: bool,
+        kicking_coordinate: Coord,
+        dir_roll: i32,
+        raw_distance: i32,
+    ) -> Flow {
         let direction = DIRECTIONS[(dir_roll - 1) as usize];
-        let raw_distance = ctx.dice.d6(RollKind::Kickoff);
         let ball_end = start.step(direction, raw_distance as i8);
         let mut distance = raw_distance;
         let mut last_valid = ball_end;
@@ -603,6 +665,90 @@ pub mod scatter_roll {
             fx.publish(ParamKey::KickoffBounds, if home { BOUNDS_HALF_AWAY } else { BOUNDS_HALF_HOME });
         }
         Flow::Next
+    }
+
+    /// `set_parameter`: KICKOFF_START_COORDINATE, not consumed.
+    pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+        if p.key == ParamKey::KickoffStartCoordinate {
+            e.p[START] = p.v as i16;
+            e.phase |= PH_START;
+        }
+        Recv::Pass
+    }
+}
+
+/// bb2025 `StepKickoffScatterRollAskAfter` (the option `askForKickAfterRoll`):
+/// `ffb-engine/src/step/bb2025/kickoff/step_kickoff_scatter_roll_ask_after.rs`.
+///
+/// Ported whole: the d8 and the d6 are rolled first and the kicker found (as
+/// [`scatter_roll::find_kicker`]); a kicker with `canReduceKickDistance` is asked then (the
+/// step waits); any `UseSkill` is the answer (the engine takes it whatever the skill), any
+/// other command goes on without it. Used, the distance is half the d6, rounded up. Then the
+/// ball lands as in `StepKickoffScatterRoll` (`scatter_roll::land`).
+///
+/// Payload: the kick square with its phase bit; the kicker's square, the direction roll and the
+/// d6 once rolled (all of them are set while the question waits). The choice and what the step
+/// writes when it lands are not held: it leaves in the same run.
+pub mod scatter_roll_ask_after {
+    use super::scatter_roll::{find_kicker, land};
+    use crate::board::NO_SLOT;
+    use crate::dice::{Dice, RollKind};
+    use crate::enums::ParamKey;
+    use crate::geom::Coord;
+    use crate::machine::{Flow, Fx, Param, Recv};
+    use crate::props::prop;
+    use crate::rules::{act, Action, Ctx};
+    use crate::stack::Entry;
+    use crate::steps::pushback::DIR_NAMES;
+    use crate::steps::{sq_word, word_sq, Field, FieldKind};
+
+    pub const START: usize = 0;
+    pub const KICKER: usize = 1;
+    /// The direction roll (1 to 8; 0 = not rolled).
+    pub const DIRECTION: usize = 2;
+    pub const DISTANCE: usize = 3;
+    pub const PH_START: u8 = 1;
+
+    pub const FIELDS: &[Field] = &[
+        Field::new("kickoffStartCoordinate", START, FieldKind::Coord, 0).written(PH_START),
+        Field::square("kickingPlayerCoordinate", KICKER),
+        Field::new("scatterDirection", DIRECTION, FieldKind::Names(&DIR_NAMES), 0).plus_one(),
+        Field::new("scatterDistance", DISTANCE, FieldKind::Int, 0),
+    ];
+    pub const UNSET: &[&str] = &["useKickChoice", "kickoffBounds", "touchback"];
+
+    pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+        execute(ctx, e, fx, None)
+    }
+
+    /// `handle_command`: a `UseSkill` is the choice; then `execute_step`.
+    pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+        execute(ctx, e, fx, (a.kind == act::USE_SKILL).then_some(a.a != 0))
+    }
+
+    fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, choice: Option<bool>) -> Flow {
+        if e.phase & PH_START == 0 {
+            return Flow::Continue;
+        }
+        let start = Coord::unpack(e.p[START]);
+        let home = ctx.pos.g.home_playing;
+        if e.p[DIRECTION] == 0 {
+            // Phase 1: the rolls, the kicker, the question.
+            let dir_roll = ctx.dice.scatter_direction();
+            let distance = ctx.dice.d6(RollKind::Kickoff);
+            let (kicker, kicking_coordinate) = find_kicker(&ctx.pos, home);
+            if kicker != NO_SLOT && ctx.pos.players[kicker as usize].has_prop(prop::CAN_REDUCE_KICK_DISTANCE) {
+                e.p[DIRECTION] = dir_roll as i16;
+                e.p[DISTANCE] = distance as i16;
+                e.p[KICKER] = sq_word(kicking_coordinate);
+                return Flow::Continue;
+            }
+            return land(ctx, fx, start, home, kicking_coordinate, dir_roll, distance);
+        }
+        // Phase 2, after the question.
+        let distance = e.p[DISTANCE] as i32;
+        let distance = if choice == Some(true) { (distance + 1) / 2 } else { distance };
+        land(ctx, fx, start, home, word_sq(e.p[KICKER]), e.p[DIRECTION] as i32, distance)
     }
 
     /// `set_parameter`: KICKOFF_START_COORDINATE, not consumed.
@@ -1974,14 +2120,91 @@ mod tests {
             assert_eq!(p[1], (ParamKey::Touchback, !inside as i32));
             assert_eq!(p.get(2).copied(), inside.then_some((ParamKey::KickoffBounds, BOUNDS_HALF_AWAY)));
         }
-        // a kicker with Kick: the dialog
-        let mut c = ctx();
-        stand(&mut c, 5, Coord::new(6, 6));
-        c.pos.players[5] = with_prop(prop::CAN_REDUCE_KICK_DISTANCE);
-        let mut e = Entry::new(StepId::KickoffScatterRoll);
-        scatter_roll::set_param(&mut e, &Param { key: ParamKey::KickoffStartCoordinate, v: Coord::new(19, 7).pack() as i32 });
-        assert_eq!(scatter_roll::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
-        assert_eq!(c.dice.calls, 0);
+    }
+
+    /// step_kickoff_scatter_roll.rs `kick_skill_player_waits_for_choice`,
+    /// `kick_skill_player_preferred_over_earlier_non_kick_player_in_same_bounds`: a kicker with
+    /// Kick is asked first (no die), a command that is not the Kick answer asks again; used, the
+    /// distance is a d3, declined a d6.
+    #[test]
+    fn a_kicker_with_kick_is_asked_first() {
+        use crate::enums::SkillId;
+        let kick = SkillId::Kick as i32;
+        assert!(crate::props::skill_props(SkillId::Kick).has(prop::CAN_REDUCE_KICK_DISTANCE));
+        for (used, seed) in [(true, 3u64), (false, 3), (true, 11)] {
+            let mut c = Ctx { pos: Position::blank(), dice: SeededDice::new(seed), path: Path::EMPTY };
+            stand(&mut c, 3, Coord::new(5, 6));
+            stand(&mut c, 5, Coord::new(6, 6));
+            c.pos.players[5] = with_prop(prop::CAN_REDUCE_KICK_DISTANCE);
+            let mut e = Entry::new(StepId::KickoffScatterRoll);
+            let from = Coord::new(19, 7);
+            scatter_roll::set_param(&mut e, &Param { key: ParamKey::KickoffStartCoordinate, v: from.pack() as i32 });
+            assert_eq!(scatter_roll::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+            // the Kick player, not the first of the team
+            assert_eq!(crate::steps::word_sq(e.p[scatter_roll::KICKER]), Coord::new(6, 6));
+            assert_eq!(c.dice.calls, 0);
+            // another command, and an answer for another skill: asked again
+            for a in [Action::new(act::END_TURN, 0, 0), Action::new(act::USE_SKILL, 1, SkillId::Block as i16)] {
+                assert_eq!(scatter_roll::command(&mut c, &mut e, &a, &mut Fx::new()), Flow::Continue);
+            }
+            assert_eq!(c.dice.calls, 0);
+            let mut probe = SeededDice::new(seed);
+            let dir = crate::steps::catch_scatter_throw_in::DIRECTIONS[(probe.scatter_direction() - 1) as usize];
+            let dist = if used { probe.d3(crate::dice::RollKind::Kickoff) } else { probe.d6(crate::dice::RollKind::Kickoff) };
+            let end = from.step(dir, dist as i8);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(scatter_roll::command(&mut c, &mut e, &Action::new(act::USE_SKILL, used as i16, kick as i16), &mut fx), Flow::Next);
+            assert_eq!(c.dice, probe);
+            if end.is_on_pitch() {
+                assert_eq!(c.pos.g.ball, end);
+            }
+            assert_eq!(published(&fx)[0], (ParamKey::KickingPlayerCoordinate, Coord::new(6, 6).pack() as i32));
+        }
+    }
+
+    /// step_kickoff_scatter_roll_ask_after.rs: the d8 and the d6 first; a Kick kicker is asked
+    /// then, any UseSkill answers (used: half the d6, rounded up), any other command goes on
+    /// without Kick; without a Kick kicker the ball lands at once.
+    #[test]
+    fn ask_after_rolls_first_and_halves_the_distance() {
+        use scatter_roll_ask_after as s;
+        let from = Coord::new(19, 7);
+        for (kick, answer, seed) in [(true, Some(true), 3u64), (true, Some(false), 3), (true, None, 5), (false, None, 7)] {
+            let mut c = Ctx { pos: Position::blank(), dice: SeededDice::new(seed), path: Path::EMPTY };
+            stand(&mut c, 5, Coord::new(6, 6));
+            if kick {
+                c.pos.players[5] = with_prop(prop::CAN_REDUCE_KICK_DISTANCE);
+            }
+            let mut e = Entry::new(StepId::KickoffScatterRollAskAfter);
+            assert_eq!(s::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+            s::set_param(&mut e, &Param { key: ParamKey::KickoffStartCoordinate, v: from.pack() as i32 });
+            let mut probe = SeededDice::new(seed);
+            let dir_roll = probe.scatter_direction();
+            let d6 = probe.d6(crate::dice::RollKind::Kickoff);
+            let mut fx = Box::new(Fx::new());
+            let flow = s::start(&mut c, &mut e, &mut fx);
+            assert_eq!(c.dice, probe);
+            let dist = if kick {
+                assert_eq!(flow, Flow::Continue);
+                assert_eq!((e.p[s::DIRECTION] as i32, e.p[s::DISTANCE] as i32), (dir_roll, d6));
+                assert_eq!(crate::steps::word_sq(e.p[s::KICKER]), Coord::new(6, 6));
+                let a = match answer {
+                    Some(used) => Action::new(act::USE_SKILL, used as i16, crate::enums::SkillId::Block as i16),
+                    None => Action::new(act::END_TURN, 0, 0),
+                };
+                assert_eq!(s::command(&mut c, &mut e, &a, &mut fx), Flow::Next);
+                if answer == Some(true) { (d6 + 1) / 2 } else { d6 }
+            } else {
+                assert_eq!(flow, Flow::Next);
+                d6
+            };
+            assert_eq!(c.dice, probe);
+            let end = from.step(crate::steps::catch_scatter_throw_in::DIRECTIONS[(dir_roll - 1) as usize], dist as i8);
+            if end.is_on_pitch() {
+                assert_eq!(c.pos.g.ball, end);
+            }
+            assert_eq!(published(&fx)[0], (ParamKey::KickingPlayerCoordinate, Coord::new(6, 6).pack() as i32));
+        }
     }
 
     /// step_kickoff_return.rs `no_kickoff_return_player_advances`, `touchback_skips_the_window`,

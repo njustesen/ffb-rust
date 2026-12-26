@@ -2,7 +2,7 @@
 
     python -I docs/fast/tools/gen_coverage_matchups.py [OUT_DIR]   (default D:/ffb_fast/runs/matchups)
 
-Writes bias.txt, skill.txt, options.txt, star.txt, inducement.txt, inducement_same.txt. Every line
+Writes bias.txt, skill_dir.txt (skill.txt until 12-26), options.txt, star.txt, inducement.txt, inducement_same.txt. Every line
 is `HOME[+star.X] AWAY[+star.Y] A-B [opts=k=v,..]` (crates/ffb-fast-bridge/src/jobs.rs). The seeds
 are fixed: each cell its own range from the suite seed map (scripts/seed_map.py, head revision),
 the same on every run:
@@ -74,17 +74,36 @@ def bias():
 
 
 # --- skill ------------------------------------------------------------------------------------
+def squad_dir(sq):
+    """`sq@data/teams_skills` / `sq@data/teams_stats`: the squad directory named on the side.
+
+    12-26: a line with no star, options or `@dir` was a plain job, built by
+    `harness::new_oracle_game`, which reads FFB_TEAMS_DIR (data/teams) whatever the name and fell
+    back to the lineman team for a squad name: those cells played lineman games. The runner now
+    treats a `_sk` / `_st` name as not plain and stops on a side fielded as the fallback; the
+    explicit directory stays for older binaries and the stand-alone start.
+    """
+    if sq.endswith("_sk"):
+        return f"{sq}@data/teams_skills"
+    if sq.endswith("_st"):
+        return f"{sq}@data/teams_stats"
+    return sq
+
+
 def skill():
     hires = json.load(open(os.path.join(REPO, "data", "teams_skills", "star_hires.json"), encoding="utf-8"))["bb2025"]
     hunts = json.load(open(os.path.join(REPO, "data", "teams_skills", "seed_hunts.json"), encoding="utf-8"))["bb2025"]
     lines = []
     for sq in squads("teams_skills") + squads("teams_stats"):
-        home = sq + (f"+{hires[sq]}" if sq in hires else "")
-        lines.append(f"{home} {sq} {seeds('skill', f'bb2025 {sq}')}   # skill")
+        if sq in hires:
+            lines.append(f"{sq}+{hires[sq]} {sq} {seeds('skill', f'bb2025 {sq}')}   # skill")
+        else:
+            lines.append(f"{squad_dir(sq)} {squad_dir(sq)} {seeds('skill', f'bb2025 {sq}')}   # skill")
     for sq, ranges in sorted(hunts.items()):
-        home = sq + (f"+{hires[sq]}" if sq in hires else "")
+        home = f"{sq}+{hires[sq]}" if sq in hires else squad_dir(sq)
+        away = sq if sq in hires else squad_dir(sq)
         for r in ranges:
-            lines.append(f"{home} {sq} {r}   # skill hunted seed")
+            lines.append(f"{home} {away} {r}   # skill hunted seed")
     return lines
 
 
@@ -178,7 +197,8 @@ def options():
         sq = squad_for(OPTION_SKILL.get(name))
         cells.append((sq, sq, f"{name}={value}", f"{name}={value}"))
     cells.append(("human_sk", "human_sk", "overtime=true,overtimeGoldenGoal=true", "overtime+overtimeGoldenGoal"))
-    cells.append(("old_world_alliance_treeman_sk", "old_world_alliance_treeman_sk", "", "pileDriver"))
+    # (No options: the squad directory is named, see `squad_dir`.)
+    cells.append((squad_dir("old_world_alliance_treeman_sk"), squad_dir("old_world_alliance_treeman_sk"), "", "pileDriver"))
     cells.append(("halfling_sk", "snotling_sk", "inducementPrayersAvailableForUnderdog=true", "prayers"))
     lines = []
     for i, (h, a, opts, label) in enumerate(cells):
@@ -209,7 +229,8 @@ def inducement(start):
 def main():
     os.makedirs(OUT, exist_ok=True)
     write("bias.txt", bias())
-    write("skill.txt", skill())
+    # skill_dir.txt since 12-26 (skill.txt's plain squad lines had played the lineman fallback).
+    write("skill_dir.txt", skill())
     write("star.txt", star())
     opt, end = options()
     write("options.txt", opt)

@@ -23,7 +23,7 @@
 //! | `Position::target` (status, selected, committed, old state, used skills) | hash | |
 //! | `Position::folded_blitz_target` | hash | |
 //! | `Position::acting` (slot, action, current move, strength, old state, flags, used skills, Wisdom target) | hash | |
-//! | `TurnData` (turn number, the five re-roll counts, the three apothecary counts, leader state, acted set, inducement bits, chefs, bribes, bribes used, argue bonus, bribery left, added cheerleaders and coaches, cheering fans assist, KO recovery bonus, wizard uses, rock uses, Biased Referees) | hash | |
+//! | `TurnData` (turn number, the five re-roll counts, the three apothecary counts, leader state, acted set, inducement bits, chefs, bribes, bribes used, argue bonus, bribery left, added cheerleaders and coaches, cheering fans assist, KO recovery bonus, wizard uses, rock uses, Biased Referees, Mortuary Assistant and Plague Doctor regeneration uses left) | hash | |
 //! | `TurnData::flags` but `TURN_STARTED` | hash | |
 //! | `TurnData::flags` bit `TURN_STARTED` | skip (c) | only written (`set_flag(TURN_STARTED, ..)`), never read; the engine's state string prints it |
 //! | `TurnData::blitzing` | skip (c) | "no rule reads it; carried so the two engines can be compared" (`state.rs`); only written |
@@ -34,7 +34,8 @@
 //! | `Board::top`, `count`, `tz`, `occ`, `busy` | skip (b) | derived from coordinates, states and stamps by the setters (`Board::check`) |
 //! | `Board::chomps` (the pairs in order, so the count) | hash | |
 //! | `Position::players`: which table of the match's family (raise cells, tracked grant, Wisdom grant) | hash | a raise or a grant moves the position to another table |
-//! | `Position::players`: the match's root table (every `PlayerData` field, `star` included), its raise candidates and grants | skip (d) | fixed for the match (`players.rs`: nothing writes a table) |
+//! | `Position::players`: which table, by its address (`Players::identity`; 0 in a test build, whose positions own their tables) | hash | the pre-game remakes the match's table (a prayer's skill, a hire, a rookie: `Players::remade`) without a cell or a grant; tables live for the process, one per content |
+//! | `Position::players`: the table's contents (every `PlayerData` field, `star` included), its raise candidates, hire candidates (`players::Hires`) and grants | skip (d) | a table is never written (`players.rs`); a changed table is another table, which its address tells apart |
 //! | `Position::used` of a slot that holds a player (a square or a state) | hash (the slots with a skill used) | |
 //! | `Position::used` of a slot with neither square nor state | skip (c) | no rule reaches such a slot: rules find players by square, by state, or by a slot another field names, and those slots hold players |
 //! | `Position::move_squares` (the squares in order, with dodge and rush minima) | hash | read by `StepInitMoving`, `StepMove` and `StepTrickster` (the first square) |
@@ -212,7 +213,9 @@ fn turn(h: &mut H, t: &TurnData) {
         | b(t.ko_recovery_bonus) << 16
         | b(t.wizards) << 24
         | b(t.rocks) << 32
-        | b(t.biased_refs) << 40);
+        | b(t.biased_refs) << 40
+        | b(t.mortuary_left) << 48
+        | b(t.plague_regen_left) << 56);
 }
 
 #[inline(always)]
@@ -478,6 +481,9 @@ fn players(h: &mut H, pos: &Position) {
     let p = &pos.players;
     let cell = p.cell();
     h.w(cell[0] as u64 | (cell[1] as u64) << 8 | grant(p.grant()) << 16 | grant(p.wisdom()) << 32);
+    // Which table (its address; 0 in a test build): the pre-game remakes the table of the match
+    // (a prayer's skill, a hire, a rookie) without a cell or a grant.
+    h.w(p.identity());
     // (`Position::used`: per player, with his slot in `board`.)
 }
 
@@ -705,6 +711,8 @@ mod tests {
             ("wizard uses", |g| g.pos.turn[0].wizards = 1),
             ("rock uses", |g| g.pos.turn[1].rocks = 1),
             ("Biased Referees", |g| g.pos.turn[0].biased_refs = 1),
+            ("Mortuary Assistant uses", |g| g.pos.turn[0].mortuary_left = 1),
+            ("Plague Doctor regeneration uses", |g| g.pos.turn[1].plague_regen_left = 1),
             ("player square", |g| g.pos.board.set_coord(3, Coord::new(12, 7))),
             ("player state", |g| g.pos.board.set_state(40, PState(PRONE | BIT_ACTIVE))),
             ("player state removed", |g| g.pos.board.remove(5)),
@@ -843,6 +851,8 @@ mod tests {
             ("prayers cost", |g| g.pos.g.pregame.prayers_cost = 1),
             ("pregame flags", |g| g.pos.g.pregame.flags ^= crate::state::pg::ALWAYS_USE_TREASURY),
             ("pregame flag prayer roll 8", |g| g.pos.g.pregame.flags ^= crate::state::pg::PRAYER_ROLL_8),
+            ("pregame flag Blessing of Nuffle (bit 8)", |g| g.pos.g.pregame.flags ^= crate::state::pg::BLESSING_OF_NUFFLE),
+            ("pregame flag more riotous rookies away (bit 10)", |g| g.pos.g.pregame.flags ^= crate::state::pg::ADD_LINEMEN_MORE_AWAY),
             ("inducement cost", |g| g.pos.g.pregame.costs[1][crate::state::ity::N - 1] = 5),
             ("inducement cost of the home team", |g| g.pos.g.pregame.costs[0][0] = 7),
             ("current phase high bit (the INIT_* bits of BuyInducements)", |g| {

@@ -6,6 +6,109 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-26 merged: fast-core-legal + fast-core-start merged; the skill set fields its squads; Kick, Pile Driver, Lone Fouler / Old Pro fouls, the ask-after kick
+
+`origin/fast-core-ind` (fast-core-legal and fast-core-start in it) merged; then one porting
+round. Every run in ledger mode with the cache (`--ledger --cache D:/ffb_fast/cache2`,
+7 threads, `--agent both`). "merged" = runs `m16_<set>` (the merge plus the team guard below,
+cold: every recording made afresh, because `jobs.rs` and `harness.rs` are slow-key files);
+"final" = runs `m16f_<set>` (the code of this section, warm: 100 % cache hits, the fast side
+live). The merges: `m16_merge_merged.txt`, `m16_merge_final.txt`.
+
+**The skill set played lineman teams (defect, fixed).** A plain matchup line (no star, no
+options, no `@dir`) went through `harness::new_oracle_game`, which reads `FFB_TEAMS_DIR`
+(`data/teams`); a `_sk` / `_st` squad is not there, so `make_team` fell back to the lineman
+team. 32 of the 44 lines of `skill.txt` (320 of 431 games per agent), two cells of
+`forced.txt` and the Pile Driver cell of `options.txt` were lineman games; the other sets
+were not affected (bias, star, full: roster names; inducement and the other options cells:
+not plain). Fixes: `Side::is_plain` is false for a side with a team directory;
+`gen_coverage_matchups.py` writes `@data/teams_skills` on every non-star side (new file
+`skill_dir.txt`, the set's file from now on; `skill.txt` stays as the record of the
+defect), `forced.txt` and `options.txt` got the directory; the guard
+`jobs::not_the_fallback` stops a run when a named team (other than `lineman` /
+`teamLinemanParity*`) builds the lineman team (`jobs::is_lineman_team`), and the test
+`a_squad_line_fields_its_squad_and_an_unknown_name_stops` holds it. The `FFB_HOME_STAR` race
+(fast-core-start's `every_star_builds_the_bridges_position`): `harness::new_oracle_game` now
+takes `jobs::TEAMS` like every other team build, and `jobs::make_team` is the locked
+`make_team` for tests; the race is closed for every caller that goes through them (the
+`#[ignore]` on that test can come off once it calls `jobs::side_team` / `jobs::make_team`).
+
+Before → after for the skill set: with lineman teams (Task 1, `m14_skill_final2`) 7 → 2
+OUTs at 100.00 %; with the squads fielded the merge played 862 games at 96.79 % native with
+21,021 OUTs (20,802 the converter's "KickoffScatterRoll.kickingPlayerCoordinate is set": every
+Kick kick-off, Chaos Ogre / Chaos Troll / Imperial Nobility; then KickoffScatterRoll 62,
+EndBlocking 55 + 16 (Pile Driver; Multiple Block), Multiple Block 41, Foul 20, ...), and
+**one difference** once the fouls were played (old_world_alliance_ogre_sk seed 31024: Lone
+Fouler's LONE_FOULER_DOUBLE_OR_STALLING offer on a broken double, fixed below). Final: 96
+OUTs at 99.98 %, 0 differences.
+
+Ported:
+
+- Kick (`canReduceKickDistance`) in StepKickoffScatterRoll: the skill-use question before the
+  dice (the kicker's square held as `kickingPlayerCoordinate` while it waits), a d3 when used.
+- StepKickoffScatterRollAskAfter (`askForKickAfterRoll`, new module
+  `kickoff::scatter_roll_ask_after`): the d8 and d6 first, then the question; any UseSkill
+  answers, used = half the d6 rounded up; any other command goes on without Kick.
+- Pile Driver: StepEndBlocking's question (MOVING attacker with `canFoulAfterBlock`, regular
+  block, a knocked-down player left, no Blitz turn; `SelectPlayer` / `SelectNone`), the
+  action becomes FOUL and `seqs::pile_driver` is pushed; new steps StepPileDriver (the
+  chainsaw question, the target becomes the defender, USING_CHAINSAW) and
+  StepDropActingPlayer (`steps/pile_driver.rs`, `steps/drop_acting_player.rs`).
+- The fouler's injury modification (Old Pro, Lone Fouler, ...) no longer refuses the foul
+  outright: `handle_foul` refuses after the armour dice only when `armour_may_fire`, after the
+  injury dice only when `injury_may_fire`. Lone Fouler's armour gate follows the newest
+  revision: an unbroken armour, a broken double, or a possible stalling roll
+  (`move_dodge::stalling_roll_at_end_of_turn`).
+
+All final runs have 0 differences and 0 panics.
+
+| set | games | native % merged → final | OUTs merged → final | top hand-backs final |
+|---|---|---|---|---|
+| bias | 492 | 100.00 → 100.00 | 2 → 2 | BlockChainsaw 1; PickUp 1 |
+| skill (`skill_dir.txt`) | 862 | 96.79 → 99.98 | 21,021 → 96 | Multiple Block 57 (BlockRollMultiple 20, declarations 21, EndBlocking.playerIdsHit 16); Foul 17 (modification may fire); CatchScatterThrowIn 6 (Monstrous Mouth); Apothecary 5 (failed Regeneration with a skill / Pro re-roll) |
+| options | 1,000 | 99.96 → 99.97 | 300 → 198 | EndTurn 59 (overtime tie); RightStuff 29; DedicatedFans 28; PenaltyShootout 25 ×2; CatchScatterThrowIn 21 |
+| star | 6,560 | 99.99 → 99.99 | 548 → 526 | Foul 49; MoveDodge 31; GoForIt 28; Stab 28; ViciousVines 28; FuriousOutburst 25 ×4 |
+| inducement | 200 | 99.97 → 99.97 | 25 → 21 | TrapDoor 5; Multiple Block 6 |
+| inducement_same | 20 | 99.97 → 99.97 | 4 → 4 | RightStuff 2; TrapDoor 2 |
+| forced | 720 | 99.94 → 99.96 | 290 → 173 | Multiple Block 85; EndBlocking 28; Foul 22 |
+| full | 13,612 | 100.00 → 100.00 | 0 → 0 | none |
+
+Ledger zeros (merged → final): steps native 150 → 153 of 178 (never reached 6 → 6, handed back
+22 → 19); skills 139 → 141 of 176 (never reached 23 → 23, handed back 14 → 12); options 48 of
+103; stars 63 of 63; inducements 15 of 17; prayers 16 of 16; kick-off results 11 of 11;
+prompts never native 11 → 10 of 86; reports never native 9 of 124. `--cache-confirm` on
+inducement_same (final): 20 of 20 confirmed, 0 mismatches. Stand-alone start (`fast-bench
+--standalone`, final build): lineman v lineman seeds 1-20, 20 games, 18,885 decisions,
+0 differences; the matrix sample (41 team files paired, lineman v human, human v human) seeds
+101-103, 129 games, 121,452 decisions, 0 differences, 4 stops (the random agent's Juggernaut
+loop).
+
+Tests (final): ffb-fast 1,294 passed, 4 ignored (+ source checks 3); ffb-fast-start 4;
+ffb-fast-io 1; ffb-fast-bridge 87 passed, 4 ignored (+ bridge source checks 2). After the
+final runs one test-only edit went into `jobs.rs` (the defect assertion of the squad test
+read the process environment, which other tests share, and was taken out); `jobs.rs` is a
+slow-key file, so the next cached run records afresh.
+
+Speed A/B (`--speed --verify-fastpath`, lineman v lineman, seeds 1-20, reps 100, three
+alternating pairs, apply_mean ns): before the merge (`ffb-fast-prev-wt` at 48deada5b)
+195.5 / 196.0 / 199.3 (mean 196.9), after 193.3 / 203.0 / 201.9 (mean 199.4): +1.3 %, inside
+the 3 % gate; both builds read ~195 on this machine now, so the 130 → 200 ns spread of the
+12-25 readings was load. Again with the final build of this section: before 183.3 / 175.5 /
+180.9 (mean 179.9), after 176.2 / 186.3 / 184.6 (mean 182.4): +1.4 %; FASTPATH 87.5 %,
+0 mismatches. Sizes: Position 4,400 → 4,512 bytes, Machine 3,368 → 3,368, Ctx
+4,528 → 4,640.
+
+Still too big for this round: Multiple Block (the engine's multiblock family, ~200 KB), the
+injury-modification dialog of StepHandleDropPlayerContext (the alternate context and its
+dice: the Foul and `injuryResult.modifiedInjuryContext` hand-backs), overtime and the
+penalty shoot-out, Dedicated Fans.
+
+No new entry refusal; new run-time refusals: StepEndBlocking's Pile Driver use without a
+target, StepDropActingPlayer's drop that `drop_player` does not hold. No new action code,
+injury kind, overlay kind, option bit or state field; new payloads: StepPileDriver (target,
+phase / chainsaw bits), StepKickoffScatterRollAskAfter (start, kicker, direction, distance),
+StepKickoffScatterRoll's kicker word; StepEndBlocking's `usingPileDriver` bits are now live.
+
 ## 12-25 merged: fast-core-ind merged, cache v2, Black Ink, The Flashing Blade, the foul at InitMoving
 
 `origin/fast-core-ind` (the inducement rounds) merged into fast-core; cache v2 (branch
@@ -185,6 +288,107 @@ module doc). No new hidden-field exclusion. New action codes 53, 54, 55; new inj
 (BLASTIN), 32 (TREACHEROUS); no new overlay kind, option bit or Scalars field. Payload changes:
 PlaceBall's carrier (slot + 1), EndPassing's `PH_SNATCHER_SET`, Trickster's target in TRIGGER,
 the new Treacherous and Blastin payloads.
+
+## 12-25 inducement round 3: the hires, the player prayers, Igor, the Plague Doctor, Riotous Rookies
+
+Branch `fast-core-ind`, on cache v2 (see "Cache v2" below; build.rs, cache.rs, cache_run.rs and
+bin/fast_bench.rs taken from the cache worktree, ledger.rs merged by hand; this branch's cache
+is `D:/ffb_fast/cache_ind2`). All runs `--threads 6`, final runs `r3f_*` (the six sets with
+`--ledger --cache D:/ffb_fast/cache_ind2`). Another agent's fast-bench ran on the machine during
+the full matrix and the star set, so those wall times are not speed figures. What changed:
+
+- StepBuyInducements hires (`add_star_players`, `add_staff`, `add_mercenaries`): the bridge
+  maps each hire into the command's path after the purchases (a square (`HIRE_X` 100 + code,
+  skill) and a square with the 16-bit position key; codes `hcode::STAR` 1, `STAFF` 2,
+  `MERCENARY` 3, `MERCENARY_SKILL` 4). The candidates are built by the conversion at the start
+  of the game from the team's roster with the engine's own `Player::from_position` (a mercenary
+  with the type MERCENARY, Loner and the extra cost; his extra skill added by `merc_skill` as
+  `Player::add_skill` does) and held in the table side (`players::Hires` inside `Raise`, never
+  copied with the position, not compared: derived). A hire takes the team's next slot as a
+  RESERVE in his box, the table is remade (`Players::remade`), a star / infamous staff member
+  gets his `mvp_ineligible` bit. A double hire without `allowStarOnBothTeams` /
+  `allowStaffOnBothTeams` removes the other team's player of that type and name (charged all
+  the same); the later slots of that team close up (`board::remove_and_close`, new, additive),
+  the per-slot masks (`mvp_ineligible`, leaders, zapped, acted) shift with them. The second
+  dialog's entry refusal ("the gold the first team spent is not in the stack JSON") no longer
+  happens: the fast core now plays the first dialog with hires itself.
+- The seven player prayers and the prayer dialog's second run (`prayer.rs`): Stiletto, Iron Man,
+  Knuckle Dusters, Bad Habits, Greasy Cleats, Blessed Statue / Blessing of Nuffle
+  (`pg::BLESSING_OF_NUFFLE`, a `Pregame::flags` bit 8, now a u16), Intensive Training (the
+  player's Intensive Training count per slot, `Hires::trainable_slots`; unknown after a
+  mercenary's extra skill → handed back). The player choice is the new action code
+  `act::PRAYER_CHOICE` 69. The table is remade for the granted skills (`players::set_remake`).
+- Igor: the Mortuary Assistant / Plague Doctor offer after a failed Regeneration
+  (WAIT_FOR_IGOR_USE, `apothecary.rs` `igor_answer`), their uses as new `TurnData` fields
+  `mortuary_left`, `plague_regen_left` (i8 each, codec + randomized test). The Plague Doctor as
+  the apothecary used (`use_apo` with PLAGUE: a plague doctor and a use of the inducement
+  spent) is ported too.
+- StepRiotousRookies (`riotous_rookies.rs` rewritten): per team with the ADD_LINEMEN
+  inducement, d3 + d3 + 1 rookies of the rookie position (`collections_shuffle` of the
+  positions of quantity 12 or 16, the first; a d4 gender per rookie), each the engine's
+  `from_position` + RiotousRookie + Loner + JOURNEYMAN, a RESERVE in his box (candidates in
+  `Hires::rookie`). A value other than 1 (new `pg::ADD_LINEMEN_MORE_HOME` / `_AWAY`, bits 9,
+  10) hands back.
+- `PlayerData::trainable` is gone (moved to `Hires::trainable_slots`, table side).
+
+All runs have 0 differences and 0 panics.
+
+| Set | before (r2_*) | final (r3f_*) | final wall (cold / warm) |
+|---|---|---|---|
+| full matrix | 100.00 %, 0 OUTs | 100.00 %, 0 OUTs | 2,538.8 s (cold, shared machine) |
+| bias | 99.99 %, 20 | 99.99 %, 20 | 106.2 s / 3.5 s |
+| skill | 100.00 %, 17 | 100.00 %, 17 | 173.9 s / 6.0 s |
+| options | 99.96 %, 293 | 99.97 %, 251 | 133.4 s (engine side recorded, reconverted) / 6.7 s |
+| star | 99.98 %, 1,001 | 99.98 %, 1,001 | 1,309.4 s (cold, shared machine) / 47.4 s |
+| inducement | 99.61 %, 562 | 99.93 %, 84 | 31.2 s / 1.3 s |
+| inducement_same | 99.62 %, 54 | 99.97 %, 4 | 3.6 s / 0.2 s |
+
+The full matrix warm, with `--ledger` (`r3w_full_ledger`): 91.9 s, 100.00 %, 0 OUTs.
+`--cache-confirm` on inducement_same (`r3c_same`): 20 confirmed, 0 mismatches. A first
+confirm run found 20 mismatches, all in the order of the itemised inducement rows (the set's
+map order, which `ledger::set_counts` now sorts); the two inducement sets were re-recorded
+after the fix (their key directories removed). The other recordings of `cache_ind2` keep the
+map order of their purchase intervals, and `ledger.rs` is in neither cache key, so a confirm
+run of those sets can report the same harmless mismatches until they are recorded again (the
+ledger counts are the same either way).
+
+Gone from the inducement sets: the BuyInducements hand-backs and the second dialog's entry
+refusal (the games that hire a star, a mercenary or staff), the prayer hand-backs (inducement
+26 + 36 + 18, same 8 + 2 in r2), the Apothecary hand-backs (the Plague Doctor used as the
+apothecary, 12 + 2 "choice between two results" in the round's mid run). Left in the inducement set (84): fast-core's and other areas' steps
+(BloodLust 15, ThenIStartedBlastin 14 + 12, InitFeeding 9 + 4, Bribes' argue state 4, Foul,
+EndBlocking, MissedPass, BlockRollMultiple, Tentacles, GettingEven, RightStuff 2) and of this
+branch's TrapDoor 5 (the re-roll offers of single-die skills, the mascot, an undecided Pro, and
+a Move into the door's wait) and SpecialEffect 2 (a wizard spell's hit on a Stunty with
+"proneInjurystunToKo"). inducement_same: RightStuff 2, TrapDoor 2.
+
+Ledger (`r3_led_merge.txt` over `r3w_full_ledger` and the six `r3f_*` runs; before =
+`r2_led_merge.txt`): inducements 11 → 15 of 17 (mortuaryAssistant, plagueDoctor,
+infamousStaff, starPlayer now native; the two zeros never reached: bugmansXXXXXX and prayers,
+as before); prayers 5 → 16 of 16; steps 146 → 146 native of 178 (never reached 9, handed back
+23: Prayer 10 → 540 native of 540, Prayers and RiotousRookies handed back 238 → 0, CoinChoice
+266 → 28, Apothecary 5,241 → 3,995; no step newly at zero or out of zero); skills 132 → 135 of 176; options 48 of 103; stars 63 of 63;
+kick-off results 11 of 11; prompts never native 12 of 84; reports never native 13 → 9 of 123.
+
+Speed (lineman v lineman, seeds 1-20, reps 100, `--verify-fastpath` 0 mismatches, FASTPATH
+87.5 %, `position` 4504 → 4512 bytes): at the start 196.3 / 194.2 ns apply mean, ratio
+475.2 / 475.5; at the end 196.3 / 193.3 ns, ratio 464.3 / 467.2 (other agents' builds and a
+fast-bench were running at the end).
+
+New state: `TurnData::mortuary_left`, `plague_regen_left` (i8 each, 2 bytes per team);
+`Pregame::flags` u8 → u16 with `pg::BLESSING_OF_NUFFLE` (bit 8), `pg::ADD_LINEMEN_MORE_HOME`
+(9), `pg::ADD_LINEMEN_MORE_AWAY` (10); `PlayerData::star`; the table side `Raise::hires`
+(`players::Hires`: the hire candidates, their keys, names, costs, Intensive Training counts,
+`hireable`, the mercenary skill cost, the both-teams options, the per-slot Intensive Training
+count, kind and name of every player, the rookie candidates) — not in `Position`. All in
+codec.rs and its randomized test. New action code `act::PRAYER_CHOICE` 69 (68 BUY_INDUCEMENTS
+gets the hire squares); no new option bit, injury kind or overlay kind. New entry refusal: an
+inducement of the usage REGENERATION by another name than mortuaryAssistant / plagueDoctor.
+New hidden-field exclusions: none (`Raise` is not compared, as before). Payload changes:
+StepApothecary (status WAIT_FOR_IGOR_USE 6), StepPrayer (the second run, the player choice),
+StepRiotousRookies (rewritten). Not ported: a Riotous Rookies value other than 1, a hire of a
+position with a custom keyword the match lacks or into a full team, a hire that raises infected
+players into a match where none did, the zap's effect, lightning, the Bretonnian Pastries.
 
 ## 12-25 inducement round 2: fast-core's ninth run merged; the purchase, TrapDoor, the prayers
 
@@ -896,7 +1100,7 @@ The sections below are the first run and are kept as they were.
 ```
 python -I docs/fast/tools/gen_coverage_matchups.py D:/ffb_fast/runs/matchups
 fast-bench --diff --matchups D:/ffb_fast/runs/matchups/bias.txt --agent both --threads 4 --coverage-bias 1 --ledger --out D:/ffb_fast/runs/cov_bias
-fast-bench --diff --matchups D:/ffb_fast/runs/matchups/skill.txt --agent both --threads 4 --ledger --out D:/ffb_fast/runs/cov_skill
+fast-bench --diff --matchups D:/ffb_fast/runs/matchups/skill_dir.txt --agent both --threads 4 --ledger --out D:/ffb_fast/runs/cov_skill
 fast-bench --diff --matchups D:/ffb_fast/runs/matchups/options.txt --agent both --threads 4 --ledger --out D:/ffb_fast/runs/cov_options
 fast-bench --diff --matchups D:/ffb_fast/runs/matchups/star.txt --agent both --threads 4 --ledger --out D:/ffb_fast/runs/cov_star
 fast-bench --diff --matchups D:/ffb_fast/runs/matchups/inducement.txt --agent both --threads 4 --coverage-bias 1 --inducement-cash 2000000 --ledger --out D:/ffb_fast/runs/cov_inducement
@@ -909,6 +1113,21 @@ Matchup syntax: `HOME[+star.X][@dir] AWAY[+star.Y][@dir] A-B [opts=k=v,..]`. A n
 `_sk` loads from `data/teams_skills/bb2025`, `_st` from `data/teams_stats/bb2025`, `@dir` from
 a directory under the repository root; `opts=` sets game options on top of the harness baseline.
 Plain lines are the old jobs: same game, same cache path and identity.
+
+**Correction (12-26): until 12-26 the `_sk` / `_st` rule above held only on a line that also had
+a star, options or `@dir`.** A line with none of them was a plain job built by
+`harness::new_oracle_game`, which reads `FFB_TEAMS_DIR` (data/teams) whatever the name and
+silently fell back to the lineman team for a squad name. So the 32 plain squad lines of
+`skill.txt` (320 of its 431 games per agent; the 12 star lines were fine), the two squad cells of
+`forced.txt` (80 games) and the Pile Driver cell of `options.txt` (10 games) played lineman v
+lineman in every differential run before 12-26; the skill set's results below and the "2 OUTs"
+of the 12-25 runs are mostly lineman games. The inducement and option cells with `opts=` or run
+with `--inducement-cash` were not affected (not plain), nor bias, star and full (race names the
+harness finds). Since 12-26: the skill set is `skill_dir.txt` (the squad directory named on
+every side without a star), `forced.txt` and `options.txt` name the directory too, the runner
+treats a `_sk` / `_st` name as not plain (`jobs::Side::is_plain`), and every game fails loudly
+when a side whose name is not `lineman` is fielded as the lineman fallback
+(`jobs::not_the_fallback`).
 
 ## Results per set
 
@@ -1119,6 +1338,10 @@ from the inducement sets, not from reports) are kept in a recording as reports n
 `INDUCEMENT_ROW` with the ledger id as their JSON, and `engine_work` turns them back into
 `inducement` rows, so a `--ledger --cache` run counts them as the live ledger game does. New
 cache dir `D:/ffb_fast/cache2`; the old-format key dirs under `D:/ffb_fast/cache` deleted.
+fast-core-ind had made the same addition its own way (`ledger::INDUCEMENT_ROW` "~inducementRow",
+read back by `ledger::report_rows`); at its third merge (12-26) fast-core's form was kept: the
+rows are computed and sorted in `cache.rs` (the slow key's file), `ledger.rs` only counts them
+and is in neither key, so ledger's duplicate `set_counts` sort and its report arm were dropped.
 
 ## Cache
 

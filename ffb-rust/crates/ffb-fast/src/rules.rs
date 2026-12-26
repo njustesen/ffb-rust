@@ -189,7 +189,7 @@ pub mod act {
     /// it (the Safe Pair of Hands square).
     pub const PLACE_BALL_SQUARE: u8 = 49;
     /// `Action::SelectSkill { skill_id }`: `a` the skill's `SkillId`. Only
-    /// `StepWisdomOfTheWhiteDwarf` takes it.
+    /// `StepWisdomOfTheWhiteDwarf` and `StepPrayer` (Intensive Training) take it.
     pub const SELECT_SKILL: u8 = 50;
     /// `Action::RaidingPartyTarget { coord }`: `a` its `Coord::pack`. Only `StepRaidingParty`
     /// takes it.
@@ -238,6 +238,10 @@ pub mod act {
     /// purchases in the command's order in `Action::path`, each as the square (x = the type,
     /// `state::ity`, y = the count). Only `StepBuyInducements` takes it.
     pub const BUY_INDUCEMENTS: u8 = 68;
+    /// `Action::PlayerChoice` of a prayer's mode, IRON_MAN (`b` = 0), KNUCKLE_DUSTERS (`b` = 1)
+    /// or BLESSED_STATUE_OF_NUFFLE (`b` = 2): `a` = the chosen player's slot,
+    /// `steps::NO_PLAYER` for none. Only `StepPrayer` takes it (`steps::prayer::command`).
+    pub const PRAYER_CHOICE: u8 = 69;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /

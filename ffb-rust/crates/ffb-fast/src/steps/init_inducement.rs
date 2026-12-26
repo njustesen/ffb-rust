@@ -153,6 +153,10 @@ pub mod ty {
     pub const THROW_A_ROCK: i16 = 3;
     /// Any other name: a type of none of the three usages (or no type of the factory).
     pub const OTHER: i16 = 4;
+    /// "mortuaryAssistant" and "plagueDoctor", the types with usage REGENERATION (the answer to
+    /// `StepApothecary`'s WAIT_FOR_IGOR_USE offer); to `StepInitInducement` they are [`OTHER`].
+    pub const MORTUARY_ASSISTANT: i16 = 5;
+    pub const PLAGUE_DOCTOR: i16 = 6;
 
     /// The type of an inducement name.
     pub fn of_name(name: &str) -> i16 {
@@ -160,6 +164,8 @@ pub mod ty {
             "wizard" => WIZARD,
             "weatherMage" => WEATHER_MAGE,
             "throwARock" => THROW_A_ROCK,
+            "mortuaryAssistant" => MORTUARY_ASSISTANT,
+            "plagueDoctor" => PLAGUE_DOCTOR,
             _ => OTHER,
         }
     }
@@ -173,7 +179,7 @@ pub fn command<D: Dice>(_ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         return Flow::Next;
     }
     match t {
-        ty::NONE | ty::OTHER => leave_step(e, fx, true),
+        ty::NONE | ty::OTHER | ty::MORTUARY_ASSISTANT | ty::PLAGUE_DOCTOR => leave_step(e, fx, true),
         ty::WIZARD => {
             // `Wizard.pushSequence(...); leaveStep(false)`
             crate::steps::wizard::wizard(fx);

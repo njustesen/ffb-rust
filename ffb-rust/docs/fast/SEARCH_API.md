@@ -158,10 +158,10 @@ reason for each skip, is the module doc of `crates/ffb-fast/src/state_hash.rs`. 
 |---|---|---|
 | `Ctx` | `path` | `dice` (a: xoshiro state, `calls`, Java stream, `java_calls`) |
 | `Machine` | `current`, waiting, `forwarded`, stack length and every live `Entry` (step, label, flags, phase, p[0..6]) | `bad_gotos` (c), stack slots above the length (b), stack `seg`/`nseg`/`mark` (b) |
-| `Position` | `target`, `folded_blitz_target`, `acting` (8 fields), `used` of every slot that holds a player, `move_squares` (in order: trickster reads the first), `pass_block` (6 fields), players' table identity (raise cells, tracked grant, Wisdom grant) | the root table and its candidates and grants (d); `used` of a slot with neither square nor state (c) |
-| `Scalars` | all of them (about 115 fields: `overlay` entries, `fouling_frenzy`, `under_scrutiny`, `trap_doors`, and `pregame` with its `flags` (`pg::PRAYER_ROLL_8` included) and the inducement costs `costs`) | none |
-| `TurnData` | 27 of 29 fields (`flags` without `TURN_STARTED`; `wizards`, `rocks`, `biased_refs` included) | `blitzing` (c), the `TURN_STARTED` bit (c) |
-| `PlayerData` (the match's tables) | the table's identity only (see `Position`) | every field, `star` included (d: fixed per match) |
+| `Position` | `target`, `folded_blitz_target`, `acting` (8 fields), `used` of every slot that holds a player, `move_squares` (in order: trickster reads the first), `pass_block` (6 fields), players' table identity (raise cells, tracked grant, Wisdom grant, and the table's address, `Players::identity`: the pre-game remakes the table for a prayer's skill, a hire or a rookie) | the tables' contents, raise and hire candidates (`players::Hires`) and grants (d: a table is never written; a changed table is another table); `used` of a slot with neither square nor state (c) |
+| `Scalars` | all of them (about 115 fields: `overlay` entries, `fouling_frenzy`, `under_scrutiny`, `trap_doors`, and `pregame` with its `flags`, a u16 since the third inducement round (`pg::PRAYER_ROLL_8`, `BLESSING_OF_NUFFLE`, `ADD_LINEMEN_MORE_*` included), and the inducement costs `costs`) | none |
+| `TurnData` | 29 of 31 fields (`flags` without `TURN_STARTED`; `wizards`, `rocks`, `biased_refs`, `mortuary_left`, `plague_regen_left` included) | `blitzing` (c), the `TURN_STARTED` bit (c) |
+| `PlayerData` (the match's tables) | the table's identity only (see `Position`) | every field, `star` included (d: a table is never written) |
 | `Board` | per slot: coordinate, state and whether there is one; the order of arrival on a square two players share; `chomps` | arrival stamps as numbers and `arrival_counter` (b), `id_rank` (d), `top`/`count`/`tz`/`occ`/`busy` (b) |
 
 Totals: 1 class-(a) field, 4 class-(b) groups, 4 class-(c) fields and 2 class-(d) groups are
@@ -190,10 +190,13 @@ Tests:
 
 - `state_hash::tests`, unit tests:
   - equal games hash equal;
-  - the flip test: 169 hashed flips each change the hash, and all of them give distinct
+  - the flip test: 173 hashed flips each change the hash, and all of them give distinct
     hashes; 9 skipped flips leave the hash unchanged (12-25, after the merge of the inducement
     and start branches: the wizard and rock uses, the Biased Referees, Fouling Frenzy, Under
-    Scrutiny and the inducement costs were added to the hash, with their flips);
+    Scrutiny and the inducement costs were added to the hash, with their flips; 12-26, after
+    the third inducement round: the regeneration uses left and the high pregame flag bits, and
+    the table's address, which a test build cannot flip: its positions own their tables, so
+    `Players::identity` is 0 there and the address is covered by the bridge's cached-game test);
   - shared-square order counts and the size of a stamp does not;
   - unused stack, move-square and path slots do not count, and a fork into a used buffer
     hashes the same;

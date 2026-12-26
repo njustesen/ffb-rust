@@ -140,6 +140,15 @@ pub(crate) fn report_rows(id: &str, json: Option<&serde_json::Value>, out: &mut 
     out.push(("report", id.to_string()));
 }
 
+// The inducement rows (`set_counts`, `inducement_rows`, `ledger_id`) live in `cache.rs`: a
+// recording keeps them (`INDUCEMENT_ROW`), so they belong to the cache's slow key, and this file
+// does not (an edit of the ledger re-records nothing). The rows are sorted there (the set's own
+// order changes from process to process), so the set itself needs no sort.
+pub use crate::cache::ledger_id;
+pub(crate) use crate::cache::{inducement_rows, set_counts};
+#[cfg(test)]
+use crate::cache::SetCounts;
+
 /// The reports added since `seen`, as (kind, id) rows ([`report_rows`]).
 fn new_reports(g: &GameState, seen: &mut usize) -> Vec<(&'static str, String)> {
     let reports = g.game.report_list.get_reports();
@@ -150,14 +159,6 @@ fn new_reports(g: &GameState, seen: &mut usize) -> Vec<(&'static str, String)> {
     *seen = reports.len();
     out
 }
-
-// The inducement rows (`set_counts`, `inducement_rows`, `ledger_id`) live in `cache.rs`: a
-// recording keeps them (`INDUCEMENT_ROW`), so they belong to the cache's slow key, and this file
-// does not (an edit of the ledger re-records nothing).
-pub use crate::cache::ledger_id;
-pub(crate) use crate::cache::{inducement_rows, set_counts};
-#[cfg(test)]
-use crate::cache::SetCounts;
 
 /// Starts noting the native decisions of a ledger game on this thread ([`note_native`]).
 pub(crate) fn natives_begin() {
@@ -315,7 +316,8 @@ mod tests {
     /// type none, the other team's set apart; a star hired is `starPlayer` once (the set's
     /// `starPlayers`, not again from the roster), and the set ids the denominator names otherwise
     /// take its ids (12-25: `biasedRef`, `bloodweiserBabes`, `starPlayers` had counted as EXTRA
-    /// rows beside the denominator's never-reached ids).
+    /// rows beside the denominator's never-reached ids). A recording keeps a row as the report
+    /// `cache.rs` `INDUCEMENT_ROW`, which `cache::engine_work` gives back as the row alone.
     #[test]
     fn inducements_bought_and_used_are_itemised() {
         let before: SetCounts = (vec![(0, "bribes".into(), 1, 0), (1, "bribes".into(), 1, 0)], 0);

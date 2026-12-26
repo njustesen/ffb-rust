@@ -2,7 +2,7 @@
 
 Date: 2026-12-25. Branch fast-core-start, merged into fast-core on 12-25 (with the public Game
 API, `SEARCH_API.md`, and the inducement purchase of fast-core-ind). Items P1-P10 of
-`PREGAME_DESIGN.md`; of the purchases (P11-P13) the one without hires is played.
+`PREGAME_DESIGN.md`; the purchases (P11-P13) with their hires are played since 12-26.
 
 **For a search: `ffb_fast_start::start_game(home, away, options, seed) -> Result<(Game, Slots), String>`**
 returns the public `ffb_fast::game::Game` at the first decision; fork, apply and hash it as
@@ -91,8 +91,23 @@ mirror), the step waits at the first team's purchase dialog (BUY_INDUCEMENTS); t
 plays BUY_NOTHING and a purchase that hires nobody (`act::BUY_INDUCEMENTS`, the inducement
 round 2 of fast-core-ind). Since the merge (12-25) `buy_inducements.rs` is the one
 StepBuyInducements: `start` (`init`, from this branch), the commands, `swap_team` and the leave
-(from the inducement branch); `buy_inducements_start.rs` is gone. A hire of a star or a
-mercenary is still unported.
+(from the inducement branch); `buy_inducements_start.rs` is gone.
+
+Since the third inducement round's merge (12-26) the purchase hires too (stars, staff,
+mercenaries with and without an extra skill), and the start builds what it reads as the bridge
+does: the table's pre-game view `players::Hires` (each player's Intensive Training count, kind
+and name; each roster position's hire candidate and riotous rookie with their counts; the
+mercenary costs and the both-teams options; `game_start::hires_of`, from the generated
+`PositionRow::{team_kind, team_trainable, hire_kind, hire, hire_trainable, rookie,
+rookie_trainable}`, `RosterRow::positions` and `LINEMAN_TRAINABLE`), the pregame flag
+`pg::BLESSING_OF_NUFFLE`, and `shared_players` is the fast core's table maker
+(`players::set_remake`) for a table the pre-game remakes. So the standalone start plays
+unequal team values with purchases and hires. What is missing for a game with purchases is on
+the agent's side: the fast core has no action generator of its own for the purchase dialog
+(the legal-action worktree's), and the parts of the purchase the fast core does not play
+(`buy_inducements.rs` "Unported": a hire into a full team, a candidate with a custom keyword
+the match lacks, a plague-ridden hire into a match without one, a Riotous Rookies value other
+than 1, and the purchases' own refusals) hand back.
 
 ## Supported inputs
 
@@ -160,7 +175,8 @@ legal-action worktree's).
 ## Known gaps
 
 - Advancement skills and stars (the team-file loader reads them; `build` refuses them).
-- The hires of stars, mercenaries and staff at BuyInducements (the inducement worktree).
+- An action generator for the purchase dialog (the legal-action worktree's); the unported
+  purchases of `buy_inducements.rs`.
 - `fast-bench --standalone` plays the engine live (the differential cache is not used for it).
 - `start` costs about 61 us (the options as strings, the table lookup under a lock); fine once a
   game, not tuned.

@@ -738,6 +738,33 @@ fn foul_build(seq: &mut Builder, params: &FoulParams) {
     seq.add(StepId::EndFouling, &[]);
 }
 
+/// `generator/mixed/pile_driver.rs` `PileDriver::build_sequence` with its target (a slot):
+/// PILE_DRIVER (end SKIP_PILE_DRIVER), the foul's steps, the acting player dropped at
+/// END_FOULING, CATCH_SCATTER_THROW_IN (SKIP_PILE_DRIVER), END_FOULING.
+pub fn pile_driver(fx: &mut Fx, target: Slot) {
+    emit(fx, &templates!(1)[0], |seq| pile_driver_build(seq, target));
+}
+
+fn pile_driver_build(seq: &mut Builder, target: Slot) {
+    let end = Label::END_FOULING;
+    seq.var(StepId::PileDriver, &[(K::GotoLabelOnEnd, Label::SKIP_PILE_DRIVER as i32), (K::PlayerId, target as i32)]);
+    seq.add(StepId::FoulChainsaw, &[(K::GotoLabelOnFailure, Label::APOTHECARY_ATTACKER as i32)]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add(StepId::Foul, &[]);
+    seq.add(StepId::HandleDropPlayerContext, &[]);
+    seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Defender as i32)]);
+    seq.add(StepId::Referee, &[(K::GotoLabelOnEnd, end as i32)]);
+    seq.add(StepId::Bribes, &[(K::GotoLabelOnEnd, end as i32)]);
+    seq.add(StepId::EjectPlayer, &[(K::GotoLabelOnEnd, end as i32)]);
+    seq.jump(end);
+    seq.add_labelled(StepId::Apothecary, Label::APOTHECARY_ATTACKER, &[(K::ApothecaryMode, ApothecaryMode::Attacker as i32)]);
+    seq.add_labelled(StepId::DropActingPlayer, end, &[]);
+    seq.add_labelled(StepId::Apothecary, Label::APOTHECARY_ATTACKER, &[(K::ApothecaryMode, ApothecaryMode::DroppedByOwnPlayer as i32)]);
+    seq.add(StepId::PlaceBall, &[]);
+    seq.add_labelled(StepId::CatchScatterThrowIn, Label::SKIP_PILE_DRIVER, &[]);
+    seq.add(StepId::EndFouling, &[]);
+}
+
 /// `generator/bb2025/punt.rs` `Punt::build_sequence`: INIT_PUNT, the activation (failure END),
 /// PUNT_DIRECTION (end SCATTER_BALL), PUNT_DISTANCE, CATCH_SCATTER_THROW_IN (SCATTER_BALL),
 /// END_PUNT (END).
