@@ -604,6 +604,57 @@ class B; 63001-63720 720 games, 155,453 decisions, 701 over, 18 + 1 class B; 0 o
 0 position differences in all three. The skill set was re-recorded (`f2_skill_rec`): round 3's
 `view.rs` change moved the slow key (7c9bc5667b889269 to 32c995918d83b0db).
 
+**Round 5 (`h1_*`, 12-26): the merge's kinds and prompts.** The 12-26 merge brought Multiple
+Block, Furious Outburst, Quick Bite, the overtime kick-off choice, the penalty shoot-out and
+the Kick 'Em / Vicious Vines blocks. New list rules (direct = listed without a trial, tried
+= listed when a trial on a copy is accepted):
+
+| Kind / prompt | Code form | Rule |
+|---|---|---|
+| 80 `MULTI_BLOCK` | new `Form::Wide` (a in 15 bits: two 7-bit slot+1 fields and the Stab bit 14, b 0) | declared MultipleBlock player: every block target alone and every ordered pair of two, each as a block and (with Stab) as a stab for the first; tried |
+| 81 `BLOCK_CHOICE_FOR_TARGET` | Small | StepBlockRollMultiple: every die of the roll for each target of the roll; tried |
+| 82 `RE_ROLL_FOR_TARGET` | Small | StepBlockRollMultiple, StepDauntlessMultiple, StepFoulAppearanceMultiple: re-roll for target 0, 1, 2 and ACKNOWLEDGE; tried |
+| 90 `FURIOUS_OUTBURST_SQUARE` | SquareA | StepFirstMoveFuriousOutburst: the squares within 1 of the selected opponent; StepSecondMoveFuriousOutburst: within 3 of the mover; with the ends; tried |
+| 100 `KICKOFF_RESULT_CHOICE` | Small | StepKickoffResultRoll (overtime choice): results 2..=12; tried |
+| ACKNOWLEDGE at StepPenaltyShootout | NoCode | tried |
+| StepQuickBite | existing | USE_SKILL yes/no for the on-pitch players with the catch-attack property, SELECT_PLAYER of the candidates the step holds, SELECT_NONE; tried |
+| ACTIVATE FuriousOutburst / MultipleBlock, ACTIVATE_WITH_TARGET KickEmBlock (adjacent, any state) / ViciousVines (two squares) | existing | players with the skill (as Java's client offers them); tried |
+| `USE_MULTI_BLOCK_DICE` at StepBlockRoll | Small | Savage Blow: every non-empty set of the dice in increasing order (`block_roll::pack_indexes`); tried |
+| StepRightStuff | existing | the default answers plus USE_RE_ROLL of the thrown player's own re-roll skills (Halfling Luck), whom `about` does not name; tried |
+
+Two direct rules were corrected from the oracle samples: a declaration given up at once by a
+player who holds a Wisdom of the White Dwarf enhancement while nobody acts takes it away
+(`cleanup_granted_skills_on_deselect`), so it is taken (121 selections of the star slice;
+test `a_wisdom_holder_lists_the_declarations_that_take_it_away`; the bare keg is the
+exception, the step does not deselect him, 10 refused codes); Incorporeal's
+ACTIVATE_SKILL_MOVE is not listed again for the declared mover who already holds it or whose
+skill is used (11 refused codes of the star slice). `legal_bridge.rs` maps every new kind to
+its engine command (`MultiBlock` with the targets' states, `BlockChoice` with a target,
+`UseReRollForTarget` with DAUNTLESS / FOUL_APPEARANCE / none, `FuriousOutburstSquare`,
+`KickOffResultChoice`, `UseMultiBlockDiceReRoll`), so the self-play plays them.
+
+Oracle (direct == trial, `extra_refused` 0 in both): skill set (`h1_oracle_skill1`, 862
+games, 655,604 decisions, 0 differences, 16 OUTs) 655,159 lists, 3 missing (the
+pre-existing ones: two routes and a HAND_OVER-route whose trial ends `Unported
+(CatchScatterThrowIn)`, the Fumblerooskie no-op), 0 extra refused; before round 5 the
+same set missed BlockRollMultiple 20/20 and 11 MultipleBlock declarations. Star slice
+(`h1_star_slice.txt`: the 94 lines of `star.txt` with Grim Ironjaw, Maple Highgrove,
+Nobbla Blackwart or Swiftvine Glimmershard and every k-th other line, 250 lines, 1,000
+games, `h1_oracle_star3`): 758,100 lists, 760,008 decisions, 0 differences, 15 OUTs,
+121 missing before the Wisdom rule (fixed after that run), 0 extra refused. Engine
+self-play on the three 720-game sets (`h1_esp_a/b/c`): 155,511 / 156,395 / 155,409
+decisions, 697 / 694 / 701 over, 23 / 25+1 / 18+1 class B, 0 out of sync, 0 positions
+differ, 0 class A. On the final code: star slice oracle (`h1_oracle_star5`) 0 missing,
+0 extra refused; `--legal-bridge 25` on 30 lines of the star slice (`h1_bridge2`, 120
+games) 32,253 codes, 0 refused by the engine, 0 differ, 163 without an inverse; the full
+matrix (`h1_legal_full`, `--legal` from the cache, 13,612 games, 10,310,090 decisions) 0
+differences, 0 OUTs, 0 refused of 3,633,909,479 codes tried, 33 misses (32 the
+Fumblerooskie no-op, 1 a Pushback PUSH to packed square 2569 by a Juggernaut blitzer, not
+yet explained). No fast-core change was needed: every class-A candidate
+of the three sets is a class-B end (the engine accepts the command and is left without a
+prompt). Not changed: `view.rs` and the other slow-key files (no re-record), no new
+`Position` state, no step file.
+
 ## Capacities
 
 | Buffer | Capacity | Largest seen |
@@ -669,6 +720,10 @@ A list that would pass a capacity returns `Status::Overflow` (never a cut list).
   (`the_dodge_table_is_the_per_square_scan`), a route over the ball carries the pick-up
   (`a_route_over_the_ball_carries_the_pick_up`), the Juggernaut and Saboteur questions, and
   the kick-off choice of the result's mode and size (direct == trial in each).
+  Round 5: the new kinds round trip, the overtime choices, the multiple blocker's target
+  pairs, the Wisdom holder's declarations, Savage Blow's seven dice sets
+  (`a_savage_blow_lists_every_set_of_the_dice`), the thrown player's re-roll skills at
+  StepRightStuff (`a_failed_landing_lists_the_thrown_players_re_roll_skills`).
 - `ffb-fast-bridge` `legal_selfplay::tests`: whole games (lineman, both picks; eight
   team-file games; the two self-play regressions) never meet a refused code.
 - The differential probe (`legal_probe.rs`, `fast-bench --legal`): `legal.txt` per prompt

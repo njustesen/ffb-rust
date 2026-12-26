@@ -50,6 +50,26 @@ fn trial_changes(m: &Machine<Action>, ctx: &Ctx<SeededDice>, a: Action) -> Strin
     part("acting", format!("{:?}", p.acting), format!("{:?}", q.acting));
     part("turn", format!("{:?}", p.turn), format!("{:?}", q.turn));
     part("used", format!("{:?}", p.used), format!("{:?}", q.used));
+    part("move_squares", format!("{:?}", p.move_squares), format!("{:?}", q.move_squares));
+    part("pass_block", format!("{:?}", p.pass_block), format!("{:?}", q.pass_block));
+    part("path", format!("{:?}", ctx.path), format!("{:?}", c2.path));
+    part(
+        "players",
+        format!("{:?} {:?} {}", p.players.grant(), p.players.wisdom(), p.players.identity()),
+        format!("{:?} {:?} {}", q.players.grant(), q.players.wisdom(), q.players.identity()),
+    );
+    part("forwarded",format!("{:?}", m.current()), format!("{:?}", m2.current()));
+    part(
+        "machine",
+        format!("{} {:?} {}", m.is_waiting(), m.forwarded(), m.bad_gotos),
+        format!("{} {:?} {}", m2.is_waiting(), m2.forwarded(), m2.bad_gotos),
+    );
+    for slot in 0..ffb_fast::board::SLOTS {
+        if p.players[slot] != q.players[slot] {
+            part(&format!("player data {slot}"), format!("{:?} {:?}", p.players[slot].skills(), p.players[slot].stats), format!("{:?} {:?} (differs)", q.players[slot].skills(), q.players[slot].stats));
+        }
+        part(&format!("arrival {slot}"), format!("{:?}", p.board.arrival(slot as u8)), format!("{:?}", q.board.arrival(slot as u8)));
+    }
     for slot in 0..ffb_fast::board::SLOTS as u8 {
         part(
             &format!("slot {slot}"),

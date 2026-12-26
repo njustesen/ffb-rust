@@ -70,8 +70,10 @@ struct Stats {
 
 static STATS: Mutex<Option<Stats>> = Mutex::new(None);
 
-/// The engine commands that may map to `a` (the inverse of `runner::action_of`, by trial).
-fn candidates(a: &Action, map: &SlotMap) -> Vec<EngineAction> {
+/// The engine commands that may map to `a` (the inverse of `runner::action_of`, by trial), at
+/// the engine game `game` (a multiple block's targets carry their states from it, as the
+/// agents send them).
+fn candidates(a: &Action, map: &SlotMap, game: &GameState) -> Vec<EngineAction> {
     let id = |s: i16| -> Option<String> { u8::try_from(s).ok().and_then(|s| map.id(s)).map(str::to_string) };
     let fc = |c: Coord| FieldCoordinate::new(c.x as i32, c.y as i32);
     let sq = |packed: i16| fc(Coord::unpack(packed));
@@ -111,6 +113,12 @@ fn candidates(a: &Action, map: &SlotMap) -> Vec<EngineAction> {
         C::IncorporealMove,
         C::ShotToNothing,
         C::ShotToNothingFired,
+        C::TheFlashingBlade,
+        C::BlackInk,
+        C::FuriousOutburst,
+        C::KickEmBlock,
+        C::ViciousVines,
+        C::MultipleBlock,
     ];
     match a.kind {
         act::ACTIVATE | act::ACTIVATE_WITH_TARGET | act::ACTIVATE_BLOCK | act::ACTIVATE_SKILL_MOVE => {
@@ -204,14 +212,65 @@ fn candidates(a: &Action, map: &SlotMap) -> Vec<EngineAction> {
             }
         }
         act::ACKNOWLEDGE => v.push(EngineAction::Acknowledge),
+        // Round 5 (the 12-26 merge's kinds).
+        act::MULTI_BLOCK => {
+            use ffb_fast::steps::multi_block::{pair_slot, STAB};
+            use ffb_model::model::block_kind::BlockKind;
+            use ffb_model::model::block_target::BlockTarget;
+            let mut targets = Vec::new();
+            for i in 0..2 {
+                let s = pair_slot(a.a, i);
+                if s == ffb_fast::board::NO_SLOT {
+                    continue;
+                }
+                let Some(p) = id(s as i16) else { return v };
+                let kind = if i == 0 && a.a & STAB != 0 { BlockKind::STAB } else { BlockKind::BLOCK };
+                let state = game.game().field_model.player_state(&p);
+                targets.push(BlockTarget::new(p, kind, state));
+            }
+            v.push(EngineAction::MultiBlock { targets });
+        }
+        act::BLOCK_CHOICE_FOR_TARGET => {
+            if let Some(p) = id(a.b) {
+                v.push(EngineAction::BlockChoice { die_index: a.a.max(0) as usize, target_id: Some(p) });
+            }
+        }
+        act::RE_ROLL_FOR_TARGET => {
+            for r in [Some("DAUNTLESS"), Some("FOUL_APPEARANCE"), None] {
+                v.push(EngineAction::UseReRollForTarget { re_rolled_action: r.map(str::to_string), re_roll_source: None, target_id: None });
+            }
+        }
+        act::USE_MULTI_BLOCK_DICE => {
+            let dice_indexes: Vec<usize> = (0..a.a.clamp(0, 5)).map(|i| ((a.b >> (3 * i)) & 7) as usize).collect();
+            v.push(EngineAction::UseMultiBlockDiceReRoll { dice_indexes });
+        }
+        act::FURIOUS_OUTBURST_SQUARE => v.push(EngineAction::FuriousOutburstSquare { coord: sq(a.a) }),
+        act::KICKOFF_RESULT_CHOICE => {
+            use ffb_model::enums::KickoffResult as K;
+            for result in [
+                K::GetTheRef,
+                K::TimeOut,
+                K::SolidDefence,
+                K::HighKick,
+                K::CheeringFans,
+                K::BrilliantCoaching,
+                K::WeatherChange,
+                K::QuickSnap,
+                K::Charge,
+                K::DodgySnack,
+                K::PitchInvasion,
+            ] {
+                v.push(EngineAction::KickOffResultChoice { result });
+            }
+        }
         _ => {}
     }
     v
 }
 
 /// The engine command of `a`: the first candidate that `runner::action_of` maps back to `a`.
-fn engine_action(a: &Action, map: &SlotMap) -> Option<EngineAction> {
-    candidates(a, map).into_iter().find(|e| action_of(e, map).as_ref() == Some(a))
+fn engine_action(a: &Action, map: &SlotMap, game: &GameState) -> Option<EngineAction> {
+    candidates(a, map, game).into_iter().find(|e| action_of(e, map).as_ref() == Some(a))
 }
 
 /// The engine game of `spec` played again through `actions`.
@@ -272,7 +331,7 @@ pub fn bridge_game(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Le
                     let a = decode(code, &buf);
                     let c = st.by_kind.entry(kind_of(code)).or_default();
                     c.codes += 1;
-                    let Some(ea) = engine_action(&a, mp) else {
+                    let Some(ea) = engine_action(&a, mp, &g) else {
                         c.no_inverse += 1;
                         continue;
                     };
@@ -446,14 +505,14 @@ fn selfplay_game(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledg
                 for _ in 0..20 {
                     let code = pick_at(buf.as_slice(), &f.ctx.pos, step.unwrap_or(ffb_fast::enums::StepId::InitSelecting), Pick::Guided, &mut rng);
                     let a = decode(code, &buf);
-                    if engine_action(&a, mp).is_some() {
+                    if engine_action(&a, mp, &g).is_some() {
                         picked = Some(code);
                         break;
                     }
                 }
                 let code = picked.unwrap_or(buf.as_slice()[0]);
                 let a = decode(code, &buf);
-                match engine_action(&a, mp) {
+                match engine_action(&a, mp, &g) {
                     None => st.no_inverse += 1,
                     Some(ea) => {
                         let mut f2 = Fast { m: f.m, ctx: ffb_fast::rules::Ctx { pos: f.ctx.pos, dice: f.ctx.dice.clone(), path: f.ctx.path } };

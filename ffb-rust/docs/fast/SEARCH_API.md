@@ -296,6 +296,17 @@ while let game::Status::Decision(_) = g.status() {
 }
 ```
 
+Action kinds (`ffb_fast::rules::act`, code kind = top byte) the 12-26 merge added, each with a
+list rule since round 5 (`LEGAL_ACTIONS.md`):
+
+| Kind | Name | Code form | Listed at |
+|---:|---|---|---|
+| 80 | `MULTI_BLOCK` | Wide (a: two 7-bit slot+1 fields, bit 14 Stab for the first; b 0) | the declared MultipleBlock player's selection |
+| 81 | `BLOCK_CHOICE_FOR_TARGET` | Small (die, target slot) | StepBlockRollMultiple |
+| 82 | `RE_ROLL_FOR_TARGET` | Small (target 0-2) | StepBlockRollMultiple, StepDauntlessMultiple, StepFoulAppearanceMultiple |
+| 90 | `FURIOUS_OUTBURST_SQUARE` | SquareA | StepFirstMoveFuriousOutburst, StepSecondMoveFuriousOutburst |
+| 100 | `KICKOFF_RESULT_CHOICE` | Small (result 2-12) | StepKickoffResultRoll (overtime choice) |
+
 `fast-bench --selfplay` plays such games (`crates/ffb-fast-bridge/src/legal_selfplay.rs`) and
 prints how they ended and the end-to-end speed; results in `LEGAL_ACTIONS.md` (Self-play).
 
