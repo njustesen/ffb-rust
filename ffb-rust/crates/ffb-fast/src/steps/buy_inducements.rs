@@ -404,7 +404,14 @@ fn hire_players(pos: &mut Position, t: usize, n: usize, hires: &[Hire; HIRES_CAP
                 gold += raise.hires.merc_skill_cost as i32;
                 d = merc_skill(&d, k)?;
                 if d != raise.hires.data[t][c] {
-                    trainable = TRAINABLE_UNKNOWN;
+                    // The count with the extra skill, where the conversion worked it out.
+                    trainable = if raise.hires.merc_drop[t][c].has(k) {
+                        trainable - 1
+                    } else if raise.hires.merc_keep[t][c].has(k) {
+                        trainable
+                    } else {
+                        TRAINABLE_UNKNOWN
+                    };
                 }
             }
             let slot = add_player(pos, &mut table, &mut raise, t, &d, trainable)? as usize;
@@ -1340,6 +1347,24 @@ mod tests {
         assert_eq!(c.pos.players[1], merc_lineman());
         let h = &c.pos.players.raise().hires;
         assert_eq!((h.trainable_slots[0], h.trainable_slots[1], h.kind_slots[0]), (TRAINABLE_UNKNOWN, 10, 0));
+        // The count the conversion worked out for the extra skill (`Hires::merc_drop`,
+        // `merc_keep`): one fewer, or the same.
+        for (drop, want) in [(true, 9), (false, 10)] {
+            let mut c = hire_ctx();
+            let mut raise = *c.pos.players.raise();
+            for i in 0..raise.hires.n[0] as usize {
+                if drop {
+                    raise.hires.merc_drop[0][i].insert(SkillId::Block);
+                } else {
+                    raise.hires.merc_keep[0][i].insert(SkillId::Block);
+                }
+            }
+            c.pos.players.set_raise(raise);
+            let mut e = waiting(HOME, Some(300), Some(0));
+            let a = hire_cmd(true, &[(hcode::MERCENARY_SKILL, Some(SkillId::Block), "lineman")]);
+            assert_eq!(command(&mut c, &mut e, &a, &mut Box::new(Fx::new())), Flow::Next);
+            assert_eq!(c.pos.players.raise().hires.trainable_slots[0], want);
+        }
         // `Player::add_skill` of a skill he has adds nothing (and is charged).
         let mut c = hire_ctx();
         let mut e = waiting(HOME, Some(300), Some(0));

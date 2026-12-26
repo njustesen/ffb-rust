@@ -1009,6 +1009,12 @@ pub struct Scalars {
     /// `Game.interceptor_chosen` (Java `PassState.interceptorChosen`): the interception
     /// question was answered. Reset as `interceptor`.
     pub interceptor_chosen: bool,
+    /// `Game.using_blast_it == Some(true)` (Java `PassState.usingBlastIt`): the thrower used
+    /// Blast It! on the missed Hail Mary pass (`missed_pass`); the catch modifier "Blast It!"
+    /// reads it, the catch step clears it. Reset with `pass_skill_used`. (`Some(false)`, the
+    /// "never use" answer no agent sends or the catch step's clearing, reads as `None` does:
+    /// the missed pass's own tri-state starts `None` with the step.)
+    pub using_blast_it: bool,
     /// `Game.pass_old_turn_mode` (Java `PassState.oldTurnMode`): the turn mode the interception
     /// question replaced. Reset as `interceptor`.
     pub pass_old_turn_mode: Option<TurnMode>,
@@ -1442,6 +1448,7 @@ impl Position {
                 pass_result: pass_result::NONE,
                 interceptor: NO_SLOT,
                 interceptor_chosen: false,
+                using_blast_it: false,
                 pass_old_turn_mode: None,
                 original_bombardier: NO_SLOT,
                 throw_two_bombs: None,
