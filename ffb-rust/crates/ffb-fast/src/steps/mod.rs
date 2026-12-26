@@ -197,6 +197,8 @@ use multi_block::{
     multiple_block_fork,
 };
 pub mod baleful_hex;
+// Catch of the Day (12-26).
+pub mod catch_of_the_day;
 pub mod treacherous;
 // Furious Outburst (12-26).
 pub mod furious_outburst;
@@ -663,6 +665,7 @@ wired! {
     EndThenIStartedBlastin => end_blastin,
     AllYouCanEat => all_you_can_eat,
     BalefulHex => baleful_hex,
+    CatchOfTheDay => catch_of_the_day,
     Treacherous => treacherous,
     QuickBite => quick_bite,
     FoulAppearanceMultiple => foul_appearance_multiple,
@@ -999,6 +1002,7 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::EndThenIStartedBlastin => end_blastin::command(ctx, e, a, fx),
         StepId::AllYouCanEat => all_you_can_eat::command(ctx, e, a, fx),
         StepId::BalefulHex => baleful_hex::command(ctx, e, a, fx),
+        StepId::CatchOfTheDay => catch_of_the_day::command(ctx, e, a, fx),
         StepId::Treacherous => treacherous::command(ctx, e, a, fx),
         StepId::QuickBite => quick_bite::command(ctx, e, a, fx),
         StepId::KickoffScatterRoll => scatter_roll::command(ctx, e, a, fx),

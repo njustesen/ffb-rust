@@ -278,7 +278,7 @@ impl Fill for TargetSel {
 
 fields!(Raise { held, n, missing, slot, cands, hires, zap_plain, zap_slot, zap_orig, temps });
 
-fields!(Hires { held, n, kind, key, name, cost, trainable, data, hireable, merc_skill_cost, both, trainable_slots, kind_slots, name_slots, rookies_held, rookie_n, rookie, rookie_trainable });
+fields!(Hires { held, n, kind, key, name, cost, trainable, data, hireable, merc_skill_cost, both, trainable_slots, kind_slots, name_slots, rookies_held, rookie_n, rookie, rookie_trainable, merc_drop, merc_keep });
 
 fields!(Pregame { team_value, treasury, petty_cash_from_tv_diff, min_inducement_cost, free_cash, prayers_cost, flags, costs });
 
@@ -925,6 +925,8 @@ mod tests {
                     h.trainable[k][c] = r.byte();
                     h.data[k][c] = random_player(&mut r);
                     h.hireable[k][c] = r.bit();
+                    h.merc_drop[k][c] = r.skills();
+                    h.merc_keep[k][c] = r.skills();
                 }
                 h.both[k] = r.bit();
                 h.rookies_held[k] = r.bit();

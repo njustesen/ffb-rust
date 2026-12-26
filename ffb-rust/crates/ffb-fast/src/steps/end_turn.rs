@@ -90,8 +90,9 @@
 //! ONLY_ONE_BRIBE_PER_SEND_OFF the player is not offered again), the I'll be back! skill spent
 //! in place of the first send-off; then the weapons still marked are BANNED and boxed.
 //!
-//! Unported, where it is met (see `start`, `command` and `drive_end_is_held`): the Star of the
-//! Show prompt and its answer; a zapped player at a drive end whose original the table does not
+//! Unported, where it is met (see `start`, `command` and `drive_end_is_held`): an accepted Star
+//! of the Show at a drive end whose secret-weapon gates wait (the second pass does not know the
+//! team whose turn ended; the prompt and its answer are ported, 12-26); a zapped player at a drive end whose original the table does not
 //! hold (`unzap_is_held`; the held ones are put back by `unzap_players`, 12-26); an end of the game in a
 //! conceded game or in admin mode; a player set of the payload with more than
 //! [`SET_LEN`] players of a team, or a player of the other team named in an answer; the argue roll while `Scalars::argue_unheld`;
@@ -514,10 +515,40 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let touchdown = check_touchdown(pos, false);
     let scorer = if touchdown { pos.board.player_at(pos.g.ball) } else { NO_SLOT };
-    // Star of the Show: the skill-use prompt.
+    // Star of the Show: the skill-use prompt (the touchdown kept, the step waits; 12-26).
     if touchdown && pos.has_unused_prop(scorer, prop::CAN_GRANT_RE_ROLL_AFTER_TOUCHDOWN) {
+        s.touchdown = Some(true);
+        return if store(e, &s) { Flow::Continue } else { Flow::Unported };
+    }
+    rest(ctx, e, fx, s, touchdown, scorer)
+}
+
+/// The Star of the Show answer (`handle_command`'s CLIENT_USE_SKILL, 12-26): the scorer on the
+/// ball square with the skill unused, the skill the answer names: `useStarOfTheShow` is the
+/// answer, an accepted skill is marked used; then `execute_step` on. Any other command asks
+/// again (the step waits).
+fn star_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx, mut s: State) -> Flow {
+    let pos = &mut ctx.pos;
+    let scorer = pos.board.player_at(pos.g.ball);
+    if scorer == NO_SLOT || !pos.has_unused_prop(scorer, prop::CAN_GRANT_RE_ROLL_AFTER_TOUCHDOWN) {
         return Flow::Unported;
     }
+    if a.kind != act::USE_SKILL || a.b != SkillId::StarOfTheShow as i16 {
+        return Flow::Continue;
+    }
+    let used = a.a != 0;
+    s.star = Some(used);
+    if used {
+        pos.used[scorer as usize].insert(SkillId::StarOfTheShow);
+    }
+    rest(ctx, e, fx, s, true, scorer)
+}
+
+/// `execute_step` after the Star of the Show question: the turn ends, the next sequence.
+fn rest<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, mut s: State, touchdown: bool, scorer: Slot) -> Flow {
+    let pos = &mut ctx.pos;
+    // `isHomeTurnEnding`: the team whose turn ends (the Star of the Show re-roll is its own).
+    let ending_home = pos.g.home_playing;
     mark_played_and_secret_weapons(pos);
     let mut new_half = pos.turn[0].turn_nr >= 8 && pos.turn[1].turn_nr >= 8;
     let scorer_home = touchdown && is_home_slot(scorer);
@@ -618,7 +649,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         super::init_inducement::inducement(fx, super::init_inducement::phase::START_OF_OWN_TURN, pos.g.home_playing, false);
     }
     s.touchdown = Some(touchdown);
-    s.star = Some(false);
+    s.star = Some(s.star == Some(true));
     s.scorer = scorer;
     s.next_sequence_pushed = true;
     s.new_half = new_half;
@@ -629,13 +660,22 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if drive_end {
         report_secret_weapons_used(ctx);
     }
-    finish(ctx, e, &mut s)
+    finish(ctx, e, &mut s, Some(ending_home))
 }
 
-/// `handle_command`: the answer to the open secret-weapon gate, then `execute_step` from the
-/// gates on (`withinSecretWeaponHandling`).
-pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, _fx: &mut Fx) -> Flow {
+/// `handle_command`: the Star of the Show answer while the step waits for it; else the answer to
+/// the open secret-weapon gate, then `execute_step` from the gates on
+/// (`withinSecretWeaponHandling`).
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     let mut s = state_of(e);
+    if !s.next_sequence_pushed && s.touchdown == Some(true) && s.star.is_none() && !s.within {
+        let before = (ctx.pos, *e);
+        let flow = star_answer(ctx, e, a, fx, s);
+        if flow == Flow::Unported {
+            (ctx.pos, *e) = before;
+        }
+        return flow;
+    }
     // The gates wait after the first pass at a drive end that is not the end of the game. (A
     // step waiting for the Star of the Show answer has pushed nothing yet.)
     if !s.next_sequence_pushed
@@ -715,7 +755,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, _fx: &mut F
     if answered.is_err() {
         return Flow::Unported;
     }
-    finish(ctx, e, &mut s)
+    finish(ctx, e, &mut s, None)
 }
 
 /// The uses the team's bribes have left (`Inducement::get_uses_left`); `None` while the set
@@ -967,10 +1007,21 @@ fn remove_used_secret_weapons(pos: &mut Position) {
 
 /// `execute_step` from the secret-weapon gates on: the gates (a wait), then with all four
 /// choices made the send-off, the end of the drive and the start of the turn.
-fn finish<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, s: &mut State) -> Flow {
+fn finish<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, s: &mut State, ending_home: Option<bool>) -> Flow {
     let touchdown = s.touchdown == Some(true);
     let (new_half, end_game) = (s.new_half, s.end_game);
     let drive_end = touchdown || new_half;
+    // The Star of the Show re-roll goes to the team whose turn ended (`isHomeTurnEnding`, which
+    // only the first pass knows).
+    let star = drive_end && s.star == Some(true);
+    if star && ending_home.is_none() {
+        return Flow::Unported;
+    }
+    let grant = |pos: &mut Position| {
+        let t = &mut pos.turn[!ending_home.unwrap_or(true) as usize];
+        t.rerolls += 1;
+        t.reroll_show_star_one_drive += 1;
+    };
     // `is_end_of_game`, with the half that ended (the half starts below) and the turn numbers
     // and the score after the touchdown; the engine asks it on every pass.
     let pos = &ctx.pos;
@@ -1005,9 +1056,18 @@ fn finish<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, s: &mut State) -> Flow {
         }
     }
     let pos = &mut ctx.pos;
+    // Granted just before `start_turn`, or after the half that starts below (whose start
+    // resets the re-rolls).
+    let half_starts = new_half && !end_game;
+    if star && !half_starts {
+        grant(pos);
+    }
     start_turn(pos);
-    if new_half && !end_game {
+    if half_starts {
         start_half(pos, pos.g.half + 1);
+        if star {
+            grant(pos);
+        }
     }
     Flow::Next
 }
@@ -1713,6 +1773,42 @@ mod tests {
         place(&mut c.pos, 5, FIELD_WIDTH - 1, 7, STANDING | BIT_ACTIVE);
         c.pos.g.ball = Coord::new(FIELD_WIDTH - 1, 7);
         c.pos.g.ball_in_play = true;
+    }
+
+    /// step_end_turn.rs `star_of_the_show_is_offered_on_a_touchdown_and_grants_a_drive_reroll`,
+    /// `star_of_the_show_is_granted_after_the_new_half_starts` (12-26): the touchdown by a player
+    /// with the skill unused asks (the step waits, nothing changed); another command asks again;
+    /// an accepted skill is marked used and the team whose turn ended gets the one-drive re-roll
+    /// (after the drive's re-rolls went, or after the new half reset them); a declined one gives
+    /// none.
+    #[test]
+    fn star_of_the_show_asks_at_a_touchdown_and_grants_a_drive_re_roll() {
+        for (accept, last_turn) in [(true, false), (false, false), (true, true)] {
+            let mut c = ctx();
+            touchdown(&mut c);
+            let mut props = PropSet::EMPTY;
+            let p = prop::CAN_GRANT_RE_ROLL_AFTER_TOUCHDOWN;
+            props.0[(p.0 >> 6) as usize] |= 1 << (p.0 & 63);
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::StarOfTheShow);
+            c.pos.players[5] = PlayerData::new([6, 3, 3, 4, 8], skills, props);
+            c.pos.turn[0].rerolls = 2;
+            if last_turn {
+                (c.pos.turn[0].turn_nr, c.pos.turn[1].turn_nr) = (8, 8);
+            }
+            let (flow, mut e, mut fx) = run(&mut c);
+            assert_eq!(flow, Flow::Continue);
+            assert_eq!((c.pos.g.score, c.pos.g.turn_mode, c.pos.g.ball_in_play), ([0, 0], TurnMode::Regular, true));
+            let s = state_of(&e);
+            assert_eq!((s.touchdown, s.star, s.next_sequence_pushed), (Some(true), None, false));
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut fx), Flow::Continue);
+            let a = Action::new(act::USE_SKILL, accept as i16, SkillId::StarOfTheShow as i16);
+            assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Next);
+            assert_eq!(c.pos.used[5].has(SkillId::StarOfTheShow), accept);
+            let t = &c.pos.turn[0];
+            let base = if last_turn { 0 } else { 2 };
+            assert_eq!((t.rerolls, t.reroll_show_star_one_drive), (base + accept as i8, accept as i8), "{accept} {last_turn}");
+        }
     }
 
     /// step_end_turn.rs `check_touchdown` and pick-me-up's `touchdown_condition_skips_pick_me_up`.

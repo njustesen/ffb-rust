@@ -348,6 +348,10 @@ fn hires_of(teams: [&TeamSpec; 2], slots: &Slots, o: &Options, h: &mut Hires) {
             h.hireable[t][n] = ok;
             h.trainable[t][n] = row.hire_trainable;
             h.data[t][n] = if ok { player_data(&row.hire, slots) } else { PlayerData::EMPTY };
+            if kind == hire::MERCENARY && ok {
+                h.merc_drop[t][n] = ffb_fast::state::SkillSet(row.hire_merc_drop);
+                h.merc_keep[t][n] = ffb_fast::state::SkillSet(row.hire_merc_keep);
+            }
             n += 1;
         }
         let mut rookies = 0usize;
@@ -377,6 +381,8 @@ fn hires_of(teams: [&TeamSpec; 2], slots: &Slots, o: &Options, h: &mut Hires) {
             h.trainable[t] = [0; HIRE_CANDIDATES];
             h.data[t] = [PlayerData::EMPTY; HIRE_CANDIDATES];
             h.hireable[t] = [false; HIRE_CANDIDATES];
+            h.merc_drop[t] = [ffb_fast::state::SkillSet::EMPTY; HIRE_CANDIDATES];
+            h.merc_keep[t] = [ffb_fast::state::SkillSet::EMPTY; HIRE_CANDIDATES];
         }
     }
 }

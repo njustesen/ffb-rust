@@ -26,7 +26,7 @@
 //! a raise writes the candidate into the slot.
 
 use crate::board::{Slot, NO_SLOT, SLOTS, TEAM_SLOTS};
-use crate::state::PlayerData;
+use crate::state::{PlayerData, SkillSet};
 use core::ops::Deref;
 
 /// The players by slot.
@@ -274,6 +274,12 @@ pub struct Hires {
     /// Loner), and his Intensive Training count.
     pub rookie: [[PlayerData; ROOKIE_CANDIDATES]; 2],
     pub rookie_trainable: [[u8; ROOKIE_CANDIDATES]; 2],
+    /// A mercenary candidate's Intensive Training count with an extra skill (12-26): the skills
+    /// he lacks whose addition lowers [`Hires::trainable`] by exactly one (`merc_drop`) or leaves
+    /// it (`merc_keep`); any other extra skill gives [`TRAINABLE_UNKNOWN`]. Empty for a star or
+    /// staff member.
+    pub merc_drop: [[SkillSet; HIRE_CANDIDATES]; 2],
+    pub merc_keep: [[SkillSet; HIRE_CANDIDATES]; 2],
 }
 
 /// The most rookie positions a team's roster may have for its riotous rookies to be held.
@@ -299,6 +305,8 @@ impl Hires {
         rookie_n: [0; 2],
         rookie: [[PlayerData::EMPTY; ROOKIE_CANDIDATES]; 2],
         rookie_trainable: [[0; ROOKIE_CANDIDATES]; 2],
+        merc_drop: [[SkillSet::EMPTY; HIRE_CANDIDATES]; 2],
+        merc_keep: [[SkillSet::EMPTY; HIRE_CANDIDATES]; 2],
     };
 
     /// The candidate of `team` of the kind and key, if held.

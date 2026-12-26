@@ -1791,6 +1791,9 @@ fn hires_of(game: &Game, map: &SlotMap, h: &mut ffb_fast::players::Hires) -> Res
             let d = if custom { Err(String::new()) } else { player_data(&p, map) };
             h.hireable[t][n] = d.is_ok();
             h.trainable[t][n] = trainable(&p);
+            if kind == hire::MERCENARY && d.is_ok() {
+                (h.merc_drop[t][n], h.merc_keep[t][n]) = merc_trainable(&p, h.trainable[t][n]);
+            }
             h.data[t][n] = d.unwrap_or(PlayerData::EMPTY);
             n += 1;
         }
@@ -1827,9 +1830,36 @@ fn hires_of(game: &Game, map: &SlotMap, h: &mut ffb_fast::players::Hires) -> Res
             h.trainable[t] = [0; HIRE_CANDIDATES];
             h.data[t] = [PlayerData::EMPTY; HIRE_CANDIDATES];
             h.hireable[t] = [false; HIRE_CANDIDATES];
+            h.merc_drop[t] = [ffb_fast::state::SkillSet::EMPTY; HIRE_CANDIDATES];
+            h.merc_keep[t] = [ffb_fast::state::SkillSet::EMPTY; HIRE_CANDIDATES];
         }
     }
     Ok(())
+}
+
+/// `Hires::merc_drop`, `Hires::merc_keep` of a mercenary candidate with the count `n`: per
+/// skill he lacks, [`trainable`] of him with the skill added as `Player::add_skill` adds it (an
+/// extra skill without a value) is `n - 1` (drop) or `n` (keep); a capped count keeps neither.
+pub(crate) fn merc_trainable(p: &ffb_model::model::player::Player, n: u8) -> (ffb_fast::state::SkillSet, ffb_fast::state::SkillSet) {
+    use ffb_fast::state::SkillSet;
+    let (mut drop, mut keep) = (SkillSet::EMPTY, SkillSet::EMPTY);
+    if n >= 254 {
+        return (drop, keep);
+    }
+    for (skill, fast) in crate::enum_maps::SKILL_IDS {
+        if p.starting_skills.iter().chain(p.extra_skills.iter()).any(|s| s.skill_id == skill) {
+            continue;
+        }
+        let mut q = p.clone();
+        q.extra_skills.push(ffb_model::model::skill_def::SkillWithValue { skill_id: skill, value: None });
+        let m = trainable(&q);
+        if m + 1 == n {
+            drop.insert(fast);
+        } else if m == n {
+            keep.insert(fast);
+        }
+    }
+    (drop, keep)
 }
 
 /// The fields in which two positions differ, as text; empty when they are equal.
@@ -2705,6 +2735,19 @@ mod tests {
                     let mut q = p.clone();
                     q.add_skill(s);
                     assert_eq!(d, player_data(&q, &map).unwrap(), "{} + {s:?}", pos.id);
+                    // The count with the extra skill (`merc_drop`, `merc_keep`), where held.
+                    let fs = fe::SkillId::from_u8(s as u8);
+                    let n = h.trainable[t][c];
+                    if d != h.data[t][c] {
+                        if h.merc_drop[t][c].has(fs) {
+                            assert_eq!(trainable(&q), n - 1, "{} + {s:?}", pos.id);
+                        } else if h.merc_keep[t][c].has(fs) {
+                            assert_eq!(trainable(&q), n, "{} + {s:?}", pos.id);
+                        }
+                        if [SkillId::Block, SkillId::Dodge, SkillId::Guard].contains(&s) {
+                            assert!(h.merc_drop[t][c].has(fs) || h.merc_keep[t][c].has(fs), "{} + {s:?}", pos.id);
+                        }
+                    }
                     checked += 1;
                 }
             }

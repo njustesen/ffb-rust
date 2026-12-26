@@ -150,6 +150,7 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::EndThenIStartedBlastin, &[K::EndPlayerAction, K::EndTurn]),
     (StepId::AllYouCanEat, &[]),
     (StepId::BalefulHex, &[K::EndTurn, K::EndPlayerAction, K::GotoLabelOnFailure]),
+    (StepId::CatchOfTheDay, &[K::EndTurn, K::EndPlayerAction, K::GotoLabelOnFailure]),
     (StepId::Treacherous, &[K::EndTurn, K::EndPlayerAction, K::GotoLabelOnFailure]),
     (StepId::QuickBite, &[K::CatcherId]),
     (StepId::HandleDropPlayerContext, &[K::DropPlayerContext, K::SuccessfulPro]),
