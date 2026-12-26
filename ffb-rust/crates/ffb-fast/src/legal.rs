@@ -38,6 +38,7 @@ use crate::props::prop;
 use crate::rules::{act, Action, Bb25, Ctx};
 use crate::state::{Position, SkillSet};
 
+pub mod prompt;
 pub mod routes;
 pub mod selfplay;
 
@@ -416,10 +417,11 @@ pub fn trial<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, a: Action, s: &
     match m2.apply::<Bb25<D>>(&mut c2, a, &mut s.fx) {
         Halt::Unported(_) | Halt::Overflow => Trial::Unported,
         Halt::Decision => {
-            if same_machine(&m2, m)
-                && same_position(&c2.pos, &ctx.pos)
-                && c2.dice.main_calls() == ctx.dice.main_calls()
+            // (The cheap tests first: a die rolled or the path changed answers at once.)
+            if c2.dice.main_calls() == ctx.dice.main_calls()
                 && c2.path == ctx.path
+                && same_machine(&m2, m)
+                && same_position(&c2.pos, &ctx.pos)
             {
                 Trial::Refused
             } else {
@@ -441,6 +443,9 @@ struct Lister<'a, D: Dice + Clone> {
     direct: bool,
     /// The first steps of the route table's search in this list.
     searched: Option<[bool; 8]>,
+    /// The codes (start, count) of the route table listed for one kind in a regular turn, for
+    /// the other kind of the same table.
+    route_block: Option<(usize, usize)>,
     /// The waiting step.
     step: StepId,
 }
@@ -475,7 +480,24 @@ impl<D: Dice + Clone> Lister<'_, D> {
                 m += 1;
             }
         }
+        // The mask of a combination over the positions, a byte of the combination at a time:
+        // `table[k][b]` holds the bits of positions 8k..8k+7 that `b` selects.
+        // (Built for the long lists only; a short one reads the unused zero rows.)
+        let mut table = [[0u32; 256]; 3];
+        for (k, t) in table.iter_mut().enumerate() {
+            if 8 * k >= m || count <= 32 {
+                break;
+            }
+            for b in 1..256usize {
+                let low = b & b.wrapping_neg();
+                let j = 8 * k + low.trailing_zeros() as usize;
+                t[b] = t[b & (b - 1)] | if j < m { bits[j] } else { 0 };
+            }
+        }
         let spread = |comb: u32| {
+            if count > 32 {
+                return table[0][(comb & 0xff) as usize] | table[1][(comb >> 8 & 0xff) as usize] | table[2][(comb >> 16 & 0xff) as usize];
+            }
             let mut mask = 0;
             for (j, bit) in bits.iter().enumerate().take(m) {
                 if comb & 1 << j != 0 {
@@ -503,6 +525,24 @@ impl<D: Dice + Clone> Lister<'_, D> {
             }
         }
         true
+    }
+
+    /// PLACE_PLAYER of `slot` to each of `squares` (the square fields, [`free_half_squares`]),
+    /// in their order. Past [`CAP`] the codes that fit are listed and the list overflows, as
+    /// one push at a time does.
+    #[inline]
+    fn put_placements(&mut self, slot: Slot, squares: &[u32]) {
+        let base = slot_form(act::PLACE_PLAYER, slot as u32, 0, 0);
+        let room = CAP - self.buf.n;
+        let n = squares.len().min(room);
+        let out = &mut self.buf.codes[self.buf.n..self.buf.n + n];
+        for (o, &sq) in out.iter_mut().zip(squares) {
+            *o = base | sq << 9;
+        }
+        self.buf.n += n;
+        if n < squares.len() {
+            self.overflow = true;
+        }
     }
 
     /// Keeps of the codes listed from `first` on those a trial accepts.
@@ -550,6 +590,90 @@ impl<D: Dice + Clone> Lister<'_, D> {
 
     fn try_kind(&mut self, kind: u8, a: i16, b: i16) -> Trial {
         self.try_(Action::new(kind, a, b))
+    }
+
+    /// Lists `a` when `t` is accepted, without a trial: `t` is the trial of another command
+    /// the waiting step reads alike (the step's code gives both one outcome; the oracle and
+    /// debug builds try `a` itself: debug builds assert the two agree).
+    #[inline]
+    fn put_alike(&mut self, a: Action, t: Trial) {
+        #[cfg(debug_assertions)]
+        {
+            let own = trial(self.m, self.ctx, a, self.s);
+            debug_assert_eq!(own, t, "a command read alike differs: {:?} at {:?}", a, self.step);
+        }
+        if t == Trial::Accepted {
+            if let Some(c) = encode(&a) {
+                self.put(c);
+            }
+        }
+    }
+
+    /// `a` without a trial when `known` holds the outcome of a command the step reads alike,
+    /// else tried (and its outcome kept in `known` for the next).
+    #[inline]
+    fn try_alike(&mut self, a: Action, known: &mut Option<Trial>) {
+        match *known {
+            Some(t) => self.put_alike(a, t),
+            None => *known = Some(self.try_(a)),
+        }
+    }
+
+    /// Leaves `a` out without a trial: the step's code turns it away or does not play it
+    /// (debug builds try it and assert it is not accepted).
+    #[inline]
+    fn skip(&mut self, a: Action) {
+        #[cfg(debug_assertions)]
+        {
+            let own = trial(self.m, self.ctx, a, self.s);
+            debug_assert!(own != Trial::Accepted, "a command left out is accepted: {:?} at {:?}", a, self.step);
+        }
+        let _ = a;
+    }
+
+    /// [`Lister::skill_uses`] where `alike(skill, answer)` marks the answers the step reads
+    /// without the skill they name: those of one answer share one trial.
+    fn skill_uses_by(&mut self, alike: fn(SkillId, i16) -> bool) {
+        let mut group: [Option<Trial>; 2] = [None, None];
+        let mut seen = SkillSet([0; 4]);
+        for slot in self.about() {
+            if slot == NO_SLOT || slot as usize >= SLOTS {
+                continue;
+            }
+            for s in new_skills(&mut seen, self.pos().players[slot as usize].skills()) {
+                for answer in 0..2i16 {
+                    let a = Action::new(act::USE_SKILL, answer, s as i16);
+                    if alike(s, answer) {
+                        let mut known = group[answer as usize];
+                        self.try_alike(a, &mut known);
+                        group[answer as usize] = known;
+                    } else {
+                        self.try_(a);
+                    }
+                }
+            }
+        }
+    }
+
+    /// [`Lister::rerolls`] at StepBlockRoll: `steps::command` hands an accept that names its
+    /// source back as unported there (StepBlockRoll reads the name itself), so only the
+    /// decline and the bare accept are tried.
+    fn rerolls_block_roll(&mut self) {
+        use crate::reroll::named;
+        self.try_kind(act::DECLINE_RE_ROLL, 0, 0);
+        self.try_kind(act::USE_RE_ROLL, 0, 0);
+        for n in [named::TEAM_RE_ROLL, named::DRIVE_BONUS, named::TEAM_MASCOT, named::PRO_ALONE, named::COMPOSED | named::PRO | named::PART_TEAM] {
+            self.skip(Action::new(act::USE_RE_ROLL, n as i16, 0));
+        }
+        let mut seen = SkillSet([0; 4]);
+        for slot in self.about() {
+            if slot == NO_SLOT || slot as usize >= SLOTS {
+                continue;
+            }
+            for s in new_skills(&mut seen, self.pos().players[slot as usize].skills()) {
+                self.skip(Action::new(act::USE_RE_ROLL, named::skill(s) as i16, 0));
+            }
+        }
     }
 
     fn pos(&self) -> &Position {
@@ -714,6 +838,7 @@ impl<D: Dice + Clone> Lister<'_, D> {
             self.buf.routes.through_ball = true;
             self.buf.routes.jump_search(pos, &targets[..n]);
             self.searched = None;
+            self.route_block = None;
             let first = self.buf.n;
             for sq in 0..SQUARES {
                 let mut at = self.buf.routes.first(sq);
@@ -774,8 +899,24 @@ impl<D: Dice + Clone> Lister<'_, D> {
             self.buf.routes.through_ball = true;
             self.buf.routes.search_with(pos, ok);
             self.searched = Some(ok);
+            self.route_block = None;
         }
         let first = self.buf.n;
+        // The table's codes were listed for the other kind already (regular turn, nothing
+        // filtered since): the same squares and lengths with this kind.
+        if let Some((at, len)) = self.route_block.filter(|&(at, len)| regular && at + len <= self.buf.n) {
+            if self.buf.n + len > CAP {
+                self.overflow = true;
+                return;
+            }
+            let kind_bits = (kind as u32) << 24;
+            self.buf.codes.copy_within(at..at + len, first);
+            for c in &mut self.buf.codes[first..first + len] {
+                *c = *c & 0x00ff_ffff | kind_bits;
+            }
+            self.buf.n += len;
+            return;
+        }
         for sq in 0..SQUARES {
             let mut at = self.buf.routes.first(sq);
             while let Some(i) = at {
@@ -786,6 +927,9 @@ impl<D: Dice + Clone> Lister<'_, D> {
                 }
                 at = next;
             }
+        }
+        if regular {
+            self.route_block = Some((first, self.buf.n - first));
         }
         // Outside a regular or blitz turn (a pass-block move, a kick-off return) the steps cap
         // the move further than the search: every route is tried.
@@ -832,6 +976,9 @@ impl<D: Dice + Clone> Lister<'_, D> {
         let es = self.m.stack.entries();
         let seq = es.iter().rposition(|e| e.step == StepId::EndSelecting).map_or(es, |i| &es[i + 1..]);
         let stale_scatter = seq.iter().any(|e| e.step == StepId::CatchScatterThrowIn && e.phase != 0);
+        // The players on the pitch (the target loops below walk these bits only; the
+        // predicates they call are the same).
+        let on = on_pitch_mask(pos);
         for slot in 0..SLOTS as u8 {
             if !pos.is_active_team(slot)
                 || !on_pitch(pos, slot)
@@ -864,7 +1011,12 @@ impl<D: Dice + Clone> Lister<'_, D> {
                 && pos.turn[!pos.g.home_playing as usize].turn_nr <= 6
                 && crate::select::has_ball(pos, slot)
                 && crate::select::is_considered_stalling(pos, slot).unwrap_or(true);
-            let target_near = crate::steps::init_blocking::has_block_target(pos, slot);
+            // (Read only where a rule needs it: `has_block_target` walks every slot.)
+            let mut target_near_at: Option<bool> = None;
+            let mut target_near = || *target_near_at.get_or_insert_with(|| crate::steps::init_blocking::has_block_target(pos, slot));
+            let others = on & !(1u64 << slot);
+            let home_bits = (1u64 << TEAM_SLOTS) - 1;
+            let mates = others & if is_home_slot(slot) { home_bits } else { !home_bits };
             for &a in DECLARABLE {
                 if !crate::limits::allows(pos, slot, Some(a)) {
                     continue;
@@ -879,7 +1031,18 @@ impl<D: Dice + Clone> Lister<'_, D> {
                     continue;
                 }
                 if let Some(team_mates) = composite_side(pos, slot, a) {
-                    for t in 0..SLOTS as u8 {
+                    // `composite_target` holds a target on the pitch, not `slot`, on the side
+                    // asked (any side for ALL_YOU_CAN_EAT): only those bits are read.
+                    let mut cand = if a == PlayerAction::AllYouCanEat {
+                        others
+                    } else if team_mates {
+                        mates
+                    } else {
+                        others & !mates
+                    };
+                    while cand != 0 {
+                        let t = cand.trailing_zeros() as u8;
+                        cand &= cand - 1;
                         if composite_target(pos, slot, a, t, team_mates) {
                             // The Flashing Blade (12-26 merge, once a game), Kick 'Em Block and
                             // Vicious Vines (round 5): tried.
@@ -961,7 +1124,7 @@ impl<D: Dice + Clone> Lister<'_, D> {
                     | PlayerAction::BreatheFire
                     | PlayerAction::Chainsaw
                     | PlayerAction::Chomp
-                    | PlayerAction::ProjectileVomit => !standing || pass_state || staller || target_near,
+                    | PlayerAction::ProjectileVomit => !standing || pass_state || staller || target_near(),
                     _ => true,
                 };
                 if taken {
@@ -970,11 +1133,15 @@ impl<D: Dice + Clone> Lister<'_, D> {
             }
             if crate::limits::allows(pos, slot, Some(PlayerAction::Block)) {
                 // The block without a defender: no stand-up (STANDING_UP is cleared).
-                if declared || pass_state || staller || target_near {
+                if declared || pass_state || staller || target_near() {
                     self.put_kind(act::ACTIVATE_BLOCK, slot as i16, crate::steps::NO_PLAYER);
                 }
-                // The block with its defender: a standing opponent next to him.
-                for t in 0..SLOTS as u8 {
+                // The block with its defender: a standing opponent next to him (`block_target`
+                // holds an opponent on the pitch: only those bits are read).
+                let mut opp = others & !mates;
+                while opp != 0 {
+                    let t = opp.trailing_zeros() as u8;
+                    opp &= opp - 1;
                     if block_target(pos, slot, t) {
                         self.put_kind(act::ACTIVATE_BLOCK, slot as i16, t as i16);
                     }
@@ -1308,6 +1475,40 @@ fn has_action_skill(p: &crate::state::PlayerData, a: PlayerAction, s: SkillId) -
     p.has_skill(s) || a == PlayerAction::ThenIStartedBlastin && p.has_skill(SkillId::BlastinSolvesEverything)
 }
 
+/// Bit per slot: [`on_pitch`].
+#[inline]
+fn on_pitch_mask(pos: &Position) -> u64 {
+    let mut bits = pos.board.state_slots();
+    let mut out = 0u64;
+    while bits != 0 {
+        let s = bits.trailing_zeros() as Slot;
+        bits &= bits - 1;
+        if pos.board.coord(s).is_on_pitch() {
+            out |= 1 << s;
+        }
+    }
+    out
+}
+
+/// The squares of the setting-up team's half (x 0..13 in the home frame, by x then y) with no
+/// player on them (in the board's frame: the away team's squares transformed), as the square
+/// field of a placement code, and how many there are.
+fn free_half_squares(pos: &Position, home: bool) -> ([u32; 13 * 15], usize) {
+    let mut out = [0u32; 13 * 15];
+    let mut n = 0;
+    for x in 0..13i8 {
+        for y in 0..15i8 {
+            let c = Coord::new(x, y);
+            let mapped = if home { c } else { c.transform() };
+            if pos.board.player_at(mapped) == NO_SLOT {
+                out[n] = c.index() as u32;
+                n += 1;
+            }
+        }
+    }
+    (out, n)
+}
+
 #[inline]
 fn on_pitch(pos: &Position, slot: Slot) -> bool {
     pos.board.state(slot).is_some() && pos.board.coord(slot).is_on_pitch()
@@ -1394,7 +1595,7 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
     let Some(e) = m.current() else { return Status::NoDecision };
     let step = e.step;
     let direct = !s.oracle;
-    let mut l = Lister { m, ctx, buf, s, overflow: false, direct, searched: None, step };
+    let mut l = Lister { m, ctx, buf, s, overflow: false, direct, searched: None, route_block: None, step };
     let acting = ctx.pos.acting.slot;
     let acting_at = if acting != NO_SLOT { ctx.pos.board.coord(acting) } else { Coord::NONE };
     match step {
@@ -1489,7 +1690,13 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 l.try_kind(act::USE_PRO_BLOCK, i, 0);
             }
             l.try_kind(act::USE_BRAWLER, 0, 0);
-            l.rerolls();
+            // An accept naming its source is unported at StepBlockRoll (`steps::command`): only
+            // the bare accept is tried (the oracle tries each).
+            if direct {
+                l.rerolls_block_roll();
+            } else {
+                l.rerolls();
+            }
             // `block_roll::command` leaves USE_SKILL unported: tried by the oracle only.
             if !direct {
                 l.skill_uses();
@@ -1544,11 +1751,23 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                     }
                 }
             }
-            l.skill_uses();
+            // `pushback::command` files USE_SKILL's answer against the open question, whatever
+            // skill it names: the answers share one trial each.
+            if direct {
+                l.skill_uses_by(|_, _| true);
+            } else {
+                l.skill_uses();
+            }
         }
         StepId::Followup => {
             l.yes_no(act::FOLLOWUP);
-            l.skill_uses();
+            // `followup::command` reads the skill of USE_SKILL only for Fend and Taunt: the
+            // answers naming another skill share one trial each.
+            if direct {
+                l.skill_uses_by(|s, _| !matches!(s, SkillId::Fend | SkillId::Taunt));
+            } else {
+                l.skill_uses();
+            }
         }
         // StepJuggernaut reads USE_SKILL Juggernaut only (no goes on; yes goes on when the
         // step holds the old defender state and its label, else it is unported); any other
@@ -1570,6 +1789,64 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         StepId::Touchback => l.players(act::TOUCHBACK),
         StepId::CoinChoice => l.yes_no(act::COIN_CHOICE),
         StepId::ReceiveChoice => l.yes_no(act::RECEIVE_CHOICE),
+        // StepInitFouling takes END_TURN and END_PLAYER_ACTION only (`init_fouling::command`;
+        // every other command is unported).
+        StepId::InitFouling if direct => {
+            for slot in 0..SLOTS as u8 {
+                if on_pitch(&ctx.pos, slot) {
+                    l.skip(Action::new(act::BLOCK, slot as i16, 0));
+                }
+            }
+            l.ends();
+        }
+        // StepSelectBlitzTarget (`select_blitz_target::command`): SELECT_PLAYER and END_TURN are
+        // tried; BLOCK, SELECT_NONE and END_PLAYER_ACTION are unported; USE_SKILL "no" runs
+        // the step again whatever skill it names (one trial for all), "yes" keeps the skill.
+        StepId::SelectBlitzTarget if direct => {
+            for slot in 0..SLOTS as u8 {
+                if on_pitch(&ctx.pos, slot) {
+                    l.skip(Action::new(act::BLOCK, slot as i16, 0));
+                }
+            }
+            l.players(act::SELECT_PLAYER);
+            l.skip(Action::new(act::SELECT_NONE, 0, 0));
+            l.skip(Action::new(act::END_PLAYER_ACTION, 0, 0));
+            l.try_kind(act::END_TURN, 0, 0);
+            l.skill_uses_by(|_, answer| answer == 0);
+        }
+        // StepInitBlocking (`init_blocking::command`): BLOCK names the defender (the acting
+        // player himself is turned away), the ends set their flags; SELECT_PLAYER and USE_SKILL
+        // run the step again as it is, whatever they name: one trial stands for them all.
+        StepId::InitBlocking if direct => {
+            let mut rerun = None;
+            for slot in 0..SLOTS as u8 {
+                if on_pitch(&ctx.pos, slot) {
+                    if slot == acting {
+                        l.skip(Action::new(act::BLOCK, slot as i16, 0));
+                    } else {
+                        l.try_kind(act::BLOCK, slot as i16, 0);
+                    }
+                }
+            }
+            for slot in 0..SLOTS as u8 {
+                if on_pitch(&ctx.pos, slot) {
+                    l.try_alike(Action::new(act::SELECT_PLAYER, slot as i16, 0), &mut rerun);
+                }
+            }
+            // (SELECT_NONE is unported here: `steps::command` takes it at its own steps only.)
+            l.skip(Action::new(act::SELECT_NONE, 0, 0));
+            l.ends();
+            let mut seen = SkillSet([0; 4]);
+            for who in l.about() {
+                if who == NO_SLOT || who as usize >= SLOTS {
+                    continue;
+                }
+                for s in new_skills(&mut seen, ctx.pos.players[who as usize].skills()) {
+                    l.try_alike(Action::new(act::USE_SKILL, 0, s as i16), &mut rerun);
+                    l.try_alike(Action::new(act::USE_SKILL, 1, s as i16), &mut rerun);
+                }
+            }
+        }
         StepId::SelectBlitzTarget | StepId::InitBlocking | StepId::InitFouling => {
             l.players(act::BLOCK);
             l.players(act::SELECT_PLAYER);
@@ -1584,6 +1861,7 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         StepId::Swarming => {
             let pos = &ctx.pos;
             let home = pos.g.home_playing;
+            let (free, nfree) = free_half_squares(pos, home);
             for slot in 0..SLOTS as u8 {
                 if is_home_slot(slot) != home {
                     continue;
@@ -1593,18 +1871,7 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 if !(st.base() == crate::pstate::RESERVE && !on || on && st.is_active()) {
                     continue;
                 }
-                for x in 0..13i8 {
-                    for y in 0..15i8 {
-                        let c = Coord::new(x, y);
-                        let mapped = if home { c } else { c.transform() };
-                        if pos.board.player_at(mapped) != NO_SLOT {
-                            continue;
-                        }
-                        if !l.buf.push(slot_form(act::PLACE_PLAYER, slot as u32, c.index() as u32, 0)) {
-                            l.overflow = true;
-                        }
-                    }
-                }
+                l.put_placements(slot, &free[..nfree]);
             }
             l.try_kind(act::CONFIRM_SETUP, 0, 0);
         }
@@ -1660,7 +1927,15 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             l.ends();
         }
         StepId::Apothecary => {
+            // `apothecary::command` plays USE_APOTHECARY and KEYWORD_SELECTION for the injured
+            // player of the step's result only (any other player is unported): only he is tried
+            // (the oracle tries every slot).
+            let injured = crate::steps::apothecary::result(e).map(|i| i.defender as i16);
+            let only = |slot: i16| !direct || injured == Some(slot);
             for slot in 0..SLOTS as i16 {
+                if !only(slot) {
+                    continue;
+                }
                 for b in [0, 1, 1 | 1 << 1, 1 | 2 << 1, 1 | 3 << 1] {
                     l.try_kind(act::USE_APOTHECARY, slot, b);
                 }
@@ -1685,6 +1960,9 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             use crate::steps::apothecary as ap_step;
             if e.p[ap_step::STATE] & ap_step::ST_STATUS == ap_step::status::WAIT_FOR_GETTING_EVEN {
                 for slot in 0..SLOTS as i16 {
+                    if !only(slot) {
+                        continue;
+                    }
                     if l.try_kind(act::KEYWORD_SELECTION, slot, 0) == Trial::Unported {
                         continue;
                     }
@@ -1754,6 +2032,8 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             // every free square of the team's half (the command's square is in the home
             // team's frame, `setup_player`). The formation is checked at the confirm.
             let home = ctx.pos.g.home_playing;
+            // The free squares of the half do not depend on the player: found once.
+            let (free, nfree) = free_half_squares(&ctx.pos, home);
             for slot in 0..SLOTS as u8 {
                 if is_home_slot(slot) != home {
                     continue;
@@ -1762,18 +2042,7 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 if !(st.base() == crate::pstate::RESERVE || ctx.pos.board.coord(slot).is_on_pitch()) {
                     continue;
                 }
-                for x in 0..13i8 {
-                    for y in 0..15i8 {
-                        let c = Coord::new(x, y);
-                        let mapped = if home { c } else { c.transform() };
-                        if ctx.pos.board.player_at(mapped) != NO_SLOT {
-                            continue;
-                        }
-                        if !l.buf.push(slot_form(act::PLACE_PLAYER, slot as u32, c.index() as u32, 0)) {
-                            l.overflow = true;
-                        }
-                    }
-                }
+                l.put_placements(slot, &free[..nfree]);
             }
             // Back to the reserve (`setup_player` with a box square: the player becomes a
             // RESERVE): each player of the team on the pitch, to the first free row of the
@@ -1866,12 +2135,25 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                     }
                 }
             } else {
+                use crate::steps::init_throw_team_mate::{FLAGS, F_END_PLAYER_ACTION, F_END_TURN, PH_TARGET, TARGET};
                 let thrown = e.p[THROWN] - 1;
                 let home = acting == NO_SLOT && ctx.pos.g.home_playing || acting != NO_SLOT && is_home_slot(acting);
+                // `init_throw_team_mate::command` holds the square as the target and runs the
+                // step: a square out of the thrower's range sets the pass coordinate and waits
+                // (taken unless the step holds that target and coordinate already); one in range
+                // goes on with the throw (tried).
+                let from = if acting == NO_SLOT { Coord::NONE } else { ctx.pos.board.coord(acting) };
+                let waits = direct && e.p[FLAGS] & (F_END_TURN | F_END_PLAYER_ACTION) == 0;
                 for i in 0..SQUARES {
                     let c = Coord::from_index(i);
                     let framed = if home { c } else { c.transform() };
-                    l.try_kind(act::THROW_TEAM_MATE, thrown, framed.pack());
+                    let a = Action::new(act::THROW_TEAM_MATE, thrown, framed.pack());
+                    if waits && crate::passing::ttm_distance(from, c).is_none() {
+                        let held = e.phase & PH_TARGET != 0 && e.p[TARGET] == c.pack() && ctx.pos.g.pass_coordinate == c;
+                        l.put_alike(a, if held { Trial::Refused } else { Trial::Accepted });
+                    } else {
+                        l.try_(a);
+                    }
                 }
             }
             l.ends();

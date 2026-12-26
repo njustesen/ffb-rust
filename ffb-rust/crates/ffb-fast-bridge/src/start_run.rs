@@ -69,7 +69,7 @@ pub fn standalone_team(spec: &GameSpec, side: &Side, which: &str) -> Result<Team
             None => TEAM_DIR_CANDIDATES.iter().map(std::path::PathBuf::from).collect(),
         },
     };
-    ffb_fast_io::team(&side.name, which, &dirs, side.star.as_deref())
+    ffb_fast_io::team_or_drafted(&side.name, which, &dirs, side.star.as_deref())
 }
 
 /// The options of a job's game: the harness's base list, then the job's (`new_oracle_game_with`).
