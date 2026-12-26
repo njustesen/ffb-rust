@@ -190,7 +190,56 @@ fn block_re_roll_open(pos: &Position, e: &Entry) -> bool {
     }
     let n = e.p[NR_OF_DICE].unsigned_abs() as usize;
     let both_down = (0..n.min(5)).any(|i| crate::steps::packed_die(e.p[BLOCK_ROLL], i) == 2);
-    both_down && crate::reroll::has_unused_skill_with(pos, slot, crate::props::prop::CAN_REROLL_SINGLE_BOTH_DOWN)
+    // `evaluateBrawlerAvailability`: never in a blitz.
+    both_down
+        && !crate::steps::pushback::is_blitzing(pos.acting.action)
+        && crate::reroll::has_unused_skill_with(pos, slot, crate::props::prop::CAN_REROLL_SINGLE_BOTH_DOWN)
+}
+
+/// StepMoveDodge waits on the Arm Bar choice (`fail_dodge` with several opposing Arm Bar
+/// players next to the square left, no choice made yet), not on the re-roll offer. The payload
+/// is the same in both waits once the offer is declined (DODGE re-rolled, no source); the two
+/// are told apart where the offer cannot be the wait: a re-roll was used, or no re-roll offer
+/// is open (`reroll::offer` from this position). A declined offer with a re-roll still open
+/// stays the acting coach's (`docs/fast/SEARCH_API.md`, Known gaps).
+fn arm_bar_wait(pos: &Position, e: &Entry) -> bool {
+    use crate::steps::move_dodge::{ARM_BAR_CHOICE, ARM_BAR_MASK, FROM, OFFERED, RE_ROLL_USED, ROLL};
+    let slot = pos.acting.slot;
+    if slot == NO_SLOT || e.p[ROLL] & (ARM_BAR_CHOICE | ARM_BAR_MASK) != 0 || e.p[FROM] == 0 {
+        return false;
+    }
+    let from = crate::steps::word_sq(e.p[FROM]);
+    if from.is_none() {
+        return false;
+    }
+    let opp_home = !is_home_slot(slot);
+    let mut n = 0;
+    for c in from.neighbours() {
+        if !c.is_on_pitch() {
+            continue;
+        }
+        let s = pos.board.player_at(c);
+        if s != NO_SLOT
+            && is_home_slot(s) == opp_home
+            && s != pos.g.thrower
+            && pos.board.state(s).is_some_and(|st| st.has_tacklezones() && st.is_able_to_move())
+            && pos.players[s as usize].has_prop(crate::props::prop::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_DODGE)
+        {
+            n += 1;
+        }
+    }
+    if n < 2 {
+        return false;
+    }
+    let w = e.p[RE_ROLL_USED];
+    if w & 1 != 0 {
+        return true;
+    }
+    if w & OFFERED != 0 {
+        return false;
+    }
+    let canceled = crate::steps::move_dodge::dodge_skill_canceled(pos, from);
+    crate::reroll::offer(pos, crate::reroll::action::DODGE, canceled) == crate::reroll::Offer::None
 }
 
 /// The coach who answers the current decision: `true` the home coach. With no decision, the
@@ -211,6 +260,18 @@ pub fn decider(m: &Machine<Action>, pos: &Position) -> bool {
         StepId::Touchback => !home,
         // DialogInterceptionHandler: the coach who does not own the thrower.
         StepId::Intercept => owner(pos, pos.g.thrower).map_or(!home, |h| !h),
+        // The injury modification question: the player the step asks (`playerId`: the
+        // modification's attacker, or the acting player).
+        StepId::HandleDropPlayerContext
+            if e.phase & crate::steps::handle_drop_player_context::PH_ASKED != 0
+                && e.p[crate::steps::handle_drop_player_context::PLAYER] > 0 =>
+        {
+            owner(pos, (e.p[crate::steps::handle_drop_player_context::PLAYER] - 1) as Slot).unwrap_or(home)
+        }
+        // The RAISE_DEAD position choice: the raising team, the dead player's opponents.
+        StepId::Apothecary if e.phase & crate::steps::apothecary::PH_RAISE_ASKED != 0 => crate::steps::apothecary::result(e)
+            .and_then(|i| owner(pos, i.defender))
+            .map_or(home, |h| !h),
         // The apothecary dialog names the injured player.
         StepId::Apothecary => crate::steps::apothecary::result(e)
             .and_then(|i| owner(pos, i.defender))
@@ -266,6 +327,18 @@ pub fn decider(m: &Machine<Action>, pos: &Position) -> bool {
             Some(false) => owner(pos, pos.acting.slot).unwrap_or(home),
             None => home,
         },
+        // The Diving Catch choice (`ask_for_diving_catch`): the acting team in ASK_ACTIVE, the
+        // other team in ASK_PASSIVE (the step phase in the low three bits of its phase word).
+        StepId::CatchScatterThrowIn
+            if e.phase & crate::steps::catch_scatter_throw_in::PH_IDS != 0
+                && e.p[crate::steps::catch_scatter_throw_in::CATCHER] == 0
+                && e.p[crate::steps::catch_scatter_throw_in::PHASE] & 7 == crate::steps::catch_scatter_throw_in::phase::ASK_PASSIVE =>
+        {
+            !home
+        }
+        // The Arm Bar choice of a failed dodge with several Arm Bar players (`fail_dodge`): the
+        // other coach. Told from the re-roll offer by the offer itself: none is open.
+        StepId::MoveDodge if arm_bar_wait(pos, e) => !home,
         // A catch re-roll: the catcher's coach.
         StepId::CatchScatterThrowIn if kind_of(e, pos) == PromptKind::ReRoll && e.p[crate::steps::catch_scatter_throw_in::CATCHER] > 0 => {
             owner(pos, (e.p[crate::steps::catch_scatter_throw_in::CATCHER] - 1) as Slot).unwrap_or(home)
@@ -304,8 +377,17 @@ fn pushback_decider(pos: &Position, e: &Entry) -> Option<bool> {
     }
     if pd.has_prop(crate::props::prop::CAN_CHOOSE_OWN_PUSHED_BACK_SQUARE) && side.is_none() {
         // Grab cancels the game's defender's Side Step (the attacker is asked Grab instead).
+        // (`resolve`'s `grab_cancels`: not in a blitz without the option, not for an attacker
+        // whose properties void Grab.)
         let a = pos.acting.slot;
-        let grab = a != NO_SLOT && p == pos.g.defender && pos.players[a as usize].has_skill(SkillId::Grab);
+        let grab = a != NO_SLOT && p == pos.g.defender && {
+            use crate::props::prop;
+            let ad = &pos.players[a as usize];
+            let blitz_grab = !crate::steps::pushback::is_blitzing(pos.acting.action)
+                || pos.g.options & crate::state::opt::GRAB_CANCELS_SIDESTEP_DURING_BLITZ != 0;
+            let grab_void = ad.has_prop(prop::FORCE_SECOND_BLOCK) || ad.has_prop(prop::MOVES_RANDOMLY);
+            ad.has_skill(SkillId::Grab) && blitz_grab && !grab_void
+        };
         if !grab {
             return owner(pos, p);
         }
@@ -640,6 +722,21 @@ mod tests {
             assert_eq!(decider(&m, &c.pos), !home);
             let p = prompt(&m, &c);
             assert_eq!((p.kind, p.subject), (PromptKind::Interception, pos.g.thrower));
+        }
+    }
+
+    /// The Diving Catch choice: the acting team's coach in ASK_ACTIVE, the other coach in
+    /// ASK_PASSIVE.
+    #[test]
+    fn the_diving_catch_choice_goes_by_the_step_phase() {
+        use crate::steps::catch_scatter_throw_in::{phase, DIVERS_SHIFT, PHASE, PH_IDS};
+        for home in [true, false] {
+            for (ph, want) in [(phase::ASK_ACTIVE, home), (phase::ASK_PASSIVE, !home)] {
+                let mut e = Entry::new(StepId::CatchScatterThrowIn).with(PHASE, ph | 1 << DIVERS_SHIFT);
+                e.phase = PH_IDS;
+                let (m, c) = at(e, two(home));
+                assert_eq!(decider(&m, &c.pos), want, "{ph} {home}");
+            }
         }
     }
 

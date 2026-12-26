@@ -348,19 +348,23 @@ team or player it names. The cases that differ from `home_playing`:
 
 | Step | Decider |
 |---|---|
-| BlockRoll, defender's choice (`NR_OF_DICE < 0`) | the defender's coach, once no re-roll of the block is open to the attacker (team re-roll, Pro, Brawler on a Both Down); while one is, the attacker's (the engine asks the re-roll first). The list at that wait holds both answers. |
+| BlockRoll, defender's choice (`NR_OF_DICE < 0`) | the defender's coach, once no re-roll of the block is open to the attacker (team re-roll, Pro, Brawler on a Both Down outside a blitz); while one is, the attacker's (the engine asks the re-roll first). The list at that wait holds both answers. |
 | Touchback | the receiving coach (`!home_playing`) |
 | Intercept | the coach who does not own the thrower |
 | Apothecary | the injured player's coach |
 | ReceiveChoice | the coin toss's winner (`choosingTeamId`) |
 | Mvp | home while home has nominations open, then away |
-| Pushback | the pushed player's coach for his Stand Firm and Side Step questions, and for the square once he side-steps; else the attacker's (Grab, the plain push) |
+| Pushback | the pushed player's coach for his Stand Firm and Side Step questions, and for the square once he side-steps; else the attacker's (Grab, the plain push). Grab cancels the Side Step question only where the step's `grab_cancels` does (not in a blitz without the option, not for an attacker whose properties void Grab) |
 | Followup | the defender's coach while his Fend or Taunt question is open; else the attacker's |
 | BlockDodge, DumpOff, InitPassing in the DumpOff turn mode | the defender's (thrower's) coach |
 | Wrestle | the attacker's while he has Wrestle and has not answered, then the defender's |
 | DropFallingPlayers (Saboteur) | the side `drop_falling_players::asked_side` names |
 | Shadowing, Tentacles, DivingTackle, PickMeUp, the Trickster question | the other coach |
 | CatchScatterThrowIn re-roll | the catcher's coach |
+| CatchScatterThrowIn, the Diving Catch choice | the acting team in ASK_ACTIVE, the other team in ASK_PASSIVE (the step phase; the step asks the acting team first, then the other, each only when it has a diver or the player under the ball) |
+| MoveDodge, the Arm Bar choice (several Arm Bar players) | the other coach, where the wait can only be that choice: a re-roll was used, or no re-roll offer is open (see Known gaps) |
+| Apothecary, the RAISE_DEAD position choice (`PH_RAISE_ASKED`) | the raising team, the dead player's opponents |
+| HandleDropPlayerContext, the injury modification question | the coach of the player the step asks (`playerId`) |
 | BuyInducements | the team of the step's phase (HOME / AWAY) |
 | EndTurn (argue the call, bribes) | away, home, then away, home (`secret_weapon_gates`) |
 
@@ -376,19 +380,49 @@ of the server's `addressee` on the engine's game. At each block-dice choice it a
 recording keeps the prompt's name but not its dialog, and adding the dialog would change the
 slow key (a re-recording of the cache). Unit tests: `legal::prompt::tests` (one per family).
 
-Results (12-26, live, `D:/ffb_fast/runs_legal/k1_dec_*`):
-- the search team's scope (human v human, 20 games, 29,869 decisions): 0 mismatches;
-  block dice 594 checks, 0 mismatches;
-- skill set `skill_dir.txt` (862 games, 655,603 decisions, every skill fielded): 31
-  mismatches, 0 unaddressed; block dice 12,867 checks, 0 mismatches. The 31 that are left:
-  - CatchScatterThrowIn's Diving Catch choice (22 of 31): it goes to the divers' team, and the
-    step does not keep who the divers are, only how many;
-  - MoveDodge's Arm Bar choice with two Arm Bar players (8 of 8): the wait looks the same as
-    the re-roll offer;
-  - one BlockRoll defender's choice where a block re-roll looked open but the engine asked
-    the defender.
-  These are known faults of `decider()`. They need either payload the step does not hold or a
-  closer port of the step's condition.
+Results (12-26, live, `D:/ffb_fast/runs_legal/k1_dec_*`, exe `k1_dec6.exe`):
+
+| Set | Games | Decisions checked | Mismatches | Block dice checks / mismatches |
+|---|---:|---:|---:|---:|
+| the search team's scope (human v human, `k1_scope20.txt`; run with an earlier exe) | 20 | 29,869 | 0 | 594 / 0 |
+| skill set `skill_dir.txt` (every skill fielded) | 862 | 655,603 | 5 (all MoveDodge Arm Bar) | 12,867 / 0 |
+| star slice `k1_star300.txt` (first 150 lines of `star.txt`, 300 seeds, both agents) | 600 | 458,802 | 2 (all MoveDodge Arm Bar) | 9,156 / 0 |
+| forced set `forced.txt` (360 seeds, both agents) | 720 | 545,348 | 0 | 11,379 / 0 |
+
+On the skill set the count went 7,051 → 96 → 31 → 5. The star slice and the forced set
+turned up three more families, now fixed: the RAISE_DEAD position choice at Apothecary (2 + 2),
+the injury modification question at HandleDropPlayerContext (1), and the Side Step question
+at Pushback when the attacker blitzes with Grab (8).
+
+### Known gaps
+
+What is left, until it reaches 0:
+
+- **MoveDodge, the Arm Bar choice after a declined re-roll** (5 of 8 on the skill set, 2 of 5
+  on the star slice). A failed dodge with two or more opposing Arm Bar players next to the
+  square left waits for the other coach to pick the Arm Bar player. Once the dodge re-roll is
+  declined, this wait has the same payload as the re-roll offer (DODGE re-rolled, no source, no
+  re-roll used, `ARM_BAR_CHOICE` clear), and the position is the same too. `decider()` gives the
+  other coach only where the wait cannot be the offer: a re-roll was used, or
+  `reroll::offer` has no offer open. That covers 3 of 8 and 3 of 5. A declined offer with a
+  re-roll still open stays the acting coach's, which is wrong.
+  - Bit needed: "the Arm Bar choice is open", one bit set where `fail_dodge` returns
+    `Continue` (several Arm Bar players) and cleared by the SELECT_PLAYER / SELECT_NONE answer.
+    It fits in the `ROLL` word (bits 12-15 are free above the roll, `ARM_BAR_CHOICE` and the
+    7-bit player), so it needs no new Position bytes. It is a `move_dodge.rs` edit, which is
+    outside this lane.
+  - The engine's step JSON does not hold it either. `StepMoveDodge` writes `armBarPlayerId` and
+    `armBarChoice` but not `armBarPlayers`, and before a decline and after one its re-roll state
+    is the same. Only the game's dialog parameter (PLAYER_CHOICE, mode ARM_BAR) tells the two
+    apart. The bridge could load the bit from a live game. A cached recording does not keep the
+    dialog, so loading it there changes the slow key (a re-recording).
+- The other two cases from the first report are closed:
+  - **The Diving Catch choice**: the step phase tells who is asked (ASK_ACTIVE for the acting
+    team, ASK_PASSIVE for the other). The step asks the acting team first and the other team
+    second, and each only when it has a candidate, so the phase is enough and the divers'
+    identities are not needed.
+  - **The BlockRoll defender's choice**: Brawler is never offered in a blitz
+    (`evaluateBrawlerAvailability`). The open-re-roll test now has that condition.
 
 Also in `legal::prompt`:
 - `skill_name(SkillId) -> &'static str`: the engine's `SkillId::display_name` (Java

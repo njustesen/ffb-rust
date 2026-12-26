@@ -434,7 +434,7 @@ fn dodge_skill(pos: &Position) -> Option<SkillId> {
 
 /// `canceled` of `offer_rescue`: there is such a skill and `uncanceled_dodge_reroll_source`
 /// drops it.
-fn dodge_skill_canceled(pos: &Position, from: Coord) -> bool {
+pub fn dodge_skill_canceled(pos: &Position, from: Coord) -> bool {
     dodge_skill(pos).is_some() && opponent_next_to(pos, from, prop::CANCELS_CAN_REROLL_DODGE)
 }
 
