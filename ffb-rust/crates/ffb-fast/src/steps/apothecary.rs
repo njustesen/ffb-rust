@@ -169,7 +169,7 @@ fn set_bit(e: &mut Entry, bit: u8, on: bool) {
     }
 }
 
-fn result(e: &Entry) -> Option<Injury> {
+pub fn result(e: &Entry) -> Option<Injury> {
     Injury::of_words(e.p[RESULT], e.p[RESULT + 1])
 }
 

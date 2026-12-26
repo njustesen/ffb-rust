@@ -162,6 +162,94 @@ impl Tally {
 
 type Job = (TeamSpec, TeamSpec, Vec<(String, String)>, u64, String);
 
+/// `--kinds`: the cost of `legal()` per waiting step on the self-play mix, beside the same
+/// decision's game copy and apply (one thread; the loop of `play_random` with timers).
+#[derive(Default, Clone, Copy)]
+struct KindCost {
+    decisions: u64,
+    codes: u64,
+    trials: u64,
+    legal_ns: u128,
+    copy_ns: u128,
+    apply_ns: u128,
+}
+
+fn kinds_game(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed: u64, max: u32, pick: Pick, b: &mut Bufs, out: &mut BTreeMap<String, KindCost>) {
+    use ffb_fast::dice::SeededDice;
+    use ffb_fast::game::Status as GameStatus;
+    use ffb_fast::legal::selfplay::{pick_at, Rng};
+    use ffb_fast::legal::Status;
+    let Ok((mut g, _)) = ffb_fast_start::start_game(home, away, options, seed) else { return };
+    let mut copy = g.clone();
+    let mut rng = Rng(seed ^ 0x5e1f_91a7);
+    for _ in 0..max {
+        let step = match g.status() {
+            GameStatus::Decision(d) => d.step,
+            _ => return,
+        };
+        let dice_seed = rng.next();
+        let t0 = Instant::now();
+        let st = g.legal(&mut b.buf, &mut b.s);
+        let legal_ns = t0.elapsed().as_nanos();
+        let action = match st {
+            Status::Listed if b.buf.n > 0 => {
+                let code = pick_at(b.buf.as_slice(), g.pos(), step, pick, &mut rng);
+                ffb_fast::legal::decode(code, &b.buf)
+            }
+            Status::Unsupported(StepId::BuyInducements) => ffb_fast::rules::Action::new(ffb_fast::rules::act::BUY_NOTHING, 0, 0),
+            _ => return,
+        };
+        let mut key = format!("{step:?}");
+        if step == StepId::InitSelecting {
+            key.push_str(if g.pos().acting.slot == ffb_fast::board::NO_SLOT { " (select)" } else { " (declared)" });
+        }
+        let t1 = Instant::now();
+        copy.copy_from(std::hint::black_box(&g));
+        let copy_ns = t1.elapsed().as_nanos();
+        *g.dice_mut() = SeededDice::new(dice_seed);
+        let t2 = Instant::now();
+        g.apply(action, &mut b.fx);
+        let apply_ns = t2.elapsed().as_nanos();
+        let e = out.entry(key).or_default();
+        e.decisions += 1;
+        e.codes += b.buf.n as u64;
+        e.trials += b.buf.trials as u64;
+        e.legal_ns += legal_ns;
+        e.copy_ns += copy_ns;
+        e.apply_ns += apply_ns;
+    }
+}
+
+fn kinds_report(all: &BTreeMap<String, KindCost>) -> String {
+    let mut total = KindCost::default();
+    for v in all.values() {
+        total.decisions += v.decisions;
+        total.codes += v.codes;
+        total.trials += v.trials;
+        total.legal_ns += v.legal_ns;
+        total.copy_ns += v.copy_ns;
+        total.apply_ns += v.apply_ns;
+    }
+    let mut rows: Vec<(&String, &KindCost)> = all.iter().collect();
+    rows.sort_by(|a, b| b.1.legal_ns.cmp(&a.1.legal_ns));
+    let mut s = String::from("KINDS step\tdecisions\tshare%\tavg_n\tavg_trials\tlegal_ns\ttime_share%\tcopy_ns\tapply_ns\n");
+    let d = |x: u128, n: u64| x as f64 / n.max(1) as f64;
+    for (k, v) in rows.iter().chain(std::iter::once(&(&"TOTAL".to_string(), &total))) {
+        s.push_str(&format!(
+            "KINDS {k}\t{}\t{:.1}\t{:.1}\t{:.1}\t{:.0}\t{:.1}\t{:.0}\t{:.0}\n",
+            v.decisions,
+            v.decisions as f64 * 100.0 / total.decisions.max(1) as f64,
+            d(v.codes as u128, v.decisions),
+            d(v.trials as u128, v.decisions),
+            d(v.legal_ns, v.decisions),
+            v.legal_ns as f64 * 100.0 / total.legal_ns.max(1) as f64,
+            d(v.copy_ns, v.decisions),
+            d(v.apply_ns, v.decisions),
+        ));
+    }
+    s
+}
+
 fn pairs(o: &[(String, String)]) -> Vec<(&str, &str)> {
     o.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect()
 }
@@ -172,6 +260,7 @@ pub fn selfplay_bench(args: &[String]) {
     let (mut matchups, mut seeds, mut threads, mut max, mut pick, mut reps) =
         ("lineman:lineman".to_string(), (1u64, 20u64), 1usize, 20_000u32, Pick::Guided, 1u32);
     let mut out_dir = None::<String>;
+    let mut kinds = 0u32;
     let mut i = 0;
     while i < args.len() {
         let v = args.get(i + 1).cloned().unwrap_or_default();
@@ -184,6 +273,7 @@ pub fn selfplay_bench(args: &[String]) {
             "--threads" => threads = v.parse().expect("--threads N"),
             "--max" => max = v.parse().expect("--max N"),
             "--reps" => reps = v.parse().expect("--reps N"),
+            "--kinds" => kinds = v.parse().expect("--kinds N"),
             "--out" => out_dir = Some(v),
             "--pick" => {
                 pick = match v.as_str() {
@@ -302,6 +392,17 @@ pub fn selfplay_bench(args: &[String]) {
             s * 1e6 / games.max(1) as f64,
             s * 1e9 / decisions.max(1) as f64
         ));
+    }
+    // Pass 3 (`--kinds N`): one thread, N times, the cost per waiting step.
+    if kinds > 0 && !jobs.is_empty() {
+        let mut b = Bufs::new();
+        let mut all: BTreeMap<String, KindCost> = BTreeMap::new();
+        for _ in 0..kinds {
+            for (h, a, o, seed, _) in &jobs {
+                kinds_game(h, a, &pairs(o), *seed, max, pick, &mut b, &mut all);
+            }
+        }
+        report.push_str(&kinds_report(&all));
     }
     print!("{report}");
     if let Some(d) = &out_dir {

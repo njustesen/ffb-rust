@@ -16,13 +16,36 @@ use ffb_fast_start::{PlayerSpec, Pos, TeamSpec};
 use serde_json::Value;
 use std::path::Path;
 
-/// The team of `name` for `side` (`"home"` / `"away"`) as `make_team` builds it, the team file
-/// `<dir>/bb2025/team_<name>.json` of the first of `teams_dirs` that has one (`team_file_path`):
-/// the lineman team for its names; else the team file, with the hired `star` if any; no team
-/// file, or one that does not read (any error), gives way to the team drafted from the roster,
-/// and a roster not found to the lineman team. A star on a team without a team file is not
-/// hired, as in the harness.
+/// The team of `name` for `side` (`"home"` / `"away"`) from its team file
+/// `<dir>/bb2025/team_<name>.json`, the first of `teams_dirs` that has one, with the hired
+/// `star` if any; the lineman team for its names. A missing team file, or one that does not
+/// read, is an error naming the file (never a stand-in team; for the harness's fallbacks see
+/// [`team_or_drafted`]).
 pub fn team<P: AsRef<Path>>(name: &str, side: &str, teams_dirs: &[P], star: Option<&str>) -> Result<TeamSpec, String> {
+    if matches!(name, "lineman" | "teamLinemanParityHome" | "teamLinemanParityAway") {
+        return Ok(TeamSpec::lineman(side, name));
+    }
+    let file = format!("team_{name}.json");
+    let Some(path) = teams_dirs.iter().map(|d| d.as_ref().join("bb2025").join(&file)).find(|p| p.exists()) else {
+        let dirs: Vec<String> = teams_dirs.iter().map(|d| d.as_ref().display().to_string()).collect();
+        return Err(format!("no team file bb2025/{file} in {dirs:?}"));
+    };
+    let mut t = std::fs::read_to_string(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|text| parse_team(&text, side))
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    if let Some(star) = star {
+        t.hire_star(side, name, star)?;
+    }
+    Ok(t)
+}
+
+/// The team as `make_team` builds it, fallbacks included (the differential runs hold the
+/// stand-alone start equal to the harness with this): [`team`], but no team file, or one that
+/// does not read (any error), gives way to the team drafted from the roster, and a roster not
+/// found to the lineman team. A star on a team without a team file is not hired, as in the
+/// harness.
+pub fn team_or_drafted<P: AsRef<Path>>(name: &str, side: &str, teams_dirs: &[P], star: Option<&str>) -> Result<TeamSpec, String> {
     if matches!(name, "lineman" | "teamLinemanParityHome" | "teamLinemanParityAway") {
         return Ok(TeamSpec::lineman(side, name));
     }
@@ -146,11 +169,34 @@ mod tests {
         let none = [Path::new("no such dir")];
         let l = team("lineman", "home", &none, None).unwrap();
         assert_eq!((l.players.len(), l.team_value, l.id.as_str()), (11, 800_000, "home_lineman"));
-        // No team file: the drafted team; no roster either: the lineman team.
-        let d = team("human", "home", &none, None).unwrap();
+        // `team_or_drafted`: no team file, the drafted team; no roster either, the lineman team.
+        let d = team_or_drafted("human", "home", &none, None).unwrap();
         assert_eq!((d.players.len(), d.rerolls, d.treasury), (11, 3, 0));
         assert!(d.roster.is_some());
-        let n = team("no_such_race", "away", &none, None).unwrap();
+        let n = team_or_drafted("no_such_race", "away", &none, None).unwrap();
         assert_eq!(n.id, "away_no_such_race");
+        // `team`: no team file is an error, never a stand-in.
+        assert!(team("human", "home", &none, None).unwrap_err().contains("no team file"));
+    }
+
+    /// `team` reads a team file, and a file that does not read is an error naming it (it used to
+    /// give the drafted team without a word); `team_or_drafted` keeps the harness's fallback.
+    #[test]
+    fn an_unreadable_team_file_is_an_error() {
+        let dir = std::env::temp_dir().join("ffb_fast_io_unreadable_team_file_test");
+        std::fs::create_dir_all(dir.join("bb2025")).unwrap();
+        let good = r#"{"race": "human", "roster_id": "human.lrb6", "rerolls": 3, "apothecaries": 0,
+            "dedicated_fans": 3, "treasury": 0, "team_value": 1000000,
+            "players": [{"nr": 1, "position_id": "human.ogre"}, {"nr": 2, "position_id": "human.blitzer"}]}"#;
+        std::fs::write(dir.join("bb2025/team_good.json"), good).unwrap();
+        std::fs::write(dir.join("bb2025/team_bad.json"), good.replace("human.ogre", "orc.ogre")).unwrap();
+        let dirs = [dir.as_path()];
+        let t = team("good", "home", &dirs, None).unwrap();
+        assert_eq!((t.players.len(), t.rerolls, t.apothecaries), (2, 3, 0));
+        let e = team("bad", "home", &dirs, None).unwrap_err();
+        assert!(e.contains("team_bad.json") && e.contains("orc.ogre"), "{e}");
+        let d = team_or_drafted("bad", "home", &dirs, None).unwrap();
+        assert_ne!(d.players.len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

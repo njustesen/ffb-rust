@@ -294,7 +294,7 @@ pub fn has_free_square(pos: &Position, from: Coord, dir: Dir) -> bool {
 /// without one after a side step or a Grab, on his own); else the player on the square the
 /// last push chose, which is the starting square while there is one. `None` for anything else
 /// (another player on the starting square, a chain that does not fit the position).
-fn waiting_player(pos: &Position, e: &Entry) -> Option<(Slot, Coord)> {
+pub fn waiting_player(pos: &Position, e: &Entry) -> Option<(Slot, Coord)> {
     let word = e.p[STARTING_SQUARE];
     let d = pos.g.defender;
     if d == NO_SLOT {
