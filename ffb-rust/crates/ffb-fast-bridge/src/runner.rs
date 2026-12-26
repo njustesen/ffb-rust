@@ -2122,7 +2122,7 @@ pub(crate) fn diff_game_from(
     let mut fast: Option<Fast> = first;
     let mut map: Option<SlotMap> = None;
     ledger.games += 1;
-    let mut out = |ledger: &mut Ledger, why: String| *ledger.out.entry(why).or_default() += 1;
+    let out = |ledger: &mut Ledger, why: String| *ledger.out.entry(why).or_default() += 1;
     let stop = |ledger: &mut Ledger, why: String| *ledger.stops.entry(why).or_default() += 1;
     // `FFB_FAST_TRACE=A-B`: one line per decision A..=B on stderr (for looking at one game).
     let trace: Option<(usize, usize)> = std::env::var("FFB_FAST_TRACE").ok().and_then(|v| {

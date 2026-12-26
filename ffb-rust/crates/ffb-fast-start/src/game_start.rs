@@ -9,7 +9,7 @@
 use crate::data25::{self, id};
 use crate::options::Options;
 use crate::tables::{Kw, Proto};
-use crate::team::{self, Pos, TeamSpec};
+use crate::team::{self, TeamSpec};
 use ffb_fast::board::{Board, Slot, NO_SLOT, SLOTS, TEAM_SLOTS};
 use ffb_fast::dice::SeededDice;
 use ffb_fast::enums::{GameStatus, TurnMode};
@@ -125,6 +125,92 @@ pub fn player_data(proto: &Proto, slots: &Slots) -> PlayerData {
     d.weapon_penalty = proto.weapon_penalty;
     d.loner = proto.loner;
     d
+}
+
+/// The player modifier of a stat increase (bb2025: the bb2020 AG, PA, ST modifiers and the
+/// mixed MA, AV ones) on stats `cur` of a player of position stats `pos`; `stat` is a
+/// `skill_flag::STAT_*` (0: no change).
+pub fn raise_stat(stat: u8, pos: [i8; 5], cur: [i8; 5]) -> [i8; 5] {
+    use crate::tables::skill_flag as f;
+    let mut s = cur;
+    match stat {
+        f::STAT_MA => s[0] = 9.min(pos[0] + 2).min(cur[0] + 1),
+        f::STAT_ST => s[1] = 8.min(pos[1] + 2).min(cur[1] + 1),
+        f::STAT_AG => s[2] = 1.max(pos[2] - 2).max(cur[2] - 1),
+        f::STAT_PA => s[3] = if cur[3] <= 0 { 6 } else { 1.max(pos[3] - 2).max(cur[3] - 1) },
+        f::STAT_AV => s[4] = 11.min(pos[4] + 2).min(cur[4] + 1),
+        _ => {}
+    }
+    s
+}
+
+/// A skill value as `Player` reads it: trimmed, a trailing '+' dropped, an integer.
+fn int_value(v: Option<&str>) -> Option<i32> {
+    v.and_then(|v| v.trim().trim_end_matches('+').parse::<i32>().ok())
+}
+
+fn small(v: i32, what: &str) -> Result<i8, String> {
+    i8::try_from(v).map_err(|_| format!("{what} {v} out of range"))
+}
+
+/// `Player::get_skill_value_int(skill, default)` over the skill entries.
+fn skill_value_int(entries: &[(u8, Option<&str>)], skill: u8, default: i32) -> i32 {
+    entries.iter().find(|(s, _)| *s == skill).and_then(|(_, v)| int_value(*v)).unwrap_or(default)
+}
+
+/// `Player::get_skill_int_value(property)` over the skill entries, the property a
+/// `skill_flag` bit.
+fn skill_int_value(entries: &[(u8, Option<&str>)], flag: u8) -> i32 {
+    use crate::tables::skill_flag as f;
+    let has = |s: u8| data25::SKILLS[s as usize].flags & flag != 0;
+    let mut matching = entries.iter().filter(|(s, _)| has(*s));
+    let Some(&(first, _)) = matching.clone().next() else { return 0 };
+    if data25::SKILLS[first as usize].flags & f::ROLL != 0 {
+        let rolls = matching.clone().filter(|(s, _)| *s == first).filter_map(|(_, v)| int_value(*v));
+        if rolls.clone().count() > 1 {
+            return rolls.min().expect("two values");
+        }
+    }
+    matching.find_map(|(_, v)| int_value(*v)).unwrap_or(data25::SKILLS[first as usize].default as i32)
+}
+
+/// The proto of a player of `base` (a position's player as a team makes him) who also has the
+/// advancement skills `extras` (discriminant and value, the team file's order):
+/// `make_team_from_file` adds each skill the player does not hold yet to `extra_skills`, then
+/// `apply_player_modifiers_from_behaviours` runs the stat increases, and `convert::player_data`
+/// reads the values of the whole list.
+pub fn with_advancements(base: &Proto, extras: &[(u8, Option<&str>)]) -> Result<Proto, String> {
+    use crate::tables::skill_flag as f;
+    let mut p = *base;
+    let mut skills = SkillSet(p.skills);
+    let mut entries: Vec<(u8, Option<&str>)> = base.start.to_vec();
+    let pos = base.stats;
+    let mut stats = base.stats;
+    for &(s, v) in extras {
+        let id = ffb_fast::enums::SkillId::from_u8(s);
+        if skills.has(id) {
+            continue;
+        }
+        let flags = data25::SKILLS[s as usize].flags;
+        if flags & (f::SINGLE_SKULL | f::PASS_BALL_ON) != 0 {
+            return Err(format!("advancement skill {id:?} (a Hatred or Animosity value) is not supported"));
+        }
+        skills.insert(id);
+        entries.push((s, v));
+        stats = raise_stat(flags >> f::STAT_SHIFT, pos, stats);
+    }
+    p.skills = skills.0;
+    p.stats = stats;
+    p.base_agility = stats[2];
+    p.base_strength = stats[1];
+    p.can_pass = stats[3] != 0;
+    use ffb_fast::enums::SkillId as S;
+    p.mighty_blow = small(skill_value_int(&entries, S::MightyBlow as u8, 1), "Mighty Blow value")?;
+    p.blood_lust = small(skill_value_int(&entries, S::BloodLust as u8, 2), "Blood Lust value")?;
+    p.weapon_penalty = small(skill_int_value(&entries, f::SENT_OFF), "secret weapon penalty")?;
+    p.loner = small(skill_int_value(&entries, f::LONER), "Loner value")?;
+    // (`start` keeps the position's list: the proto is not a position's.)
+    Ok(p)
 }
 
 /// `convert::raise_of` for a match no team has raised in yet.
@@ -305,9 +391,17 @@ pub struct Built {
 
 /// The position of a new game of the two teams with these options (P5, P6).
 pub fn build(home: &TeamSpec, away: &TeamSpec, o: &Options) -> Result<Built, String> {
-    for t in [home, away] {
-        if let Some(p) = t.players.iter().find(|p| !p.extra_skills.is_empty()) {
-            return Err(format!("player {} has advancement skills (not supported by the standalone start yet)", p.id));
+    // Each player's proto with his advancements (`make_team_from_file`).
+    let mut protos: [Vec<Proto>; 2] = [Vec::new(), Vec::new()];
+    for (t, team) in [home, away].into_iter().enumerate() {
+        for p in &team.players {
+            let mut extras = Vec::with_capacity(p.extra_skills.len());
+            for (name, value) in &p.extra_skills {
+                let id = team::skill_by_name(name).ok_or_else(|| format!("player {} skill {name:?} does not resolve", p.id))?;
+                extras.push((id, value.as_deref()));
+            }
+            let base = team::team_proto(p.pos);
+            protos[t].push(if extras.is_empty() { *base } else { with_advancements(base, &extras).map_err(|e| format!("player {}: {e}", p.id))? });
         }
     }
     let slots = Slots::of(home, away)?;
@@ -352,11 +446,9 @@ pub fn build(home: &TeamSpec, away: &TeamSpec, o: &Options) -> Result<Built, Str
     let mut mvp_ineligible = [0u32; 2];
     for (t, team) in [home, away].into_iter().enumerate() {
         for (i, p) in team.players.iter().enumerate() {
-            players[t * TEAM_SLOTS + i] = player_data(team::team_proto(p.pos), &slots);
-            if let Pos::Roster(r) = p.pos {
-                if team::position(r).mvp_never {
-                    mvp_ineligible[t] |= 1 << i;
-                }
+            players[t * TEAM_SLOTS + i] = player_data(&protos[t][i], &slots);
+            if team::mvp_never(p.pos) {
+                mvp_ineligible[t] |= 1 << i;
             }
         }
     }
@@ -401,6 +493,11 @@ pub struct Started {
 /// `Err`: a team or an option the start does not hold, or a start sequence that reaches an
 /// unported step before the first decision.
 pub fn start(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed: u64) -> Result<Started, String> {
+    start_in(home, away, options, seed, &mut Box::new(Fx::new()))
+}
+
+/// [`start`] with the caller's effect buffer (the one its game goes on with).
+pub fn start_in(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed: u64, fx: &mut Fx) -> Result<Started, String> {
     let o = Options::new(options);
     let b = build(home, away, &o)?;
     let mut m: Machine<Action> = Machine::new();
@@ -408,8 +505,7 @@ pub fn start(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed: u
         return Err("stack overflow".into());
     }
     let mut ctx = Ctx { pos: b.pos, dice: SeededDice::new(seed), path: Path::EMPTY };
-    let mut fx = Box::new(Fx::new());
-    match m.run::<Bb25<SeededDice>>(&mut ctx, &mut fx) {
+    match m.run::<Bb25<SeededDice>>(&mut ctx, fx) {
         Halt::Decision => Ok(Started { m, ctx, slots: b.slots }),
         other => Err(format!("the start sequence stopped before the first decision: {other:?}")),
     }
@@ -439,13 +535,37 @@ mod tests {
         assert_eq!(slot_of(&g.slots, "away_03"), TEAM_SLOTS as Slot + 2);
     }
 
-    /// A player with advancement skills is refused.
+    /// Advancements as `make_team_from_file` adds them: a skill held once, the stat increases
+    /// to their caps (AG two better than the position at most), the values read from the
+    /// whole list; an unknown name and a Hatred are refused.
     #[test]
-    fn advancement_skills_are_refused() {
+    fn advancements_add_skills_and_raise_stats() {
+        use ffb_fast::enums::SkillId as S;
+        let base = data25::LINEMAN;
+        let ag = |n: usize| -> Vec<(u8, Option<&str>)> { vec![(team::skill_by_name("+AG").unwrap(), None); n] };
+        // Held once: the second +AG is skipped as the first is held.
+        let p = with_advancements(&base, &ag(2)).unwrap();
+        assert_eq!(p.stats[2], base.stats[2] - 1);
+        assert_eq!(p.base_agility, p.stats[2]);
+        let mb = team::skill_by_name("Mighty Blow").unwrap();
+        let p = with_advancements(&base, &[(mb, Some("+2")), (team::skill_by_name("Block").unwrap(), None)]).unwrap();
+        assert!(SkillSet(p.skills).has(S::Block) && SkillSet(p.skills).has(S::MightyBlow));
+        assert_eq!(p.mighty_blow, 2);
+        let p = with_advancements(&base, &[(mb, None)]).unwrap();
+        assert_eq!(p.mighty_blow, 1);
+        let pa = team::skill_by_name("+pa").unwrap();
+        let no_pass = Proto { stats: [6, 3, 3, 0, 9], can_pass: false, ..base };
+        let p = with_advancements(&no_pass, &[(pa, None)]).unwrap();
+        assert_eq!((p.stats[3], p.can_pass), (6, true));
+        let hatred = team::skill_by_name("Hatred").unwrap();
+        assert!(with_advancements(&base, &[(hatred, Some("Undead"))]).is_err());
         let mut home = TeamSpec::lineman("home", "lineman");
-        home.players[0].extra_skills.push("\"Block\"".into());
+        home.players[0].extra_skills.push(("No Such Skill".into(), None));
         let away = TeamSpec::lineman("away", "lineman");
         assert!(build(&home, &away, &Options::new(&[])).is_err());
+        // The two names told apart by case are two skills.
+        assert_ne!(team::skill_by_name("SideStep"), team::skill_by_name("Sidestep"));
+        assert!(team::skill_by_name("side step").is_some());
     }
 }
 

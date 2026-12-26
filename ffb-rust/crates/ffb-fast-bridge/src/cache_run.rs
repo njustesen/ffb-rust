@@ -403,6 +403,78 @@ impl Cache {
         None
     }
 
+    /// F12.27: the standalone differential of a job through the cache: the engine's side from
+    /// the job's recording (the same recordings as [`Cache::diff_game_spec`]: the runner asks the
+    /// engine the same questions whether the fast game was entered or started), the fast side
+    /// from `start` (the standalone start), compared from decision 0. A job without a usable
+    /// recording is recorded first (played live as `--diff` plays it), unless `only`, which
+    /// fails it. `false`: the recording could not answer (the caller plays the game live).
+    pub(crate) fn standalone_game(
+        &self,
+        seed: u64,
+        spec: &GameSpec,
+        agent: AgentKind,
+        start: &dyn Fn() -> crate::runner::Fast,
+        ledger: &mut Ledger,
+        stats: &mut CacheStats,
+        mut sink: Option<&mut Vec<ffb_fast::rules::Action>>,
+    ) -> bool {
+        stats.games += 1;
+        let path = self.spec_path(seed, spec, agent);
+        let identity = self.spec_identity(seed, spec, agent);
+        let saved = ledger.clone();
+        let mut why = String::new();
+        for attempt in 0..2 {
+            match self.load(&path, &identity, stats) {
+                Ok(rec) if rec.conv == self.conv => {
+                    let mut replay = match Replay::new(rec) {
+                        Ok(r) => r,
+                        Err(w) => {
+                            why = w;
+                            break;
+                        }
+                    };
+                    IN_REPLAY.with(|c| c.set(false));
+                    let first = start();
+                    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        crate::runner::diff_game_from(seed, &mut replay, ledger, Some(first), sink.as_deref_mut())
+                    }));
+                    match ran {
+                        Ok(Ok(())) => {
+                            stats.hits += 1;
+                            return true;
+                        }
+                        Ok(Err(m)) => why = m.0,
+                        // The fast core panicked, as it would live.
+                        Err(p) if !IN_REPLAY.with(|c| c.get()) => std::panic::resume_unwind(p),
+                        Err(_) => why = "the replay panicked".to_string(),
+                    }
+                    *ledger = saved.clone();
+                    if let Some(s) = sink.as_deref_mut() {
+                        s.clear();
+                    }
+                    break;
+                }
+                Ok(_) => why = "a recording of another conversion".to_string(),
+                Err(w) => why = w,
+            }
+            if attempt > 0 || self.only {
+                break;
+            }
+            // Record the job (its own ledger is not this game's).
+            let mut scratch = Ledger::default();
+            self.record(seed, spec, agent, &mut scratch, stats, None);
+        }
+        *stats.misses.entry(without_numbers(&why)).or_default() += 1;
+        if self.only {
+            stats.failed += 1;
+            ledger.games += 1;
+            ledger.differences.push(format!("seed {seed} decision 0: cache miss: {why}"));
+            return true;
+        }
+        false
+    }
+
     /// [`diff_game`] through the cache: from the recording when it answers every question,
     /// else live (and recorded).
     pub fn diff_game(&self, seed: u64, home: &str, away: &str, agent: AgentKind, ledger: &mut Ledger, stats: &mut CacheStats) {
