@@ -10,8 +10,8 @@
 //! defender's square as DEFENDER_POSITION.
 //!
 //! Unported, each before the step changes anything:
-//! - no acting player; a pinned attacker; the Vicious Vines and Multiple Block actions (each
-//!   forces "no");
+//! - no acting player; the Multiple Block action (it forces "no"; with a pinned attacker
+//!   twice). The Vicious Vines action forces "no" as a pinned attacker does (12-26);
 //! - a defender who has one of the two properties without the skill Fend / Taunt, or no state
 //!   on the pitch, or Fend without an old defender state;
 //! - a Taunt answer "yes" that the step can no longer use (the engine waits without a dialog);
@@ -69,13 +69,14 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, answered: Opti
         return Flow::Unported;
     }
     let action = pos.acting.action;
-    if matches!(action, Some(PlayerAction::ViciousVines) | Some(PlayerAction::MultipleBlock)) {
+    if action == Some(PlayerAction::MultipleBlock) {
         return Flow::Unported;
     }
     let defender = pos.g.defender;
-    // A pinned attacker (rooted or chomped) cannot follow up: the choice is "no", whatever a
+    // A pinned attacker (rooted or chomped), or one using Vicious Vines (12-26: the engine's one
+    // `is_pinned() || ViciousVines` arm), cannot follow up: the choice is "no", whatever a
     // parameter or a command gave, and neither Fend nor Taunt is asked.
-    if pos.board.state(attacker).is_some_and(|s| s.is_pinned()) {
+    if pos.board.state(attacker).is_some_and(|s| s.is_pinned()) || action == Some(PlayerAction::ViciousVines) {
         if let Some(choice) = answered {
             fx.publish(ParamKey::FollowupChoice, choice as i32);
         }
@@ -583,11 +584,9 @@ mod tests {
         raging.pos.players[ATT as usize].set_skills(skills);
         assert!(raging.pos.players[ATT as usize].has_prop(prop::REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION));
         let mut cases = vec![raging];
-        for a in [PlayerAction::ViciousVines, PlayerAction::MultipleBlock] {
-            let mut c = game();
-            c.pos.acting.action = Some(a);
-            cases.push(c);
-        }
+        let mut c = game();
+        c.pos.acting.action = Some(PlayerAction::MultipleBlock);
+        cases.push(c);
         let mut c = game();
         c.pos.acting.slot = NO_SLOT;
         cases.push(c);
@@ -602,6 +601,20 @@ mod tests {
         let mut e = step();
         assert_eq!(command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut Box::new(Fx::new())), Flow::Unported);
         assert_eq!(e, step());
+    }
+
+    /// `vicious_vines_forces_no_followup` (12-26): "no", the attacker stays, nothing asked.
+    #[test]
+    fn vicious_vines_forces_no_followup() {
+        let mut c = game();
+        c.pos.acting.action = Some(PlayerAction::ViciousVines);
+        let mut e = step();
+        let (flow, out) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(out[0], (ParamKey::FollowupChoice, 0));
+        assert_eq!(out[1], (ParamKey::CoordinateFrom, Coord::NONE.pack() as i32));
+        assert_eq!(out[2].0, ParamKey::DefenderPosition);
+        assert_eq!(c.pos.board.coord(ATT), FROM);
     }
 
     /// `set_parameter`: the four keys, none consumed.

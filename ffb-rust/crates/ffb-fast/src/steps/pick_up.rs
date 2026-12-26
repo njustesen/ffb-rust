@@ -290,8 +290,13 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             // skill, which here is a single-die skill.
             let secure = pos.acting.action == Some(PlayerAction::SecureTheBall);
             let slot = pos.acting.slot;
+            // A named source (a skill, the mascot, Pro) is recorded instead, and `use_reroll`
+            // spends it first whatever the step hands it: the payload records the team re-roll
+            // in its place (the step does not wait again after a re-roll).
             let team = if slot == NO_SLOT {
                 false
+            } else if pos.g.named_re_roll != reroll::named::NONE {
+                true
             } else if secure {
                 !reroll::has_unused_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
                     && reroll::offer(pos, action::PICK_UP, true) == Offer::Asked

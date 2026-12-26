@@ -23,8 +23,9 @@
 //! Unported:
 //! - any action other than BLOCK, BLITZ, STAB, PROJECTILE_VOMIT, BREATHE_FIRE, CHAINSAW, CHOMP,
 //!   MOVE, MAXIMUM_CARNAGE, THE_FLASHING_BLADE (12-25: its skill marked used, then it moves on
-//!   as MOVE like a blitzer), MULTIPLE_BLOCK and the Putrid Regurgitation ones (Kick 'em,
-//!   Vicious Vines);
+//!   as MOVE like a blitzer), MULTIPLE_BLOCK, the Putrid Regurgitation ones, VICIOUS_VINES (12-26:
+//!   its `canBlockOverDistance` skill marked used first) and KICK_EM_BLOCK (12-26: the early end
+//!   takes the BLOCKED states back);
 //! - ALLOW_SECOND_BLOCK_ACTION. (A stab, a chainsaw, a vomit or a fire: no blitz moves on after
 //!   it; a Frenzy block after a stab is a stab again, after a vomit, a fire or a chomp a plain
 //!   block; Hit and Run is not asked after a vomit, a fire or a chomp; a chomp is no regular
@@ -236,11 +237,23 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, pile_target: Slot)
                 | Some(PlayerAction::PutridRegurgitationBlitz)
                 | Some(PlayerAction::TheFlashingBlade)
                 | Some(PlayerAction::MultipleBlock)
+                | Some(PlayerAction::ViciousVines)
+                | Some(PlayerAction::KickEmBlock)
         ))
         || attacker == NO_SLOT
     {
         return Flow::Unported;
     }
+    // VICIOUS_VINES (12-26): `markSkillUsed(canBlockOverDistance)`, the property's skill
+    // (`skill_id_with_property`: the one skill that has it), after the Watch Out! mark.
+    let vines_skill = if pos.acting.action == Some(PlayerAction::ViciousVines) {
+        match crate::reroll::only_skill_with(pos, attacker, prop::CAN_BLOCK_OVER_DISTANCE) {
+            Some(s) => s,
+            None => return Flow::Unported,
+        }
+    } else {
+        None
+    };
     let regular_block = e.p[FLAGS] & KINDS == 0;
     let using_stab = flag(e, F_USING_STAB);
     let using_chainsaw = flag(e, F_USING_CHAINSAW);
@@ -261,8 +274,15 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, pile_target: Slot)
     if let Some(s) = stumbles_skill {
         pos.used[defender as usize].insert(s);
     }
+    let vines_before = (pos.acting.used_skills, pos.used[attacker as usize]);
+    if let Some(s) = vines_skill {
+        mark_skill_used(pos, attacker, s);
+    }
     let flow = rest(ctx, e, fx, is_blitz, regular_block, using_stab, using_chainsaw, using_vomit, pile_target);
     if flow == Flow::Unported {
+        if vines_skill.is_some() {
+            (ctx.pos.acting.used_skills, ctx.pos.used[attacker as usize]) = vines_before;
+        }
         if let Some(s) = stumbles_skill {
             ctx.pos.used[defender as usize].remove(s);
         }
@@ -289,6 +309,10 @@ fn rest<D: Dice>(
     let end_turn = bit0(e, END_TURN) || check_touchdown(pos);
     if end_turn || bit0(e, END_PLAYER_ACTION) {
         set_bit0(e, END_TURN, end_turn);
+        // A Kick 'em action (`is_kicking_downed`, 12-26) takes the BLOCKED states back here.
+        if pos.acting.action == Some(PlayerAction::KickEmBlock) && e.p[OLD_DEFENDER_STATE] != 0 {
+            remove_player_block_states(pos, crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]));
+        }
         pos.g.defender = NO_SLOT;
         seqs::end_player_action(
             fx,
@@ -828,6 +852,29 @@ mod tests {
         assert!(!c.pos.acting.flag(ap::GOES_FOR_IT));
         // The three skill answers are "no".
         assert_eq!(e.p[FLAGS] >> 8, 0b01_0101);
+    }
+
+    /// VICIOUS_VINES (12-26): the `canBlockOverDistance` skill is marked used, then the block
+    /// ends as a plain one; KICK_EM_BLOCK's early end takes the BLOCKED states back.
+    #[test]
+    fn vicious_vines_and_kick_em_end_as_a_block() {
+        let mut c = game();
+        c.pos.acting.action = Some(PlayerAction::ViciousVines);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::ViciousVines);
+        c.pos.players[ATT as usize].set_skills(skills);
+        assert!(c.pos.players[ATT as usize].has_prop(prop::CAN_BLOCK_OVER_DISTANCE));
+        let (flow, pushed) = run(&mut c, &mut step());
+        assert_eq!((flow, pushed), (Flow::Next, end_seq(false, false)));
+        assert!(c.pos.acting.used_skills.has(SkillId::ViciousVines));
+        let mut c = game();
+        c.pos.acting.action = Some(PlayerAction::KickEmBlock);
+        let mut e = step();
+        assert_eq!(give(&mut e, ParamKey::EndPlayerAction, 1), Recv::Consumed);
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!((flow, pushed), (Flow::Next, end_seq(false, false)));
+        assert_eq!(c.pos.board.state(DEF), Some(PState(STANDING | BIT_ACTIVE)));
+        assert_eq!(c.pos.g.defender, NO_SLOT);
     }
 
     /// `remove_block_states_restores_prone_defender`: a defender who was prone is prone again,

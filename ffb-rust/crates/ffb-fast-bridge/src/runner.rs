@@ -117,6 +117,16 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
                 pos.target.is_some_and(|t| !t.used_skills.is_empty()),
             )
         }
+        StepId::Stab => {
+            let (d, a) = (pos.g.defender, pos.acting.slot);
+            format!(
+                ", payload {:?}, attacker {}, defender {}, alternate held {}",
+                f.m.current().map(|e| e.p),
+                skills(a, &[SkillId::ASneakyPair, SkillId::MasterAssassin, SkillId::ToxinConnoisseur, SkillId::ViolentInnovator]),
+                skills(d, &[SkillId::DwarfenGrit]),
+                pos.g.modified[0] != 0,
+            )
+        }
         StepId::Pushback => {
             let word = f.m.current().map_or(0, |e| e.p[ffb_fast::steps::pushback::STARTING_SQUARE]);
             let (d, a) = (pos.g.defender, pos.acting.slot);
@@ -735,7 +745,7 @@ fn modified_context(result: &Value, map: &SlotMap) -> Result<Option<ffb_fast::in
     let a = injury_words(m, map).map_err(|e| format!("injuryResult.modifiedInjuryContext: {e}"))?;
     let alternate = Injury::of_words(a[0], a[1]).ok_or_else(bad)?;
     if a[2] != 0
-        || !matches!(original.kind, kind::BLOCK | kind::FOUL | kind::FOUL_CHAINSAW | kind::FOUL_FOR_SPP)
+        || !matches!(original.kind, kind::BLOCK | kind::FOUL | kind::FOUL_CHAINSAW | kind::FOUL_FOR_SPP | kind::STAB | kind::STAB_FOR_SPP)
         || alternate.kind != original.kind
         || alternate.defender != original.defender
         || alternate.mode != original.mode
@@ -1576,6 +1586,11 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Punt, block_defender_id: _ } => {
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::Punt as i16))
         }
+        // Furious Outburst: the general arm, the declaration dispatches itself; a folded target
+        // is read by nothing (the target is asked for by StepInitFuriousOutburst).
+        EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::FuriousOutburst, block_defender_id: _ } => {
+            Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::FuriousOutburst as i16))
+        }
         // Secure the Ball: the general arm, the declaration dispatches itself; a folded target
         // is read by nothing (`execute_step` publishes no target for SECURE_THE_BALL).
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::SecureTheBall, block_defender_id: _ } => {
@@ -1624,6 +1639,10 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::HitAndRun { coord: Some(c) } => Some(Action::new(act::HIT_AND_RUN, crate::convert::coord(*c).ok()?.pack(), 0)),
         // The Trickster square and the pick-up answer of a defender put on the moving ball.
         EngineAction::TricksterMove { coord } => Some(Action::new(act::TRICKSTER_MOVE, crate::convert::coord(*coord).ok()?.pack(), 0)),
+        // The Furious Outburst square (both moves).
+        EngineAction::FuriousOutburstSquare { coord } => {
+            Some(Action::new(act::FURIOUS_OUTBURST_SQUARE, crate::convert::coord(*coord).ok()?.pack(), 0))
+        }
         EngineAction::PickUpChoice { pick_up } => Some(Action::new(act::PICK_UP_CHOICE, *pick_up as i16, 0)),
         // The swoop square, as the command carries it (`StepSwoop` transforms it for the away
         // team).
@@ -1641,10 +1660,14 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
                 | PlayerActionChoice::BreatheFire
                 | PlayerActionChoice::Chainsaw
                 | PlayerActionChoice::Chomp
-                | PlayerActionChoice::TheFlashingBlade),
+                | PlayerActionChoice::TheFlashingBlade
+                | PlayerActionChoice::KickEmBlock
+                | PlayerActionChoice::ViciousVines),
             block_defender_id: Some(target),
         } => {
             let declared = match choice {
+                PlayerActionChoice::KickEmBlock => ffb_fast::enums::PlayerAction::KickEmBlock,
+                PlayerActionChoice::ViciousVines => ffb_fast::enums::PlayerAction::ViciousVines,
                 PlayerActionChoice::Stab => ffb_fast::enums::PlayerAction::Stab,
                 PlayerActionChoice::TheFlashingBlade => ffb_fast::enums::PlayerAction::TheFlashingBlade,
                 PlayerActionChoice::BreatheFire => ffb_fast::enums::PlayerAction::BreatheFire,
@@ -1663,10 +1686,14 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
                 | PlayerActionChoice::BreatheFire
                 | PlayerActionChoice::Chainsaw
                 | PlayerActionChoice::Chomp
-                | PlayerActionChoice::TheFlashingBlade),
+                | PlayerActionChoice::TheFlashingBlade
+                | PlayerActionChoice::KickEmBlock
+                | PlayerActionChoice::ViciousVines),
             block_defender_id: None,
         } => {
             let declared = match choice {
+                PlayerActionChoice::KickEmBlock => ffb_fast::enums::PlayerAction::KickEmBlock,
+                PlayerActionChoice::ViciousVines => ffb_fast::enums::PlayerAction::ViciousVines,
                 PlayerActionChoice::Stab => ffb_fast::enums::PlayerAction::Stab,
                 PlayerActionChoice::TheFlashingBlade => ffb_fast::enums::PlayerAction::TheFlashingBlade,
                 PlayerActionChoice::BreatheFire => ffb_fast::enums::PlayerAction::BreatheFire,
@@ -1701,6 +1728,13 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         // `SelectPlayer`: a player dives, or nobody does.
         EngineAction::PlayerChoice { player_id, mode, .. } if mode == "DIVING_TACKLE" => match player_id {
             Some(id) => Some(Action::new(act::SELECT_PLAYER, map.slot(id)? as i16, 0)),
+            None => Some(Action::new(act::SELECT_NONE, 0, 0)),
+        },
+        // `StepInitFuriousOutburst::handle_command` reads the FURIOUS_OUTBURST choice as it
+        // reads `SelectPlayer`, apart from the empty id (not mapped).
+        EngineAction::PlayerChoice { player_id, mode, .. } if mode == "FURIOUS_OUTBURST" => match player_id {
+            Some(id) if !id.is_empty() => Some(Action::new(act::SELECT_PLAYER, map.slot(id)? as i16, 0)),
+            Some(_) => None,
             None => Some(Action::new(act::SELECT_NONE, 0, 0)),
         },
         // `StepBribes::handle_command` asks only whether the list holds the acting player: a
@@ -2004,6 +2038,7 @@ pub fn action_name(a: &EngineAction) -> String {
         EngineAction::UseReRoll { use_reroll } => format!("{name} {use_reroll}"),
         EngineAction::BlockChoice { target_id: Some(_), .. } => format!("{name} for a target"),
         EngineAction::UseSkill { skill_id, use_skill } => format!("{name} {skill_id:?} {use_skill}"),
+        EngineAction::UseSkillReRoll { skill_id } => format!("{name} {skill_id:?}"),
         _ => name,
     }
 }
@@ -3130,9 +3165,13 @@ mod tests {
         assert!(injury_words(&r, &map).is_err());
         assert!(injury_words_with(&r, &map, true).is_ok());
         assert!(modified_context(&with("block", &b), &map).is_err());
-        // A foul's alternate (Lone Fouler, Savage Mauling) is read since 12-26; a stab's is not.
+        // A foul's alternate (Lone Fouler, Savage Mauling) is read since 12-26, a stab's (Toxin
+        // Connoisseur, Master Assassin) too.
         assert_eq!(modified_context(&with("foul", &a), &map).map(|i| i.map(|i| i.kind)), Ok(Some(kind::FOUL)));
-        assert!(modified_context(&with("stab", &a), &map).is_err());
+        // (A stab's armour that held leaves no injury.)
+        let mut stab = with("stab", &a);
+        stab["injury"] = serde_json::Value::Null;
+        assert_eq!(modified_context(&stab, &map).map(|i| i.map(|i| i.kind)), Ok(Some(kind::STAB)));
         assert_eq!(modified_context(&ctx("block", ffb_fast::pstate::PRONE, false, &a), &map), Ok(None));
     }
 

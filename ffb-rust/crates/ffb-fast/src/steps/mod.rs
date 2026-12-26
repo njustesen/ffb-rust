@@ -198,6 +198,12 @@ use multi_block::{
 };
 pub mod baleful_hex;
 pub mod treacherous;
+// Furious Outburst (12-26).
+pub mod furious_outburst;
+pub mod init_furious_outburst;
+pub mod first_move_furious_outburst;
+pub mod second_move_furious_outburst;
+pub mod end_furious_outburst;
 pub mod next_step;
 pub mod special_effect;
 // The kick-off.
@@ -664,6 +670,10 @@ wired! {
     MultipleBlockFork => multiple_block_fork,
     BlockRollMultiple => block_roll_multiple,
     ApothecaryMultiple => apothecary_multiple,
+    InitFuriousOutburst => init_furious_outburst,
+    FirstMoveFuriousOutburst => first_move_furious_outburst,
+    SecondMoveFuriousOutburst => second_move_furious_outburst,
+    EndFuriousOutburst => end_furious_outburst,
 }
 
 pub const fn ported(step: StepId) -> bool {
@@ -689,7 +699,15 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 | StepId::BalefulHex
                 // The Pile Driver choice declined (`select_player_empty_id_disables_pile_driver`).
                 | StepId::EndBlocking
+                // The Furious Outburst target declined (12-26).
+                | StepId::InitFuriousOutburst
         )
+    {
+        return Flow::Unported;
+    }
+    // The Furious Outburst square: only the two moves read it.
+    if a.kind == crate::rules::act::FURIOUS_OUTBURST_SQUARE
+        && !matches!(e.step, StepId::FirstMoveFuriousOutburst | StepId::SecondMoveFuriousOutburst)
     {
         return Flow::Unported;
     }
@@ -973,6 +991,10 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::DauntlessMultiple => dauntless_multiple::command(ctx, e, a, fx),
         StepId::FoulAppearanceMultiple => foul_appearance_multiple::command(ctx, e, a, fx),
         StepId::MultipleBlockFork => multiple_block_fork::command(ctx, e, a, fx),
+        StepId::InitFuriousOutburst => init_furious_outburst::command(ctx, e, a, fx),
+        StepId::FirstMoveFuriousOutburst => first_move_furious_outburst::command(ctx, e, a, fx),
+        StepId::SecondMoveFuriousOutburst => second_move_furious_outburst::command(ctx, e, a, fx),
+        StepId::EndFuriousOutburst => end_furious_outburst::command(ctx, e, a, fx),
         // step_next_step_and_repeat.rs `handle_command` = `start`.
         StepId::NextStepAndRepeat => Flow::NextAndRepeat,
         _ => Flow::Unported,
