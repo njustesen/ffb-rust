@@ -1758,7 +1758,7 @@ pub(crate) fn stack_view(
 /// The saved states of the StepPassBlock on the stack whose window runs (`oldPlayerStates`:
 /// one `PlayerState` id per player of the blocking team, in roster order, 0 where none was
 /// saved), by team slot as `PassBlockSave::states` holds them; `None` without one.
-fn pass_block_states(os: &OracleStack) -> Result<Option<[i16; ffb_fast::board::TEAM_SLOTS]>, String> {
+fn pass_block_states(os: &OracleStack) -> Result<Option<([i16; ffb_fast::board::TEAM_SLOTS], usize)>, String> {
     let mut found = None;
     for s in os.current.iter().chain(os.steps.iter()) {
         if s.entry.step != StepId::PassBlock {
@@ -1776,7 +1776,7 @@ fn pass_block_states(os: &OracleStack) -> Result<Option<[i16; ffb_fast::board::T
             let id = v.as_i64().and_then(|n| i32::try_from(n).ok()).ok_or("pass block: a saved state")?;
             states[i] = ffb_fast::pstate::PState::to_word(id).ok_or("pass block: a saved state")?;
         }
-        found = Some(states);
+        found = Some((states, list.len()));
     }
     Ok(found)
 }
@@ -1936,6 +1936,29 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
             return Err("PassBlock: the thrower's old player state is not in the stack JSON".into());
         }
     }
+    // `StepResolvePass::interception_successful` / `interceptor_id` have no JSON key: its own
+    // StepIntercept publishes them in the same run of steps. But the Intercept of a pass a pass
+    // blocker throws inside the window reaches the ResolvePass of the interrupted pass below it
+    // too (no step consumes them); once the window has closed, that pass goes on with the
+    // blocker as its thrower, who is then not on the team the mode expects (the playing team,
+    // the other one in DUMP_OFF; amazon v undead 62010 d61). A ResolvePass then cannot be loaded.
+    if let Ok(pos) = view.pos.as_ref() {
+        use ffb_fast::enums::{PlayerAction, TurnMode};
+        let held = current.step == StepId::ResolvePass || stack.entries().iter().any(|e| e.step == StepId::ResolvePass);
+        let mode = match (pos.g.turn_mode, pos.g.pass_old_turn_mode) {
+            (TurnMode::Interception, Some(old)) => old,
+            (m, _) => m,
+        };
+        let bomb = matches!(pos.g.thrower_action, Some(PlayerAction::ThrowBomb | PlayerAction::HailMaryBomb));
+        let thrower = pos.g.thrower;
+        if held
+            && !bomb
+            && thrower != ffb_fast::board::NO_SLOT
+            && ffb_fast::board::is_home_slot(thrower) != (pos.g.home_playing != (mode == TurnMode::DumpOff))
+        {
+            return Err("ResolvePass: an interception a pass blocker's pass published is not in the stack JSON".into());
+        }
+    }
     // `StepEndSelecting::move_start` has no JSON key: once InitSelecting has published it, an
     // EndSelecting on the stack cannot be loaded.
     if current.step != StepId::InitSelecting && stack.entries().iter().any(|e| e.step == StepId::EndSelecting) {
@@ -2046,9 +2069,20 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
     // plays), also after a pass blocker declares a pass of his own and becomes the thrower.
     {
         let sv = view.stack.as_ref().as_ref().map_err(Clone::clone)?;
-        if let Some(states) = sv.pass_block.clone()? {
+        if let Some((states, saved)) = sv.pass_block.clone()? {
             want.pass_block.states = states;
-            want.pass_block.home = if ffb_fast::moves::is_pass_block(want.g.turn_mode) {
+            // The engine saves one state per player of the opposing team's roster (in roster
+            // order): where the rosters differ in size, that count names the team. Otherwise the
+            // turn mode does; an interception inside the window keeps the window's mode in the
+            // pass state (`pass_old_turn_mode`).
+            let mode = match (want.g.turn_mode, want.g.pass_old_turn_mode) {
+                (ffb_fast::enums::TurnMode::Interception, Some(old)) => old,
+                (m, _) => m,
+            };
+            let [home_n, away_n] = want.g.team_players;
+            want.pass_block.home = if home_n != away_n && (saved == usize::from(home_n) || saved == usize::from(away_n)) {
+                saved == usize::from(home_n)
+            } else if ffb_fast::moves::is_pass_block(mode) {
                 want.g.home_playing
             } else {
                 want.g.thrower != ffb_fast::board::NO_SLOT && !ffb_fast::board::is_home_slot(want.g.thrower)

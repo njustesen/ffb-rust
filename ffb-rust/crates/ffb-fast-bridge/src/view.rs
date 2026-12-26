@@ -32,8 +32,9 @@ pub(crate) struct StackView {
     pub path: Result<Path, String>,
     /// `runner::loaded`: the stack and the waiting step with the payloads of the ported kinds.
     pub loaded: Result<(Stack, Option<Entry>), String>,
-    /// `runner::pass_block_states`: the saved states of a StepPassBlock whose window runs.
-    pub pass_block: Result<Option<[i16; ffb_fast::board::TEAM_SLOTS]>, String>,
+    /// `runner::pass_block_states`: the saved states of a StepPassBlock whose window runs, and
+    /// how many the engine saved (one per player of the opposing team's roster).
+    pub pass_block: Result<Option<([i16; ffb_fast::board::TEAM_SLOTS], usize)>, String>,
     /// `runner::modified_alternates`: `Scalars::modified` (the alternate results of injury
     /// modifications the StepSteadyFooting steps' contexts carry).
     pub modified: Result<[i32; 2], String>,

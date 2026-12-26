@@ -415,7 +415,7 @@ pub fn offer_passive(pos: &Position) -> Offer {
 
 fn offer_core(pos: &Position, action_skill: bool, pro: bool) -> Offer {
     let slot = pos.acting.slot;
-    if slot == NO_SLOT || mode_undecided(pos, slot) || !pos.is_active_team(slot) {
+    if slot == NO_SLOT || mode_undecided(pos, slot) {
         return Offer::Unknown;
     }
     if action_skill {
@@ -423,6 +423,12 @@ fn offer_core(pos: &Position, action_skill: bool, pro: bool) -> Offer {
     }
     if has_unused_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
         return Offer::Asked;
+    }
+    // A player who is not on the playing team (the thrower a pass block window handed the
+    // action to, once the window has closed) is on neither the acting nor, outside the
+    // undecided modes, the re-roll team: no team re-roll, mascot or Pro (`re_roll_offer`).
+    if !pos.is_active_team(slot) {
+        return Offer::None;
     }
     let turn = &pos.turn[!pos.g.home_playing as usize];
     if team_re_roll_open(pos, slot, turn, turn.rerolls as i32) {
@@ -1102,7 +1108,7 @@ mod tests {
     /// `eligible_for_pro_counts_a_used_non_negative_skill_of_a_stood_up_player`: Pro alone raises
     /// the offer; a player who stood up and did nothing is not eligible; one who stood up and
     /// used a skill is not decided here (the negative-trait table); outside the four turn modes
-    /// no Pro. What is not decided either: the pass-block modes, a player of the other team.
+    /// no Pro. What is not decided either: the pass-block modes.
     #[test]
     fn pro_alone_and_the_special_turn_modes_are_unknown() {
         let mut p = pos(&[]);
@@ -1149,9 +1155,20 @@ mod tests {
         // A player of the thrower's team: not decided here.
         p.g.home_playing = false;
         assert_eq!(use_team(&mut p, &mut Fixed(&[], 0), P), None);
+        // `re_roll_offer`: an acting player who is not on the playing team (the pass blocker a
+        // closed window left as the thrower, amazon v undead 62010 d60) is offered his unused
+        // skill or a single-die skill, never his team's re-roll, mascot or Pro.
         let mut p = pos(&[]);
         p.g.home_playing = false;
-        assert_eq!(offer(&p, action::DODGE, false), Offer::Unknown);
+        p.turn[0].rerolls = 1;
+        p.turn[0].inducements |= ind::MASCOT;
+        p.turn[1].rerolls = 1;
+        p.players[P as usize].set_temp_props(prop_set(prop::CAN_REROLL_ONCE_PER_TURN));
+        assert_eq!(offer(&p, action::DODGE, false), Offer::None);
+        assert_eq!(offer_with(&p, true), Offer::Asked);
+        let mut p = pos(&[SkillId::ThinkingMansTroll]);
+        p.g.home_playing = false;
+        assert_eq!(offer(&p, action::DODGE, false), Offer::Asked);
     }
 
     /// util_server_re_roll.rs (`team_re_roll_available`, the four bomb-mode terms of

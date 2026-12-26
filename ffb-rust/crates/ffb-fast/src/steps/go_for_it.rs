@@ -316,11 +316,11 @@ mod tests {
         assert_eq!(c.dice.main_calls(), 1);
     }
 
-    /// The acting player is not on the playing team here: the offer is not decided.
+    /// DUMP_OFF_PASS_BLOCK: the offer is not decided.
     #[test]
     fn a_failed_rush_with_an_undecided_offer_is_unported_after_the_die() {
         let mut c = ctx(&[1, 2]);
-        c.pos.g.home_playing = false;
+        c.pos.g.turn_mode = crate::enums::TurnMode::DumpOffPassBlock;
         c.pos.acting.set_flag(ap::GOES_FOR_IT, true);
         c.pos.acting.current_move = 7;
         assert_eq!(run(&mut c, &mut first()), Flow::Unported);

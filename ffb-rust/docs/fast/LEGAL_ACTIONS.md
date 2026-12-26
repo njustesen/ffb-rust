@@ -554,6 +554,22 @@ for the modifying skill). The fast core mirrors the engine (`steps/pass_steps.rs
 `pass::run`, test `a_result_left_in_the_pass_state_stands`); if the engine is changed to
 Java's behaviour, that match goes back to `evaluate_pass` alone.
 
+**Round 3 (`f2_*`, 12-26).** amazon v undead 62010: the comparison now takes the pass-block
+team from the engine's saved states (one per player of the opposing roster; the turn mode,
+with an interception's `pass_old_turn_mode`, where the rosters are of one size), so d59 (an
+interception inside the window) no longer differs. A pass blocker's own pass, once the window
+closes, hands the interrupted pass on with him as its thrower, who is not on the playing
+team: the engine (`re_roll_offer`, RE_ROLL_SKILL_ALWAYS_RESOLVED) still offers his unused
+Pass skill (or a single-die skill), never his team's re-roll, mascot or Pro; `reroll::offer`
+decided "unknown" for him (62010 d60, 61002 d103 `Unported(Pass)`). The d62 ball (15,0) /
+(15,1) was no step fault: the interception of the blocker's pass is published to the
+interrupted pass's StepResolvePass too (nothing consumes it), which keeps it with no JSON key;
+the fast core entered at d61 without it and scattered the ball the engine does not. The
+runner now refuses to load a ResolvePass while the thrower is not on the team the mode
+expects. goblin v snotling 61113 d103: a Ball & Chain player's SECURE_THE_BALL block ends at
+StepEndBlocking as a plain block (`Unported(EndBlocking)` before). Both 720-game sets
+(`f2_esp18a`, `f2_esp18b`): 0 positions differ, 0 out of sync.
+
 ## Capacities
 
 | Buffer | Capacity | Largest seen |

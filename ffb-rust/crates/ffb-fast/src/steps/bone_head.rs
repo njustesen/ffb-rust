@@ -532,8 +532,8 @@ mod tests {
         assert_eq!((c.c.pos.turn[0].rerolls, c.c.dice.n), (1, 3));
     }
 
-    /// An offer that is not decided here (Pro of a player who stood up and used a skill, a
-    /// player of the other team) is unported, after the die; any other command at the offer too.
+    /// An offer that is not decided here (Pro of a player who stood up and used a skill) is
+    /// unported, after the die; any other command at the offer too.
     #[test]
     fn an_undecided_offer_is_unported() {
         let mut c = ctx(&[1], PlayerAction::Move);
@@ -543,9 +543,15 @@ mod tests {
         let (halt, _, c) = drive(c);
         assert_eq!(halt, Halt::Unported(STEP));
         assert_eq!(c.c.dice.n, 1);
+        // A player of the other team: no team re-roll is his (`re_roll_offer`), so no offer with
+        // both banks full: the roll fails as it does without a bank.
         let mut c = ctx(&[1], PlayerAction::Move);
         c.pos.g.home_playing = false;
-        assert_eq!(drive(c).0, Halt::Unported(STEP));
+        c.pos.turn[0].rerolls = 2;
+        c.pos.turn[1].rerolls = 2;
+        let (halt, label, c) = drive(c);
+        let (want_halt, want_label, _) = drive(ctx(&[1], PlayerAction::Move));
+        assert_eq!((halt, label, c.c.dice.n), (want_halt, want_label, 1));
         assert_eq!(drive_answer(with_bank(&[1], 2), Some(act::END_TURN)).0, Halt::Unported(STEP));
     }
 

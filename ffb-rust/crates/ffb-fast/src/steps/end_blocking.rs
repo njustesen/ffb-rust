@@ -22,7 +22,7 @@
 //!
 //! Unported:
 //! - any action other than BLOCK, BLITZ, STAB, PROJECTILE_VOMIT, BREATHE_FIRE, CHAINSAW, CHOMP,
-//!   MOVE, MAXIMUM_CARNAGE, THE_FLASHING_BLADE (12-25: its skill marked used, then it moves on
+//!   MOVE, SECURE_THE_BALL, MAXIMUM_CARNAGE, THE_FLASHING_BLADE (12-25: its skill marked used, then it moves on
 //!   as MOVE like a blitzer) and the Putrid Regurgitation ones (Kick 'em, Vicious Vines,
 //!   Multiple Block);
 //! - ALLOW_SECOND_BLOCK_ACTION. (A stab, a chainsaw, a vomit or a fire: no blitz moves on after
@@ -202,7 +202,8 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, pile_target: Slot)
     let pos = &mut ctx.pos;
     let attacker = pos.acting.slot;
     let is_blitz = pos.acting.action == Some(PlayerAction::Blitz);
-    // (A MOVE: the block of a Ball & Chain move; CHAINSAW: the chainsaw action.)
+    // (A MOVE: the block of a Ball & Chain move, and SECURE_THE_BALL that of a Ball & Chain
+    // player securing the ball, which ends as a plain block does; CHAINSAW: the chainsaw action.)
     if !(is_blitz
         || matches!(
             pos.acting.action,
@@ -213,6 +214,7 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, pile_target: Slot)
                 | Some(PlayerAction::Chainsaw)
                 | Some(PlayerAction::Chomp)
                 | Some(PlayerAction::Move)
+                | Some(PlayerAction::SecureTheBall)
                 | Some(PlayerAction::MaximumCarnage)
                 | Some(PlayerAction::PutridRegurgitationBlock)
                 | Some(PlayerAction::PutridRegurgitationMove)
@@ -1192,6 +1194,19 @@ mod tests {
         let (flow, pushed) = run(&mut c, &mut step());
         assert_eq!(flow, Flow::Next);
         assert_eq!(pushed, end_seq(false, false));
+    }
+
+    /// The block of a Ball & Chain player who secures the ball (goblin v snotling seed 61113
+    /// d103): only a MOVE goes on, so it ends as a plain block, with a move left too.
+    #[test]
+    fn a_ball_and_chain_secure_the_ball_block_ends() {
+        let mut c = game();
+        c.pos.acting.action = Some(PlayerAction::SecureTheBall);
+        c.pos.acting.current_move = 2;
+        let (flow, pushed) = run(&mut c, &mut step());
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, end_seq(false, false));
+        assert_eq!((c.pos.g.defender, c.pos.g.last_defender), (NO_SLOT, NO_SLOT));
     }
 
     /// `execute_step` "ignoresDefenderStumblesResultForFirstBlock": after a regular block the
