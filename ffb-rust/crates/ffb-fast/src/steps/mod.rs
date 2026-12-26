@@ -190,6 +190,12 @@ pub mod throw_keg_steps;
 use throw_keg_steps::{end_throw_keg, throw_keg};
 pub mod then_i_started_blastin;
 use then_i_started_blastin::{blastin, end_blastin};
+// The multiple block (12-26).
+pub mod multi_block;
+use multi_block::{
+    apothecary_multiple, block_roll_multiple, dauntless_multiple, dispatch_dump_off, double_strength, foul_appearance_multiple,
+    multiple_block_fork,
+};
 pub mod baleful_hex;
 pub mod treacherous;
 pub mod next_step;
@@ -651,6 +657,13 @@ wired! {
     AllYouCanEat => all_you_can_eat,
     BalefulHex => baleful_hex,
     Treacherous => treacherous,
+    FoulAppearanceMultiple => foul_appearance_multiple,
+    DauntlessMultiple => dauntless_multiple,
+    DispatchDumpOff => dispatch_dump_off,
+    DoubleStrength => double_strength,
+    MultipleBlockFork => multiple_block_fork,
+    BlockRollMultiple => block_roll_multiple,
+    ApothecaryMultiple => apothecary_multiple,
 }
 
 pub const fn ported(step: StepId) -> bool {
@@ -742,6 +755,15 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     {
         return Flow::Unported;
     }
+    // The multiple block's targets: only StepInitSelecting reads them; a die for a named target
+    // only StepBlockRollMultiple.
+    if a.kind == crate::rules::act::MULTI_BLOCK && e.step != StepId::InitSelecting
+        || a.kind == crate::rules::act::BLOCK_CHOICE_FOR_TARGET && e.step != StepId::BlockRollMultiple
+        || a.kind == crate::rules::act::RE_ROLL_FOR_TARGET
+            && !matches!(e.step, StepId::DauntlessMultiple | StepId::FoulAppearanceMultiple | StepId::BlockRollMultiple)
+    {
+        return Flow::Unported;
+    }
     // The declarations with their skill command: only StepInitSelecting reads them.
     if a.kind == crate::rules::act::ACTIVATE_SKILL_MOVE && e.step != StepId::InitSelecting {
         return Flow::Unported;
@@ -765,7 +787,16 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     // for it.
     if a.kind == crate::rules::act::USE_INDUCEMENT && !matches!(e.step, StepId::InitInducement | StepId::Apothecary)
         || a.kind == crate::rules::act::ACKNOWLEDGE
-            && !matches!(e.step, StepId::InitInducement | StepId::WeatherMage | StepId::Wizard | StepId::Apothecary)
+            && !matches!(
+                e.step,
+                StepId::InitInducement
+                    | StepId::WeatherMage
+                    | StepId::Wizard
+                    | StepId::Apothecary
+                    | StepId::DauntlessMultiple
+                    | StepId::FoulAppearanceMultiple
+                    | StepId::BlockRollMultiple
+            )
         || a.kind == crate::rules::act::SELECT_WEATHER && e.step != StepId::WeatherMage
         || a.kind == crate::rules::act::WIZARD_SPELL && e.step != StepId::Wizard
     {
@@ -934,6 +965,10 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::KickoffScatterRollAskAfter => scatter_roll_ask_after::command(ctx, e, a, fx),
         StepId::PileDriver => pile_driver::command(ctx, e, a, fx),
         StepId::DropActingPlayer => drop_acting_player::command(ctx, e, a, fx),
+        StepId::BlockRollMultiple => block_roll_multiple::command(ctx, e, a, fx),
+        StepId::DauntlessMultiple => dauntless_multiple::command(ctx, e, a, fx),
+        StepId::FoulAppearanceMultiple => foul_appearance_multiple::command(ctx, e, a, fx),
+        StepId::MultipleBlockFork => multiple_block_fork::command(ctx, e, a, fx),
         // step_next_step_and_repeat.rs `handle_command` = `start`.
         StepId::NextStepAndRepeat => Flow::NextAndRepeat,
         _ => Flow::Unported,
@@ -947,6 +982,8 @@ pub fn init_param(e: &mut Entry, p: &Param) {
     match e.step {
         StepId::Trickster => trickster::init_param(e, p),
         StepId::RightStuff => right_stuff::init_param(e, p),
+        StepId::MultipleBlockFork => multiple_block_fork::init_param(e, p),
+        StepId::BlockRollMultiple => block_roll_multiple::init_param(e, p),
         _ => {
             let _ = set_param(e, p);
         }

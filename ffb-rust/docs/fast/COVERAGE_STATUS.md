@@ -6,6 +6,51 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-26 Multiple Block ported (Task 2, first piece)
+
+The bb2025 multiple block (`generator/bb2025/multi_block.rs`, `StepMultipleBlockFork`'s
+sequence), in `steps/multi_block.rs`: StepFoulAppearanceMultiple and StepDauntlessMultiple
+with the `AbstractStepModifierMultipleBlock` hook (their re-roll dialog ported for its
+decline), StepDispatchDumpOff, StepDoubleStrength, StepMultipleBlockFork,
+StepBlockRollMultiple (both coaches' die picks, the re-roll sources kept and pruned as the
+engine does, the evaluation sequences with their parameters), StepApothecaryMultiple (the
+injuries of one team applied together). The declaration (`act::MULTI_BLOCK`, 80, from
+`Action::MultiBlock`) at StepInitSelecting, the MultipleBlock dispatch of StepEndSelecting
+(`seqs::multi_block`), StepConsumeParameter's block keys, StepEndBlocking's multiple-block
+end. New action kinds: `MULTI_BLOCK` (80, a = the pair), `BLOCK_CHOICE_FOR_TARGET` (81,
+a = die, b = the target's slot), `RE_ROLL_FOR_TARGET` (82, a = the re-rolled action:
+DAUNTLESS 0, FOUL_APPEARANCE 1, any other 2; `Action::UseReRollForTarget` with no source
+and no target). The two targets travel as one word, the *pair* (module text of
+`multi_block.rs`); no new `Position` state (the payloads hold the step state; the loader
+reads the engine's step JSON into them).
+
+Runs `m18_<set>` (`--ledger --cache D:/ffb_fast/cache2`, 10 threads, `--agent both`, each set
+with its flags as in m17), all warm (100 % hits): 0 differences, 0 panics everywhere.
+
+| set | games | OUTs m17 | OUTs m18 |
+|---|---|---|---|
+| full | 13,612 | 0 | 0 |
+| bias | 492 | 2 | 2 |
+| skill | 862 | 96 | 42 |
+| options | 1,000 | 198 | 198 |
+| star | 6,560 | 526 | 514 |
+| inducement | 200 | 21 | 15 |
+| inducement_same | 20 | 4 | 4 |
+| forced | 720 | 173 | 91 |
+
+Ledger (`m18_ledger.tsv`): steps 159 / 178 native (never reached 6, handed back 13; was 153,
+6, 19), skills 141 / 176, options 48 / 103, inducements 15 / 17. Every multiple-block step is
+native now; MultipleBlockFork 28 of 29.
+
+Left of the family: StepApothecaryMultiple's apothecary dialog (`UseApothecaries`), its
+keyword question (`availableKeywordsMap` set on load), a loaded pair whose acting team is not
+known, Regeneration re-rolls and Pastries there; a Hatred carrier in StepBlockRollMultiple
+(the engine lists Hatred when the skill's value, lower case, contains one of the current
+defender's keywords as a substring: neither `PlayerData::hates` nor the keyword bits carry
+that; needs a player-table field, which the single block's Hatred wants too); the re-roll
+commands of StepBlockRollMultiple; a re-roll used in the hook's dialog; the Indomitable
+dialog of StepDoubleStrength.
+
 ## 12-26 merge: origin/fast-core-start (stand-alone start phase 2) merged
 
 The start's phase 2 (advancement skills and stat increases, drafted rosters, stars on a team,

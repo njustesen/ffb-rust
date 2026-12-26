@@ -442,6 +442,29 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 Err(Unported(_)) => Flow::Unported,
             }
         }
+        // CLIENT_SYNCHRONOUS_MULTI_BLOCK (`Action::MultiBlock`): with an acting player the action
+        // becomes MULTIPLE_BLOCK and is dispatched, and the targets (the `multi_block` pair) are
+        // published after the dispatch; without one, `execute_step` alone.
+        act::MULTI_BLOCK => {
+            if !crate::steps::multi_block::pair_valid(a.a as i32) {
+                return Flow::Unported;
+            }
+            let pos = &mut ctx.pos;
+            let slot = pos.acting.slot;
+            if slot == NO_SLOT {
+                return execute_step(pos, e, fx, NO_PLAYER, false);
+            }
+            if change_player_action(pos, slot, PlayerAction::MultipleBlock, false).is_err() {
+                return Flow::Unported;
+            }
+            e.p[DISPATCH] = dispatch_word(PlayerAction::MultipleBlock);
+            let flow = execute_step(pos, e, fx, NO_PLAYER, false);
+            if flow == Flow::Unported {
+                return flow;
+            }
+            fx.publish(ParamKey::BlockTargets, a.a as i32);
+            flow
+        }
         act::END_TURN => {
             if rage_player(&ctx.pos) {
                 return Flow::Unported;
@@ -634,6 +657,15 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
     // `skip_inactive_selection`: nothing changes, the step waits again.
     if !selectable || !limits::allows(pos, slot, Some(declared)) {
         return Flow::Continue;
+    }
+    // MULTIPLE_BLOCK is two-phase: the declaration only sets the acting player; the step waits
+    // for the targets (`act::MULTI_BLOCK`).
+    if declared == PlayerAction::MultipleBlock {
+        pos.g.original_bombardier = NO_SLOT;
+        if change_player_action(pos, slot, PlayerAction::MultipleBlock, false).is_err() || check_for_staller(pos).is_err() {
+            return Flow::Unported;
+        }
+        return execute_step(pos, e, fx, NO_PLAYER, false);
     }
     // WISDOM_OF_THE_WHITE_DWARF, RAIDING_PARTY, AUTO_GAZE_ZOAT and BALEFUL_HEX (the client's MOVE
     // declaration and its skill command): the bombardier reset, the action MOVE, the skill's
@@ -1170,6 +1202,7 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
             PlayerAction::BalefulHex,
             PlayerAction::ThenIStartedBlastin,
             PlayerAction::Treacherous,
+            PlayerAction::MultipleBlock,
         ] {
             if e.p[DISPATCH] == dispatch_word(a) {
                 fx.publish(ParamKey::DispatchPlayerAction, a as i32);

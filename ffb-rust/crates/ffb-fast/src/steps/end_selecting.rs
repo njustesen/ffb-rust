@@ -260,6 +260,12 @@ fn move_start_of(e: &Entry) -> Coord {
     }
 }
 
+/// The block targets of a MULTIPLE_BLOCK dispatch (`multi_block` pair), held above bit 0 of the
+/// MOVE word.
+pub fn multi_block_targets(e: &Entry) -> i16 {
+    ((e.p[MOVE] as u16) >> 1) as i16
+}
+
 /// `FieldModel::clear_multi_block_targets`. The target lists are not carried; with no player
 /// marked as a stab or block target there is nothing of them in the position. `false`: a
 /// player is marked, and the lists would say whose mark goes.
@@ -507,6 +513,25 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             seqs::then_i_started_blastin(fx);
             Flow::Next
         }
+        // The MultiBlock sequence with the targets the step holds (none without the parameters)
+        // and their states now: the original states the command carried, read off the board
+        // (the opponents' states do not change before the dispatch).
+        PlayerAction::MultipleBlock => {
+            let targets = if with_param { multi_block_targets(e) } else { 0 };
+            let mut states = [0i16; 2];
+            for (i, w) in states.iter_mut().enumerate() {
+                let t = crate::steps::multi_block::pair_slot(targets, i);
+                if t == NO_SLOT {
+                    continue;
+                }
+                if let Some(st) = pos.board.state(t) {
+                    let Some(word) = crate::pstate::PState::to_word(st.0 as i32) else { return Flow::Unported };
+                    *w = word;
+                }
+            }
+            seqs::multi_block(fx, targets, states);
+            Flow::Next
+        }
         // The Select sequence, then the Treacherous sequence over it.
         PlayerAction::Treacherous => {
             seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false });
@@ -564,6 +589,11 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             e.p[CHECK_FORGO] = e.p[CHECK_FORGO] & !THROWN_MASK | w << THROWN_SHIFT;
         }
         ParamKey::DispatchPlayerAction => {
+            // The block targets of a MULTIPLE_BLOCK share the MOVE word with the move start.
+            let to_multi = p.v == PlayerAction::MultipleBlock as i32;
+            if (to_multi || dispatch_of(e) == Some(PlayerAction::MultipleBlock)) && e.p[MOVE] >> 1 != 0 {
+                return Recv::Unknown;
+            }
             if p.v == NONE as i32 {
                 e.p[DISPATCH] &= !DISPATCH_MASK;
             } else if p.v >= 0 && (p.v as usize) < PlayerAction::COUNT {
@@ -579,7 +609,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         }
         ParamKey::MoveStart => {
             let c = Coord::unpack(p.v as i16);
-            if !c.is_on_pitch() {
+            if !c.is_on_pitch() || dispatch_of(e) == Some(PlayerAction::MultipleBlock) {
                 return Recv::Unknown;
             }
             e.p[MOVE] = (e.p[MOVE] & HAS_MOVE_STACK) | ((c.index() as i16 + 1) << 1);
@@ -632,7 +662,17 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::IsKickedPlayer => {
             e.p[END_PLAYER_ACTION] = e.p[END_PLAYER_ACTION] & !F_KICKED | if p.v != 0 { F_KICKED } else { 0 }
         }
-        ParamKey::HailMaryPassFlag | ParamKey::BlockTargets => return unheld(p.v == 0),
+        // The targets of a MULTIPLE_BLOCK dispatch (`multi_block` pair) above bit 0 of the MOVE
+        // word; the empty list of the Select sequence's build changes nothing else.
+        ParamKey::BlockTargets => {
+            let multi = dispatch_of(e) == Some(PlayerAction::MultipleBlock);
+            if multi && crate::steps::multi_block::pair_valid(p.v) {
+                e.p[MOVE] = (e.p[MOVE] & HAS_MOVE_STACK) | ((p.v as u16) << 1) as i16;
+            } else if p.v != 0 {
+                return Recv::Unknown;
+            }
+        }
+        ParamKey::HailMaryPassFlag => return unheld(p.v == 0),
         ParamKey::BloodLustAction | ParamKey::BallAndChainRrSetting => return unheld(p.v == NONE as i32),
         _ => return Recv::Pass,
     }
@@ -1048,6 +1088,7 @@ mod tests {
             PlayerAction::BalefulHex,
             PlayerAction::ThenIStartedBlastin,
             PlayerAction::Treacherous,
+            PlayerAction::MultipleBlock,
         ];
         let mut n = 0;
         for a in PlayerAction::ALL {
@@ -1064,6 +1105,27 @@ mod tests {
         }
         assert_eq!(n, PlayerAction::COUNT - ported.len());
         assert!(!ported.contains(&PlayerAction::HailMaryBomb));
+    }
+
+    /// step_end_selecting.rs MULTIPLE_BLOCK (:491-499): the MultiBlock sequence with the targets
+    /// the step holds (22 steps); the targets share the MOVE word, so a move start is not held.
+    #[test]
+    fn a_multiple_block_dispatch_pushes_the_multi_block_sequence() {
+        use crate::steps::multi_block::pair_of;
+        let mut c = acting(PlayerAction::MultipleBlock);
+        let mut e = dispatching(PlayerAction::MultipleBlock);
+        let pair = pair_of(40, 41);
+        assert_eq!(give(&mut e, ParamKey::BlockTargets, pair as i32), Recv::Consumed);
+        assert_eq!(multi_block_targets(&e), pair);
+        assert_eq!(give(&mut e, ParamKey::MoveStart, Coord::new(3, 3).pack() as i32), Recv::Unknown);
+        assert_eq!(give(&mut e, ParamKey::DispatchPlayerAction, PlayerAction::Move as i32), Recv::Unknown);
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed.len(), 22);
+        let fork = pushed.iter().find(|x| x.step == StepId::MultipleBlockFork).unwrap();
+        assert_eq!(fork.p[crate::steps::multi_block::multiple_block_fork::TARGETS], pair);
+        // Without a dispatch to a multiple block the targets are not held.
+        assert_eq!(give(&mut step(), ParamKey::BlockTargets, pair as i32), Recv::Unknown);
     }
 
     /// `dispatch_player_action_pass_pushes_pass_sequence`: PASS, HAND_OVER, THROW_BOMB and

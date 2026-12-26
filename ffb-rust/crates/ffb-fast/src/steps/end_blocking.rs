@@ -23,8 +23,8 @@
 //! Unported:
 //! - any action other than BLOCK, BLITZ, STAB, PROJECTILE_VOMIT, BREATHE_FIRE, CHAINSAW, CHOMP,
 //!   MOVE, MAXIMUM_CARNAGE, THE_FLASHING_BLADE (12-25: its skill marked used, then it moves on
-//!   as MOVE like a blitzer) and the Putrid Regurgitation ones (Kick 'em, Vicious Vines,
-//!   Multiple Block);
+//!   as MOVE like a blitzer), MULTIPLE_BLOCK and the Putrid Regurgitation ones (Kick 'em,
+//!   Vicious Vines);
 //! - ALLOW_SECOND_BLOCK_ACTION. (A stab, a chainsaw, a vomit or a fire: no blitz moves on after
 //!   it; a Frenzy block after a stab is a stab again, after a vomit, a fire or a chomp a plain
 //!   block; Hit and Run is not asked after a vomit, a fire or a chomp; a chomp is no regular
@@ -59,12 +59,18 @@
 //! Not carried, so written nowhere: the multi-block targets and the dice decorations of the
 //! field model (both cleared here).
 //!
+//! A MULTIPLE_BLOCK (the end of the multiple block, `steps::multi_block`) ends as a plain block
+//! does: no Frenzy block follows it, and the knocked-down players it keeps are the targets it
+//! hit (TARGET_PLAYER_ID of each evaluated block, `targets_regular_multi_block`), as no old
+//! defender state reaches it.
+//!
 //! Payload: three flags, the old defender state (`PlayerState` id, 0 = none), the Blood Lust
 //! action (discriminant + 1) and one packed word. Of the three player lists the knocked-down
-//! players are held, up to two, next to `defender_pushed` (the defender of each INJURY_RESULT
-//! the fast core made, which is consumed; filtered on the normal path as the engine does; a
-//! third one is `Recv::Unknown`). A TARGET_PLAYER_ID with a player and an INJURY_RESULT of
-//! another kind are `Recv::Unknown`.
+//! players are held, up to four, next to `end_turn` and `end_player_action` (the defender of
+//! each INJURY_RESULT the fast core made, which is consumed; filtered on the normal path as the
+//! engine does; a fifth one is `Recv::Unknown`), and the players hit, up to two, next to
+//! `defender_pushed` (a third is `Recv::Unknown`). An INJURY_RESULT of another kind is
+//! `Recv::Unknown`.
 
 use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
 use crate::dice::Dice;
@@ -86,15 +92,18 @@ use crate::steps::end_feeding::check_touchdown;
 use crate::steps::{Field, FieldKind, NO_PLAYER};
 
 /// Bit 0 of each of the first three words: `end_turn`, `end_player_action`, `defender_pushed`.
-/// Bits 1 to 14 of the three: `knocked_down_players` (up to six, slot + 1 in seven bits each,
-/// two a word, the first lowest; `FieldKind::PlayerRun`).
+/// Bits 1 to 14 of the first two: `knocked_down_players` (up to four, slot + 1 in seven bits
+/// each, two a word, the first lowest; `FieldKind::PlayerRun`); of the third:
+/// `targets_regular_multi_block` (up to two, the same way).
 pub const END_TURN: usize = 0;
 pub const END_PLAYER_ACTION: usize = 1;
 pub const DEFENDER_PUSHED: usize = 2;
+/// The word of the players hit.
+pub const HITS: usize = DEFENDER_PUSHED;
 /// The bit-0 flag of the three words.
 pub const F_SET: i16 = 1;
 /// The most knocked-down players held.
-pub const KNOCKED_MAX: usize = 6;
+pub const KNOCKED_MAX: usize = 4;
 pub const OLD_DEFENDER_STATE: usize = 3;
 /// `bloodlust_action`: discriminant + 1, 0 = none.
 pub const BLOODLUST_ACTION: usize = 4;
@@ -114,8 +123,10 @@ pub const FIELDS: &[Field] = &[
     Field::bit("endTurn", END_TURN, 0),
     Field::bit("endPlayerAction", END_PLAYER_ACTION, 0),
     Field::bit("defenderPushed", DEFENDER_PUSHED, 0),
-    // `knocked_down_players`: up to six players (a seventh refuses the step).
-    Field::new("playerIds", END_TURN, FieldKind::PlayerRun(3), 0),
+    // `knocked_down_players`: up to four players (a fifth refuses the step).
+    Field::new("playerIds", END_TURN, FieldKind::PlayerRun(2), 0),
+    // `targets_regular_multi_block`: up to two players.
+    Field::new("playerIdsHit", HITS, FieldKind::PlayerRun(1), 0),
     Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::State, 0),
     Field::new("playerAction", BLOODLUST_ACTION, FieldKind::PlayerAction, 0).plus_one(),
     Field::bit("usingStab", FLAGS, 0),
@@ -131,7 +142,13 @@ pub const FIELDS: &[Field] = &[
     Field::flag("usingHitAndRun", FLAGS).plus_one().packed(10, 2),
     Field::flag("usingPutridRegurgitation", FLAGS).plus_one().packed(12, 2),
 ];
-pub const UNSET: &[&str] = &["playerId", "playerIdsHit"];
+pub const UNSET: &[&str] = &["playerId"];
+
+/// The players hit (slot + 1 each, 0 = no player), in the list's order.
+fn hits(e: &Entry) -> [u8; 2] {
+    let w = e.p[HITS] as u16;
+    [(w >> 1 & 0x7f) as u8, (w >> 8 & 0x7f) as u8]
+}
 
 /// The knocked-down players (slot + 1 each, 0 = no player), in the list's order.
 fn knocked(e: &Entry) -> [u8; KNOCKED_MAX] {
@@ -218,6 +235,7 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, pile_target: Slot)
                 | Some(PlayerAction::PutridRegurgitationMove)
                 | Some(PlayerAction::PutridRegurgitationBlitz)
                 | Some(PlayerAction::TheFlashingBlade)
+                | Some(PlayerAction::MultipleBlock)
         ))
         || attacker == NO_SLOT
     {
@@ -377,6 +395,7 @@ fn rest<D: Dice>(
             && pos.board.coord(attacker).is_adjacent(pos.board.coord(defender))
             && attacker_tacklezones
             && bit0(e, DEFENDER_PUSHED)
+            && pos.acting.action != Some(PlayerAction::MultipleBlock)
             && has_move_left(pos, false);
         if again {
             // (The dice decorations of an added block die are not carried.)
@@ -599,15 +618,16 @@ fn can_move_after_block(pos: &Position, attacker: Slot) -> bool {
 
 /// The filter of the knocked-down players on the normal path (after the BLOCKED states are
 /// taken back): a player stays when he is of the other team, prone or stunned and next to the
-/// attacker, and an old defender state is held (the multi-block targets are not held: a
-/// TARGET_PLAYER_ID with a player is `Recv::Unknown`). The order is kept.
+/// attacker, and an old defender state is held or he is one of the players hit. The order is
+/// kept.
 fn filter_knocked(pos: &Position, e: &mut Entry, attacker: Slot) {
     let list = knocked(e);
     if list[0] == 0 {
         return;
     }
     let at = pos.board.coord(attacker);
-    let held = e.p[OLD_DEFENDER_STATE] != 0;
+    let old_held = e.p[OLD_DEFENDER_STATE] != 0;
+    let hit = hits(e);
     let mut kept = [0u8; KNOCKED_MAX];
     let mut n = 0;
     for v in list {
@@ -615,6 +635,7 @@ fn filter_knocked(pos: &Position, e: &mut Entry, attacker: Slot) {
             continue;
         }
         let s = v - 1;
+        let held = old_held || hit[0] == v || hit[1] == v;
         let stays = held
             && at.is_some()
             && is_home_slot(s) != pos.g.home_playing
@@ -710,7 +731,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
                 return Recv::Consumed;
             }
             let mut list = knocked(e);
-            // A seventh player is not held.
+            // A fifth player is not held.
             let Some(free) = list.iter().position(|v| *v == 0) else { return Recv::Unknown };
             list[free] = injury.defender + 1;
             set_knocked(e, list);
@@ -718,9 +739,21 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         // The fast core's own key (`apothecary::share`): no step below this one holds the
         // result of an Apothecary step above it, because this step consumed its INJURY_RESULT.
         ParamKey::InjuryResultShared => {}
+        // A player joins the players hit (a third is not held).
         ParamKey::TargetPlayerId => {
             if p.v != NO_PLAYER as i32 {
-                return Recv::Unknown;
+                if !(0..SLOTS as i32).contains(&p.v) {
+                    return Recv::Unknown;
+                }
+                let v = p.v as u16 + 1;
+                let w = e.p[HITS] as u16;
+                if w >> 1 & 0x7f == 0 {
+                    e.p[HITS] = (w | v << 1) as i16;
+                } else if w >> 8 & 0x7f == 0 {
+                    e.p[HITS] = (w | v << 8) as i16;
+                } else {
+                    return Recv::Unknown;
+                }
             }
         }
         _ => return Recv::Pass,
@@ -1085,12 +1118,12 @@ mod tests {
         c.pos.board.set_coord(DEF, Coord::new(6, 5));
         c.pos.board.set_state(DEF, PState(PRONE));
         let mut e = step();
-        set_knocked(&mut e, [DEF + 1, 0, 0, 0, 0, 0]);
+        set_knocked(&mut e, [DEF + 1, 0, 0, 0]);
         assert_eq!(run(&mut c, &mut e).0, Flow::Continue);
-        assert_eq!(knocked(&e), [DEF + 1, 0, 0, 0, 0, 0]);
+        assert_eq!(knocked(&e), [DEF + 1, 0, 0, 0]);
         let mut c = hit_and_run();
         let mut e = step();
-        set_knocked(&mut e, [DEF + 1, 0, 0, 0, 0, 0]);
+        set_knocked(&mut e, [DEF + 1, 0, 0, 0]);
         assert_eq!(run(&mut c, &mut e).0, Flow::Continue);
         assert_eq!(knocked(&e), [0; KNOCKED_MAX]);
         // An opponent lying next to the attacker who is not in the list stays out of it; the
@@ -1101,9 +1134,9 @@ mod tests {
         c.pos.board.set_coord(41, Coord::new(5, 6));
         c.pos.board.set_state(41, PState(PRONE));
         let mut e = step();
-        set_knocked(&mut e, [ATT + 1, DEF + 1, ATT + 1, DEF + 1, 0, 0]);
+        set_knocked(&mut e, [ATT + 1, DEF + 1, ATT + 1, DEF + 1]);
         assert_eq!(run(&mut c, &mut e).0, Flow::Continue);
-        assert_eq!(knocked(&e), [DEF + 1, DEF + 1, 0, 0, 0, 0]);
+        assert_eq!(knocked(&e), [DEF + 1, DEF + 1, 0, 0]);
 
         // Not asked: every free square has an opponent next to it; a pinned attacker; an
         // attacker who is not MOVING.
@@ -1344,7 +1377,7 @@ mod tests {
             c.pos.board.set_coord(41, Coord::new(6, 5));
             c.pos.board.set_state(41, PState(crate::pstate::PRONE));
             let mut e = step();
-            set_knocked(&mut e, [42, 0, 0, 0, 0, 0]);
+            set_knocked(&mut e, [42, 0, 0, 0]);
             (c, e)
         };
         let (mut c, mut e) = pile();
@@ -1444,7 +1477,6 @@ mod tests {
         assert_eq!(give(&mut e, ParamKey::BloodLustAction, -1), Recv::Consumed);
         assert_eq!(e.p, [0, 0, 1, 0, 0, 0]);
         assert_eq!(give(&mut e, ParamKey::TargetPlayerId, NO_PLAYER as i32), Recv::Consumed);
-        assert_eq!(give(&mut e, ParamKey::TargetPlayerId, 4), Recv::Unknown);
         assert_eq!(give(&mut e, ParamKey::InjuryResult, 0), Recv::Unknown);
         assert_eq!(give(&mut e, ParamKey::OldDefenderState, 0), Recv::Unknown);
         assert_eq!(give(&mut e, ParamKey::NrOfDice, 2), Recv::Pass);
@@ -1458,12 +1490,12 @@ mod tests {
         };
         assert_eq!(give(&mut e, ParamKey::InjuryResult, injury.pack()), Recv::Consumed);
         assert_eq!(e.p, [(DEF as i16 + 1) << 1, 0, 1, 0, 0, 0]);
-        // More players join, the same one again too; a seventh is not held.
+        // More players join, the same one again too; a fifth is not held.
         let other = crate::injury::Injury { defender: ATT, ..injury };
-        for _ in 0..5 {
+        for _ in 0..3 {
             assert_eq!(give(&mut e, ParamKey::InjuryResult, other.pack()), Recv::Consumed);
         }
-        assert_eq!(knocked(&e), [DEF + 1, ATT + 1, ATT + 1, ATT + 1, ATT + 1, ATT + 1]);
+        assert_eq!(knocked(&e), [DEF + 1, ATT + 1, ATT + 1, ATT + 1]);
         // The flags of bit 0 stay apart from the list.
         assert_eq!(give(&mut e, ParamKey::EndTurn, 1), Recv::Consumed);
         assert!(bit0(&e, END_TURN) && !bit0(&e, END_PLAYER_ACTION) && bit0(&e, DEFENDER_PUSHED));
@@ -1471,5 +1503,49 @@ mod tests {
         let before = e;
         assert_eq!(give(&mut e, ParamKey::InjuryResult, injury.pack()), Recv::Unknown);
         assert_eq!(e, before);
+        // TARGET_PLAYER_ID: the player joins the players hit (consumed), next to
+        // `defender_pushed`; a third is not held.
+        assert_eq!(give(&mut e, ParamKey::TargetPlayerId, 41), Recv::Consumed);
+        assert_eq!(give(&mut e, ParamKey::TargetPlayerId, 40), Recv::Consumed);
+        assert_eq!(hits(&e), [42, 41]);
+        assert!(bit0(&e, DEFENDER_PUSHED));
+        let before = e;
+        assert_eq!(give(&mut e, ParamKey::TargetPlayerId, 39), Recv::Unknown);
+        assert_eq!(e, before);
+    }
+
+    /// step_end_blocking.rs: `targets_regular_multi_block` keeps a knocked-down target of a
+    /// multiple block without an old defender state; no Frenzy block follows a multiple block
+    /// (`player_action != Some(PlayerAction::MultipleBlock)`).
+    #[test]
+    fn a_multiple_block_keeps_the_targets_it_hit_and_blocks_no_second_time() {
+        let mut c = game();
+        c.pos.acting.action = Some(PlayerAction::MultipleBlock);
+        c.pos.board.set_state(DEF, PState(PRONE | BIT_ACTIVE));
+        c.pos.board.set_coord(DEF, Coord::new(6, 5));
+        let other = DEF + 1;
+        c.pos.board.set_coord(other, Coord::new(6, 6));
+        c.pos.board.set_state(other, PState(PRONE | BIT_ACTIVE));
+        let mut e = Entry::new(StepId::EndBlocking);
+        for s in [DEF, other] {
+            let injury = crate::injury::Injury { defender: s, mode: crate::enums::ApothecaryMode::Defender, ..crate::injury::Injury::FALL };
+            assert_eq!(give(&mut e, ParamKey::InjuryResult, injury.pack()), Recv::Consumed);
+        }
+        assert_eq!(give(&mut e, ParamKey::TargetPlayerId, DEF as i32), Recv::Consumed);
+        filter_knocked(&c.pos, &mut e, ATT);
+        assert_eq!(knocked(&e), [DEF + 1, 0, 0, 0]);
+        // Frenzy, a pushed defender who can be blocked next to the attacker: no second block.
+        let mut c = game();
+        c.pos.acting.action = Some(PlayerAction::MultipleBlock);
+        c.pos.board.set_state(DEF, PState(STANDING | BIT_ACTIVE));
+        c.pos.board.set_coord(DEF, Coord::new(6, 5));
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Frenzy);
+        c.pos.players[ATT as usize].set_skills(skills);
+        let mut e = Entry::new(StepId::EndBlocking);
+        set_bit0(&mut e, DEFENDER_PUSHED, true);
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, end_seq(false, false));
     }
 }

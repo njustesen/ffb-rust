@@ -639,7 +639,7 @@ enum Tail {
 /// `InjuryMechanic::can_raise_dead` (bb2025) for the raising team `t` (index 0 home, 1 away):
 /// Masters of Undeath, nobody raised yet, the dead player's strength with modifiers at most 4,
 /// no `preventRaiseFromDead`.
-fn can_raise_dead(pos: &Position, t: usize, dead: Slot) -> bool {
+pub(crate) fn can_raise_dead(pos: &Position, t: usize, dead: Slot) -> bool {
     let d = &pos.players[dead as usize];
     pos.g.masters_of_undeath[t] && !pos.g.raised[t] && d.stats[stat::ST] <= 4 && !d.has_prop(prop::PREVENT_RAISE_FROM_DEAD)
 }
@@ -649,7 +649,7 @@ fn can_raise_dead(pos: &Position, t: usize, dead: Slot) -> bool {
 /// player's action is a block (BLOCK, VICIOUS_VINES, BLITZ), nobody raised yet, the attacker has
 /// `allowsRaisingLineman`, the dead player's position is not a Big Guy, he has no
 /// `preventRaiseFromDead` and no skill that cancels `allowsRaisingLineman`.
-fn can_raise_infected(pos: &Position, t: usize, attacker: Slot, dead: Slot) -> bool {
+pub(crate) fn can_raise_infected(pos: &Position, t: usize, attacker: Slot, dead: Slot) -> bool {
     let d = &pos.players[dead as usize];
     matches!(pos.acting.action, Some(PlayerAction::Block | PlayerAction::ViciousVines | PlayerAction::Blitz))
         && !pos.g.raised[t]
@@ -665,7 +665,7 @@ fn can_raise_infected(pos: &Position, t: usize, attacker: Slot, dead: Slot) -> b
 /// candidate's data: `Players::add`), his state (RESERVE, or MISSING for a Thrall) and his box
 /// (`put_player_into_box`, a new arrival stamp). `false`: the candidate or the slot is not the
 /// table's (nothing changed).
-fn raise_player(pos: &mut Position, team: usize, choice: usize) -> bool {
+pub(crate) fn raise_player(pos: &mut Position, team: usize, choice: usize) -> bool {
     let r = pos.players.raise();
     let (slot, missing) = (r.slot[team], r.missing[team]);
     if team * TEAM_SLOTS + pos.g.team_players[team] as usize != slot as usize

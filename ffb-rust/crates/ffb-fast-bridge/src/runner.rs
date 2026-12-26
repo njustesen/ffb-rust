@@ -780,6 +780,10 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
     // (as in Java): the fast step keeps it in `Entry::phase`, which is not loaded here, and
     // `enter` refuses a stack with an InitFeeding.
     let obj = s.json.as_object().ok_or("step JSON is not an object")?;
+    // The multiple block's steps whose JSON is not a list of fields (12-26).
+    if let Some(r) = load_multi_block(&mut e, obj, map) {
+        return r.map(|()| e);
+    }
     // `null`, `false`, an empty list or string: the field is not set.
     let unset = |v: &Value| match v {
         Value::Null | Value::Bool(false) => true,
@@ -1093,6 +1097,235 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
     Ok(e)
 }
 
+/// The `stepParameterKeys` of a ConsumeParameter or a BlockRollMultiple: the eight block keys
+/// (`multi_block::BLOCK_KEY_SET`), or none (0).
+fn block_key_set(v: Option<&Value>, what: &str) -> Result<i32, String> {
+    use ffb_fast::steps::consume_parameter::BLOCK_KEY_NAMES;
+    let bad = || format!("{what}.stepParameterKeys: {v:?}");
+    let names: Vec<&str> = match v {
+        None | Some(Value::Null) => Vec::new(),
+        Some(v) => v.as_array().ok_or_else(bad)?.iter().map(Value::as_str).collect::<Option<_>>().ok_or_else(bad)?,
+    };
+    if names.is_empty() {
+        return Ok(0);
+    }
+    let mut sorted = names.clone();
+    sorted.sort_unstable();
+    let mut want = BLOCK_KEY_NAMES.to_vec();
+    want.sort_unstable();
+    if sorted != want {
+        return Err(bad());
+    }
+    Ok(ffb_fast::steps::multi_block::BLOCK_KEY_SET)
+}
+
+/// A list of player ids as a `multi_block` pair (at most two, distinct).
+fn id_pair(v: Option<&Value>, map: &SlotMap, bad: &dyn Fn() -> String) -> Result<i16, String> {
+    use ffb_fast::steps::multi_block::{pair_extend, pair_of};
+    let mut w = 0i16;
+    if let Some(v) = v.filter(|v| !v.is_null()) {
+        for id in v.as_array().ok_or_else(bad)? {
+            let s = map.slot(id.as_str().ok_or_else(bad)?).ok_or_else(bad)?;
+            w = pair_extend(w, pair_of(s, ffb_fast::board::NO_SLOT), false).ok_or_else(bad)?;
+        }
+    }
+    Ok(w)
+}
+
+/// The payload of a multiple-block step whose JSON the field list does not describe;
+/// `None` for another kind.
+fn load_multi_block(e: &mut Entry, obj: &serde_json::Map<String, Value>, map: &SlotMap) -> Option<Result<(), String>> {
+    use ffb_fast::steps::multi_block::*;
+    let step = e.step;
+    let only = |keys: &[&str]| -> Result<(), String> {
+        for (k, v) in obj {
+            if k == "stepId" || k == "label" || k == "stepResult" || keys.contains(&k.as_str()) {
+                continue;
+            }
+            if !(v.is_null() || v == &Value::Bool(false) || v.as_array().is_some_and(Vec::is_empty) || v.as_object().is_some_and(|o| o.is_empty())) {
+                return Err(format!("{step:?}.{k} is set"));
+            }
+        }
+        Ok(())
+    };
+    let state_word = |v: Option<&Value>, bad: &dyn Fn() -> String| -> Result<i16, String> {
+        match v {
+            None | Some(Value::Null) => Ok(0),
+            Some(v) => i32::try_from(v.as_i64().ok_or_else(bad)?).ok().and_then(ffb_fast::pstate::PState::to_word).ok_or_else(bad),
+        }
+    };
+    let r = match step {
+        StepId::ConsumeParameter => (|| {
+            only(&["stepParameterKeys"])?;
+            e.p[ffb_fast::steps::consume_parameter::BLOCK_SET] = block_key_set(obj.get("stepParameterKeys"), "ConsumeParameter")? as i16;
+            Ok(())
+        })(),
+        // The hook's state (`hook`): before the first run, or waiting in the re-roll dialog
+        // (no target and no source chosen).
+        StepId::FoulAppearanceMultiple | StepId::DauntlessMultiple => (|| {
+            only(&["stepState"])?;
+            let st = obj.get("stepState").and_then(Value::as_object).ok_or_else(|| format!("{step:?}.stepState"))?;
+            let bad = |k: &str| format!("{step:?}.stepState.{k}: {:?}", st.get(k));
+            for (k, v) in st {
+                let ok = match k.as_str() {
+                    "gotoLabelOnFailure" | "playerIds" | "firstRun" | "number" | "reRollAvailableFor" | "minimumRolls" => true,
+                    _ => v.is_null() || v == &Value::Bool(false) || v.as_array().is_some_and(Vec::is_empty) || v.as_object().is_some_and(|o| o.is_empty()),
+                };
+                if !ok {
+                    return Err(bad(k));
+                }
+            }
+            e.p[hook::TARGETS] = id_pair(st.get("playerIds"), map, &|| bad("playerIds"))?;
+            e.p[hook::AGAINST] = id_pair(st.get("reRollAvailableFor"), map, &|| bad("reRollAvailableFor"))?;
+            let first = st.get("firstRun").and_then(Value::as_bool).ok_or_else(|| bad("firstRun"))?;
+            let number = st.get("number").and_then(Value::as_i64).filter(|n| (0..=2).contains(n)).ok_or_else(|| bad("number"))?;
+            e.p[hook::STATE] = number as i16 | if first { 0 } else { hook::FIRST_DONE };
+            if let Some(m) = st.get("minimumRolls").filter(|v| !v.is_null()) {
+                let m = m.as_object().ok_or_else(|| bad("minimumRolls"))?;
+                let mut rows: Vec<(u8, i32)> = Vec::new();
+                for (id, n) in m {
+                    let s = map.slot(id).ok_or_else(|| bad("minimumRolls"))?;
+                    let n = n.as_i64().and_then(|n| i32::try_from(n).ok()).ok_or_else(|| bad("minimumRolls"))?;
+                    rows.push((s, n));
+                }
+                rows.sort_unstable();
+                for (s, n) in rows {
+                    if !set_minimum(e, s, n) {
+                        return Err(bad("minimumRolls"));
+                    }
+                }
+            }
+            let label = match st.get("gotoLabelOnFailure").and_then(Value::as_str) {
+                None | Some("") => Label::None,
+                Some(l) => label_of_java(l)?,
+            };
+            if step == StepId::FoulAppearanceMultiple {
+                e.p[hook::LABEL] = label as i16;
+            } else if label != Label::None {
+                return Err(bad("gotoLabelOnFailure"));
+            }
+            Ok(())
+        })(),
+        StepId::MultipleBlockFork => (|| {
+            only(&["selectedBlockTargets"])?;
+            let bad = || format!("MultipleBlockFork.selectedBlockTargets: {:?}", obj.get("selectedBlockTargets"));
+            let list = match obj.get("selectedBlockTargets") {
+                None | Some(Value::Null) => &[][..],
+                Some(v) => v.as_array().ok_or_else(bad)?.as_slice(),
+            };
+            let mut w = 0i16;
+            for (i, t) in list.iter().enumerate() {
+                let t = t.as_object().ok_or_else(bad)?;
+                let s = map.slot(t.get("playerId").and_then(Value::as_str).ok_or_else(bad)?).ok_or_else(bad)?;
+                let stab = match t.get("blockKind").and_then(Value::as_str) {
+                    None | Some("BLOCK") => false,
+                    Some("STAB") if i == 0 => true,
+                    _ => return Err(bad()),
+                };
+                w = pair_extend(w, pair_of(s, ffb_fast::board::NO_SLOT) | if stab { STAB } else { 0 }, true).ok_or_else(bad)?;
+                e.p[multiple_block_fork::STATE + i] = state_word(t.get("playerStateOld"), &bad)?;
+            }
+            e.p[multiple_block_fork::TARGETS] = w;
+            Ok(())
+        })(),
+        StepId::BlockRollMultiple => (|| {
+            use block_roll_multiple::*;
+            only(&["stepState", "stepParameterKeys"])?;
+            if block_key_set(obj.get("stepParameterKeys"), "BlockRollMultiple")? != 0 {
+                e.phase |= PH_CONSUME;
+            }
+            let st = obj.get("stepState").and_then(Value::as_object).ok_or("BlockRollMultiple.stepState")?;
+            let bad = |k: &str| format!("BlockRollMultiple.stepState.{k}: {:?}", st.get(k));
+            for k in ["playerId", "reRollSource", "playerIdSingleUseReRoll"] {
+                if st.get(k).is_some_and(|v| !v.is_null()) {
+                    return Err(bad(k));
+                }
+            }
+            let first = st.get("firstRun").and_then(Value::as_bool).ok_or_else(|| bad("firstRun"))?;
+            let attacker = st.get("attackerSelects").and_then(Value::as_bool).ok_or_else(|| bad("attackerSelects"))?;
+            let rolls = st.get("blockRolls").and_then(Value::as_array).filter(|r| r.len() <= 2).ok_or_else(|| bad("blockRolls"))?;
+            for (r, roll) in rolls.iter().enumerate() {
+                let o = roll.as_object().ok_or_else(|| bad("blockRolls"))?;
+                let b = |k: &str| format!("BlockRollMultiple.blockRolls[{r}].{k}: {:?}", o.get(k));
+                let s = map.slot(o.get("playerId").and_then(Value::as_str).ok_or_else(|| b("playerId"))?).ok_or_else(|| b("playerId"))?;
+                let nr = o.get("nrOfDice").and_then(Value::as_i64).filter(|n| (0..=3).contains(n)).ok_or_else(|| b("nrOfDice"))?;
+                let dice: Vec<i32> = match o.get("blockRoll") {
+                    None | Some(Value::Null) => Vec::new(),
+                    Some(v) => v.as_array().ok_or_else(|| b("blockRoll"))?.iter().map(|d| d.as_i64().filter(|d| (1..=6).contains(d)).map(|d| d as i32)).collect::<Option<_>>().ok_or_else(|| b("blockRoll"))?,
+                };
+                if dice.len() > 3 || (!dice.is_empty() && dice.len() as i64 != nr) {
+                    return Err(b("blockRoll"));
+                }
+                let sel = o.get("selectedIndex").and_then(Value::as_i64).filter(|i| (-1..=2).contains(i)).ok_or_else(|| b("selectedIndex"))?;
+                let pro = o.get("proIndex").and_then(Value::as_i64).filter(|i| (-1..=0).contains(i)).ok_or_else(|| b("proIndex"))?;
+                let id = o.get("blockRollId").and_then(Value::as_i64).filter(|i| (0..=1).contains(i)).ok_or_else(|| b("blockRollId"))?;
+                let flag = |k: &str| o.get(k).and_then(Value::as_bool).ok_or_else(|| b(k));
+                if o.get("reRolledDice").is_some_and(|v| !v.is_null() && v.as_array().is_none_or(|a| !a.is_empty())) {
+                    return Err(b("reRolledDice"));
+                }
+                let mut sources = 0i16;
+                if let Some(m) = o.get("reRollActionToSourceMap").filter(|v| !v.is_null()) {
+                    for (action, source) in m.as_object().ok_or_else(|| b("reRollActionToSourceMap"))? {
+                        sources |= match (action.as_str(), source.as_str()) {
+                            ("Single Die Per Activation", Some("Pro")) => src::PRO,
+                            ("Single BothDown", Some("Brawler")) => src::BRAWLER,
+                            ("Single Skull", Some("Hatred")) => src::HATRED,
+                            ("Single Die", Some("Consummate Professional")) => src::CONSUMMATE,
+                            ("Single Block Die", Some("Lord of Chaos")) => src::LORD_OF_CHAOS,
+                            _ => return Err(b("reRollActionToSourceMap")),
+                        };
+                    }
+                }
+                if let Some(p) = o.get("reRollProperties").filter(|v| !v.is_null()) {
+                    for name in p.as_array().ok_or_else(|| b("reRollProperties"))? {
+                        match name.as_str() {
+                            Some("TRR") => sources |= src::TRR,
+                            _ => return Err(b("reRollProperties")),
+                        }
+                    }
+                }
+                e.p[OLD + r] = state_word(o.get("playerStateOld"), &|| b("playerStateOld"))?;
+                e.p[TARGET + r] = (s as i16 + 1) | ffb_fast::steps::pack_dice(&dice) << 7;
+                e.p[ROLL + r] = nr as i16
+                    | if flag("isOwnChoice")? { OWN } else { 0 }
+                    | ((sel + 1) as i16) << SEL_SHIFT
+                    | if pro < 0 { PRO_NEG } else { 0 }
+                    | if flag("successfulDauntless")? { DAUNTLESS } else { 0 }
+                    | if flag("doubleTargetStrength")? { DOUBLE } else { 0 }
+                    | sources
+                    | if id == 1 { ID } else { 0 };
+            }
+            if !first {
+                e.p[ROLL] |= FIRST_DONE;
+            }
+            if !attacker {
+                e.p[ROLL + 1] |= DEFENDER_SELECTS;
+            }
+            Ok(())
+        })(),
+        StepId::ApothecaryMultiple => (|| {
+            use apothecary_multiple::*;
+            only(&["injuryResults"])?;
+            let bad = || format!("ApothecaryMultiple.injuryResults: {:?}", obj.get("injuryResults"));
+            if let Some(list) = obj.get("injuryResults").filter(|v| !v.is_null()) {
+                for v in list.as_array().ok_or_else(bad)? {
+                    let w = injury_words_with(v, map, true)?;
+                    if w[2] != ffb_fast::steps::apothecary::status::FRESH {
+                        return Err(bad());
+                    }
+                    let injury = ffb_fast::injury::Injury::of_words(w[0], w[1]).ok_or_else(bad)?;
+                    if !add(e, injury) {
+                        return Err(bad());
+                    }
+                }
+            }
+            Ok(())
+        })(),
+        _ => return None,
+    };
+    Some(r)
+}
+
 /// `StepApplyKickoffResult.playerIdsSelected` as the fast step holds it (a bit per eligible
 /// player); a player who is not eligible, or ranks 16th or later among them, refuses the step.
 fn kickoff_selected(obj: &serde_json::Map<String, Value>, e: &Entry, map: &SlotMap) -> Result<i16, String> {
@@ -1321,10 +1554,12 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
                 | PlayerActionChoice::BlackInk
                 | PlayerActionChoice::BalefulHex
                 | PlayerActionChoice::ThenIStartedBlastin
-                | PlayerActionChoice::Treacherous),
+                | PlayerActionChoice::Treacherous
+                | PlayerActionChoice::MultipleBlock),
             block_defender_id: _,
         } => {
             let declared = match choice {
+                PlayerActionChoice::MultipleBlock => ffb_fast::enums::PlayerAction::MultipleBlock,
                 PlayerActionChoice::Treacherous => ffb_fast::enums::PlayerAction::Treacherous,
                 PlayerActionChoice::WisdomOfTheWhiteDwarf => ffb_fast::enums::PlayerAction::WisdomOfTheWhiteDwarf,
                 PlayerActionChoice::RaidingParty => ffb_fast::enums::PlayerAction::RaidingParty,
@@ -1462,6 +1697,41 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         // In a multiple block the choice names its target; that sequence is not ported.
         EngineAction::BlockChoice { die_index, target_id: None } => {
             Some(Action::new(act::BLOCK_CHOICE, i16::try_from(*die_index).ok()?, 0))
+        }
+        // CLIENT_BLOCK_OR_RE_ROLL_CHOICE_FOR_TARGET (a multiple block's die for a target).
+        EngineAction::BlockChoice { die_index, target_id: Some(t) } => {
+            Some(Action::new(act::BLOCK_CHOICE_FOR_TARGET, i16::try_from(*die_index).ok()?, map.slot(t)? as i16))
+        }
+        // The multiple block's targets: one or two, the first a BLOCK or a STAB, the second a
+        // BLOCK (`steps::multi_block` pair); the kind may be absent (a BLOCK).
+        EngineAction::MultiBlock { targets } => {
+            use ffb_fast::steps::multi_block::{pair_extend, pair_of, STAB};
+            use ffb_model::model::block_kind::BlockKind;
+            if targets.is_empty() || targets.len() > 2 {
+                return None;
+            }
+            let mut w = 0i16;
+            for (i, t) in targets.iter().enumerate() {
+                let s = map.slot(t.player_id.as_ref()?.as_str())?;
+                let stab = match t.kind {
+                    None | Some(BlockKind::BLOCK) => false,
+                    Some(BlockKind::STAB) if i == 0 => true,
+                    _ => return None,
+                };
+                w = pair_extend(w, pair_of(s, ffb_fast::board::NO_SLOT) | if stab { STAB } else { 0 }, true)?;
+            }
+            Some(Action::new(act::MULTI_BLOCK, w, 0))
+        }
+        // The multiple block's re-roll dialog declined (no source, no target); a re-roll used is
+        // not mapped. Another re-rolled action: the code past the two (the steps go on).
+        EngineAction::UseReRollForTarget { re_rolled_action, re_roll_source: None, target_id: None } => {
+            use ffb_fast::steps::multi_block::re_rolled;
+            let a = match re_rolled_action.as_deref() {
+                Some("DAUNTLESS") => re_rolled::DAUNTLESS,
+                Some("FOUL_APPEARANCE") => re_rolled::FOUL_APPEARANCE,
+                _ => re_rolled::FOUL_APPEARANCE + 1,
+            };
+            Some(Action::new(act::RE_ROLL_FOR_TARGET, a, 0))
         }
         EngineAction::BloodlustAction { change } => Some(Action::new(act::BLOODLUST_ACTION, *change as i16, 0)),
         // The bare answer to the interception question (`StepIntercept::handle_command`: an
@@ -1789,9 +2059,20 @@ fn loaded(os: &OracleStack, map: &SlotMap, pushback_locked: bool) -> Result<(Sta
         }
     }
     let mut current = os.current.as_ref().map(|s| load_payload(s, map)).transpose()?;
+    // `StepApothecaryMultiple::acting_team` has no JSON key: the MultiBlock sequence pushes the
+    // other team's step above the acting team's, so of two the upper is the other team's and a
+    // lone one (the other ran) the acting team's.
+    let n = stack.len();
+    let apo: Vec<usize> = (0..n).filter(|&i| stack.entries()[i].step == StepId::ApothecaryMultiple).collect();
+    if apo.len() > 2 || current.as_ref().is_some_and(|c| c.step == StepId::ApothecaryMultiple) {
+        return Err("ApothecaryMultiple: acting team not known".into());
+    }
+    if let Some(&lower) = apo.first() {
+        use ffb_fast::steps::multi_block::apothecary_multiple::{ACTING, RESULTS};
+        stack.entries_mut()[lower].p[RESULTS + 1] |= ACTING;
+    }
     // `StepGoForIt::ball_and_chain_gfi` has no JSON key: the steps that follow say which of the
     // generators' GoForIt steps an entry is.
-    let n = stack.len();
     for i in 0..n {
         if stack.entries()[i].step == StepId::GoForIt {
             let es = stack.entries();
@@ -2136,6 +2417,8 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         StepId::MoveDodge => e.phase & ffb_fast::steps::move_dodge::DT_SET,
         // Which of the step's six optional booleans hold a value.
         StepId::EndTurn => e.phase & ffb_fast::steps::end_turn::PH_LOADED,
+        // Whether the block keys are consumed after each evaluation.
+        StepId::BlockRollMultiple => e.phase & ffb_fast::steps::multi_block::block_roll_multiple::PH_CONSUME,
         _ => 0,
     };
     let same = |a: &Entry, b: &Entry| {
@@ -2259,6 +2542,8 @@ pub(crate) fn diff_game_from(
         Some((a.parse().ok()?, b.parse().ok()?))
     });
     let detail = std::env::var_os("FFB_FAST_OUT_DETAIL").is_some();
+    // `FFB_FAST_TRACE_BRIEF`: the trace without the step JSON and the fast stack.
+    let brief = std::env::var_os("FFB_FAST_TRACE_BRIEF").is_some();
     let mut still = Still::default();
     let mut last_action = String::new();
     for d in 0..=DECISION_LIMIT {
@@ -2284,14 +2569,15 @@ pub(crate) fn diff_game_from(
                 g.rng_call_count(),
                 fast.is_some(),
                 g.current_prompt(),
-                g.step_stack_digest()
+                if brief { String::new() } else { g.step_stack_digest() }
             );
-            if let Ok(os) = oracle_stack(g) {
+            if brief {
+            } else if let Ok(os) = oracle_stack(g) {
                 for s in os.current.iter().chain(os.steps.iter()) {
                     eprintln!("  STEP {}", s.json);
                 }
             }
-            if let Some(f) = &fast {
+            if let Some(f) = fast.as_ref().filter(|_| !brief) {
                 eprintln!("  FAST current {:?}", f.m.current());
                 for e in f.m.stack.entries().iter().rev() {
                     eprintln!("  FAST {e:?}");

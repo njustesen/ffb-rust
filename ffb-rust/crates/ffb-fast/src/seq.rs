@@ -205,12 +205,22 @@ pub type Template = std::sync::OnceLock<Tmpl>;
 pub fn emit(fx: &mut Fx, template: &'static Template, build: impl Fn(&mut Builder)) {
     crate::counters::add(crate::counters::EMITS, 1);
     let t0 = crate::counters::now();
-    emit_patched(fx, template, build);
+    emit_patched(fx, template, build, false);
+    crate::counters::lap(crate::counters::NS_EMIT, t0);
+}
+
+/// [`emit`] as `StepOutcome::then_push`: the push keeps its place among the ordered effects
+/// (`Fx::then_push`).
+#[inline]
+pub fn emit_ordered(fx: &mut Fx, template: &'static Template, build: impl Fn(&mut Builder)) {
+    crate::counters::add(crate::counters::EMITS, 1);
+    let t0 = crate::counters::now();
+    emit_patched(fx, template, build, true);
     crate::counters::lap(crate::counters::NS_EMIT, t0);
 }
 
 #[inline]
-fn emit_patched(fx: &mut Fx, template: &'static Template, build: impl Fn(&mut Builder)) {
+fn emit_patched(fx: &mut Fx, template: &'static Template, build: impl Fn(&mut Builder), ordered: bool) {
     let tmpl = template.get_or_init(|| {
         let mut seq = Seq::new();
         build(&mut Builder::whole(&mut seq));
@@ -219,7 +229,7 @@ fn emit_patched(fx: &mut Fx, template: &'static Template, build: impl Fn(&mut Bu
     });
     let t = &tmpl.seq;
     if !t.overflow {
-        let dst = fx.push_masked(t.as_slice(), &tmpl.masks);
+        let dst = if ordered { fx.then_push_masked(t.as_slice(), &tmpl.masks) } else { fx.push_masked(t.as_slice(), &tmpl.masks) };
         if dst.len() != t.n {
             // The effects buffer is full; `fx` holds the overflow mark.
             return;
@@ -243,7 +253,11 @@ fn emit_patched(fx: &mut Fx, template: &'static Template, build: impl Fn(&mut Bu
         }
         fx.unpush();
     }
-    emit_whole(fx, build);
+    if ordered {
+        emit_whole_ordered(fx, build);
+    } else {
+        emit_whole(fx, build);
+    }
 }
 
 /// Pushes a generator's sequence built whole (the reference path).
@@ -256,6 +270,18 @@ pub fn emit_whole(fx: &mut Fx, build: impl Fn(&mut Builder)) {
         fx.mark_overflow();
     } else {
         fx.push(seq.as_slice());
+    }
+}
+
+/// [`emit_whole`] as `StepOutcome::then_push`.
+#[inline(never)]
+fn emit_whole_ordered(fx: &mut Fx, build: impl Fn(&mut Builder)) {
+    let mut seq = Seq::new();
+    build(&mut Builder::whole(&mut seq));
+    if seq.overflow {
+        fx.mark_overflow();
+    } else {
+        fx.then_push(seq.as_slice());
     }
 }
 
