@@ -811,6 +811,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     {
         return Flow::Unported;
     }
+    // The overtime kick-off result: only StepKickoffResultRoll reads it.
+    if a.kind == crate::rules::act::KICKOFF_RESULT_CHOICE && e.step != StepId::KickoffResultRoll {
+        return Flow::Unported;
+    }
     // The answer to the action-change dialog: only StepBloodLust reads it.
     if a.kind == crate::rules::act::BLOODLUST_ACTION && e.step != StepId::BloodLust {
         return Flow::Unported;
@@ -971,6 +975,8 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::DauntlessMultiple => dauntless_multiple::command(ctx, e, a, fx),
         StepId::FoulAppearanceMultiple => foul_appearance_multiple::command(ctx, e, a, fx),
         StepId::MultipleBlockFork => multiple_block_fork::command(ctx, e, a, fx),
+        StepId::KickoffResultRoll => result_roll::command(ctx, e, a, fx),
+        StepId::TrapDoor => trap_door::command(ctx, e, a, fx),
         // step_next_step_and_repeat.rs `handle_command` = `start`.
         StepId::NextStepAndRepeat => Flow::NextAndRepeat,
         _ => Flow::Unported,

@@ -259,6 +259,10 @@ pub mod act {
     /// StepDauntlessMultiple, StepFoulAppearanceMultiple and StepBlockRollMultiple (a command it
     /// does not read: the step runs again) take it.
     pub const RE_ROLL_FOR_TARGET: u8 = 82;
+    // (100-109: the never-reached rules, 12-26.)
+    /// `Action::KickOffResultChoice { result }`: `a` = the result as `steps::kickoff::result`
+    /// numbers it (its 2d6 total). Only `StepKickoffResultRoll` takes it.
+    pub const KICKOFF_RESULT_CHOICE: u8 = 100;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /

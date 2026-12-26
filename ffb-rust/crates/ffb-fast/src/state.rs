@@ -547,6 +547,11 @@ pub mod opt {
     pub const BOMBER_PLACED_PRONE_IGNORES_TURNOVER: u32 = 1 << 22;
     /// `allowBrawlerOnBothBlocks` (`is_option_enabled`, default off: `StepBlockRoll`).
     pub const ALLOW_BRAWLER_ON_BOTH_BLOCKS: u32 = 1 << 23;
+    /// `overtimeKickOffResults` is "randomBlitzOrSolidDefence" / "blitz" / "solidDefence"
+    /// (`StepKickoffResultRoll`; none of the four bits: the kicking coach's dialog).
+    pub const OVERTIME_KICKOFF_RANDOM: u32 = 1 << 26;
+    pub const OVERTIME_KICKOFF_BLITZ: u32 = 1 << 27;
+    pub const OVERTIME_KICKOFF_SOLID_DEFENCE: u32 = 1 << 28;
     /// `sneakyGitBanToKo` (`game.options.is_enabled`: the referee looks at a Sneaky Git's armour
     /// dice, `StepEjectPlayer` knocks him out instead of the ban).
     pub const SNEAKY_GIT_BAN_TO_KO: u32 = 1 << 29;

@@ -659,8 +659,12 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
                 }
             }
             // `StepKickoffResultRoll`: `options.get(OVERTIME_KICK_OFF_RESULTS).unwrap_or("all")`.
-            if game.options.get(id::OVERTIME_KICK_OFF_RESULTS).unwrap_or("all") == "all" {
-                bits |= opt::OVERTIME_KICKOFF_ALL;
+            match game.options.get(id::OVERTIME_KICK_OFF_RESULTS).unwrap_or("all") {
+                "all" => bits |= opt::OVERTIME_KICKOFF_ALL,
+                "randomBlitzOrSolidDefence" => bits |= opt::OVERTIME_KICKOFF_RANDOM,
+                "blitz" => bits |= opt::OVERTIME_KICKOFF_BLITZ,
+                "solidDefence" => bits |= opt::OVERTIME_KICKOFF_SOLID_DEFENCE,
+                _ => {}
             }
             // `StepMvp`: `game.options.is_enabled("extraMvp")`.
             if game.options.is_enabled("extraMvp") {
@@ -1062,6 +1066,17 @@ pub fn raise_of(game: &Game, map: &SlotMap, players: &Table, g: &Scalars) -> Res
             use ffb_fast::players::{hire, name_key};
             use ffb_model::enums::PlayerType;
             r.hires.trainable_slots[s] = trainable(p);
+            // `players::Raise::zap_plain`: nothing temporary on the player.
+            if p.temporary_skills.is_empty()
+                && p.temporary_properties.is_empty()
+                && p.temporary_stat_mods.is_empty()
+                && p.temporary_skill_sources.is_empty()
+                && p.temporary_skills_map.is_empty()
+                && p.temporary_modifiers_map.is_empty()
+                && p.temporary_properties_map.is_empty()
+            {
+                r.zap_plain |= 1u64 << s;
+            }
             let kind = match p.player_type {
                 PlayerType::Star => hire::STAR,
                 PlayerType::InfamousStaff => hire::STAFF,

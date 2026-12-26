@@ -1212,6 +1212,42 @@ played natively.
 
 The sections below are the first run and are kept as they were.
 
+## 12-26 The never-reached rules, classified (start lane, step 4)
+
+The ledger's zeros after the merged runs (m19 + the start lane's forced2 / options2: options
+102 / 103, steps 159 / 178, skills 144 / 176, inducements 15 / 17), each with the proof of its
+class. `forced2.txt` / `options2.txt` are written by `docs/fast/tools/gen_forced_matchups.py
+--second`; forced2 has the Quick Bite cell (nurgle + Guffle Pusmaw mirror, seeds 46401-46500,
+the step was reached at seed 46492).
+
+| Class | Rule | Proof |
+|---|---|---|
+| dead | the Kick Team-Mate chain (4 steps) | only bb2016 pushes `KickTeamMate::build_sequence` (bb2016 `step_end_selecting.rs:300-304`, `step_end_moving.rs:289`, `step_init_moving.rs:331`); bb2025 `step_end_selecting.rs:423-431` routes the kick into Throw Team-Mate with `is_kicked` |
+| dead | Lightning | `mixed/step_wizard.rs:96-109` and `:116-121`: the bb2025 wizard offers Fireball and Zap only |
+| dead | the `BugmansXXXXXX` skill row | bb2025 `step_buy_inducements.rs:105-114` is skipped by the return at `:98-104` under DWARFEN_WISDOM |
+| dead | the "prayers" inducement row | `step_buy_inducements.rs:416-417` removes it before the purchase |
+| dead | Insignificant | a `SkillDef` only (`ffb-mechanics skills/mod.rs:163`), no rule reads it |
+| dead | `MULTI_BLOCK_FORK` | a name mismatch: the step runs as `MultipleBlockFork` (28 games native) |
+| dead | the pregame-only steps, reports and stat increases | before the first decision the fast core can enter |
+| needs another agent | the Josef Bugman buyer | the agents never buy him; the `bugmansXXXXXX` row only exists through `replace_bugman_inducement` (`:117-128`) |
+| needs another agent | the Bretonnian Pastries buyer | no agent buys them |
+| needs another agent | Riotous Rookies with a count of 2 or more | the agents buy one at most |
+| reachable by forced matchups | Quick Bite, Look Into My Eyes, Bounding Leap, the fireball on a Ball & Chain player, zap, the Trap Door re-roll offers, I'll Be Back, the overtime kick-off results, 54 / 55 options (rulesVersion: n/a) | forced2 / options2 reach them; ported one by one in this step |
+| telemetry-blind but exercised (19) | Accurate, Cannoneer, Strong Arm, Extra Arms, Two Heads, Claw, Dirty Player, Break Tackle, Drunkard | read through `all_skill_ids` in the modifier factories, which do not touch the skill |
+| | Frenzied Rush, Slashing Nails | `step_select_blitz_target.rs:358-400` |
+| | Incorporeal, Shot to Nothing, Whirling Dervish, Swift as the Breeze, I'll Be Back (`step_end_turn.rs:477`), Leader, Taunt, Steady Footing, Fumblerooski | read by property or by a direct `has_skill` |
+
+Ported in this step (first hand-back, runs `D:/ffb_fast/runs_start/r1_*`): the overtime
+kick-off choice (`KickoffResultRoll` with the four `overtimeKickOff` values and the
+`KickOffResultChoice` action, `act` 100); the fireball on a Ball & Chain player (the
+"SpecialEffect on Stunty" hand-backs were fireballs, not zaps: `handle_injury` breaks his armour
+before the type, the injury roll takes the +1); zap (`SpecialEffect` ZAP: `zap_player` makes the
+frog through `Players::remade`, `Raise::zap_plain` marks the slots whose engine player has no
+temporaries, the only ones held; not reached by the sets yet); the answer to the Trap Door
+re-roll offer (`trap_door::command` was never dispatched by `command_bare`). forced2 OUTs 84 →
+69 (SpecialEffect 6, TrapDoor 7 gone), options2 574 → 483 (KickoffResultRoll 69, the
+KickOffResultChoice action 16, TrapDoor 4, SpecialEffect 2 gone), 0 differences everywhere.
+
 ## How to reproduce
 
 ```

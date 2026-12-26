@@ -101,6 +101,24 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
                 bomber != NO_SLOT && hit != NO_SLOT && ffb_fast::board::is_home_slot(bomber) != ffb_fast::board::is_home_slot(hit),
             )
         }
+        StepId::Prayer => format!(", payload {:?}", f.m.current().map(|e| e.p)),
+        StepId::TrapDoor => {
+            use ffb_fast::props::prop;
+            let e = f.m.current().map(|e| e.p);
+            let p = e.map_or(NO_SLOT, |p| match p[1] & 0x7f {
+                0 => NO_SLOT,
+                v => (v - 1) as u8,
+            });
+            format!(
+                ", payload {:?}, player {} single-die {} active team {} acting {} mascot {:?}",
+                e,
+                skills(p, &[SkillId::Pro, SkillId::Stunty, SkillId::ThickSkull]),
+                p != NO_SLOT && ffb_fast::reroll::has_unused_skill_with(pos, p, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD),
+                p != NO_SLOT && pos.is_active_team(p),
+                pos.acting.slot,
+                [pos.turn[0].inducements & ffb_fast::state::ind::MASCOT, pos.turn[1].inducements & ffb_fast::state::ind::MASCOT],
+            )
+        }
         StepId::BlockChoice | StepId::BlockDodge | StepId::BlockRoll => {
             use ffb_fast::props::prop;
             let (d, a) = (pos.g.defender, pos.acting.slot);
@@ -1823,6 +1841,27 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::ConfirmSetup => Some(Action::new(act::CONFIRM_SETUP, 0, 0)),
         EngineAction::CoinChoice { heads } => Some(Action::new(act::COIN_CHOICE, *heads as i16, 0)),
         EngineAction::ReceiveChoice { receive } => Some(Action::new(act::RECEIVE_CHOICE, *receive as i16, 0)),
+        // `StepKickoffResultRoll::handle_command`: the overtime result, as the bb2025 table's 2d6
+        // total (`steps::kickoff::result`); the other editions' results are not mapped.
+        EngineAction::KickOffResultChoice { result } => {
+            use ffb_fast::steps::kickoff::result as r;
+            use ffb_model::enums::KickoffResult as K;
+            let v = match result {
+                K::GetTheRef => r::GET_THE_REF,
+                K::TimeOut => r::TIME_OUT,
+                K::SolidDefence => r::SOLID_DEFENCE,
+                K::HighKick => r::HIGH_KICK,
+                K::CheeringFans => r::CHEERING_FANS,
+                K::BrilliantCoaching => r::BRILLIANT_COACHING,
+                K::WeatherChange => r::WEATHER_CHANGE,
+                K::QuickSnap => r::QUICK_SNAP,
+                K::Charge => r::CHARGE,
+                K::DodgySnack => r::DODGY_SNACK,
+                K::PitchInvasion => r::PITCH_INVASION,
+                _ => return None,
+            };
+            Some(Action::new(act::KICKOFF_RESULT_CHOICE, v as i16, 0))
+        }
         // `StepMvp::handle_command`: the whole list, else the single player, in the path.
         EngineAction::PlayerChoice { player_id, player_ids, mode } if mode == "MVP" => {
             let ids: Vec<&String> = if player_ids.is_empty() { player_id.iter().collect() } else { player_ids.iter().collect() };

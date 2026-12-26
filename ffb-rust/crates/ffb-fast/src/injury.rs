@@ -2355,9 +2355,11 @@ pub fn handle_bomb<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, bombardier: Slot) 
 /// Skin's marker, worth 0, in its place) and is looked at again; armour that still holds places
 /// the player PRONE. Broken: the injury roll with the defender's injury modifiers (Stunty and
 /// Thick Skull as [`injury_roll`] applies them) and the FIREBALL +1 unless the armour took the
-/// modifier. `convertStunToKO` makes a STUNNED a KNOCKED_OUT.
+/// modifier. `convertStunToKO` makes a STUNNED a KNOCKED_OUT. A Ball & Chain defender
+/// (`placedProneCausesInjuryRoll`) has his armour broken without dice (the injury roll with the
+/// +1; no apothecary for his knock-out).
 ///
-/// `None`, no die drawn: a Ball & Chain defender (`placedProneCausesInjuryRoll`), a defender
+/// `None`, no die drawn: a defender
 /// with the properties [`handle_bomb`] turns away, and one whose Iron Hard Skin is marked used;
 /// after a broken armour an unused Dwarfen Grit ([`grit_blocks`]); and as [`handle_fall`] for
 /// the outcome.
@@ -2367,15 +2369,25 @@ pub fn handle_fireball<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Inju
     }
     let d = &ctx.pos.players[defender as usize];
     let convert_stun = d.has_prop(prop::CONVERT_STUN_TO_K_O);
-    if d.has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL)
-        || d.has_prop(prop::IGNORE_FIRST_ARMOUR_BREAK)
+    let ball_and_chain = d.has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL);
+    if d.has_prop(prop::IGNORE_FIRST_ARMOUR_BREAK)
         || d.has_prop(prop::PREVENT_ARMOUR_MODIFICATIONS)
         || d.has_prop(prop::PREVENT_DAMAGING_INJURY_MODIFICATIONS)
     {
         return None;
     }
-    let ignores = ignores_skill_armour_modifiers(&ctx.pos, defender)?;
     let hit = Injury { defender, mode: ApothecaryMode::SpecialEffect, kind: kind::FIREBALL, ..Injury::FALL };
+    if ball_and_chain {
+        // `handle_injury`: the type's failed armour places prone, so the Ball & Chain player's
+        // armour is broken before the type runs; no armour dice, no FIREBALL armour modifier, so
+        // the injury roll takes the +1.
+        if grit_blocks(&ctx.pos, defender) {
+            return None;
+        }
+        let base = injury_roll(ctx, defender, 1)?;
+        return evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..hit }, convert_stun, true);
+    }
+    let ignores = ignores_skill_armour_modifiers(&ctx.pos, defender)?;
     let av = ctx.pos.av(defender) as i32;
     let d1 = ctx.dice.d6(RollKind::Armour);
     let d2 = ctx.dice.d6(RollKind::Armour);

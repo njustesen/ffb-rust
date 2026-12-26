@@ -1,6 +1,10 @@
 """Writes the forced coverage set of docs/fast/COVERAGE_STATUS.md (12-25) as a fast-bench matchup file.
 
     python -I docs/fast/tools/gen_forced_matchups.py [OUT_DIR]   (default D:/ffb_fast/runs/matchups)
+    python -I docs/fast/tools/gen_forced_matchups.py --second [OUT_DIR]
+
+The second form writes forced2.txt and options2.txt instead (12-26; see `second()` below: the rules
+the m19 ledger never reached, run with `--coverage-bias 1 --inducement-cash 2000000`).
 
 Writes forced.txt. The set aims at the rules none of the other sets (bias, skill, options, star,
 inducement, inducement_same) reach: the stars whose special skills had no hit in the merged ledger
@@ -75,6 +79,12 @@ CELLS2 = [
     ("skaven+star.kreek_rustgouger", "dwarf", 20, "I'll Be Back"),
 ]
 FIRST2 = 46001
+# Fixed-range cells after the run of CELLS2 (home, away, first, last, label). Quick Bite: the 30-seed
+# cells above never reached the QuickBite step; the hunt r1_hunt_qb (46301-46600, 12-26) reached it
+# at seed 46492 (heuristic) and the quick-bite branch of the catch about once in 10 heuristic games.
+FIXED2 = [
+    ("nurgle+star.guffle_pusmaw", "nurgle+star.guffle_pusmaw", 46401, 46500, "Quick Bite hunt range"),
+]
 
 # options2: the options no set had flipped (m19 ledger, 55 of 103). Every option named in `opts=`
 # counts in the ledger; the values here are off the default and keep the game playable.
@@ -120,6 +130,8 @@ def second():
     for home, away, n, label in CELLS2:
         lines.append(f"{home} {away} {a}-{a + n - 1}   # forced2 {label}")
         a += n
+    for home, away, lo, hi, label in FIXED2:
+        lines.append(f"{home} {away} {lo}-{hi}   # forced2 {label}")
     opts, a = [], FIRST_OPT2
     for home, away, n, o, label in OPTIONS2:
         opts.append(f"{home} {away} {a}-{a + n - 1} opts={o}   # options2 {label}")
