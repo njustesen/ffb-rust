@@ -26,6 +26,21 @@ match legal::legal(&machine, &ctx, &mut buf, &mut scratch) {
 }
 ```
 
+On a `Game` (the search's form, `SEARCH_API.md`; defined in `legal.rs`, so `game.rs` does not
+depend on the generator):
+
+```rust
+let st = game.legal(&mut buf, &mut scratch);                 // legal::Status
+let next = game.apply_code(code, &buf, seed, &mut fx);       // game::Status (Game<SeededDice>)
+let next = game.apply_code_own(code, &buf, &mut fx);         // on the game's own dice
+```
+
+- `Game::legal(&self, buf: &mut LegalBuf, s: &mut Scratch) -> Status` (`NoDecision` with an
+  empty list when the game is not at a decision)
+- `Game::apply_code(&mut self, code: Code, buf: &LegalBuf, seed: u64, fx: &mut Fx) -> game::Status`
+  (`decode` + `apply_seeded`), `Game::apply_code_own(&mut self, code, buf, fx)` (`decode` + `apply`)
+- `legal::selfplay::play_random(g, prev, buf, s, fx, seed, max_decisions, pick, check) -> Played`:
+  the reference loop (legal → a random listed code → apply), see Self-play below.
 - `legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut LegalBuf, s: &mut Scratch) -> Status`
 - `decode(c: Code, buf: &LegalBuf) -> Action`, `encode(a: &Action) -> Option<Code>` (not for moves)
 - `trial(m, ctx, a, s) -> Trial` (`Accepted` / `Refused` / `Unported`): one apply on copies.
@@ -65,7 +80,9 @@ cheaply by applying the declaration on a copy and calling `legal()` there.
 |---|---|---|
 | route | MOVE, BLITZ_MOVE | player 6, target square 9 (pitch index x*15+y), route length 9 |
 | square | PUSH_TO, KICK_BALL, PASS, PUNT, PLACE_BALL_SQUARE, HIT_AND_RUN, TRICKSTER_MOVE, SWOOP, RAIDING_PARTY_TARGET | 0, square 9, `b` 9 |
-| player+square | PLACE_PLAYER, THROW_TEAM_MATE | player 6, square 9, 0 |
+| player+square | PLACE_PLAYER, THROW_TEAM_MATE | player 6, square 9 (a pitch index, or 390 + row for a row of the home reserve box: the setup's "back to the reserve"), 0 |
+| arg+square | WIZARD_SPELL | spell 6, square 9 (the packed square does not fit the small form's 12 bits), 0 |
+| none | BUY_INDUCEMENTS (the purchase list travels in `Action::path`) | `encode` gives `None` |
 | player+arg | ACTIVATE, ACTIVATE_BLOCK (0x1ff = no defender), SELECT_PLAYER, BLOCK, TOUCHBACK, HAND_OFF, SAVAGERY_TARGET, USE_APOTHECARY, KEYWORD_SELECTION | player 6, 0, `b` 9 |
 | player+target | ACTIVATE_WITH_TARGET, ACTIVATE_SKILL_MOVE | player 6, target player 9, low byte of `b` 8 + FIRED 1 |
 | players | MVP_NOMINATION, PICK_ME_UP, KICKOFF_CHOICE, ARGUE_PLAYERS, BRIBE_PLAYERS, the End Turn prompts | team bit 23, `b` 3 (bits 22..20), the set of players as a 20-bit mask of the team's slots; the empty set is team 0 |
@@ -121,7 +138,30 @@ Direct rules (no machine apply) cover every decision the probe sees in bulk; the
   command; the pick-up roll is not in the route probability). Outside a regular or blitz turn
   (pass block, kick-off return) every route is tried on a copy.
 - **Setup (direct)**: every player of the setting-up team in the reserve or on the pitch to
-  every free square of the team's half, plus CONFIRM_SETUP when the formation is legal (tried).
+  every free square of the team's half; every player on the pitch back to the reserve (the
+  first free row of the team's reserve box; `setup_player` takes a box square and makes him a
+  RESERVE: without it a team of more than 11 players placed by a random policy can never reach
+  a legal formation; added 12-26 by the self-play run); plus CONFIRM_SETUP when the formation
+  is legal (tried).
+- **Jumps (tried, 12-26)**: a player with the JUMPING flag (after DECLARE_JUMP) starts his
+  route with a jump to a square the step computes (`update_move_squares` with `jumping`, the
+  probability the jump roll's and a rush's), which costs two squares, then goes on with
+  ordinary steps (`Routes::jump_search`); every such route is tried. Before, the ordinary
+  route table was listed and the step refused it (self-play, lineman seeds 3 and 4), and a
+  one-jump-only table missed the agents' longer paths (skill set, 3 misses).
+- **The 12-26 merge's prompts**: the Kick question of the kick-off scatter
+  (StepKickoffScatterRoll and StepKickoffScatterRollAskAfter: USE_SKILL no / yes for the
+  kicker's distance-reducing skill, the kicker found on the step's square); the inducement
+  window StepInitInducement (ACKNOWLEDGE and USE_INDUCEMENT of every type, tried); the Weather
+  Mage (ACKNOWLEDGE and every weather: the step takes any, the rolled options are not kept in
+  the fast state); the wizard (ACKNOWLEDGE and each spell on each square, tried); a prayer's
+  player choice and Intensive Training's skill (PRAYER_CHOICE with nobody or each player in
+  each mode, SELECT_SKILL of every skill, tried); the Igor / Plague Doctor offer at the
+  Apothecary step (ACKNOWLEDGE, USE_INDUCEMENT of the two regeneration types, tried); the foul
+  of a FOUL_MOVE player at StepInitMoving (`act::FOUL` on a downed opponent next to him,
+  direct; tried in the oracle). Pile Driver (the chainsaw question), Black Ink, Trap Door's
+  re-roll, The Flashing Blade, Treacherous and Blastin take the answers of the default arm
+  (re-rolls, skill uses of the players the prompt is about, a player, none, the ends).
 - **Kick-off (direct)**: every square. **InitPassing (direct)**: every square in range of the
   thrower, the two ends. **Coin / receive choice**: both answers.
 - **MVP and Pick-Me-Up (direct)**: MVP: every set of 1..=k eligible players of the team, k the
@@ -200,6 +240,38 @@ built at every decision; three threads, `fast` profile):
 | options slice (`options_live2`, 3 seeds a line) | 300 | 229,228 | 100.000 % | 0 | 84,800,957 | 0 | 95,055 | 115,360 / 115,360 |
 | full slice (`full_live1`, 120 lines of full.txt) | 400 | 304,126 | 100.000 % | 0 | 107,282,361 | 0 | 23 | 154,458 / 154,458 |
 
+**Note on the skill set**: the old `skill.txt` played lineman teams for most of its lines (a
+roster it could not field fell back to linemen), so the `skill_live7` numbers above are mostly
+lineman games. `D:/ffb_fast/runs/matchups/skill_dir.txt` really fields the squads.
+
+After the 12-26 merge of fast-core (`five threads`, `fast` profile, live):
+
+| Run | Games | Decisions | Complete | Misses | Codes tried | Refused | Unported | Unsupported | Overflow | Routes equal |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| skill set, squads fielded (`skill_dir2`, skill_dir.txt) | 862 | 655,559 | 100.000 % | 1 | 222,803,271 | 0 | 6,996 | 444 | 0 | 314,216 / 314,218 |
+| star slice (`star_slice2`) | 320 | 246,114 | 100.000 % | 0 | 89,425,110 | 0 | 1,748 | 632 | 0 | 123,587 / 123,587 |
+| options slice (`options_slice2`) | 300 | 229,217 | 100.000 % | 0 | 84,954,031 | 0 | 33,164 | 24 | 0 | 115,360 / 115,360 |
+| inducement set (`inducement5`, inducement.txt, `--coverage-bias 1 --inducement-cash 2000000`) | 200 | 149,211 | 100.000 % | 0 | 56,225,725 | 0 | 3,339 | 467 | 72 | 55,322 / 60,547 |
+| full slice (`full_slice2`) | 400 | 304,126 | 100.000 % | 0 | 107,609,648 | 0 | 23 | 612 | 1 | 154,458 / 154,458 |
+
+Unsupported is BuyInducements (all sets) and, in the inducement set, MVP and Charge / Solid
+Defence choices of rosters bought past 16 players (a player past the code's bits); overflow is
+MVP with three nominations of many players and a Charge / Solid Defence choice of more than 10
+eligible players. The inducement set's route differences are probabilities only (same cells
+or fewer): the rush minimum the fast core reads there is not the policy pathfinder's
+(0.444 against 0.694 for two rushes, i.e. a 3+ instead of a 2+), so the list follows the fast
+core. The skill-set, star and options runs predate the last fixes (High Kick, Quick Snap
+movers, Blastin' Solves Everything, the oversized kick-off choices), which touch only
+ApplyKickoffResult and one declaration.
+
+Fixes from these runs: the jump goes on (a jumping player's route is the jump, then ordinary
+steps; the agents' paths do so); the move squares of a blood-lusting vampire are empty while
+the step takes a path (first steps tried); THE_FLASHING_BLADE (block alternative with its
+target, tried) and BLACK_INK (skill declaration) declared; THEN_I_STARTED_BLASTIN also for a
+player with Blastin' Solves Everything; the High Kick placement (any free square, as the step
+takes it); the Quick Snap movers (the playing team's active players; the step keeps no
+eligible set).
+
 The one miss of the skill set is a Fumblerooskie use at a declared player's decision that
 the all-trials oracle does not list either. "Unported" codes are commands the fast core does
 not play yet (composite throws of some carriers, END_TURN under some options); they are not
@@ -225,6 +297,42 @@ Unstoppable Momentum, Woodland Fury, Working in Tandem), skill uses at the blitz
 prompt, the Raiding Party player choice, ALL_YOU_CAN_EAT with its target (any player), the
 keg composite only while the skill is unused, the bare team-mate throws of a thrower with
 the skill tried.
+
+## Whole games on the lists (self-play, 12-26)
+
+`fast-bench --selfplay` (`legal_selfplay.rs`, the loop in `legal/selfplay.rs`) plays whole
+games on the lists alone: `start_game` from team files, then `g.legal` → a listed code picked
+with a seeded generator → `g.apply_code`, to game over. Pass 1 (five threads) applies every
+code with a copy kept and reports a code that leaves machine, position, dice and path as
+they were as REFUSED; pass 2 (one thread, no copy) measures. The default pick is `guided`:
+at Setup / ApplyKickoffResult / Swarming it still picks only listed codes, but prefers the
+confirmation and placements toward a legal formation (a uniform random setup almost never
+reaches one); elsewhere it picks a kind first, then a code of that kind. Purchases
+(BuyInducements, unsupported) are answered with BUY_NOTHING and counted as fallbacks.
+
+| Run | Games | Over | Refused | Other ends | Decisions | Codes / decision | games/s | ns / decision |
+|---|---:|---:|---:|---|---:|---:|---:|---:|
+| lineman v lineman, seeds 1-20 (`selfplay_lineman`) | 20 | 20 | 0 | - | 4,262 | 517 | 252 | 18,659 |
+| 10 matchups × 10 seeds (`selfplay_teams2`) | 100 | 97 | 0 | 3 unported BlockRoll | 21,069 | 629 | 195 | 24,370 |
+| 15 bb2025 matchups (every race) × 20 seeds (`selfplay_teams3`) | 300 | 289 | 0 | 6 stopped Empty, 3 unported BlockRoll, 1 unported Pass, 1 capped | 83,282 | 503 | 137 | 26,340 |
+| final build: those 15 + human:orc, dwarf:wood_elf, lineman × 20 seeds (`selfplay_final`) | 360 | 348 | 0 | 6 stopped Empty, 4 unported BlockRoll, 1 unported Pass, 1 capped | 96,086 | 510 | 133 | 28,127 |
+
+ns / decision is start + `legal()` + pick + apply, one thread, `fast` profile; `legal()`
+is most of it (not split out; the per-list costs are in the probe tables: 15-45 µs for the
+selection, mover and declared-player lists, ~16 µs a block roll).
+
+Found and fixed by self-play (refused codes the agents never chose): a jumping mover was
+listed ordinary routes (now the jump, then ordinary steps; see Jumps);
+teams with more than 11 players could not set up (placements back to the reserve added); at
+StepInitPassing an end whose flag the payload already holds (no thrower yet) changes nothing
+(not listed again); a bomb declared by a player without Bombardier is tried, not put.
+
+Not list faults, fast-core ends: `unported BlockRoll` after BLOCK (ogre, khorne, chaos,
+gnome, treeman lines), `unported Pass` (one game), `stopped Empty` (the machine runs out of
+stack: END_TURN in a kick-off Blitz turn; a block during a Trickster turn). The capped game
+is a Trickster cycle: TRICKSTER_MOVE / USE_SKILL / PICK_UP_CHOICE each change the step's
+payload (accepted) and overwrite each other, so a random pick can circle; Trickster was 24 %
+of the decisions of the bb2025 sample.
 
 ## Capacities
 
@@ -253,12 +361,17 @@ A list that would pass a capacity returns `Status::Overflow` (never a cut list).
   used the step does nothing and the declaration ends where it began).
 - **MVP** with more than about 16 eligible players and three nominations passes `CAP`
   (`Status::Overflow`, never a cut list).
+- **Charge / Solid Defence player sets**: more than 10 eligible players is `Overflow`; a
+  player past the 16th of his team is `Unsupported` (as MVP and Pick-Me-Up).
 - **Routes**: the pick-up roll is not part of a route's probability; a route over the ball is
   listed (the command is legal).
 - **Kick-off return and pass block** declarations and routes are tried (no direct rule).
 - **A fast-core finding**: CONFIRM_SETUP tried on a bare-stack first setup (unit test only,
   not a real position) ran the machine without end; the test now builds the second setup.
 - **Cost**: 14.6 µs average against the 100-500 ns target (see the table above).
+- **Weather mage**: SELECT_WEATHER lists every weather; the weather options are not kept
+  between the roll and the choice, so the list cannot narrow them.
+- **Trickster** answers can circle (see self-play).
 
 ## Tests
 
@@ -269,7 +382,12 @@ A list that would pass a capacity returns `Status::Overflow` (never a cut list).
   selection and the declared mover, the mover at StepInitMoving (route lengths and rushes),
   the kick-off squares, the coin and receive choices, the setup squares of a reserve, the
   pass squares in range, the MVP sets of 1..k, the Pick-Me-Up subsets; the open-pitch route
-  table and a marked start.
+  table and a marked start. 12-26: the merged kinds round trip (FOUL, WIZARD_SPELL,
+  BUY_INDUCEMENTS, PRAYER_CHOICE, USE_INDUCEMENT, SELECT_WEATHER), the weather mage, the
+  inducement window, the kick question, the foul at StepInitMoving, the placement back to the
+  reserve, the jump squares, a pass end already flagged, `Game::legal` / `apply_code_own`.
+- `ffb-fast-bridge` `legal_selfplay::tests`: whole games (lineman, both picks; eight
+  team-file games; the two self-play regressions) never meet a refused code.
 - The differential probe (`legal_probe.rs`, `fast-bench --legal`): `legal.txt` per prompt
   kind (decisions, completeness, soundness, list sizes, trials, ns, route checks, oracle
   columns, SAMPLE / ROUTES / ORACLE / ORACLE_HIST lines, the DECL census of the bare

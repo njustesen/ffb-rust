@@ -174,6 +174,17 @@ impl Routes {
     /// squares the step takes as a first square; [`DIRS`] order). `masked` says whether any
     /// direction was left out (the table is then not the policy search's).
     pub fn search_with(&mut self, pos: &Position, first: [bool; 8]) {
+        self.run(pos, first, None);
+    }
+
+    /// The routes of a jumping player: the first step is a jump to a square of `jumps` (the
+    /// jump squares the step computes, with their success probabilities), which costs two
+    /// squares of movement; the route goes on with ordinary steps.
+    pub fn jump_search(&mut self, pos: &Position, jumps: &[(Coord, f64)]) {
+        self.run(pos, [true; 8], Some(jumps));
+    }
+
+    fn run(&mut self, pos: &Position, first: [bool; 8], jumps: Option<&[(Coord, f64)]>) {
         self.masked = false;
         self.epoch = self.epoch.wrapping_add(1);
         if self.epoch == 0 {
@@ -201,7 +212,9 @@ impl Routes {
         // Two rushes, and the extra ones of Sprint and its once-a-game form (`moves::has_move_left`;
         // the policy search stops at two: its table is the first `ma - move + 2` layers of this one).
         let extra = p.has_prop(prop::CAN_MAKE_AN_EXTRA_GFI) as i32 + p.has_unused_prop(&pos.used[slot as usize], prop::CAN_MAKE_AN_EXTRA_GFI_ONCE) as i32;
-        let mut max_steps = (ma - current_move + 2 + extra).max(0) as usize;
+        // A jump is one step of two squares.
+        let jump_cost = jumps.is_some() as i32;
+        let mut max_steps = (ma - current_move + 2 + extra - jump_cost).max(jump_cost) as usize;
         if max_steps >= LAYERS {
             max_steps = LAYERS - 1;
             self.overflow = true;
@@ -226,8 +239,23 @@ impl Routes {
                 self.layer_epoch = 1;
             }
             let lo = self.n;
-            let rush = current_move + k as i32 + 1 > ma;
+            let rush = current_move + k as i32 + 1 + if k > 0 { jump_cost } else { 0 } > ma;
+            if let (0, Some(jumps)) = (k, jumps) {
+                for &(c, p) in jumps {
+                    if !c.is_on_pitch() || c == start || self.n == CELLS || self.building_at[c.index()] == self.layer_epoch {
+                        continue;
+                    }
+                    let t = c.index();
+                    self.cells[self.n] = Cell { prob: p, sq: t as u16, parent: s0 as u16, next: NONE, layer: 1 };
+                    self.building[t] = self.n as u16;
+                    self.building_at[t] = self.layer_epoch;
+                    self.n += 1;
+                }
+            }
             for f in from_lo..from_hi {
+                if k == 0 && jumps.is_some() {
+                    break;
+                }
                 let (at_sq, prob) = (self.cells[f].sq as usize, self.cells[f].prob);
                 let at = Coord::from_index(at_sq);
                 if k > 0 && at == loose_ball {
@@ -296,6 +324,7 @@ impl Routes {
             from_hi = hi;
         }
     }
+
 }
 
 impl Default for Routes {

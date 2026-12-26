@@ -604,6 +604,12 @@ fn main() {
         ffb_fast_bridge::start_run::standalone_bench(&args[2..]);
         return;
     }
+    if args.get(1).map(String::as_str) == Some("--selfplay") {
+        // F13: whole games on the legal lists alone (start, legal, a random code, apply), the
+        // search agent's reference loop: how games end, games/s and ns per decision.
+        ffb_fast_bridge::legal_selfplay::selfplay_bench(&args[2..]);
+        return;
+    }
     let mut home = "lineman".to_string();
     let mut away = "lineman".to_string();
     let (mut first, mut last) = (1u64, 10u64);

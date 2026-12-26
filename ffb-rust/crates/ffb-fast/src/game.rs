@@ -211,6 +211,13 @@ impl<D: Dice> Game<D> {
         &self.m
     }
 
+    /// Position, dice and path together, as the steps read them (the legal-action generator's
+    /// input, `legal::legal`; `Game::legal` there).
+    #[inline]
+    pub fn ctx(&self) -> &Ctx<D> {
+        &self.ctx
+    }
+
     /// The step that waits for a command, at a decision.
     #[inline]
     pub fn waiting(&self) -> Option<&Entry> {

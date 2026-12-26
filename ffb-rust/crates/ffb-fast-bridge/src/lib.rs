@@ -17,6 +17,7 @@ pub mod jobs;
 pub mod ledger;
 pub mod legal_bridge;
 pub mod legal_probe;
+pub mod legal_selfplay;
 mod legal_routes_ref;
 pub mod props_gen;
 pub mod runner;

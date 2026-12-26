@@ -234,6 +234,22 @@ fn why(ctx: &Ctx<SeededDice>, buf: &LegalBuf, a: &Action) -> String {
             pos.g.stalling,
             pos.turn[!pos.g.home_playing as usize].turn_nr,
         );
+        let skills: Vec<_> = ffb_fast::enums::SkillId::ALL.iter().filter(|&&k| pos.players[p as usize].has_skill(k)).collect();
+        let _ = write!(s, " skills {skills:?}");
+    }
+    if a.kind == act::PLACE_PLAYER && (0..ffb_fast::board::SLOTS as i16).contains(&a.a) {
+        let p = a.a as u8;
+        let kinds: Vec<u8> = buf.as_slice().iter().map(|&c| kind_of(c)).collect();
+        let _ = write!(
+            s,
+            "; player {p} state {:?} at {:?} turn_mode {:?} last {:?} home_playing {} ball {:?} listed kinds {kinds:?}",
+            pos.board.state(p),
+            pos.board.coord(p),
+            pos.g.turn_mode,
+            pos.g.last_turn_mode,
+            pos.g.home_playing,
+            pos.g.ball,
+        );
     }
     if matches!(a.kind, act::MOVE | act::BLITZ_MOVE) {
         let _ = write!(s, "; table start {:?} layers {} masked {} cells {}", buf.routes.start(), buf.routes.layers, buf.routes.masked, buf.routes.len());

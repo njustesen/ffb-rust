@@ -1,0 +1,428 @@
+//! F13: whole games played on the legal lists alone (`fast-bench --selfplay`), the search
+//! agent's reference loop and the end-to-end cost with `legal()` included.
+//!
+//! Each game: `ffb_fast_start::start_game` (no existing engine), then
+//! `ffb_fast::legal::selfplay::play_random` (legal → a random listed code → apply on a seed) to
+//! the end. A first pass plays every game with the refusal check (a listed code the step turns
+//! away ends the game as `Refused`, which must never happen) and counts how the games ended; a
+//! second pass, one thread, times the same games without the check.
+
+use crate::jobs::{GameSpec, Side};
+use ffb_fast::enums::StepId;
+use ffb_fast::game::Game;
+use ffb_fast::legal::selfplay::{play_random, End, Pick, Played};
+use ffb_fast::legal::{LegalBuf, Scratch};
+use ffb_fast::machine::Fx;
+use ffb_fast_start::TeamSpec;
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+/// The buffers of one thread.
+pub struct Bufs {
+    pub buf: Box<LegalBuf>,
+    pub s: Box<Scratch>,
+    pub fx: Box<Fx>,
+    pub prev: Box<Option<Game>>,
+}
+
+impl Bufs {
+    pub fn new() -> Bufs {
+        Bufs { buf: Box::new(LegalBuf::new()), s: Box::new(Scratch::new()), fx: Box::new(Fx::new()), prev: Box::new(None) }
+    }
+}
+
+impl Default for Bufs {
+    fn default() -> Self {
+        Bufs::new()
+    }
+}
+
+/// One game: the start of `seed`, then the random play with the generator of `seed`. `Err`
+/// when the start refuses the teams.
+pub fn play(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed: u64, max: u32, pick: Pick, check: bool, b: &mut Bufs) -> Result<Played, String> {
+    let (mut g, _) = ffb_fast_start::start_game(home, away, options, seed)?;
+    let prev = b.prev.get_or_insert_with(|| g.clone());
+    Ok(play_random(&mut g, prev, &mut b.buf, &mut b.s, &mut b.fx, seed ^ 0x5e1f_91a7, max, pick, check))
+}
+
+fn step_name(s: StepId) -> String {
+    format!("{s:?}")
+}
+
+/// The name of an end for the report (the step for the ends that have one).
+pub fn end_key(e: &End) -> String {
+    match e {
+        End::Over(_) => "over".into(),
+        End::Unported(s) => format!("unported {s:?}"),
+        End::Unsupported(s) => format!("unsupported {s:?}"),
+        End::Refused(s) => format!("REFUSED {s:?}"),
+        End::Empty(s) => format!("empty list {s:?}"),
+        End::Overflow(s) => format!("overflow {s:?}"),
+        End::Stopped(s) => format!("stopped {s:?}"),
+        End::Capped => "capped".into(),
+    }
+}
+
+/// The totals of a set of games.
+#[derive(Default)]
+pub struct Tally {
+    pub games: u64,
+    pub start_errors: BTreeMap<String, u64>,
+    pub ends: BTreeMap<String, u64>,
+    pub over: u64,
+    pub refused: u64,
+    pub decisions: u64,
+    pub listed: u64,
+    pub fallbacks: u64,
+    /// Per end step of the unported / unsupported games.
+    pub out_steps: BTreeMap<String, u64>,
+    /// Decisions per waiting step kind.
+    pub per_step: Vec<u64>,
+}
+
+/// The step of a `StepId` discriminant.
+fn step_of(i: usize) -> Option<StepId> {
+    StepId::ALL.iter().copied().find(|s| *s as usize == i)
+}
+
+impl Tally {
+    pub fn add(&mut self, p: &Played) {
+        self.games += 1;
+        *self.ends.entry(end_key(&p.end)).or_default() += 1;
+        self.decisions += p.decisions as u64;
+        self.listed += p.listed;
+        self.fallbacks += p.fallbacks as u64;
+        self.per_step.resize(p.per_step.len(), 0);
+        for (i, n) in p.per_step.iter().enumerate() {
+            self.per_step[i] += *n as u64;
+        }
+        match p.end {
+            End::Over(_) => self.over += 1,
+            End::Refused(_) => self.refused += 1,
+            End::Unported(s) | End::Unsupported(s) => *self.out_steps.entry(step_name(s)).or_default() += 1,
+            _ => {}
+        }
+    }
+
+    pub fn merge(&mut self, o: &Tally) {
+        self.games += o.games;
+        for (k, n) in &o.start_errors {
+            *self.start_errors.entry(k.clone()).or_default() += n;
+        }
+        for (k, n) in &o.ends {
+            *self.ends.entry(k.clone()).or_default() += n;
+        }
+        for (k, n) in &o.out_steps {
+            *self.out_steps.entry(k.clone()).or_default() += n;
+        }
+        if self.per_step.len() < o.per_step.len() {
+            self.per_step.resize(o.per_step.len(), 0);
+        }
+        for (i, n) in o.per_step.iter().enumerate() {
+            self.per_step[i] += n;
+        }
+        self.over += o.over;
+        self.refused += o.refused;
+        self.decisions += o.decisions;
+        self.listed += o.listed;
+        self.fallbacks += o.fallbacks;
+    }
+
+    pub fn lines(&self) -> String {
+        let mut s = String::new();
+        let mut ends: Vec<(&String, &u64)> = self.ends.iter().collect();
+        ends.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        for (k, n) in ends {
+            s.push_str(&format!("SELFPLAY-END {n:>7} {k}\n"));
+        }
+        for (k, n) in &self.start_errors {
+            s.push_str(&format!("SELFPLAY-START-ERROR {n:>7} {k}\n"));
+        }
+        let mut steps: Vec<(usize, u64)> = self.per_step.iter().copied().enumerate().filter(|p| p.1 > 0).collect();
+        steps.sort_by(|a, b| b.1.cmp(&a.1));
+        for (i, n) in steps.iter().take(10) {
+            s.push_str(&format!(
+                "SELFPLAY-STEP {n:>9} {:>5.1}% {:?}\n",
+                *n as f64 * 100.0 / self.decisions.max(1) as f64,
+                step_of(*i).map(step_name).unwrap_or_else(|| i.to_string())
+            ));
+        }
+        s.push_str(&format!(
+            "SELFPLAY games={} over={} refused={} decisions={} codes/decision={:.1} buy-nothing fallbacks={}\n",
+            self.games,
+            self.over,
+            self.refused,
+            self.decisions,
+            self.listed as f64 / self.decisions.max(1) as f64,
+            self.fallbacks
+        ));
+        s
+    }
+}
+
+type Job = (TeamSpec, TeamSpec, Vec<(String, String)>, u64, String);
+
+fn pairs(o: &[(String, String)]) -> Vec<(&str, &str)> {
+    o.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect()
+}
+
+/// `fast-bench --selfplay [--matchups FILE|H:A,H:A] [--seeds A-B] [--threads N] [--max N]
+/// [--pick kind|uniform] [--reps N] [--out DIR]`.
+pub fn selfplay_bench(args: &[String]) {
+    let (mut matchups, mut seeds, mut threads, mut max, mut pick, mut reps) =
+        ("lineman:lineman".to_string(), (1u64, 20u64), 1usize, 20_000u32, Pick::Guided, 1u32);
+    let mut out_dir = None::<String>;
+    let mut i = 0;
+    while i < args.len() {
+        let v = args.get(i + 1).cloned().unwrap_or_default();
+        match args[i].as_str() {
+            "--matchups" | "--matchup" => matchups = v,
+            "--seeds" => {
+                let (a, b) = v.split_once('-').unwrap_or((&v, &v));
+                seeds = (a.parse().expect("--seeds A-B"), b.parse().expect("--seeds A-B"));
+            }
+            "--threads" => threads = v.parse().expect("--threads N"),
+            "--max" => max = v.parse().expect("--max N"),
+            "--reps" => reps = v.parse().expect("--reps N"),
+            "--out" => out_dir = Some(v),
+            "--pick" => {
+                pick = match v.as_str() {
+                    "kind" => Pick::ByKind,
+                    "guided" => Pick::Guided,
+                    "uniform" => Pick::Uniform,
+                    other => panic!("--pick kind|uniform, not {other}"),
+                }
+            }
+            other => panic!("fast-bench --selfplay: unknown argument {other}"),
+        }
+        i += 2;
+    }
+    if std::env::var_os("FFB_TEAMS_DIR").is_none() {
+        std::env::set_var("FFB_TEAMS_DIR", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/teams"));
+    }
+    crate::start_run::pin_teams_dir();
+    let mut cells: Vec<(GameSpec, u64, u64)> = Vec::new();
+    if std::path::Path::new(&matchups).is_file() {
+        let text = std::fs::read_to_string(&matchups).expect("read --matchups");
+        for line in text.lines() {
+            if let Some(c) = crate::start_run::matchup_line(line, seeds).unwrap_or_else(|e| panic!("{e}")) {
+                cells.push(c);
+            }
+        }
+    } else {
+        for m in matchups.split(',').filter(|m| !m.is_empty()) {
+            let (h, a) = m.split_once(':').expect("--matchups HOME:AWAY,..");
+            cells.push((GameSpec { home: Side::parse(h).unwrap(), away: Side::parse(a).unwrap(), opts: Vec::new() }, seeds.0, seeds.1));
+        }
+    }
+    if std::env::var_os("FFB_STARS_DIR").is_none() && cells.iter().any(|c| c.0.home.star.is_some() || c.0.away.star.is_some()) {
+        std::env::set_var("FFB_STARS_DIR", crate::jobs::root().join("data/star_players"));
+    }
+    let mut start_errors: BTreeMap<String, u64> = BTreeMap::new();
+    let mut jobs: Vec<Job> = Vec::new();
+    for (spec, a, b) in &cells {
+        match crate::start_run::standalone_inputs(spec) {
+            Ok((h, w, o)) => {
+                for s in *a..=*b {
+                    jobs.push((h.clone(), w.clone(), o.clone(), s, format!("{} v {}", spec.home.text(), spec.away.text())));
+                }
+            }
+            Err(e) => *start_errors.entry(e).or_default() += b - a + 1,
+        }
+    }
+    // Pass 1: every game with the refusal check, `threads` threads.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let wall = Instant::now();
+    let work = || {
+        let mut b = Bufs::new();
+        let mut t = Tally::default();
+        let mut notes: Vec<String> = Vec::new();
+        loop {
+            let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some((h, a, o, seed, name)) = jobs.get(idx) else { break };
+            match play(h, a, &pairs(o), *seed, max, pick, true, &mut b) {
+                Ok(p) => {
+                    if !matches!(p.end, End::Over(_)) {
+                        notes.push(format!(
+                            "SELFPLAY-GAME {name} seed {seed}: {} after {} decisions, last action kind {} a {} b {} path {:?}",
+                            end_key(&p.end),
+                            p.decisions,
+                            p.last.kind,
+                            p.last.a,
+                            p.last.b,
+                            p.last.path.as_slice().iter().map(|c| (c.x, c.y)).collect::<Vec<_>>()
+                        ));
+                    }
+                    t.add(&p);
+                }
+                Err(e) => *t.start_errors.entry(e).or_default() += 1,
+            }
+        }
+        (t, notes)
+    };
+    let mut tally = Tally { start_errors, ..Tally::default() };
+    let mut notes: Vec<String> = Vec::new();
+    std::thread::scope(|s| {
+        let hs: Vec<_> =
+            (0..threads.max(1)).map(|_| std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(s, &work).expect("spawn")).collect();
+        for h in hs {
+            let (t, n) = h.join().expect("a worker died");
+            tally.merge(&t);
+            notes.extend(n);
+        }
+    });
+    notes.sort();
+    let check_s = wall.elapsed().as_secs_f64();
+    let mut report = String::new();
+    for n in notes.iter().take(200) {
+        report.push_str(n);
+        report.push('\n');
+    }
+    report.push_str(&tally.lines());
+    report.push_str(&format!("SELFPLAY-CHECK wall={check_s:.2}s threads={threads} pick={pick:?} max={max}\n"));
+    // Pass 2: one thread, no check, `reps` times: games per second and ns per decision with the
+    // start, legal() and the apply included.
+    if reps > 0 && !jobs.is_empty() {
+        let mut b = Bufs::new();
+        let mut decisions = 0u64;
+        let mut games = 0u64;
+        let t0 = Instant::now();
+        for _ in 0..reps {
+            for (h, a, o, seed, _) in &jobs {
+                if let Ok(p) = play(h, a, &pairs(o), *seed, max, pick, false, &mut b) {
+                    decisions += p.decisions as u64;
+                    games += 1;
+                }
+            }
+        }
+        let s = t0.elapsed().as_secs_f64();
+        report.push_str(&format!(
+            "SELFPLAY-SPEED games={games} decisions={decisions} wall={s:.3}s games/s={:.1} us/game={:.1} ns/decision={:.0} (start + legal + pick + apply, one thread)\n",
+            games as f64 / s,
+            s * 1e6 / games.max(1) as f64,
+            s * 1e9 / decisions.max(1) as f64
+        ));
+    }
+    print!("{report}");
+    if let Some(d) = &out_dir {
+        std::fs::create_dir_all(d).expect("--out DIR");
+        std::fs::write(std::path::Path::new(d).join("selfplay.txt"), &report).expect("write selfplay.txt");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn team(name: &str, side: &str) -> TeamSpec {
+        let dir = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/teams"));
+        ffb_fast_io::team(name, side, &[dir], None).expect("team file")
+    }
+
+    /// A diagnostic: the game before the first refused code of a lineman game
+    /// (`FFB_SELFPLAY_SEED`, default 3).
+    #[test]
+    #[ignore]
+    fn show_a_refusal() {
+        let seed = std::env::var("FFB_SELFPLAY_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(3u64);
+        let options = ffb_fast_start::data25::BASELINE_OPTIONS;
+        let mut b = Bufs::new();
+        let side = |var: &str, s: &str| match std::env::var(var) {
+            Ok(n) => team(&n, s),
+            Err(_) => TeamSpec::lineman(s, "lineman"),
+        };
+        let p = play(&side("FFB_SELFPLAY_HOME", "home"), &side("FFB_SELFPLAY_AWAY", "away"), options, seed, 20_000, Pick::Guided, true, &mut b)
+            .expect("start");
+        eprintln!("end {:?} after {} decisions, last {:?}", p.end, p.decisions, p.last);
+        if let (End::Refused(_) | End::Stopped(_) | End::Capped, Some(g)) = (p.end, b.prev.as_ref()) {
+            let pos = g.pos();
+            eprintln!(
+                "half {} turns {} {} score {:?}",
+                pos.g.half,
+                pos.turn[0].turn_nr,
+                pos.turn[1].turn_nr,
+                pos.g.score
+            );
+            let slot = pos.acting.slot;
+            eprintln!(
+                "waiting {:?} acting {slot} action {:?} flags {:#x} move {} at {:?} ma {} ball {:?} in_play {} moving {} turn_mode {:?}",
+                g.waiting().map(|e| (e.step, e.phase, e.p)),
+                pos.acting.action,
+                pos.acting.flags,
+                pos.acting.current_move,
+                if slot != ffb_fast::board::NO_SLOT { Some(pos.board.coord(slot)) } else { None },
+                if slot != ffb_fast::board::NO_SLOT { pos.ma(slot) } else { 0 },
+                pos.g.ball,
+                pos.g.ball_in_play,
+                pos.g.ball_moving,
+                pos.g.turn_mode
+            );
+            let mut buf = Box::new(LegalBuf::new());
+            let mut s = Box::new(Scratch::new());
+            let st = g.legal(&mut buf, &mut s);
+            let kinds: BTreeMap<u8, usize> = buf.as_slice().iter().fold(BTreeMap::new(), |mut m, &c| {
+                *m.entry(ffb_fast::legal::kind_of(c)).or_default() += 1;
+                m
+            });
+            eprintln!("list {st:?} n {} kinds {kinds:?} move squares {:?}", buf.n, pos.move_squares.as_slice());
+            let w = g.waiting().map(|e| e.step);
+            let thrower = pos.g.thrower;
+            eprintln!(
+                "target {:?} defender {} defender_action {:?} thrower {thrower} thrower_action {:?} pass_coordinate {:?} timeout {} stack {:?}",
+                pos.target.map(|t| (t.selected, t.committed)),
+                pos.g.defender,
+                pos.g.defender_action,
+                pos.g.thrower_action,
+                pos.g.pass_coordinate,
+                pos.g.timeout_enforced,
+                (w, g.machine().stack.entries().len())
+            );
+            for e in g.machine().stack.entries() {
+                eprintln!("  stack {:?} phase {} p {:?}", e.step, e.phase, e.p);
+            }
+        }
+    }
+
+    /// Whole games from the standalone start on the legal lists alone: lineman v lineman and a
+    /// sample of team files, random codes (both picks for the lineman games), with the refusal
+    /// check. No listed code is ever turned away; every game ends over, or at a step the fast
+    /// core does not play (counted).
+    #[test]
+    fn whole_games_on_the_legal_lists_never_meet_a_refused_code() {
+        let options = ffb_fast_start::data25::BASELINE_OPTIONS;
+        let mut b = Bufs::new();
+        let mut t = Tally::default();
+        let lineman = TeamSpec::lineman("home", "lineman");
+        let lineman_away = TeamSpec::lineman("away", "lineman");
+        for seed in 1..=3u64 {
+            for pick in [Pick::Guided, Pick::ByKind] {
+                let p = play(&lineman, &lineman_away, options, seed, 20_000, pick, true, &mut b).expect("start");
+                assert!(!matches!(p.end, End::Refused(_)), "lineman seed {seed} {pick:?}: {p:?}");
+                t.add(&p);
+            }
+        }
+        for (h, a) in [("human", "orc"), ("dwarf", "wood_elf"), ("skaven", "lizardman"), ("undead", "chaos")] {
+            let (home, away) = (team(h, "home"), team(a, "away"));
+            for seed in 1..=2u64 {
+                match play(&home, &away, options, seed, 20_000, Pick::Guided, true, &mut b) {
+                    Ok(p) => {
+                        assert!(!matches!(p.end, End::Refused(_)), "{h} v {a} seed {seed}: {p:?}");
+                        t.add(&p);
+                    }
+                    Err(e) => *t.start_errors.entry(e).or_default() += 1,
+                }
+            }
+        }
+        // The refusals self-play found: an end already flagged at InitPassing (amazon v goblin
+        // seed 6), a bomb by a player without Bombardier (necromantic v nurgle seed 1).
+        for (h, a, seed) in [("amazon", "goblin", 6u64), ("necromantic", "nurgle", 1)] {
+            if let Ok(p) = play(&team(h, "home"), &team(a, "away"), options, seed, 20_000, Pick::Guided, true, &mut b) {
+                assert!(!matches!(p.end, End::Refused(_)), "{h} v {a} seed {seed}: {p:?}");
+                t.add(&p);
+            }
+        }
+        eprint!("{}", t.lines());
+        assert_eq!(t.refused, 0);
+        assert!(t.over >= 3, "{}", t.lines());
+    }
+}
