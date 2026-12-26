@@ -160,6 +160,16 @@ fn guided(codes: &[Code], pos: &crate::state::Position, step: StepId, rng: &mut 
     codes.iter().copied().filter(|&c| want(c)).nth(j)
 }
 
+/// The code [`play_random`] picks at `step` of `pos` from `codes` (not empty): the guided
+/// hint when `pick` is [`Pick::Guided`] and it has one, else [`pick_code`].
+pub fn pick_at(codes: &[Code], pos: &crate::state::Position, step: StepId, pick: Pick, rng: &mut Rng) -> Code {
+    let hint = if pick == Pick::Guided { guided(codes, pos, step, rng) } else { None };
+    match hint {
+        Some(c) => c,
+        None => pick_code(codes, pick, rng),
+    }
+}
+
 /// A code of `codes` (not empty) by `pick`.
 pub fn pick_code(codes: &[Code], pick: Pick, rng: &mut Rng) -> Code {
     match pick {
@@ -245,11 +255,7 @@ pub fn play_random(
             }
             Status::Listed => {
                 out.listed += buf.n as u64;
-                let hint = if pick == Pick::Guided { guided(buf.as_slice(), g.pos(), step, &mut rng) } else { None };
-                let code = match hint {
-                    Some(c) => c,
-                    None => pick_code(buf.as_slice(), pick, &mut rng),
-                };
+                let code = pick_at(buf.as_slice(), g.pos(), step, pick, &mut rng);
                 super::decode(code, buf)
             }
             Status::Unsupported(StepId::BuyInducements) => {

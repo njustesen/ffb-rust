@@ -29,6 +29,39 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
+/// What applying `a` to a copy changes (the parts of the position, the stack, the dice), for
+/// the oracle's samples of codes the direct list misses.
+fn trial_changes(m: &Machine<Action>, ctx: &Ctx<SeededDice>, a: Action) -> String {
+    use ffb_fast::dice::Dice as _;
+    let mut m2 = *m;
+    let mut c2 = Ctx { pos: ctx.pos, dice: ctx.dice.clone(), path: ctx.path };
+    let mut fx = Box::new(ffb_fast::machine::Fx::new());
+    let halt = m2.apply::<ffb_fast::rules::Bb25<SeededDice>>(&mut c2, a, &mut fx);
+    let (p, q) = (&ctx.pos, &c2.pos);
+    let mut s = format!("halt {halt:?}");
+    let mut part = |name: &str, x: String, y: String| {
+        if x != y {
+            let _ = write!(s, " | {name}: {x} -> {y}");
+        }
+    };
+    part("target", format!("{:?}", p.target), format!("{:?}", q.target));
+    part("folded", format!("{:?}", p.folded_blitz_target), format!("{:?}", q.folded_blitz_target));
+    part("g", format!("{:?}", p.g), format!("{:?}", q.g));
+    part("acting", format!("{:?}", p.acting), format!("{:?}", q.acting));
+    part("turn", format!("{:?}", p.turn), format!("{:?}", q.turn));
+    part("used", format!("{:?}", p.used), format!("{:?}", q.used));
+    for slot in 0..ffb_fast::board::SLOTS as u8 {
+        part(
+            &format!("slot {slot}"),
+            format!("{:?} {:?}", p.board.coord(slot), p.board.state(slot)),
+            format!("{:?} {:?}", q.board.coord(slot), q.board.state(slot)),
+        );
+    }
+    part("stack", format!("{:?}", m.stack.entries()), format!("{:?}", m2.stack.entries()));
+    part("dice", format!("{}", ctx.dice.main_calls()), format!("{}", c2.dice.main_calls()));
+    s
+}
+
 static ON: AtomicBool = AtomicBool::new(false);
 static ORACLE: AtomicBool = AtomicBool::new(false);
 static TIMING: AtomicBool = AtomicBool::new(false);
@@ -184,7 +217,7 @@ fn contains(buf: &LegalBuf, a: &Action, pos: &ffb_fast::state::Position) -> bool
     }
 }
 
-fn describe(a: &Action) -> String {
+pub(crate) fn describe(a: &Action) -> String {
     match a.kind {
         act::MOVE | act::BLITZ_MOVE => format!("kind {} path {:?}", a.kind, a.path.as_slice().iter().map(|c| (c.x, c.y)).collect::<Vec<_>>()),
         _ if !a.path.is_empty() => {
@@ -236,6 +269,9 @@ fn why(ctx: &Ctx<SeededDice>, buf: &LegalBuf, a: &Action) -> String {
         );
         let skills: Vec<_> = ffb_fast::enums::SkillId::ALL.iter().filter(|&&k| pos.players[p as usize].has_skill(k)).collect();
         let _ = write!(s, " skills {skills:?}");
+        if a.kind == act::ACTIVATE {
+            let _ = write!(s, " acting {:?} turn data {:?}", pos.acting, pos.turn[!pos.g.home_playing as usize]);
+        }
     }
     if a.kind == act::PLACE_PLAYER && (0..ffb_fast::board::SLOTS as i16).contains(&a.a) {
         let p = a.a as u8;
@@ -330,7 +366,7 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
                         *st.oracle_hist.entry(format!("missing kind {} arg {}", kind_of(c), c & 0xff)).or_default() += 1;
                         let a = decode(c, obuf);
                         if st.oracle_samples.len() < SAMPLES / 2 {
-                            st.oracle_samples.push(format!("missing {} {}", describe(&a), why(ctx, obuf, &a)));
+                            st.oracle_samples.push(format!("missing {} {} CHANGES {}", describe(&a), why(ctx, obuf, &a), trial_changes(m, ctx, a)));
                         }
                     }
                 }
@@ -626,8 +662,12 @@ fn merge(t: &mut StepStats, s: StepStats) {
             t.route_samples.push(x);
         }
     }
+    // Missing codes (the direct list is incomplete) are kept even when extras filled the
+    // samples: up to SAMPLES / 2 of them past the cap.
     for x in s.oracle_samples {
-        if t.oracle_samples.len() < SAMPLES {
+        let missing = x.starts_with("missing");
+        let kept_missing = t.oracle_samples.iter().filter(|y| y.starts_with("missing")).count();
+        if t.oracle_samples.len() < SAMPLES || (missing && kept_missing < SAMPLES / 2) {
             t.oracle_samples.push(x);
         }
     }

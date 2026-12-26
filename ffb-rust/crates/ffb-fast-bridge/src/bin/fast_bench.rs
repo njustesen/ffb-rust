@@ -437,6 +437,7 @@ fn diff_run(
     std::fs::write(format!("{out_dir}/summary.txt"), &text).expect("write summary.txt");
     if ffb_fast_bridge::legal_bridge::on() {
         std::fs::write(format!("{out_dir}/bridge.txt"), ffb_fast_bridge::legal_bridge::report()).expect("write bridge.txt");
+        std::fs::write(format!("{out_dir}/engine_selfplay.txt"), ffb_fast_bridge::legal_bridge::selfplay_report()).expect("write engine_selfplay.txt");
     }
     if ffb_fast_bridge::legal_probe::on() {
         std::fs::write(format!("{out_dir}/legal.txt"), ffb_fast_bridge::legal_probe::report()).expect("write legal.txt");
@@ -684,6 +685,13 @@ fn main() {
             // F13: the legal lists through the existing engine every N decisions
             // (`legal_bridge.rs`, live games); the report is `bridge.txt` under `--out`.
             "--legal-bridge" => ffb_fast_bridge::legal_bridge::enable(value.parse().expect("--legal-bridge N")),
+            // F13: the self-play loop through the existing engine (`legal_bridge.rs`, live
+            // games); the report is `engine_selfplay.txt` under `--out`.
+            "--legal-engine-selfplay" => {
+                ffb_fast_bridge::legal_bridge::enable_selfplay();
+                i += 1;
+                continue;
+            }
             // F13: the legal-action differential at every decision (`legal_probe.rs`); its
             // report is written to `legal.txt` under `--out`.
             "--legal" | "--legal-oracle" | "--legal-timing" => {

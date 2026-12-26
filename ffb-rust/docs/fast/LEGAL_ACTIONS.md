@@ -219,6 +219,54 @@ MOVE and BLITZ_MOVE codes share one table already, and the step accepts both); (
 position copy for the move squares, then the same search); (3) Juggernaut, MoveDodge,
 Apothecary, Pushback (still one apply per candidate; direct arms like the selection's).
 
+### Cost after the step-3 work (12-26)
+
+Done: the route search builds a per-square dodge table once per search (`DodgeTable`:
+opponent zones, the squares that do not count, the Diving-Tackle-like "harder" marks, the
+base agility) and tests occupancy on a bitset, instead of scanning the neighbours at every
+step; Juggernaut, Trickster, BlockRoll and the Saboteur question (DropFallingPlayers) got
+direct or narrowed arms; the skill loops walk the set bits (`SkillBits`) instead of all
+skill ids; a bomb by a non-bombardier is put without a trial; the Charge / Solid Defence
+sets only of the result's mode and size. The routes now carry the pick-up roll.
+
+`--legal-timing`, one thread, skill set with the squads fielded (`skill_dir.txt`, 655,559
+decisions, from the cache), `D:/ffb_fast/runs_legal/timing_final`; "before" is the live
+probe on the same set before the work (`oracle_skill_dir`, five threads). The machine was
+loaded (other agents' builds, the CPU at up to 100 %), so the absolute µs are high by 20-50
+% and only the large ratios are firm.
+
+| Prompt kind | Decisions | n avg | trials avg | µs before | µs after | total s after |
+|---|---:|---:|---:|---:|---:|---:|
+| InitSelecting, declared player | 154,475 | 526 | 10.9 | 46.5 | 30.9 | 4.77 |
+| InitSelecting, select | 182,836 | 56 | 0.6 | 24.5 | 9.9 | 1.81 |
+| InitMoving | 159,778 | 128 | 0.0 | 16.1 | 8.6 | 1.37 |
+| Setup | 43,783 | 2,322 | 1.0 | 13.2 | 11.7 | 0.51 |
+| BlockRoll | 25,038 | 8 | 18.9 | 17.7 | 13.5 | 0.34 |
+| DropFallingPlayers | 8,515 | 2 | 60 → 2 | 251 | 3.4 (oracle run) | 0.03 |
+| Juggernaut | 9,574 | 2 | 0.0 | 146 | 0.08 | 0.001 |
+| Trickster | 133 | 67 | 51 | 147 | 121 | 0.02 |
+| Pushback / Followup / SelectBlitzTarget / MoveDodge | 9,505 / 7,731 / 7,405 / 3,389 | 43 / 2 / 25 / 32 | 57 / 11 / 51 / 40 | | 29 / 48 / 37 / 77 | 0.28 / 0.37 / 0.27 / 0.26 |
+| **All** | 655,559 | 341 | 8.1 | 33.7 | **≈17** (20.3 before the Saboteur arm) | ≈11 |
+
+End to end (`--selfplay`, start + `legal()` + pick + apply, one thread, `fast` profile):
+the final 18-matchup set 28,127 ns/decision before (`selfplay_final`) → **23,782**
+(`selfplay_cost2`, 157.6 games/s); lineman v lineman 18,659 → **17,031** (`selfplay_lineman2`,
+ten reps, 277 games/s). Self-play's mix is heavier than the probe's in Trickster (21 %) and
+BlockRoll (20 %) decisions, which are trial lists.
+
+Where the rest goes and a realistic floor. A direct code costs 4-10 ns to put; a trial (a
+copy of the machine and the position, one apply, a compare) 0.4-3 µs. The declared
+player's list is half trials (10.9 a decision: the skill uses and the special declarations
+that have no direct rule yet) and half the route search over about 530 codes; the
+selection and the mover are now close to their list sizes; Setup is bounded by its 2,300
+placement codes. With every remaining trial list replaced by a direct rule the lists would
+cost roughly: declared 10-12 µs (route search plus 530 codes), select 1-2 µs, mover 3-5 µs,
+setup 9-10 µs, block roll and the other small prompts under 1 µs, i.e. **about 5-8 µs per
+decision for `legal()`** over the probe's mix and 8-10 µs end to end with the apply. Below
+that the list format itself has to change (a setup list as squares × players on demand,
+the route table handed over as a table instead of 500 codes); the 100-500 ns target is not
+reachable with full code lists at a declared player or at Setup.
+
 ## Completeness, oracle equality and soundness
 
 Three checks, all from `fast-bench --diff --legal` (live: the agents play, the list is
@@ -258,9 +306,13 @@ Unsupported is BuyInducements (all sets) and, in the inducement set, MVP and Cha
 Defence choices of rosters bought past 16 players (a player past the code's bits); overflow is
 MVP with three nominations of many players and a Charge / Solid Defence choice of more than 10
 eligible players. The inducement set's route differences are probabilities only (same cells
-or fewer): the rush minimum the fast core reads there is not the policy pathfinder's
-(0.444 against 0.694 for two rushes, i.e. a 3+ instead of a 2+), so the list follows the fast
-core. The skill-set, star and options runs predate the last fixes (High Kick, Quick Snap
+or fewer): the fast core reads a 3+ rush minimum there, the policy pathfinder a 2+ (0.444
+against 0.694 for two rushes). The 3+ is right: the samples are in nice weather with no
+Drunkard, so the +1 is the Moles under the Pitch prayer (`moves::minimum_roll_gfi` reads
+`pos.g.moles`), and the existing engine's rush roll applies the same modifier
+(`ffb-engine/src/step/bb2025/move_/step_go_for_it.rs:235`, `GoForItContext::new_with_moles`,
+Java `StepGoForIt.java:214`; its test `moles_under_the_pitch_raises_the_rush_minimum`). The
+policy's `find_routes` does not know the prayer. The skill-set, star and options runs predate the last fixes (High Kick, Quick Snap
 movers, Blastin' Solves Everything, the oversized kick-off choices), which touch only
 ApplyKickoffResult and one declaration.
 
@@ -273,7 +325,15 @@ takes it); the Quick Snap movers (the playing team's active players; the step ke
 eligible set).
 
 The one miss of the skill set is a Fumblerooskie use at a declared player's decision that
-the all-trials oracle does not list either. "Unported" codes are commands the fast core does
+the all-trials oracle does not list either. Looked into (12-26): the agent sends
+`UseSkill { Fumblerooskie, true }` (USE_SKILL a 1 b 35) for a player at InitSelecting
+before any move (move 0, no flag), the ball under him; the trial shows the arm changes
+nothing there (it needs a moving action and the ball held). StepInitSelecting's
+CLIENT_USE_FUMBLEROOSKIE arm (`init_moving::fumblerooskie`, the engine's
+`use_fumblerooskie_is_noop_without_ball` / the action's `allowsFumblerooskie`) then changes
+nothing: same machine, position, dice and path, so the command is a no-op the list leaves
+out by the soundness rule. Not a list fault; the probe counts it as a miss because the
+agent's command is not in the list. "Unported" codes are commands the fast core does
 not play yet (composite throws of some carriers, END_TURN under some options); they are not
 listed as legal by the live search, only counted here.
 
@@ -281,6 +341,36 @@ Oracle (skill set, `oracle12`): 641,260 of 641,286 listed decisions equal; the 2
 are composites the fast core leaves unported (extra_unported) and one decision where the
 trials miss eight no-op throw declarations. Select decisions: 189,875 of 189,888 equal,
 0 extra refused.
+
+Oracle after the merge and the cost work (skill set with the squads fielded, from the cache
+`D:/ffb_fast/cache_legal`, `oracle_skill_dir7`, final code): 655,115 listed decisions, 0
+extra refused (no direct code the trials refuse), 3 codes missing at 2 decisions, the rest
+of the differences are composites the fast core leaves unported (6,929 extra_unported, not
+legal). Per kind every decision of Setup (43,783), BlockRoll (25,038), Juggernaut (9,574),
+ApplyKickoffResult (654) and Trickster (133) is equal; the selection's 182,836 have 0
+missing, 0 extra refused.
+
+- The 2,407 selection codes missing at 189 decisions before (`oracle_skill_dir4`) were
+  declarations that end at once in a state where a CatchScatterThrowIn of the selection
+  sequence still holds a phase from an earlier run (`Entry::phase` 128 = `PH_IDS`, left
+  after a blitz target selection given up). The declaration resets that phase, so the trial
+  sees a change and accepts the code, though the game is where it was. A direct rule that
+  put these codes made 650 of 182,836 selections different the other way (the declaration
+  sometimes keeps the phase), so the selection is now tried when such an entry is on the
+  stack (`activations`, `stale_scatter`; about 0.1 trials a selection more). A fast-core
+  finding: the phase should be cleared when the stack is cleared.
+- The 3 declared codes missing (2 decisions): an empty MOVE path for a player standing next
+  to a moving ball (the trial reaches `Unported(InitSelecting)`, i.e. a change), and a MOVE
+  and BLITZ_MOVE path (8,5) (9,5) onto a moving ball whose scatter the fast core does not
+  port (`Unported(CatchScatterThrowIn)`). Both are fast-core ends, not commands the fast
+  core plays; the direct list leaves them out on purpose.
+
+Oracle on the inducement set (`oracle_inducement1`, live, `--coverage-bias 1
+--inducement-cash 2000000`, 200 games, 149,211 decisions): 0 extra refused; 4 codes missing
+at 2 decisions, MOVE / BLITZ_MOVE onto a trap door square (`Unported(TrapDoor)`, a
+fast-core end as above). ApplyKickoffResult: 580 listed, all equal, 25 overflow (72
+overflows over all kinds before the mode-and-size rule, 51 now: 25 kick-off choices, 26
+MVP), 19 unsupported (a player past the 16th).
 
 Bridge (skill set, one seed a roster, `bridge1`): 86 games, 3,342 sampled decisions, 21,151
 codes; 18,936 equal states on both engines, 0 refused by the engine, 0 unported by the fast
@@ -290,6 +380,14 @@ back), and 2 different: TREACHEROUS declared by a player without the skill, whic
 step takes and the engine ignores. Fixed: the list holds it for players with the skill
 only. Run again after the fix (`bridge2`): 21,120 codes, 18,903 equal, 2,217 with no
 inverse, 0 different, 0 refused, 0 unported, 0 replay mismatches.
+
+Bridge on the final code (12-26, skill set with the squads fielded, `--max-seconds 600`,
+`D:/ffb_fast/runs_legal/bridge4`): 115 games, 11,092 sampled decisions, 39,623 codes;
+39,455 equal on both engines, 0 different, 0 refused by the engine, 0 unported, 0 replay
+mismatches. The bridge now maps back the re-roll uses (team, named and skill re-rolls),
+USE_SKILL, Brawler, Pro, the single-die block re-roll, the apothecary answers and
+ACKNOWLEDGE, so codes without an inverse fell from 2,217 to 168: THROW_TEAM_MATE (8),
+MVP_NOMINATION (72), ARGUE_THE_CALL (40), SHADOW_CHOICE (16), HIT_AND_RUN (32).
 
 Fixes from these runs: Swarming placements and confirm, the raise-dead position and the
 Getting Even keyword at the Apothecary prompt, the single-die block re-rolls (Lord of Chaos,
@@ -316,6 +414,14 @@ reaches one); elsewhere it picks a kind first, then a code of that kind. Purchas
 | 10 matchups × 10 seeds (`selfplay_teams2`) | 100 | 97 | 0 | 3 unported BlockRoll | 21,069 | 629 | 195 | 24,370 |
 | 15 bb2025 matchups (every race) × 20 seeds (`selfplay_teams3`) | 300 | 289 | 0 | 6 stopped Empty, 3 unported BlockRoll, 1 unported Pass, 1 capped | 83,282 | 503 | 137 | 26,340 |
 | final build: those 15 + human:orc, dwarf:wood_elf, lineman × 20 seeds (`selfplay_final`) | 360 | 348 | 0 | 6 stopped Empty, 4 unported BlockRoll, 1 unported Pass, 1 capped | 96,086 | 510 | 133 | 28,127 |
+| after the cost work, same set (`selfplay_cost2`) | 360 | 346 | 0 | 6 stopped Empty, 4 unported BlockRoll, 1 unported Pass, 1 unported GoForIt, 1 unported HailMaryPass, 1 capped | 96,027 | 511 | 158 | 23,782 |
+| lineman v lineman, seeds 1-20, ten reps (`selfplay_lineman2`) | 20 | 20 | 0 | - | 4,240 | 521 | 277 | 17,031 |
+
+The two new ends of `selfplay_cost2` come from the pick-up in the route probabilities (the
+guided pick weighs routes, so other routes are chosen): slann v underworld seed 13, a MOVE
+to (0,2) after 159 decisions reaches `Unported(GoForIt)`; lizardman v skaven seed 11, a
+HAIL_MARY_PASS to packed square 5390 after 140 decisions reaches `Unported(HailMaryPass)`.
+Both are commands the fast core accepts as legal and then cannot finish (fast-core ports).
 
 ns / decision is start + `legal()` + pick + apply, one thread, `fast` profile; `legal()`
 is most of it (not split out; the per-list costs are in the probe tables: 15-45 µs for the
@@ -334,6 +440,108 @@ is a Trickster cycle: TRICKSTER_MOVE / USE_SKILL / PICK_UP_CHOICE each change th
 payload (accepted) and overwrite each other, so a random pick can circle; Trickster was 24 %
 of the decisions of the bb2025 sample.
 
+## Fast-core findings from self-play
+
+The standalone self-play (`fast-bench --selfplay`) has no engine beside it, so its ends
+cannot be put to the existing engine as they stand. `fast-bench --diff
+--legal-engine-selfplay` (`legal_bridge.rs`, 12-26) plays the same loop through the
+existing engine: the engine game from its start, the fast core following it; at each
+decision a listed code (guided pick, a code with an engine command) is played on both; the
+agent's command where no listed code maps to an engine command. Each finding below is from
+that run (`D:/ffb_fast/runs_legal/engine_selfplay5`, matchups
+`D:/ffb_fast/runs_legal/engine_selfplay.txt`, 12 matchups × 20 seeds, random agent for the
+fallback), so the engine's answer is from the same state: reproduce with
+`fast-bench --diff --legal-engine-selfplay --no-cache --matchups <one line> --agent random`.
+
+Result: 240 games, 226 over, 0 listed codes the engine refuses, 0 positions that differ after
+a listed code. The fast core and the engine part in three ways:
+
+**A. The engine plays it, the fast core does not (fast-core faults, for the fast-core agent):**
+
+| Game | Decision | Code / command | Fast core | Engine after |
+|---|---:|---|---|---|
+| goblin v snotling seed 60050 | 66 | MOVE path (1,9) (0,8) (1,7) (1,6) (2,5), `Move` | Unported(MoveBallAndChain) | goes on (ActivatePlayer prompt) |
+| gnome v imperial_nobility seed 60021 | 492 | agent `TricksterMove (11,11)` | Unported(BlockRoll) | ReRollOffer (TRR, BLOCK) |
+| gnome v imperial_nobility seed 60037 | 3251 | agent `TricksterMove (13,7)` | Unported(BlockRoll) | ReRollOffer (TRR, BLOCK) |
+| gnome v imperial_nobility seed 60038 | 4702 | agent `TricksterMove (11,6)` | Unported(BlockRoll) | BlockChoice (one die, own choice) |
+| gnome v imperial_nobility seed 60026 | 8706 | agent `TricksterMove (12,9)` | Unported(BlockRoll) | BlockChoice (one die) |
+| old_world_alliance_treeman v renegades seed 60081 | 46 | agent `UseReRoll false` | Unported(BlockRoll) | ReRollOffer (TRR, BLOCK) |
+
+The standalone "unported BlockRoll after BLOCK" ends (ogre v halfling 1, snotling v khorne 6,
+undead v chaos 7, gnome v imperial_nobility 5 and 6, human v orc 12, treeman v renegades 6)
+are this family: a block roll the fast core does not port (after a Trickster move, after a
+declined team re-roll). The standalone `unported Pass` (lizardman v skaven seed 20, after 246
+decisions, PASS to packed square 2572 = (10,12)) did not recur in the engine run.
+
+**B. Both engines run out of stack (the engine takes the command, then waits for nothing and
+the game is not over):** the fast core's `Stopped(Empty)` is the engine's own end here, so the
+fast core is faithful to the existing engine.
+
+| Game | Decision | Step | Code / command | Fast core | Engine after |
+|---|---:|---|---|---|---|
+| amazon v undead seed 60010 | 188 | SelectBlitzTarget | END_TURN | Empty | no prompt, not over |
+| gnome v imperial_nobility seed 60030 | 1272 | SelectBlitzTarget | END_TURN | Empty | no prompt |
+| lizardman v skaven seed 60068 | 132 | SelectBlitzTarget | END_TURN | Empty | no prompt |
+| gnome v imperial_nobility seed 60021 | 497 | InitBlocking | END_TURN | Empty | no prompt |
+| gnome v imperial_nobility seed 60022 | 3182 | InitSelecting | END_TURN | Empty | no prompt |
+| gnome v imperial_nobility seed 60035 | 4504 | InitSelecting | END_TURN | Empty | no prompt |
+| goblin v snotling seed 60049 | 50 | InitThrowTeamMate | END_TURN | Empty | no prompt |
+| gnome v imperial_nobility seed 60038 | 4706 | Followup | FOLLOWUP 1 | Empty | no prompt |
+| gnome v imperial_nobility seed 60026 | 8711 | Followup | FOLLOWUP 0 | Empty | no prompt |
+| gnome v imperial_nobility seed 60031 | 2533 | (agent) | `UseApothecary false` | Empty | no prompt |
+| gnome v imperial_nobility seed 60037 | 3254 | (agent) | `UseSkill Block` | Empty | no prompt |
+| lizardman v skaven seed 60063 | 60 | InitMoving | HAND_OFF 7 (after DeclareJump) | Unported(CatchScatterThrowIn) | no prompt |
+
+The END_TURN rows: the engine's `StepSelectBlitzTarget::execute_step` (and the other
+declaration steps) does Java's `stepStack.clear()` and pushes the EndPlayerAction sequence;
+in a turn whose sequence lives below the cleared steps (a kick-off Blitz turn, a Trickster
+or other interrupting turn, as the standalone ends: amazon v undead 4 and 20, gnome v
+imperial_nobility 8 and 11, goblin v snotling 15, lizardman v skaven 15) nothing is left to
+run. The gnome rows after a block are inside a Trickster turn. Whether Java plays on there
+cannot be checked (Java is not run); the list keeps these codes because both engines take
+them. For a search agent they end the game abnormally: treat `Stopped(Empty)` as a terminal
+node without a score.
+
+**C. Both engines circle (the capped games):** amazon v undead seed 60014 and vampire v
+wood_elf seed 60228 reach 20,000 decisions repeating `UseSkill Block true`, which both
+engines take without progress (the probe's "no progress: SkillUse ... UseSkill Block"
+stops are the same); the standalone capped game (gnome v imperial_nobility 18) circles
+through TRICKSTER_MOVE / USE_SKILL / PICK_UP_CHOICE, each of which changes the fast step's
+payload (that cycle did not recur in the engine run, so the engine's answer there is not
+checked). Not a list fault by the soundness rule (the code changes the
+state); a search needs a repetition guard.
+
+**Re-run on the final code (`engine_selfplay7`, same 240 games):** with the new bridge
+inverses (re-rolls, skill uses, Brawler, Pro, apothecary) the guided pick plays listed codes
+at the re-roll and skill prompts too, so the games take other lines: 47,895 decisions played
+with a listed code (was 68,376 of more decisions; 799 with no inverse, was 40,942), 232
+over, 0 listed codes the engine refuses, 7 + 1 class-B ends (END_TURN at SelectBlitzTarget:
+amazon v undead 60017 d132; at InitSelecting: gnome 60032 d162, vampire v wood_elf 60228 d69;
+at InitMoving: goblin v snotling 60047 d60; at InitThrowTeamMate: goblin v snotling 60049
+d52; BLOCK_CHOICE 1 at BlockRoll: gnome 60026 d52; DECLINE_RE_ROLL at Pass: gnome 60038 d82;
+HAND_OFF 7 after DeclareJump: lizardman v skaven 60063 d61, fast Unported
+(CatchScatterThrowIn)), each with the engine also left without a prompt; 3 class-A
+`Unported(BlockRoll)` on the agent's command (ogre v halfling 60125 d175 `UseReRoll false`;
+vampire v wood_elf 60227 d202 and 60229 d167 `BloodlustAction { change: false }`); no capped
+game. And **one new class-A difference** (the engine plays the listed code, the fast core
+reaches another state; for the fast-core agent): amazon v undead seed 60004, decision 148,
+InitMoving, home, PASS to (9,4) (code 0x1e011600), Blizzard, right after a pass block turn
+(`last_turn_mode` PassBlock). Engine after: ball at rest on (8,5), `pass_coordinate` unset,
+`pass_result` 1. Fast core after: ball moving on (9,3), `pass_coordinate` (9,4),
+`pass_skill_used` true. The full line is in `D:/ffb_fast/runs_legal/engine_selfplay7/
+engine_selfplay.txt` (DIFFER lines now keep 4,000 characters).
+
+**D. Found by the oracle, not by self-play (for the fast-core agent):** a CatchScatterThrowIn
+entry of the selection sequence keeps `Entry::phase` = 128 (`PH_IDS`) from an earlier run
+after a blitz target selection is given up; a declaration that ends at once then clears it
+(sometimes), so a no-op declaration counts as a change. 189 selections of the skill set
+(`oracle_skill_dir5`, the CHANGES line of the ORACLE samples shows the phase 128 → 0 and
+nothing else). The list tries the selection in that state; the stale phase itself is the
+fast core's to clear. Also: `unported GoForIt` (slann v underworld seed 13, decision 159,
+MOVE to (0,2)) and `unported HailMaryPass` (lizardman v skaven seed 11, decision 140,
+HAIL_MARY_PASS 5390) in the standalone self-play after the routes got the pick-up (not
+yet put to the engine).
+
 ## Capacities
 
 | Buffer | Capacity | Largest seen |
@@ -346,8 +554,6 @@ A list that would pass a capacity returns `Status::Overflow` (never a cut list).
 
 ## Known gaps
 
-- **BuyInducements** is unsupported (`Status::Unsupported`): the purchase step is being
-  unified on fast-core; it is the design's iterator (L10), left for after that.
 - **Fast-core gaps, not list gaps**: the list holds a code only when the fast core plays it,
   so a command the fast core leaves unported is missing from the list (counted as
   `sound_unported` / `extra_unported`, not as a miss). Seen: composite PASS / HAND_OVER / GAZE
@@ -359,16 +565,27 @@ A list that would pass a capacity returns `Status::Overflow` (never a cut list).
   skill only, as Java's client offers them; the fast step takes some from anybody.
 - **The keg** composite is listed only while the Beer Barrel Bash skill is unused (with it
   used the step does nothing and the declaration ends where it began).
-- **MVP** with more than about 16 eligible players and three nominations passes `CAP`
-  (`Status::Overflow`, never a cut list).
-- **Charge / Solid Defence player sets**: more than 10 eligible players is `Overflow`; a
-  player past the 16th of his team is `Unsupported` (as MVP and Pick-Me-Up).
-- **Routes**: the pick-up roll is not part of a route's probability; a route over the ball is
-  listed (the command is legal).
+- **Charge / Solid Defence player sets**: a Solid Defence choice lists the sets of at most
+  `allowed` (D3+3) players in the Solid Defence mode only, a Charge choice every set in the
+  Charge mode only (the other mode and larger sets are unported by the step, so they are
+  not tried; 12-26). The list overflows only past 1,024 sets: a Charge with more than 10
+  eligible players, a Solid Defence with more than 10 (6 allowed), 11 (5) or 12 (4). A player past the 16th of his
+  team is `Unsupported` (as MVP and Pick-Me-Up).
+- **Routes**: the pick-up roll is part of a route's probability when the route ends on or
+  crosses a loose ball in play (`through_ball`; Secure the Ball, Pouring Rain, tackle
+  zones, Extra Arms, the skills that ignore weather or zones; 12-26). The policy form
+  (`find_routes`, compared by the probe) has no pick-up.
 - **Kick-off return and pass block** declarations and routes are tried (no direct rule).
 - **A fast-core finding**: CONFIRM_SETUP tried on a bare-stack first setup (unit test only,
   not a real position) ran the machine without end; the test now builds the second setup.
-- **Cost**: 14.6 µs average against the 100-500 ns target (see the table above).
+- **Cost**: about 17 µs average per list on the fielded skill set, 23.8 µs per self-play
+  decision end to end, against the 100-500 ns target; a realistic floor with full code lists
+  is 5-8 µs (see "Cost after the step-3 work").
+- **BuyInducements** stays unsupported: the purchase is one command carrying a whole list
+  of items (in the path); its legal set is every affordable multiset, which is no flat list
+  (the design's iterator, L10). Self-play answers BUY_NOTHING.
+- **MVP** three nominations of many eligible players overflow (`CAP` 16,384); the largest
+  listed is 14,892 codes. A search should treat MVP as a chance-like node, not branch on it.
 - **Weather mage**: SELECT_WEATHER lists every weather; the weather options are not kept
   between the roll and the choice, so the list cannot narrow them.
 - **Trickster** answers can circle (see self-play).
@@ -386,6 +603,10 @@ A list that would pass a capacity returns `Status::Overflow` (never a cut list).
   BUY_INDUCEMENTS, PRAYER_CHOICE, USE_INDUCEMENT, SELECT_WEATHER), the weather mage, the
   inducement window, the kick question, the foul at StepInitMoving, the placement back to the
   reserve, the jump squares, a pass end already flagged, `Game::legal` / `apply_code_own`.
+  Step 3/4 (12-26): the dodge table equals the per-square scan over all square pairs
+  (`the_dodge_table_is_the_per_square_scan`), a route over the ball carries the pick-up
+  (`a_route_over_the_ball_carries_the_pick_up`), the Juggernaut and Saboteur questions, and
+  the kick-off choice of the result's mode and size (direct == trial in each).
 - `ffb-fast-bridge` `legal_selfplay::tests`: whole games (lineman, both picks; eight
   team-file games; the two self-play regressions) never meet a refused code.
 - The differential probe (`legal_probe.rs`, `fast-bench --legal`): `legal.txt` per prompt

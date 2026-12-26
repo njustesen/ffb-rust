@@ -172,6 +172,38 @@ fn candidates(a: &Action, map: &SlotMap) -> Vec<EngineAction> {
         act::SELECT_NONE => v.push(EngineAction::SelectPlayer { player_id: String::new() }),
         act::INTERCEPT => v.push(EngineAction::Intercept { attempt: a.a != 0 }),
         act::PICK_UP_CHOICE => v.push(EngineAction::PickUpChoice { pick_up: a.a != 0 }),
+        // A named re-roll source: the composed names, or a skill's re-roll.
+        act::USE_RE_ROLL => {
+            for (n, _) in ffb_fast::reroll::COMPOSED_NAMES {
+                v.push(EngineAction::UseNamedReRoll { source: n.to_string() });
+            }
+            for (engine, _) in crate::enum_maps::SKILL_IDS {
+                v.push(EngineAction::UseSkillReRoll { skill_id: engine });
+            }
+        }
+        act::USE_SKILL => {
+            for (engine, _) in crate::enum_maps::SKILL_IDS {
+                if engine as i16 == a.b {
+                    v.push(EngineAction::UseSkill { skill_id: engine, use_skill: a.a != 0 });
+                }
+            }
+        }
+        act::USE_BRAWLER => v.push(EngineAction::UseBrawler { target_id: None }),
+        act::USE_PRO_BLOCK => v.push(EngineAction::UseProReRollForBlock { die_index: a.a.max(0) as usize }),
+        act::USE_SINGLE_BLOCK_DIE => {
+            if let Some(n) = ffb_fast::steps::block_roll::SOURCE_NAMES.get((a.b - 1).max(0) as usize) {
+                v.push(EngineAction::UseSingleBlockDieReRoll { re_roll_source: n.to_string(), die_index: a.a.max(0) as usize });
+            }
+        }
+        act::USE_APOTHECARY => {
+            use ffb_model::enums::ApothecaryType as T;
+            if let Some(p) = id(a.a) {
+                for t in [None, Some(T::Team), Some(T::Wandering), Some(T::Plague)] {
+                    v.push(EngineAction::UseApothecary { player_id: p.clone(), use_apothecary: a.b & 1 != 0, apothecary_type: t });
+                }
+            }
+        }
+        act::ACKNOWLEDGE => v.push(EngineAction::Acknowledge),
         _ => {}
     }
     v
@@ -195,6 +227,9 @@ fn replay(seed: u64, spec: &GameSpec, actions: &[(TeamSide, EngineAction)]) -> O
 
 /// One game with the bridge checks (see the module).
 pub fn bridge_game(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledger) {
+    if selfplay_on() {
+        return selfplay_game(seed, spec, agent, ledger);
+    }
     let every = EVERY.load(Ordering::Relaxed).max(1) as usize;
     let mut g = new_oracle_game_with(seed, spec, &[]);
     let mut player = Player::new(agent, seed);
@@ -317,6 +352,243 @@ pub fn bridge_game(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Le
             t.samples.push(s);
         }
     }
+}
+
+static SELFPLAY: AtomicU64 = AtomicU64::new(0);
+
+/// `--legal-engine-selfplay`: [`bridge_game`] plays the self-play loop through the engine.
+pub fn enable_selfplay() {
+    SELFPLAY.store(1, Ordering::Relaxed);
+    EVERY.store(1, Ordering::Relaxed);
+}
+
+fn selfplay_on() -> bool {
+    SELFPLAY.load(Ordering::Relaxed) != 0
+}
+
+/// What the engine self-play found.
+#[derive(Default)]
+struct SelfplayStats {
+    games: u64,
+    decisions: u64,
+    /// Decisions played with a listed code (the others with the agent's command).
+    listed_played: u64,
+    no_inverse: u64,
+    out_of_sync: u64,
+    ends: BTreeMap<String, u64>,
+    findings: Vec<String>,
+}
+
+static SP: Mutex<Option<SelfplayStats>> = Mutex::new(None);
+const FINDINGS: usize = 400;
+
+/// The self-play loop through the existing engine: the engine game of `spec` from its start,
+/// the fast core following it; at each decision the fast core lists, a code is picked as
+/// `fast-bench --selfplay` picks (guided), mapped to its engine command and played on both.
+/// Where the fast core does not go on with a code (unported, stopped, a different position)
+/// or the engine turns it away (an error, or the state unchanged), the finding is recorded with
+/// the seed and the decision; the main line then goes on with the agent's command.
+fn selfplay_game(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledger) {
+    use ffb_fast::legal::selfplay::{pick_at, Pick, Rng};
+    let mut g = new_oracle_game_with(seed, spec, &[]);
+    let mut player = Player::new(agent, seed);
+    let mut fast: Option<Fast> = None;
+    let mut map: Option<SlotMap> = None;
+    let mut fx = Box::new(Fx::new());
+    let mut buf = Box::new(LegalBuf::new());
+    let mut scratch = Box::new(Scratch::new());
+    let mut rng = Rng(seed ^ 0x5e1f_91a7);
+    let mut actions: Vec<(TeamSide, EngineAction)> = Vec::new();
+    let mut st = SelfplayStats { games: 1, ..SelfplayStats::default() };
+    let name = format!("{} v {}", spec.home.name, spec.away.name);
+    ledger.games += 1;
+    let mut end = "capped".to_string();
+    for d in 0..DECISION_LIMIT {
+        if g.is_finished() {
+            end = "over".into();
+            break;
+        }
+        // (The engine offers no prompt where its step waits for a command no prompt names, as
+        // after a block declared without its defender: the fast core's list goes on there.)
+        if g.current_prompt().is_none() && fast.is_none() {
+            end = "engine without prompt".into();
+            break;
+        }
+        ledger.decisions += 1;
+        st.decisions += 1;
+        if !map.as_ref().is_some_and(|m| m.covers(g.game())) {
+            map = SlotMap::of(g.game()).ok();
+        }
+        let Some(mp) = map.as_ref() else {
+            end = "no slot map".into();
+            break;
+        };
+        match &fast {
+            Some(f) => {
+                if compare(&g, f, mp).is_err() {
+                    st.out_of_sync += 1;
+                    fast = None;
+                }
+            }
+            None => fast = enter(&g, seed, mp).ok(),
+        }
+        let side = g.active_side();
+        let mut played: Option<EngineAction> = None;
+        if let Some(f) = fast.as_ref() {
+            let step = f.m.current().map(|e| e.step);
+            if legal::legal(&f.m, &f.ctx, &mut buf, &mut scratch) == Status::Listed && buf.n > 0 {
+                // A code with an engine command: up to 20 picks.
+                let mut picked = None;
+                for _ in 0..20 {
+                    let code = pick_at(buf.as_slice(), &f.ctx.pos, step.unwrap_or(ffb_fast::enums::StepId::InitSelecting), Pick::Guided, &mut rng);
+                    let a = decode(code, &buf);
+                    if engine_action(&a, mp).is_some() {
+                        picked = Some(code);
+                        break;
+                    }
+                }
+                let code = picked.unwrap_or(buf.as_slice()[0]);
+                let a = decode(code, &buf);
+                match engine_action(&a, mp) {
+                    None => st.no_inverse += 1,
+                    Some(ea) => {
+                        let mut f2 = Fast { m: f.m, ctx: ffb_fast::rules::Ctx { pos: f.ctx.pos, dice: f.ctx.dice.clone(), path: f.ctx.path } };
+                        let halt = f2.m.apply::<Rules>(&mut f2.ctx, a, &mut fx);
+                        let hash = g.state_hash();
+                        // (An unchanged parity hash is no proof the engine ignored the command:
+                        // the hash leaves out some fields; the positions are compared below.)
+                        let engine = match g.apply(side, ea.clone()) {
+                            Err(e) => Err(format!("refuses: {e}")),
+                            Ok(_) => Ok(()),
+                        };
+                        let head = format!(
+                            "{name} seed {seed} decision {d} step {step:?} side {side:?} code {code:#x} ({}) engine command {ea:?}",
+                            crate::legal_probe::describe(&a)
+                        );
+                        match (&engine, halt) {
+                            (Err(e), _) => {
+                                *st.ends.entry("engine turns the listed code away (list fault)".into()).or_default() += 1;
+                                st.findings.push(format!("LIST {head}: engine {e}; fast {halt:?}"));
+                                if e.starts_with("ignores") {
+                                    // Applied, with no effect: part of the line.
+                                    actions.push((side, ea.clone()));
+                                } else if g.state_hash() != hash {
+                                    // A refused command may have left the engine anywhere: play
+                                    // the game again to here.
+                                    match replay(seed, spec, &actions) {
+                                        Some(r) => g = r,
+                                        None => {
+                                            end = "replay failed".into();
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            (Ok(()), Halt::Decision) => {
+                                if let Err(e) = compare(&g, &f2, mp) {
+                                    let e: String = e.chars().take(4000).collect();
+                                    *st.ends.entry("positions differ after the code".into()).or_default() += 1;
+                                    st.findings.push(format!("DIFFER {head}: {e}"));
+                                }
+                                fast = Some(f2);
+                                played = Some(ea);
+                                st.listed_played += 1;
+                            }
+                            (Ok(()), _) if g.is_finished() => {
+                                fast = Some(f2);
+                                played = Some(ea);
+                                st.listed_played += 1;
+                            }
+                            (Ok(()), h) => {
+                                *st.ends.entry(format!("fast core {h:?}, engine plays it (fast-core fault)")).or_default() += 1;
+                                let prompt = g.current_prompt().map(|p| format!("{p:?}").chars().take(160).collect::<String>());
+                                st.findings.push(format!("FAST {head}: fast {h:?}, engine plays it (prompt after: {prompt:?})"));
+                                fast = None;
+                                played = Some(ea);
+                                st.listed_played += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(ea) = played {
+            actions.push((side, ea));
+        } else {
+            // The agent's command on both engines.
+            if g.is_finished() {
+                continue;
+            }
+            if g.current_prompt().is_none() {
+                end = "engine without prompt, no listed code played".into();
+                break;
+            }
+            let side = g.active_side();
+            let action = player.act(&g);
+            let mut fast_halt = None;
+            if let Some(f) = fast.as_mut() {
+                match action_of(&action, mp) {
+                    Some(a) => match f.m.apply::<Rules>(&mut f.ctx, a, &mut fx) {
+                        Halt::Decision => {}
+                        h => {
+                            fast_halt = Some(h);
+                            fast = None;
+                        }
+                    },
+                    None => fast = None,
+                }
+            }
+            if g.apply(side, action.clone()).is_err() {
+                end = "engine refused the agent".into();
+                break;
+            }
+            if let Some(h) = fast_halt.filter(|_| !g.is_finished()) {
+                let prompt = g.current_prompt().map(|p| format!("{p:?}").chars().take(160).collect::<String>());
+                *st.ends.entry(format!("fast core {h:?} on the agent's command, engine goes on: {}", prompt.is_some())).or_default() += 1;
+                st.findings.push(format!("FAST-AGENT {name} seed {seed} decision {d} side {side:?} agent command {action:?}: fast {h:?}, engine prompt after: {prompt:?}"));
+            }
+            actions.push((side, action));
+        }
+    }
+    *st.ends.entry(format!("game end: {end}")).or_default() += 1;
+    if end != "over" {
+        let last: Vec<String> = actions.iter().rev().take(4).map(|(s, a)| format!("{s:?} {a:?}")).collect();
+        st.findings.push(format!("GAME {name} seed {seed}: {end} after {} decisions ({} engine actions); last (newest first) {last:?}", st.decisions, actions.len()));
+    }
+    let mut all = SP.lock().unwrap();
+    let t = all.get_or_insert_with(SelfplayStats::default);
+    t.games += st.games;
+    t.decisions += st.decisions;
+    t.listed_played += st.listed_played;
+    t.no_inverse += st.no_inverse;
+    t.out_of_sync += st.out_of_sync;
+    for (k, v) in st.ends {
+        *t.ends.entry(k).or_default() += v;
+    }
+    for f in st.findings {
+        if t.findings.len() < FINDINGS {
+            t.findings.push(f);
+        }
+    }
+}
+
+/// The engine self-play report (`engine_selfplay.txt`).
+pub fn selfplay_report() -> String {
+    let all = SP.lock().unwrap();
+    let Some(t) = all.as_ref() else { return "no games\n".into() };
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "games {} decisions {} played with a listed code {} no engine inverse {} fast out of sync {}",
+        t.games, t.decisions, t.listed_played, t.no_inverse, t.out_of_sync
+    );
+    for (k, v) in &t.ends {
+        let _ = writeln!(out, "END {v:>8} {k}");
+    }
+    for f in &t.findings {
+        let _ = writeln!(out, "{f}");
+    }
+    out
 }
 
 /// The report (`bridge.txt`).
