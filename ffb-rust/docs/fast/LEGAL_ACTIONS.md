@@ -254,6 +254,28 @@ the final 18-matchup set 28,127 ns/decision before (`selfplay_final`) → **23,7
 ten reps, 277 games/s). Self-play's mix is heavier than the probe's in Trickster (21 %) and
 BlockRoll (20 %) decisions, which are trial lists.
 
+**The team-mate throw's squares (12-26, `k1_ttm_*`).**
+- The rule: a square in range ends StepInitThrowTeamMate, and the throw's sequence then runs. Every step before StepThrowTeamMate leaves `pass_coordinate` unread; the activation's negative traits only clear it. StepThrowTeamMate reads the square only for its band (Quick or Short).
+- So a trial that stops at a decision with StepThrowTeamMate still waiting or still on the stack stands for every square of its band (`Lister::try_before_throw`, then `put_alike`). That stop is the throw's re-roll offer or a decision of the activation before it.
+- A completed throw scatters from the square and is still tried square by square.
+- Trials per throw decision: 126.8 → 55.2 on the search team's scope self-play, and 135.7 → 35.3 on the skill set.
+
+Cost on the scope self-play (`k1_scope.txt`, 200 games, five threads, `--kinds 1`, ns per decision, both builds run back to back):
+
+| Run | TTM `legal()` | TTM trials | All kinds `legal()` | copy | apply |
+|---|---:|---:|---:|---:|---:|
+| before, `k1_ttm_sp_base` (1 rep) | 148,325 | 126.8 | 15,176 | 33 | 865 |
+| after, `k1_ttm_sp1` (1 rep) | 115,152 | 55.2 | 14,147 | 32 | 885 |
+| before, `k1_ttm_sp_base2` (3 reps) | 155,006 | 126.8 | 15,818 | 32 | 908 |
+| after, `k1_ttm_sp1b` (3 reps; machine about 14 % slower, apply 1,032) | 134,527 | 55.2 | 16,253 | 34 | 1,032 |
+
+- Normalised by apply time, the throw list is about 22-25 % cheaper, and the scope's lists as a whole about 7 %.
+- The throw kind's share of list time drops from 37.5 % to 31 %. What is left there is the completed throws, about 2 µs each.
+
+Checks:
+- The oracle run on the skill set (`k1_ttm_oracle_skill`, from cache2) matches the baseline (`k1_oracle_b2`): 654,812 lists equal, the same 3 missing and 849 extra-unported, sound_refused 0, agent_miss 1, agent_unported 15. InitThrowTeamMate is 682 of 682 equal.
+- The scope engine self-play (`k1_ttm_esp_scope`): 200 games, 0 differences, 0 out of sync, OUTS 0.
+
 Where the rest goes and a realistic floor. A direct code costs 4-10 ns to put; a trial (a
 copy of the machine and the position, one apply, a compare) 0.4-3 µs. The declared
 player's list is half trials (10.9 a decision: the skill uses and the special declarations

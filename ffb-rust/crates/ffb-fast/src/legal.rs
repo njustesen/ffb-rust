@@ -412,13 +412,20 @@ pub enum Trial {
 
 /// Applies `a` to copies of `m` and `ctx`.
 pub fn trial<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, a: Action, s: &mut Scratch) -> Trial {
+    trial_and(m, ctx, a, s, |_| false).0
+}
+
+/// [`trial`], and `look` on the machine where the trial stopped at a decision (`false` for any
+/// other halt).
+#[inline]
+fn trial_and<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, a: Action, s: &mut Scratch, look: impl Fn(&Machine<Action>) -> bool) -> (Trial, bool) {
     let mut m2 = *m;
     let mut c2 = Ctx { pos: ctx.pos, dice: ctx.dice.clone(), path: ctx.path };
     match m2.apply::<Bb25<D>>(&mut c2, a, &mut s.fx) {
-        Halt::Unported(_) | Halt::Overflow => Trial::Unported,
+        Halt::Unported(_) | Halt::Overflow => (Trial::Unported, false),
         Halt::Decision => {
             // (The cheap tests first: a die rolled or the path changed answers at once.)
-            if c2.dice.main_calls() == ctx.dice.main_calls()
+            let t = if c2.dice.main_calls() == ctx.dice.main_calls()
                 && c2.path == ctx.path
                 && same_machine(&m2, m)
                 && same_position(&c2.pos, &ctx.pos)
@@ -426,9 +433,10 @@ pub fn trial<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, a: Action, s: &
                 Trial::Refused
             } else {
                 Trial::Accepted
-            }
+            };
+            (t, look(&m2))
         }
-        Halt::Empty | Halt::Finished => Trial::Accepted,
+        Halt::Empty | Halt::Finished => (Trial::Accepted, false),
     }
 }
 
@@ -586,6 +594,28 @@ impl<D: Dice + Clone> Lister<'_, D> {
             Trial::Unported => self.buf.unported += 1,
         }
         t
+    }
+
+    /// [`Lister::try_`] for a team-mate throw's square, and whether the trial stopped at a
+    /// decision before the throw was made: StepThrowTeamMate waits (its re-roll offer) or is
+    /// still on the stack below the waiting step.
+    fn try_before_throw(&mut self, a: Action) -> (Trial, bool) {
+        let Some(c) = encode(&a) else { return (Trial::Refused, false) };
+        self.buf.trials += 1;
+        let (t, before) = trial_and(self.m, self.ctx, a, self.s, |m2| {
+            m2.current().is_some_and(|e| e.step == StepId::ThrowTeamMate)
+                || m2.stack.entries().iter().any(|e| e.step == StepId::ThrowTeamMate)
+        });
+        match t {
+            Trial::Accepted => {
+                if !self.buf.push(c) {
+                    self.overflow = true;
+                }
+            }
+            Trial::Refused => {}
+            Trial::Unported => self.buf.unported += 1,
+        }
+        (t, before)
     }
 
     fn try_kind(&mut self, kind: u8, a: i16, b: i16) -> Trial {
@@ -2144,15 +2174,33 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 // goes on with the throw (tried).
                 let from = if acting == NO_SLOT { Coord::NONE } else { ctx.pos.board.coord(acting) };
                 let waits = direct && e.p[FLAGS] & (F_END_TURN | F_END_PLAYER_ACTION) == 0;
+                // A square in range: the step ends and the throw's sequence runs. Up to the
+                // throw itself (StepThrowTeamMate, the first step that reads the square, as
+                // `pass_coordinate`, and only for its distance band, Quick or Short) every step
+                // runs alike for every square. A trial that stops there (at the throw's re-roll
+                // offer, or at a decision of the activation before it) stands for every square of
+                // its band.
+                let mut band: [Option<Trial>; 2] = [None, None];
                 for i in 0..SQUARES {
                     let c = Coord::from_index(i);
                     let framed = if home { c } else { c.transform() };
                     let a = Action::new(act::THROW_TEAM_MATE, thrown, framed.pack());
-                    if waits && crate::passing::ttm_distance(from, c).is_none() {
-                        let held = e.phase & PH_TARGET != 0 && e.p[TARGET] == c.pack() && ctx.pos.g.pass_coordinate == c;
-                        l.put_alike(a, if held { Trial::Refused } else { Trial::Accepted });
-                    } else {
-                        l.try_(a);
+                    match (waits, crate::passing::ttm_distance(from, c)) {
+                        (true, None) => {
+                            let held = e.phase & PH_TARGET != 0 && e.p[TARGET] == c.pack() && ctx.pos.g.pass_coordinate == c;
+                            l.put_alike(a, if held { Trial::Refused } else { Trial::Accepted });
+                        }
+                        (true, Some(d)) if (d as usize) < band.len() => match band[d as usize] {
+                            Some(t) => l.put_alike(a, t),
+                            None => {
+                                if let (t, true) = l.try_before_throw(a) {
+                                    band[d as usize] = Some(t);
+                                }
+                            }
+                        },
+                        _ => {
+                            l.try_(a);
+                        }
                     }
                 }
             }

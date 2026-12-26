@@ -416,6 +416,12 @@ What is left, until it reaches 0:
     is the same. Only the game's dialog parameter (PLAYER_CHOICE, mode ARM_BAR) tells the two
     apart. The bridge could load the bit from a live game. A cached recording does not keep the
     dialog, so loading it there changes the slow key (a re-recording).
+  - **What each answer does at either wait (12-26, from the code).** The fast core's `move_dodge::command` and the engine's `handle_command_1121` take every answer at both waits, and they agree:
+    - A re-roll answer at the Arm Bar wait: `plain` holds, so it is accepted. USE_RE_ROLL spends the re-roll and rolls the dodge again; the engine's CLIENT_USE_RE_ROLL arm does the same. DECLINE falls again and waits again.
+    - SELECT_PLAYER / SELECT_NONE at the re-roll offer: accepted as a decline plus the Arm Bar answer. The engine sets `armBarChoice`, the dodger falls, and the named player is used without any check that he has Arm Bar or is adjacent.
+    - So no answer changes state differently from the engine: **not a fast-vs-engine parity hole**. It is a Java quirk, though, and the legal list does hold it. `legal()`'s default arm lists `players(SELECT_PLAYER)` and SELECT_NONE at every MoveDodge wait.
+    - At a plain re-roll offer the acting coach can answer SELECT_NONE: the re-roll is declined *and* the opponents' Arm Bar is cancelled. He can also answer SELECT_PLAYER(x): Arm Bar is applied with any player x, even when nobody adjacent has Arm Bar.
+    - A search will find SELECT_NONE better than DECLINE_RE_ROLL whenever an Arm Bar player stands next to the square left. Mask these answers if the search should play the GUI's rules.
 - The other two cases from the first report are closed:
   - **The Diving Catch choice**: the step phase tells who is asked (ASK_ACTIVE for the acting
     team, ASK_PASSIVE for the other). The step asks the acting team first and the other team
