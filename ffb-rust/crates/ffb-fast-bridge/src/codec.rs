@@ -276,7 +276,7 @@ impl Fill for TargetSel {
     const FILL: Self = TargetSel::NEW;
 }
 
-fields!(Raise { held, n, missing, slot, cands, hires, zap_plain, zap_slot, zap_orig });
+fields!(Raise { held, n, missing, slot, cands, hires, zap_plain, zap_slot, zap_orig, temps });
 
 fields!(Hires { held, n, kind, key, name, cost, trainable, data, hireable, merc_skill_cost, both, trainable_slots, kind_slots, name_slots, rookies_held, rookie_n, rookie, rookie_trainable });
 
@@ -348,6 +348,7 @@ fields!(Scalars {
     pass_result,
     interceptor,
     interceptor_chosen,
+    using_blast_it,
     pass_old_turn_mode,
     original_bombardier,
     throw_two_bombs,
@@ -944,6 +945,7 @@ mod tests {
                 raise.hires.trainable_slots[s] = r.byte();
                 raise.hires.kind_slots[s] = r.byte();
                 raise.hires.name_slots[s] = r.next() as u32;
+                raise.temps[s] = r.next() as u16;
             }
             // A random tracked skill enhancement: a slot, a skill and the player without it.
             let grant = r.bit().then(|| {

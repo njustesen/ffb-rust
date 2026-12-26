@@ -61,7 +61,7 @@ use crate::machine::{Flow, Fx, Param, Recv};
 use crate::pstate::RESERVE;
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
-use crate::players::TRAINABLE_UNKNOWN;
+use crate::players::{temp, TRAINABLE_UNKNOWN};
 use crate::state::{ind, pg, stat, PlayerData, Position, TRAINABLE_SURE};
 use crate::steps::{Field, FieldKind, NO_PLAYER};
 
@@ -238,7 +238,8 @@ fn second_run(pos: &mut Position, e: &mut Entry) -> Flow {
         if e.p[ROLL] == roll::INTENSIVE_TRAINING && held(pos) {
             let skill = SkillId::from_u8((e.p[SKILL] - 1) as u8);
             let mut t = *pos.players;
-            if !learn(&mut t[player as usize], skill) || !remake(pos, &t) {
+            let raise = pos.players.raise().with_temp(player as Slot, (skill as u16 + 1) << temp::TRAINED_SHIFT);
+            if !learn(&mut t[player as usize], skill) || !remake(pos, &t, &raise) {
                 return Flow::Unported;
             }
         } else if e.p[ROLL] == roll::INTENSIVE_TRAINING && player >= 0 {
@@ -315,18 +316,28 @@ fn enhance_all(pos: &mut Position, players: &[Slot], r: i16) -> bool {
         return true;
     }
     let mut t = *pos.players;
+    let mut raise = *pos.players.raise();
+    let code = match r {
+        roll::STILETTO => temp::STAB,
+        roll::IRON_MAN => temp::AV_UP,
+        roll::GREASY_CLEATS => temp::MA_DOWN,
+        roll::KNUCKLE_DUSTERS => temp::MIGHTY_BLOW,
+        roll::BAD_HABITS => temp::LONER,
+        _ => temp::PRO,
+    };
     for &s in players {
         if !enhance(&mut t[s as usize], r) {
             return false;
         }
+        raise = raise.with_temp(s, code);
     }
-    remake(pos, &t)
+    remake(pos, &t, &raise)
 }
 
-/// The position's players become `t` (`Players::remade`). `false`: no table.
-fn remake(pos: &mut Position, t: &crate::players::Table) -> bool {
-    let raise = *pos.players.raise();
-    match pos.players.remade(t, &raise) {
+/// The position's players become `t` with the raise candidates `raise` (`Players::remade`).
+/// `false`: no table.
+fn remake(pos: &mut Position, t: &crate::players::Table, raise: &crate::players::Raise) -> bool {
+    match pos.players.remade(t, raise) {
         Some(p) => {
             pos.players = p;
             true

@@ -1283,46 +1283,114 @@ pub mod missed_pass {
     use crate::machine::{Flow, Fx, Param, Recv};
     use crate::rules::Ctx;
     use crate::stack::Entry;
+    use crate::enums::SkillId;
+    use crate::rules::{act, Action};
     use crate::steps::catch_scatter_throw_in::DIRECTIONS;
-    use crate::steps::{Field, FieldKind};
+    use crate::steps::pushback::DIR_NAMES;
+    use crate::steps::{sq9_word, word_sq9, Field, FieldKind};
 
-    /// What the step writes while it runs is gone with it (it never waits here): a step that
-    /// holds a direction is not loaded.
+    /// Word 0: `rolls` (their number; the values are only reported), `doRoll`, `reRolling`,
+    /// `directionArray` (its length, the same as `rolls`), `roll` (1 to 8, 0 = none).
+    pub const FLAGS: usize = 0;
+    const ROLLS_MASK: i16 = 3;
+    const DO_ROLL: i16 = 1 << 2;
+    const RE_ROLLING: i16 = 1 << 3;
+    const DIRECTIONS_SHIFT: u8 = 4;
+    const ROLL_SHIFT: u8 = 6;
+    /// `coordinateFrom`, `coordinateTo`, `coordinate` as [`sq9_word`]s (0 = none).
+    pub const FROM: usize = 1;
+    pub const TO: usize = 2;
+    pub const LAST_VALID: usize = 3;
+    /// `direction`: its index in `DIR_NAMES` + 1, 0 = none (the roll's direction).
+    pub const DIRECTION: usize = 4;
+
+    /// The step waits only at the Blast It dialog (12-26); what it holds then is loaded.
     pub const FIELDS: &[Field] = &[
-        Field::new("rolls", 0, FieldKind::Count, 0),
-        Field::new("coordinateFrom", 1, FieldKind::Coord, 0).plus_one(),
-        Field::new("coordinateTo", 2, FieldKind::Coord, 0).plus_one(),
-        Field::new("coordinate", 3, FieldKind::Coord, 0).plus_one(),
-        Field::new("direction", 4, FieldKind::Names(&[]), 0),
-        Field::new("roll", 5, FieldKind::Int, 0),
+        Field::new("rolls", FLAGS, FieldKind::Count, 0).packed(0, 2),
+        Field::bit("doRoll", FLAGS, 2),
+        Field::bit("reRolling", FLAGS, 3),
+        Field::new("directionArray", FLAGS, FieldKind::Count, 0).packed(DIRECTIONS_SHIFT, 2),
+        Field::new("roll", FLAGS, FieldKind::Int, 0).packed(ROLL_SHIFT, 4),
+        Field::new("coordinateFrom", FROM, FieldKind::Square9, 0),
+        Field::new("coordinateTo", TO, FieldKind::Square9, 0),
+        Field::new("coordinate", LAST_VALID, FieldKind::Square9, 0),
+        Field::new("direction", DIRECTION, FieldKind::Names(&DIR_NAMES), 0).plus_one(),
     ];
-    pub const UNSET: &[&str] = &["doRoll", "reRolling", "directionArray"];
+    pub const UNSET: &[&str] = &[];
 
-    /// A bomb scatters as a ball does and lands as the bomb. Unported: a Hail Mary pass of an
-    /// acting player with a skill that re-rolls its scatter (the Blast It dialog), a step that
-    /// has rolled before, no pass coordinate.
+    /// `execute_step`: a bomb scatters as a ball does and lands as the bomb. The Blast It
+    /// dialog (12-26): after each roll of a Hail Mary pass whose acting player has the skill
+    /// that re-rolls its scatter, unused and not answered yet (`Scalars::using_blast_it` false),
+    /// or used on this pass, the step waits for the answer ([`command`]); the answer's square
+    /// (the roll again, or the one rolled) then stands. Unported: no pass coordinate, a player
+    /// with several skills that re-roll the scatter or one through a temporary property, a
+    /// thrower who is not the acting player at the dialog, a square further than one step off
+    /// the pitch to hold.
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         let pos = &mut ctx.pos;
         let bomb = matches!(pos.g.thrower_action, Some(PlayerAction::ThrowBomb) | Some(PlayerAction::HailMaryBomb));
-        let blast_it = pos.acting.action == Some(PlayerAction::HailMaryPass)
-            && pos.acting.slot != crate::board::NO_SLOT
-            && pos.players[pos.acting.slot as usize].has_prop(crate::props::prop::CAN_RE_ROLL_HMP_SCATTER);
-        if blast_it
-            || e.p != [0; 6]
-            || pos.g.pass_coordinate.is_none()
-        {
-            return Flow::Unported;
+        let acting = pos.acting.slot;
+        let blast_it = if pos.acting.action == Some(PlayerAction::HailMaryPass) && acting != crate::board::NO_SLOT {
+            match crate::reroll::only_skill_with(pos, acting, crate::props::prop::CAN_RE_ROLL_HMP_SCATTER) {
+                Some(s) => s,
+                None => return Flow::Unported,
+            }
+        } else {
+            None
+        };
+        if e.p[FROM] == 0 {
+            if pos.g.pass_coordinate.is_none() {
+                return Flow::Unported;
+            }
+            e.p[FLAGS] |= DO_ROLL;
+            let Some(w) = sq9_word(pos.g.pass_coordinate) else { return Flow::Unported };
+            e.p[FROM] = w;
         }
-        let mut start = pos.g.pass_coordinate;
-        let mut end = start;
-        let mut last_valid = start;
-        let mut rolls = 0;
-        while start.is_on_pitch() && rolls < 3 {
-            let roll = ctx.dice.scatter_direction();
-            end = start.step(DIRECTIONS[(roll - 1) as usize], 1);
-            last_valid = if end.is_on_pitch() { end } else { start };
-            rolls += 1;
+        let mut start = word_sq9(e.p[FROM]);
+        let mut end = word_sq9(e.p[TO]);
+        let mut last_valid = word_sq9(e.p[LAST_VALID]);
+        while start.is_on_pitch() && e.p[FLAGS] & ROLLS_MASK < 3 {
+            if e.p[FLAGS] & DO_ROLL != 0 {
+                let roll = ctx.dice.scatter_direction();
+                e.p[FLAGS] = e.p[FLAGS] & !(15 << ROLL_SHIFT) | (roll as i16) << ROLL_SHIFT;
+                e.p[DIRECTION] = roll as i16;
+                end = start.step(DIRECTIONS[(roll - 1) as usize], 1);
+                last_valid = if end.is_on_pitch() { end } else { start };
+            }
+            let re_rolling = e.p[FLAGS] & RE_ROLLING != 0;
+            if re_rolling {
+                pos.move_squares.clear();
+                if bomb {
+                    pos.g.bomb = end;
+                    pos.g.bomb_moving = true;
+                } else {
+                    pos.g.ball = end;
+                    pos.g.ball_moving = true;
+                }
+            }
+            if let Some(skill) = blast_it {
+                let unused = !pos.acting.used_skills.has(skill) && !pos.used[acting as usize].has(skill);
+                if ((unused && !pos.g.using_blast_it) || pos.g.using_blast_it) && !re_rolling {
+                    // The dialog names the thrower's skill; the answer marks the acting player's.
+                    if pos.g.thrower != acting {
+                        return Flow::Unported;
+                    }
+                    let (Some(to), Some(at)) = (sq9_word(end), sq9_word(last_valid)) else { return Flow::Unported };
+                    e.p[TO] = to;
+                    e.p[LAST_VALID] = at;
+                    e.p[FLAGS] |= RE_ROLLING;
+                    pos.move_squares.clear();
+                    return Flow::Continue;
+                }
+            }
+            let n = (e.p[FLAGS] & ROLLS_MASK) + 1;
+            e.p[FLAGS] = e.p[FLAGS] & !(ROLLS_MASK | 3 << DIRECTIONS_SHIFT | RE_ROLLING) | n | n << DIRECTIONS_SHIFT | DO_ROLL;
             start = end;
+            // (The payload keeps its squares only while the step waits.)
+            e.p[FROM] = sq9_word(start).unwrap_or(-1);
+        }
+        if last_valid.is_none() {
+            return Flow::Unported;
         }
         pos.g.pass_coordinate = last_valid;
         pos.g.out_of_bounds = last_valid != end;
@@ -1335,6 +1403,31 @@ pub mod missed_pass {
         }
         pos.move_squares.clear();
         Flow::Next
+    }
+
+    /// `handle_command`: a `UseSkill` naming a skill that re-rolls the Hail Mary scatter is the
+    /// answer to the Blast It dialog: with fewer than three rolls, used rolls the direction
+    /// again (the acting player's skill marked used), declined keeps it; used, the pass state
+    /// holds Blast It (`Scalars::using_blast_it`). Then `execute_step`, also after any other
+    /// command. (The "never use" answer has no command here.)
+    pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+        let skill = if a.kind == act::USE_SKILL && a.b >= 0 && (a.b as usize) < SkillId::COUNT { Some(SkillId::ALL[a.b as usize]) } else { None };
+        if let Some(skill) = skill.filter(|s| crate::props::skill_props(*s).has(crate::props::prop::CAN_RE_ROLL_HMP_SCATTER)) {
+            let used = a.a != 0;
+            if e.p[FLAGS] & ROLLS_MASK < 3 {
+                e.p[FLAGS] = if used { e.p[FLAGS] | DO_ROLL } else { e.p[FLAGS] & !DO_ROLL };
+                if used {
+                    let acting = ctx.pos.acting.slot;
+                    if acting != crate::board::NO_SLOT {
+                        crate::reroll::mark_skill_used(&mut ctx.pos, acting, skill);
+                    }
+                }
+            }
+            if used {
+                ctx.pos.g.using_blast_it = true;
+            }
+        }
+        start(ctx, e, fx)
     }
 
     /// `set_parameter`: PASS_RESULT (the game's pass state says the same), not consumed.
@@ -2868,14 +2961,74 @@ mod tests {
         assert_eq!(c.dice.1, 0);
     }
 
-    /// step_missed_pass.rs: the Blast It dialog only for a Hail Mary thrower with the skill.
+    /// step_missed_pass.rs: the Blast It dialog only for a Hail Mary thrower with the skill;
+    /// what the step holds at the dialog is what the engine's JSON has
+    /// (`json_round_trip`: rolls, the three squares, the direction, the roll, doRoll,
+    /// reRolling, directionArray).
     #[test]
     fn a_missed_hail_mary_scatters_unless_blast_it_is_asked() {
         let mut c = game(PlayerAction::HailMaryPass);
         assert_eq!(missed_pass::start(&mut c, &mut Entry::new(StepId::MissedPass), &mut Fx::new()), Flow::Next);
-        let mut c = game(PlayerAction::HailMaryPass);
+        let mut c = game(PlayerAction::Pass);
         c.pos.players[THROWER as usize].set_skills(skills(&[SkillId::BlastIt]));
+        assert_eq!(missed_pass::start(&mut c, &mut Entry::new(StepId::MissedPass), &mut Fx::new()), Flow::Next);
+        // 2 = northeast: the dialog after the first roll, nothing else changed yet.
+        let mut c = fixed(PlayerAction::HailMaryPass, &[2]);
+        c.pos.players[THROWER as usize].set_skills(skills(&[SkillId::BlastIt]));
+        let mut e = Entry::new(StepId::MissedPass);
+        assert_eq!(missed_pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        let sq = |x, y| crate::steps::sq9_word(Coord::new(x, y)).unwrap();
+        // doRoll (bit 2), reRolling (bit 3), the roll 2 (bits 6 to 9); no rolls kept yet.
+        assert_eq!(e.p, [1 << 2 | 1 << 3 | 2 << 6, sq(11, 7), sq(12, 6), sq(12, 6), 2, 0]);
+        assert_eq!((c.pos.g.ball, c.pos.g.pass_coordinate, c.pos.g.using_blast_it, c.dice.1), (Coord::new(10, 7), Coord::new(11, 7), false, 1));
+        // A thrower who is not the acting player: the dialog would name another player's skill.
+        let mut c = fixed(PlayerAction::HailMaryPass, &[2]);
+        c.pos.players[THROWER as usize].set_skills(skills(&[SkillId::BlastIt]));
+        c.pos.g.thrower = MATE;
         assert_eq!(missed_pass::start(&mut c, &mut Entry::new(StepId::MissedPass), &mut Fx::new()), Flow::Unported);
+    }
+
+    /// step_missed_pass.rs `handle_command_use_skill_true_sets_do_roll_and_re_rolling` and
+    /// `handle_command_use_skill_false_keeps_direction`: used, the direction is rolled again,
+    /// the acting player's skill is marked used and the pass state holds Blast It, so the
+    /// dialog comes again after every later roll (declined there, each square stands); declined,
+    /// the square rolled stands and the pass state is left as it was (the dialog of the next
+    /// square follows, the skill still unused).
+    #[test]
+    fn blast_it_rolls_the_scatter_again() {
+        // North (1), used: east (3); then north-east (2) declined; then south (5) declined.
+        let mut c = fixed(PlayerAction::HailMaryPass, &[1, 3, 2, 5]);
+        c.pos.players[THROWER as usize].set_skills(skills(&[SkillId::BlastIt]));
+        let mut e = Entry::new(StepId::MissedPass);
+        assert_eq!(missed_pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(missed_pass::command(&mut c, &mut e, &use_skill(SkillId::BlastIt, true), &mut Fx::new()), Flow::Continue);
+        assert!(c.pos.g.using_blast_it && c.pos.acting.used_skills.has(SkillId::BlastIt));
+        // The re-rolled square (12, 7) holds the ball while the step asks about the second roll.
+        assert_eq!((c.pos.g.ball, c.dice.1), (Coord::new(12, 7), 3));
+        assert_eq!(missed_pass::command(&mut c, &mut e, &use_skill(SkillId::BlastIt, false), &mut Fx::new()), Flow::Continue);
+        assert_eq!((c.pos.g.ball, c.dice.1), (Coord::new(13, 6), 4));
+        assert_eq!(missed_pass::command(&mut c, &mut e, &use_skill(SkillId::BlastIt, false), &mut Fx::new()), Flow::Next);
+        assert_eq!((c.pos.g.pass_coordinate, c.pos.g.ball, c.pos.g.ball_moving, c.dice.1), (Coord::new(13, 7), Coord::new(13, 7), true, 4));
+        assert!(c.pos.g.using_blast_it);
+
+        // Declined at once: the skill stays unused, the pass state unset, so the next square
+        // asks again.
+        let mut c = fixed(PlayerAction::HailMaryPass, &[1, 5, 3]);
+        c.pos.players[THROWER as usize].set_skills(skills(&[SkillId::BlastIt]));
+        let mut e = Entry::new(StepId::MissedPass);
+        assert_eq!(missed_pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(missed_pass::command(&mut c, &mut e, &use_skill(SkillId::BlastIt, false), &mut Fx::new()), Flow::Continue);
+        assert!(!c.pos.g.using_blast_it && !c.pos.acting.used_skills.has(SkillId::BlastIt));
+        assert_eq!((c.pos.g.ball, c.dice.1), (Coord::new(11, 6), 2));
+        assert_eq!(missed_pass::command(&mut c, &mut e, &use_skill(SkillId::BlastIt, false), &mut Fx::new()), Flow::Continue);
+        assert_eq!(missed_pass::command(&mut c, &mut e, &use_skill(SkillId::BlastIt, false), &mut Fx::new()), Flow::Next);
+        assert_eq!((c.pos.g.ball, c.dice.1), (Coord::new(12, 7), 3));
+
+        // The pass state is new with the pass sequence.
+        let mut e = Entry::new(StepId::InitPassing);
+        c.pos.g.using_blast_it = true;
+        let _ = crate::steps::init_passing::start(&mut c, &mut e, &mut Fx::new());
+        assert!(!c.pos.g.using_blast_it);
     }
 
     /// The pass state is new with every pass sequence: `StepInitPassing` clears the flag.
@@ -2906,11 +3059,6 @@ mod tests {
         assert_eq!((c.pos.g.pass_coordinate, c.pos.g.ball), (Coord::new(25, 7), Coord::new(25, 7)));
         assert!(c.pos.g.out_of_bounds);
         assert_eq!(c.dice.1, 2);
-
-        let mut c = fixed(PlayerAction::Pass, &[]);
-        c.pos.acting.action = Some(PlayerAction::HailMaryPass);
-        c.pos.players[THROWER as usize].set_skills(skills(&[SkillId::BlastIt]));
-        assert_eq!(missed_pass::start(&mut c, &mut Entry::new(StepId::MissedPass), &mut Fx::new()), Flow::Unported);
     }
 
     /// step_missed_pass.rs `bomb_sets_bomb_coordinate_not_ball`, `hail_mary_bomb_sets_bomb_coordinate`.

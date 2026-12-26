@@ -1932,6 +1932,63 @@ mod tests {
         assert_eq!(*d.pos.players.raise(), *c.pos.players.raise());
     }
 
+    /// What a frog gains while zapped (item 1 of the start lane's fifth hand-back): the engine's
+    /// unzap keeps the live player's temporaries (`Game::restore_original`; engine test
+    /// `a_zapped_player_keeps_the_temporary_skills_of_the_original`). A Wisdom grant is the
+    /// table's (`Players::grant_wisdom`, from the zapped table): while it is held the unzap is
+    /// not (unported, never the original without it); the turn start takes it away first
+    /// (`refresh_players_for_turn_start`), the unzap then gives the original back. A Baleful Hex
+    /// is the overlay's (`ov::HEX`): the original keeps it after the unzap, as the engine's does.
+    #[test]
+    fn what_a_frog_gains_while_zapped_is_never_lost_at_the_unzap() {
+        use crate::steps::special_effect::zapped;
+        let frog = 3usize;
+        let make = || {
+            let mut c = ctx();
+            touchdown(&mut c);
+            let mut r = *c.pos.players.raise();
+            r.zap_plain = !0;
+            c.pos.players.set_raise(r);
+            let orig = c.pos.players[frog];
+            let mut t = *c.pos.players;
+            t[frog] = zapped(&orig);
+            let r = c.pos.players.raise().with_zapped(frog as Slot, orig).unwrap();
+            c.pos.players = c.pos.players.remade(&t, &r).unwrap().with_own_grants();
+            c.pos.g.zapped[0] = 1 << frog;
+            (c, orig)
+        };
+        // A team-mate who can grant: the frog's Wisdom grant (Break Tackle), made from the
+        // zapped table, keeps its entries.
+        let (mut c, orig) = make();
+        let mut g = c.pos.players[frog + 1];
+        g.set_temp_props(crate::props::PropSet::EMPTY);
+        let mut s = *g.skills();
+        s.insert(SkillId::WisdomOfTheWhiteDwarf);
+        g.set_skills(s);
+        c.pos.players[frog + 1] = g;
+        c.pos.players = c.pos.players.with_own_grants();
+        assert!(c.pos.players.grant_wisdom(frog as Slot, 0));
+        assert!(c.pos.players[frog].has_skill(SkillId::BreakTackle));
+        assert_eq!(c.pos.players.raise().zap_slot[0], frog as Slot);
+        assert!(!unzap_is_held(&c.pos));
+        assert_eq!(run(&mut c).0, Flow::Unported);
+        let (mut c, _) = make();
+        c.pos.players[frog + 1] = g;
+        c.pos.players = c.pos.players.with_own_grants();
+        assert!(c.pos.players.grant_wisdom(frog as Slot, 0));
+        assert!(refresh_players_for_turn_start(&mut c.pos).is_ok());
+        assert!(c.pos.players.wisdom().is_none() && unzap_is_held(&c.pos));
+        unzap_players(&mut c.pos);
+        assert_eq!(c.pos.players[frog], orig);
+        assert!(!c.pos.players[frog].has_skill(SkillId::BreakTackle));
+        // The Baleful Hex on the frog stays on the original.
+        let (mut c, orig) = make();
+        assert!(c.pos.g.overlay.add(frog as Slot, crate::state::ov::HEX, 0));
+        assert_eq!(run(&mut c).0, Flow::Next);
+        assert_eq!((c.pos.players[frog], c.pos.g.zapped), (orig, [0; 2]));
+        assert!(c.pos.g.overlay.has(frog as Slot, crate::state::ov::HEX));
+    }
+
     #[test]
     fn the_unported_branches_report_themselves() {
         // A golden goal in a conceded game; state of the drive end that is not held.

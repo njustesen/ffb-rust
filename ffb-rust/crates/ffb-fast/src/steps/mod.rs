@@ -943,6 +943,7 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::CatchScatterThrowIn => catch_scatter_throw_in::command(ctx, e, a, fx),
         StepId::Pass => pass::command(ctx, e, a, fx),
         StepId::HailMaryPass => hail_mary_pass::command(ctx, e, a, fx),
+        StepId::MissedPass => missed_pass::command(ctx, e, a, fx),
         StepId::Intercept => intercept::command(ctx, e, a, fx),
         StepId::BoneHead => bone_head::command(ctx, e, a, fx),
         StepId::FoulAppearance => foul_appearance::command(ctx, e, a, fx),

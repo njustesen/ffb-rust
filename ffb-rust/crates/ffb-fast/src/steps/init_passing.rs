@@ -56,6 +56,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     pos.g.pass_result = crate::state::pass_result::NONE;
     pos.g.interceptor = crate::board::NO_SLOT;
     pos.g.interceptor_chosen = false;
+    pos.g.using_blast_it = false;
     pos.g.pass_old_turn_mode = None;
     execute_step(ctx, e, fx)
 }

@@ -73,6 +73,117 @@ pub struct Raise {
     /// its own. More zapped players at once than [`ZAP_HELD`] are unported.
     pub zap_slot: [Slot; ZAP_HELD],
     pub zap_orig: [PlayerData; ZAP_HELD],
+    /// Per slot the temporaries of the table's player as [`temp`] codes (12-26, start lane),
+    /// known only where the bit of [`Raise::zap_plain`] is clear and the code is not 0: a
+    /// player with something temporary and the code 0 has temporaries the codes do not say.
+    /// Only the BB2025 prayers give a player of the table something temporary that lasts (the
+    /// overlay, the tracked skill enhancements and the Wisdom grants are apart), and nothing
+    /// takes them away during a game, so the zap gives them to the frog ([`temp::apply`],
+    /// `Game::add_zapped_player` keeps the temporaries) and the unzap puts the player of before
+    /// back with them (`restore_original`). Derived as `hires` is.
+    pub temps: [u16; SLOTS],
+}
+
+/// [`Raise::temps`] codes: a bit per prayer enhancement, and the skill Intensive Training gave
+/// (`SkillId` + 1 in bits 8 to 15).
+pub mod temp {
+    use crate::enums::SkillId;
+    use crate::state::{stat, PlayerData};
+    /// Stiletto: Stab.
+    pub const STAB: u16 = 1 << 0;
+    /// Iron Man: AV + 1 (limits 3 to 11).
+    pub const AV_UP: u16 = 1 << 1;
+    /// Greasy Cleats: MA - 1 (limits 1 to 9).
+    pub const MA_DOWN: u16 = 1 << 2;
+    /// Knuckle Dusters: Mighty Blow without a value.
+    pub const MIGHTY_BLOW: u16 = 1 << 3;
+    /// Bad Habits: Loner "2".
+    pub const LONER: u16 = 1 << 4;
+    /// Blessed Statue of Nuffle, Blessing of Nuffle: Pro.
+    pub const PRO: u16 = 1 << 5;
+    /// The shift of the Intensive Training skill (`SkillId` + 1; 0 none).
+    pub const TRAINED_SHIFT: u16 = 8;
+
+    /// The Intensive Training skill of a code.
+    pub const fn trained(code: u16) -> Option<SkillId> {
+        let k = code >> TRAINED_SHIFT;
+        if k == 0 || k as usize > SkillId::COUNT {
+            None
+        } else {
+            Some(SkillId::ALL[k as usize - 1])
+        }
+    }
+
+    /// `TemporaryStatIncrementer` / `Decrementer` with the bb2025 limit on a stat without
+    /// modifiers: `stat_with_modifiers` of the one modifier.
+    pub const fn limited(v: i8, delta: i8, min: i8, max: i8) -> i8 {
+        let sum = if v + delta > max { max } else { v + delta };
+        let floor = if v == 0 { 0 } else { min };
+        if sum < floor {
+            floor
+        } else {
+            sum
+        }
+    }
+
+    /// The temporary skill `k` with its value (`SkillFactory::default_skill_value_in` for a
+    /// trained one, Loner "2" for Bad Habits) on `p`. `false`: a skill whose value would stand
+    /// next to one the player has, or one whose value a rule reads that the fast core does not
+    /// hold for a temporary skill.
+    fn gain(p: &mut PlayerData, k: SkillId, loner: i8) -> bool {
+        if matches!(k, SkillId::DirtyPlayer | SkillId::Animosity | SkillId::Hatred | SkillId::WorkingInTandem) {
+            return false;
+        }
+        let valued = matches!(k, SkillId::MightyBlow | SkillId::BloodLust | SkillId::Loner);
+        if p.has_skill(k) {
+            // A second instance of a skill without a value reads as the one.
+            return !valued;
+        }
+        match k {
+            SkillId::MightyBlow => p.mighty_blow = 1,
+            SkillId::BloodLust => p.blood_lust = 2,
+            SkillId::Loner => {
+                if p.loner != 0 {
+                    return false;
+                }
+                p.loner = loner;
+            }
+            _ => {}
+        }
+        let mut s = *p.skills();
+        s.insert(k);
+        p.set_skills(s);
+        true
+    }
+
+    /// The player `p` (without temporaries) with the temporaries of `code`, as the engine's
+    /// player reads with them. `None`: a code the fast core cannot give him (see `gain`).
+    pub fn apply(p: &PlayerData, code: u16) -> Option<PlayerData> {
+        let mut d = *p;
+        if code & AV_UP != 0 {
+            d.stats[stat::AV] = limited(d.stats[stat::AV], 1, 3, 11);
+        }
+        if code & MA_DOWN != 0 {
+            d.stats[stat::MA] = limited(d.stats[stat::MA], -1, 1, 9);
+        }
+        let skills = [(STAB, SkillId::Stab, 0), (MIGHTY_BLOW, SkillId::MightyBlow, 0), (LONER, SkillId::Loner, 2), (PRO, SkillId::Pro, 0)];
+        for (bit, k, loner) in skills {
+            if code & bit != 0 && !gain(&mut d, k, loner) {
+                return None;
+            }
+        }
+        if code >> TRAINED_SHIFT != 0 {
+            let k = trained(code)?;
+            let loner = if k == SkillId::Loner { 4 } else { 0 };
+            if !gain(&mut d, k, loner) {
+                return None;
+            }
+        }
+        if code & !(STAB | AV_UP | MA_DOWN | MIGHTY_BLOW | LONER | PRO | (0xFF << TRAINED_SHIFT)) != 0 {
+            return None;
+        }
+        Some(d)
+    }
 }
 
 /// The most zapped players a table holds at once. Only the wizard zaps (`StepWizard`, one spell
@@ -218,7 +329,34 @@ impl Raise {
         zap_plain: 0,
         zap_slot: [NO_SLOT; ZAP_HELD],
         zap_orig: [PlayerData::EMPTY; ZAP_HELD],
+        temps: [0; SLOTS],
     };
+
+    /// The temporaries of the slot's player are known: none ([`Raise::zap_plain`]) or the
+    /// [`Raise::temps`] code.
+    #[inline]
+    pub fn temps_known(&self, slot: Slot) -> bool {
+        (slot as usize) < SLOTS && (self.zap_plain >> slot & 1 != 0 || self.temps[slot as usize] != 0)
+    }
+
+    /// `self` with the temporaries `code` added to the slot's player (a prayer's enhancement):
+    /// recorded when his temporaries were known and the code holds them, else they stay not
+    /// known (the code 0; [`Raise::changed`] clears the `zap_plain` bit of a changed player).
+    pub fn with_temp(&self, slot: Slot, code: u16) -> Raise {
+        let mut r = *self;
+        let s = slot as usize;
+        if s < SLOTS {
+            let old = r.temps[s];
+            let trained_twice = old >> temp::TRAINED_SHIFT != 0 && code >> temp::TRAINED_SHIFT != 0;
+            r.temps[s] = if self.temps_known(slot) && !trained_twice { old | code } else { 0 };
+            if code != 0 {
+                // He has something temporary now, whether or not his data changed (Greasy
+                // Cleats on MA 1).
+                r.zap_plain &= !(1u64 << s);
+            }
+        }
+        r
+    }
 
     /// `self` with `orig` held as the player of `slot` before his zap. `None`: every entry is
     /// taken, or the slot is held already.
@@ -234,8 +372,9 @@ impl Raise {
     }
 
     /// The table with every held zapped player put back, and the raise without the entries,
-    /// the slots put back marked [`Raise::zap_plain`] again (the original had nothing temporary
-    /// when he was zapped, and a table with a grant is never unzapped).
+    /// the slots put back marked [`Raise::zap_plain`] again when they hold nothing temporary
+    /// (the original's temporaries are the frog's, [`Raise::temps`], unchanged since the zap:
+    /// a table with a grant is never unzapped).
     pub fn unzap(&self, t: &Table) -> (Table, Raise) {
         let mut t = *t;
         let mut r = *self;
@@ -244,7 +383,9 @@ impl Raise {
             let s = r.zap_slot[i];
             if (s as usize) < SLOTS {
                 t[s as usize] = r.zap_orig[i];
-                r.zap_plain |= 1u64 << s;
+                if r.temps[s as usize] == 0 {
+                    r.zap_plain |= 1u64 << s;
+                }
             }
             r.zap_slot[i] = NO_SLOT;
             r.zap_orig[i] = PlayerData::EMPTY;
@@ -274,6 +415,7 @@ impl Raise {
                 // A player added (a hire, a rookie: `buy_inducements::add_player`) is made from
                 // his position with nothing temporary (12-26).
                 r.zap_plain |= 1u64 << s;
+                r.temps[s] = 0;
             } else if old[s] != new[s] {
                 r.zap_plain &= !(1u64 << s);
             }
@@ -1042,6 +1184,36 @@ impl core::ops::DerefMut for Players {
 mod tests {
     use super::*;
     use crate::state::{stat, Position, SkillSet};
+
+    /// The prayers' enhancements as `temp::apply` gives them (engine tests of
+    /// `prayer_player_effect.rs`: `greasy_cleats_reduces_movement_by_one`,
+    /// `iron_man_increases_armour_by_one`, `stiletto_grants_stab_skill`,
+    /// `bad_habits_grants_loner_with_2_value`, `knuckle_dusters_grants_mighty_blow`; the bb2025
+    /// stat limits MA 1 to 9, AV 3 to 11), and `Raise::with_temp`: recorded for a player whose
+    /// temporaries are known, not known else.
+    #[test]
+    fn the_temporaries_codes() {
+        use crate::enums::SkillId;
+        let p = PlayerData::new([6, 3, 3, 4, 8], SkillSet::EMPTY, crate::props::PropSet::EMPTY);
+        let d = temp::apply(&p, temp::MA_DOWN | temp::AV_UP).unwrap();
+        assert_eq!(d.stats, [5, 3, 3, 4, 9]);
+        let d = temp::apply(&p, temp::STAB | temp::MIGHTY_BLOW | temp::LONER | temp::PRO).unwrap();
+        assert!(d.has_skill(SkillId::Stab) && d.has_skill(SkillId::MightyBlow) && d.has_skill(SkillId::Pro));
+        assert_eq!((d.loner, d.mighty_blow), (2, 1));
+        let capped = PlayerData::new([1, 3, 3, 4, 11], SkillSet::EMPTY, crate::props::PropSet::EMPTY);
+        assert_eq!(temp::apply(&capped, temp::MA_DOWN | temp::AV_UP).unwrap().stats, [1, 3, 3, 4, 11]);
+        // A trained skill with its default value; one a rule reads the value of: none.
+        let d = temp::apply(&p, (SkillId::Loner as u16 + 1) << temp::TRAINED_SHIFT).unwrap();
+        assert_eq!(d.loner, 4);
+        assert!(temp::apply(&p, (SkillId::DirtyPlayer as u16 + 1) << temp::TRAINED_SHIFT).is_none());
+        // Bad Habits next to a trained Loner: two values, none.
+        assert!(temp::apply(&p, temp::LONER | (SkillId::Loner as u16 + 1) << temp::TRAINED_SHIFT).is_none());
+        let mut r = Raise::NONE;
+        r.zap_plain = 1 << 3;
+        let r = r.with_temp(3, temp::STAB).with_temp(3, temp::PRO).with_temp(4, temp::STAB);
+        assert_eq!((r.temps[3], r.temps[4], r.zap_plain), (temp::STAB | temp::PRO, 0, 0));
+        assert!(r.temps_known(3) && !r.temps_known(4));
+    }
 
     #[test]
     fn a_test_writes_a_player_of_its_own_position_only() {

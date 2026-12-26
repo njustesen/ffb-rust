@@ -280,6 +280,7 @@ fn scalars(h: &mut H, pos: &Position) {
         g.fouling_frenzy[1],
         g.under_scrutiny[0],
         g.under_scrutiny[1],
+        g.using_blast_it,
     ];
     let mut bits = 0u64;
     let mut i = 0;
@@ -837,6 +838,7 @@ mod tests {
             ("pass result", |g| g.pos.g.pass_result = crate::state::pass_result::FUMBLE),
             ("interceptor", |g| g.pos.g.interceptor = 41),
             ("interceptor chosen", |g| g.pos.g.interceptor_chosen = true),
+            ("using Blast It", |g| g.pos.g.using_blast_it = true),
             ("pass old turn mode", |g| g.pos.g.pass_old_turn_mode = Some(TurnMode::Regular)),
             ("original bombardier", |g| g.pos.g.original_bombardier = 3),
             ("throw two bombs", |g| g.pos.g.throw_two_bombs = Some(false)),
