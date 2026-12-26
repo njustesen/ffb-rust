@@ -1850,6 +1850,7 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         // The block-die skill re-rolls (`StepBlockRoll::handle_command`; the bb2025 step does
         // not read Brawler's target).
         EngineAction::UseBrawler { .. } => Some(Action::new(act::USE_BRAWLER, 0, 0)),
+        EngineAction::UseHatred => Some(Action::new(act::USE_HATRED, 0, 0)),
         EngineAction::UseProReRollForBlock { die_index } => {
             Some(Action::new(act::USE_PRO_BLOCK, i16::try_from(*die_index).ok()?, 0))
         }

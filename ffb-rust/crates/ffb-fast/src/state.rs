@@ -334,6 +334,14 @@ pub struct PlayerData {
     /// property `canRerollSingleSkull`. Bits as in `get_even`; a keyword no player of the
     /// match has has none (it takes nothing away).
     pub hates: u64,
+    /// What the block's Hatred re-roll reads of the player as the attacker
+    /// (`evaluateHatredAvailability` of StepBlockRoll and StepBlockRollMultiple): the value of
+    /// his skill with `canRerollSingleSkull`, without the temporary ones, in lower case, holds
+    /// the defender's keyword (its lower-case name) as a substring. Bits as in `get_even`: the
+    /// official keywords and the held custom keywords of the match whose name the value holds,
+    /// and [`keyword::UNHELD`] for any non-empty value (a keyword that is not held could be in
+    /// it: [`PlayerData::hatred_of`]). 0 without such a skill or with an empty value.
+    pub hatred: u64,
     /// The keywords of the player's position, each as `Keyword::for_name` reads it: bits as in
     /// `get_even`, with [`keyword::UNHELD`] for one that is not held. What
     /// `SkillMechanic::animosity_exists` reads of the catcher.
@@ -382,6 +390,7 @@ impl PlayerData {
         niggling: 0,
         get_even: 0,
         hates: 0,
+        hatred: 0,
         keywords: 0,
         animosity: 0,
         animosity_all: false,
@@ -412,6 +421,7 @@ impl PlayerData {
             niggling: 0,
             get_even: 0,
             hates: 0,
+            hatred: 0,
             keywords: 0,
             animosity: 0,
             animosity_all: false,
@@ -440,6 +450,21 @@ impl PlayerData {
     #[inline]
     pub const fn skills(&self) -> &SkillSet {
         &self.skills
+    }
+
+    /// `hatredPresent` of `evaluateHatredAvailability` with this player as the attacker: one of
+    /// the defender's keywords is in the value of his Hatred ([`PlayerData::hatred`]). `None`:
+    /// not decided, a keyword of the defender that is not held could be.
+    #[inline]
+    pub const fn hatred_of(&self, defender: &PlayerData) -> Option<bool> {
+        let both = self.hatred & defender.keywords;
+        if both & !keyword::UNHELD != 0 {
+            Some(true)
+        } else if both & keyword::UNHELD != 0 {
+            None
+        } else {
+            Some(false)
+        }
     }
 
     #[inline]

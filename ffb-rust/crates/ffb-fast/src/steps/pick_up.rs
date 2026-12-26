@@ -35,7 +35,9 @@
 //! Unported: a failed roll of a picker with Consummate Professional (the modifier options of
 //! the dialog); an offer `crate::reroll` does not decide; an accepted re-roll that is not the
 //! team re-roll (a single-die skill, Pro, the mascot); every command but the two re-roll
-//! answers and the pick-up choice; a failed roll of a picker who is not the acting player.
+//! answers and the pick-up choice; a failed roll of a picker who is not the acting player
+//! (the player on the ball after Trickster) where a dialog or Sure Hands could follow (held:
+//! no re-roll of any kind for him, the failure).
 //!
 //! The picker is the player on the ball (PLAYER_ON_BALL_ID, which Trickster publishes), else
 //! the acting player.
@@ -206,9 +208,25 @@ fn pick_up<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secu
             return Flow::Next;
         }
         // `offer_rescue`. For a picker who is not the acting player (the player on the ball
-        // after Trickster) the re-roll skill and the dialog are his: not held.
+        // after Trickster) the re-roll skill and the dialog are his. Held: no prompt at all,
+        // the failure. That is a pick-up that is not Secure the Ball, no Consummate
+        // Professional (`find_options` empty), no skill that re-rolls the pick-up
+        // (`find_player_reroll_source`: Sure Hands, used or not), no unused single-die skill,
+        // and neither the team re-roll nor the mascot listed (`team_offer_any`); Pro is the
+        // acting player's only. Anything else is not held.
         if slot != ctx.pos.acting.slot {
-            return Flow::Unported;
+            let pos = &ctx.pos;
+            let p = &pos.players[slot as usize];
+            if secure
+                || p.has_skill(SkillId::ConsummateProfessional)
+                || p.has_skill(SkillId::SureHands)
+                || reroll::has_unused_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
+                || reroll::team_offer_any(pos, slot) != Offer::None
+            {
+                return Flow::Unported;
+            }
+            reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::PICK_UP);
+            return fail_pick_up(e, fx, false);
         }
         reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::PICK_UP);
         let used = e.p[STATE] & USED != 0;
@@ -727,7 +745,7 @@ mod tests {
 
     /// step_pick_up.rs `pickup_player_id` (the override first) and the Trickster's optional
     /// pick-up: the player on the ball picks up; CLIENT_PICK_UP_CHOICE sets `attemptPickUp`.
-    /// His failed roll is not held.
+    /// His failed roll is held where no dialog is raised.
     #[test]
     fn the_player_on_the_ball_picks_up() {
         let on_ball_entry = || {
@@ -752,9 +770,27 @@ mod tests {
         let mut e = on_ball_entry();
         assert_eq!(command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut Fx::new()), Flow::Next);
         assert_eq!((c.dice.main_calls(), c.pos.g.ball_moving), (1, false));
-        // A 2: his rescue is not held.
+        // A 2 by a player of the other team without a re-roll skill: `offer_rescue` raises no
+        // dialog (no team re-roll, no mascot, no Pro for him), the failure of the optional
+        // pick-up: the next step, FEEDING_ALLOWED false and the mode, no END_TURN.
         let mut c = rig(&[2]);
+        c.pos.turn[1].rerolls = 2;
         let mut e = on_ball_entry();
-        assert_eq!(command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut Fx::new()), Flow::Unported);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut fx), Flow::Next);
+        assert_eq!(c.dice.main_calls(), 1);
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::FeedingAllowed, v: 0 }));
+        assert_eq!(fx.published(1), Some(Param { key: ParamKey::CatchScatterThrowInMode, v: FAILED_PICK_UP }));
+        assert!(fx.published(2).is_none());
+        // With Sure Hands (used at once, `find_player_reroll_source`), a single-die skill, or
+        // Consummate Professional: not held.
+        for skill in [SkillId::SureHands, SkillId::ThinkingMansTroll, SkillId::ConsummateProfessional] {
+            let mut c = rig(&[2]);
+            let mut skills = crate::state::SkillSet::EMPTY;
+            skills.insert(skill);
+            c.pos.players[40].set_skills(skills);
+            let mut e = on_ball_entry();
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut Fx::new()), Flow::Unported, "{skill:?}");
+        }
     }
 }

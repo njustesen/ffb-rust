@@ -774,6 +774,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             | crate::rules::act::USE_PRO_BLOCK
             | crate::rules::act::USE_SINGLE_BLOCK_DIE
             | crate::rules::act::USE_MULTI_BLOCK_DICE
+            | crate::rules::act::USE_HATRED
     ) && e.step != StepId::BlockRoll
     {
         return Flow::Unported;

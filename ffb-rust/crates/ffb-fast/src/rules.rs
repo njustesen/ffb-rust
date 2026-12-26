@@ -259,6 +259,8 @@ pub mod act {
     /// StepDauntlessMultiple, StepFoulAppearanceMultiple and StepBlockRollMultiple (a command it
     /// does not read: the step runs again) take it.
     pub const RE_ROLL_FOR_TARGET: u8 = 82;
+    /// `Action::UseHatred` (CLIENT_USE_HATRED): no operands. Only `StepBlockRoll` takes it.
+    pub const USE_HATRED: u8 = 83;
     // (90-99: the star set's hand-backs, 12-26.)
     /// `Action::FuriousOutburstSquare { coord }`: `a` its `Coord::pack`. Only
     /// StepFirstMoveFuriousOutburst and StepSecondMoveFuriousOutburst take it.

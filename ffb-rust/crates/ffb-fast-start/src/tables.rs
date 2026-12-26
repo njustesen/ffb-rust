@@ -37,6 +37,9 @@ pub struct Proto {
     pub get_even: &'static [Kw],
     /// The parts of the player's Hatred values (only with `canRerollSingleSkull`).
     pub hates: &'static [Kw],
+    /// The value of his skill with `canRerollSingleSkull` without the temporary ones, "" for
+    /// none (`PlayerData::hatred`, `game_start::hatred_bits`).
+    pub hatred: &'static str,
     /// The player has a skill with `hasToRollToPassBallOn`.
     pub animosity: bool,
     /// One of its values is "all".

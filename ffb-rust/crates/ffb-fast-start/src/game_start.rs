@@ -110,6 +110,7 @@ pub fn player_data(proto: &Proto, slots: &Slots) -> PlayerData {
             d.hates |= 1u64 << i;
         }
     }
+    d.hatred = hatred_bits(proto.hatred, &slots.customs);
     for k in proto.keywords {
         d.keywords |= slots.keyword(k).map_or(unheld, |i| 1u64 << i);
     }
@@ -129,6 +130,31 @@ pub fn player_data(proto: &Proto, slots: &Slots) -> PlayerData {
     d.loner = proto.loner;
     d.star = proto.star;
     d
+}
+
+/// `PlayerData::hatred` of a player whose skill with `canRerollSingleSkull` has the value
+/// `value` (without the temporary ones; "" for none), in a match with the custom keywords
+/// `customs` (`SlotMap::customs`): `evaluateHatredAvailability` tests whether the value in lower
+/// case holds the defender's keyword in lower case, and a keyword of a position is its
+/// official name or its custom key in any case (the bridge refuses one that is not,
+/// `convert::player_data`). [`keyword::UNHELD`] for any non-empty value.
+pub fn hatred_bits(value: &str, customs: &[String]) -> u64 {
+    let v = value.to_lowercase();
+    if v.is_empty() {
+        return 0;
+    }
+    let mut bits = keyword::UNHELD;
+    for (i, n) in keyword::NAMES.iter().enumerate() {
+        if v.contains(&n.to_lowercase()) {
+            bits |= 1u64 << i;
+        }
+    }
+    for (j, c) in customs.iter().enumerate().take(keyword::CUSTOMS) {
+        if v.contains(c.as_str()) {
+            bits |= 1u64 << (keyword::OFFICIAL + j);
+        }
+    }
+    bits
 }
 
 /// The player modifier of a stat increase (bb2025: the bb2020 AG, PA, ST modifiers and the
@@ -721,6 +747,18 @@ mod tests {
     /// `new_full_pregame` of the lineman teams: the players boxed home then away in list order
     /// (`util_box.rs` `box_all_players_at_game_start`), the start sequence rolls two d3 and two
     /// d6 and stops at the coin toss with the game ACTIVE.
+    /// `evaluateHatredAvailability`'s `hated.contains(keyword.to_lowercase())`: a keyword name is
+    /// found inside a longer value ("Elf" in "High Elf"), a custom key too, any case; an empty
+    /// value hates nothing.
+    #[test]
+    fn hatred_bits_are_the_keywords_inside_the_value() {
+        let customs = ["dark elf".to_string()];
+        assert_eq!(hatred_bits("High Elf;DARK ELF", &customs), keyword::UNHELD | 1 << 11 | 1 << keyword::OFFICIAL);
+        assert_eq!(hatred_bits("Undead", &customs), keyword::UNHELD | 1 << 36);
+        assert_eq!(hatred_bits("troll slayer", &[]), keyword::UNHELD | 1 << 35);
+        assert_eq!(hatred_bits("", &customs), 0);
+    }
+
     #[test]
     fn the_lineman_game_starts_at_the_coin_toss() {
         let home = TeamSpec::lineman("home", "lineman");

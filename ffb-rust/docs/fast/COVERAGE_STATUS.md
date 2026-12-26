@@ -6,6 +6,50 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-26 Hatred, the Pro skeleton's Regeneration, the Trickster pick-up (fast-core lane m25)
+
+Ported: Hatred. Whether it is offered (`evaluateHatredAvailability`: the value of the Hatred
+skill without the temporary ones, in lower case, contains a keyword of the defender in lower
+case) is a new static player-table field `PlayerData::hatred` (the keyword bits found inside the
+value, `UNHELD` when the value is not empty; `game_start::hatred_bits`, written by the bridge's
+converter, the start crate and `start_gen` into data25) read by `PlayerData::hatred_of`. The
+multiple block's `StepBlockRollMultiple` lists the Hatred source against the game's defender;
+the single block's `StepBlockRoll` takes CLIENT_USE_HATRED (new action kind `act::USE_HATRED` =
+83; source "Hatred" = `src::HATRED` 9; `use_reroll`, then one die in place of the first Skull,
+nothing marked). The apothecary's failed Regeneration no longer holds Pro (the passive
+Regeneration re-roll of the newest revision is never offered to Pro), so the Pro skeletons'
+casualties play on. A Trickster's pick-up by the player on the ball who is not the acting
+player (`StepPickUp` on PickUpChoice): the failed pick-up with no re-roll of any kind ends as
+the acting player's does; with a skill or team re-roll it is still handed back. New refusal: a
+match with a Hatred whose players carry a keyword that is not its name or key in some case
+(`convert::position_of`; never seen in the sets).
+
+Runs `m25_<set>` on the final code (`--ledger --cache D:/ffb_fast/cache2`, 6 threads, `--agent
+both`, each set with its flags; every recording reconverted, the player table changed): 0
+differences, 0 panics everywhere.
+
+| set | games | OUTs m24 | OUTs m25 |
+|---|---|---|---|
+| full | 13,612 | 0 | 0 |
+| bias | 492 | 2 | 1 (BlockChainsaw) |
+| skill_dir | 862 | 16 | 11 (Monstrous Mouth 6, AnimalSavagery, Jump, ApothecaryMultiple 3) |
+| options | 1,000 | 2 | 2 (BlockChainsaw, InitScatterPlayer) |
+| star | 6,560 | 122 | 120 |
+| inducement | 200 | 7 | 7 |
+| inducement_same | 20 | 1 | 1 (TrapDoor) |
+| forced | 720 | 22 | 16 (Apothecary 5 and BlockRollMultiple 1 gone) |
+| forced2 | 760 | 1,186 | 1,185 |
+| options2 | 280 | 170 | 170 (BuyInducements 160) |
+
+Ledger (`m25_ledger.tsv`): steps 164 / 178, skills 149 / 176, options 102 / 103, stars 63 / 63,
+inducements 16 / 17, prayers 16 / 16, kick-off results 11 / 11, prompts never native 5 → 4
+of 88; Hatred handed back 4 → 1, Regeneration 38 → 16. Stand-alone full matrix
+(`m25_standalone_full`): 13,612 games, 0 differences, 0 OUTs, 0 panics, 123 stops.
+`--cache-confirm` on inducement_same: 20 confirmed, 0 mismatches. Speed (lineman v lineman,
+seeds 1-20, ×100): apply_mean 141.8 / 184.3 ns (the engine slowed by the same 17 % in the
+second run: machine load), FASTPATH 87.5 %, 0 mismatches; sizes unchanged (Position 4,520,
+Machine 3,368, Ctx 4,648).
+
 ## 12-26 The options cluster: overtime, penalty shoot-out, Dedicated Fans, Right Stuff, spiked ball
 
 The end of the game with overtime (`StepEndTurn::push_next_sequence`, bb2025): a draw at the end

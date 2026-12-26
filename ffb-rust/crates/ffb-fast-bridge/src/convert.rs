@@ -524,6 +524,14 @@ fn remake(t: &Table, raise: &ffb_fast::players::Raise) -> Option<Players> {
 
 /// The engine's game as a fast-core position.
 pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
+    // `evaluateHatredAvailability` compares `keyword.to_lowercase()`, the fast core the keyword
+    // (`PlayerData::hatred`): the same while every keyword is its name or key in some case.
+    let players = || game.team_home.players.iter().chain(game.team_away.players.iter());
+    if players().any(|p| !hatred_value(p).is_empty()) {
+        if let Some(k) = players().flat_map(|p| p.keywords.iter()).find(|k| !canonical_keyword(k)) {
+            return Err(format!("keyword {k:?} is not its name or key in some case (the Hatred test)"));
+        }
+    }
     let fm = &game.field_model;
     if fm.carried_player.is_some() {
         return Err("a carried player".into());
@@ -1454,6 +1462,25 @@ const GRANTS: [ffb_model::enums::SkillId; 4] = [
     ffb_model::enums::SkillId::Incorporeal,
 ];
 
+/// A keyword of a position as `evaluateHatredAvailability` compares it (`k.to_lowercase()`) is
+/// what the fast core compares (`game_start::hatred_bits`): its official name or its custom
+/// key, in some case (not blank, no spaces around it).
+pub fn canonical_keyword(k: &str) -> bool {
+    let lower = k.to_lowercase();
+    match newest_keyword(k) {
+        ffb_model::enums::Keyword::CUSTOM(c) => lower == c.key(),
+        o => lower == o.get_name().to_lowercase(),
+    }
+}
+
+/// The value `evaluateHatredAvailability` reads: of the player's skill with
+/// `canRerollSingleSkull`, the value without the temporary ones ("" for none).
+pub fn hatred_value(p: &ffb_model::model::player::Player) -> String {
+    p.skill_id_with_property(ffb_model::model::property::named_properties::NamedProperties::CAN_REROLL_SINGLE_SKULL)
+        .and_then(|h| p.skill_value_excluding_temporary_ones(h))
+        .unwrap_or_default()
+}
+
 /// [`player_data`] without the refusal of a tracked skill enhancement.
 fn player_data_with_enhancements(p: &ffb_model::model::player::Player, map: &SlotMap) -> Result<PlayerData, String> {
     let stats = [
@@ -1513,6 +1540,8 @@ fn player_data_with_enhancements(p: &ffb_model::model::player::Player, map: &Slo
     for k in &p.keywords {
         d.keywords |= map.keyword(k).map_or(unheld, |i| 1u64 << i);
     }
+    // `evaluateHatredAvailability`: the attacker's value against the defender's keywords.
+    d.hatred = ffb_fast_start::game_start::hatred_bits(&hatred_value(p), &map.customs);
     if let Some(animosity) =
         p.skill_id_with_property(ffb_model::model::property::named_properties::NamedProperties::HAS_TO_ROLL_TO_PASS_BALL_ON)
     {
@@ -2148,6 +2177,55 @@ mod tests {
             }
         }
         assert!(rolls > 40 && rolls < 3 * 9 * 7 - 20, "{rolls}");
+    }
+
+    /// bb2025 `StepBlockRoll` / `StepBlockRollMultiple` `evaluateHatredAvailability`'s
+    /// `hatredPresent` (the value of the Hatred skill without the temporary ones, in lower case,
+    /// contains a keyword of the defender in lower case) for every value and keyword list tried:
+    /// `PlayerData::hatred_of` of the converted players gives it, or `None` only for a keyword no
+    /// player of the match holds. A keyword that is not its name or key refuses the game.
+    #[test]
+    fn the_hatred_bits_answer_as_the_engines_test() {
+        use ffb_model::model::skill_def::SkillWithValue;
+        let g = new_oracle_game(3, "lineman", "lineman");
+        let values: [Option<&str>; 7] = [None, Some(""), Some("Undead"), Some("high ELF;Dwarf"), Some("Slann"), Some("trollslayer"), Some("Big Guy")];
+        let keyword_lists: [&[&str]; 6] = [&[], &["Undead"], &["Elf", "Lineman"], &["slann"], &["Dwarf", "Troll"], &["Big Guy"]];
+        let mut present = 0;
+        for value in values {
+            for keywords in keyword_lists {
+                for temporary in [false, true] {
+                    let mut game = g.game().clone();
+                    game.team_away.players[0].keywords = vec!["Slann".into()];
+                    let attacker = &mut game.team_home.players[1];
+                    if let Some(v) = value {
+                        attacker.starting_skills.push(SkillWithValue::with_value(ffb_model::enums::SkillId::Hatred, v));
+                    }
+                    if temporary {
+                        attacker.temporary_skills.push(SkillWithValue::with_value(ffb_model::enums::SkillId::Hatred, "Lineman"));
+                    }
+                    game.team_away.players[2].keywords = keywords.iter().map(|k| k.to_string()).collect();
+                    let a = &game.team_home.players[1];
+                    let hated = a
+                        .skill_id_with_property(ffb_model::model::property::named_properties::NamedProperties::CAN_REROLL_SINGLE_SKULL)
+                        .and_then(|h| a.skill_value_excluding_temporary_ones(h))
+                        .unwrap_or_default()
+                        .to_lowercase();
+                    let want = game.team_away.players[2].keywords.iter().any(|k| !hated.is_empty() && hated.contains(&k.to_lowercase()));
+                    let map = SlotMap::of(&game).unwrap();
+                    let pos = position_of(&game, &map).unwrap();
+                    let got = pos.players[1].hatred_of(&pos.players[34]);
+                    assert_eq!(got, Some(want), "value {value:?} temporary {temporary} defender {keywords:?}");
+                    present += want as u32;
+                }
+            }
+        }
+        assert!(present >= 8, "{present}");
+        // A keyword in another case than its name or key, with a Hatred in the match.
+        let mut game = g.game().clone();
+        game.team_home.players[1].starting_skills.push(SkillWithValue::with_value(ffb_model::enums::SkillId::Hatred, "Elf"));
+        game.team_away.players[2].keywords = vec![" Elf".into()];
+        let map = SlotMap::of(&game).unwrap();
+        assert!(position_of(&game, &map).err().is_some_and(|e| e.contains("the Hatred test")));
     }
 
     #[test]

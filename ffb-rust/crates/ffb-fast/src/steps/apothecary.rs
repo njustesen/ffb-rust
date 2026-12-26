@@ -30,7 +30,8 @@
 //! - a poisoned player (the flags belong to steps that are not ported);
 //! - a failed Regeneration roll (the roll itself is ported: one **D6**, 4 or more makes the
 //!   casualty a RESERVE in his box and no apothecary is asked) when a re-roll could be offered
-//!   by a skill or Pro, or the offer is not decided here. (The offer of the team re-roll alone
+//!   by a single-die skill, or the offer is not decided here (Pro is never listed: REGENERATION
+//!   is a passive re-roll action at the newest revision). (The offer of the team re-roll alone
 //!   is ported: the step waits before the regeneration mark, `failed_regeneration_asks`;
 //!   declined, it goes on; used, the source is spent and a fresh die rolled. The offer of the
 //!   team's REGENERATION inducement, which comes first, is ported: WAIT_FOR_IGOR_USE, answered
@@ -605,25 +606,22 @@ fn igor_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, mut injury:
 /// with usage REGENERATION left (`regeneration_inducement_type`), and
 /// `ask_for_reroll_if_available_for(player, "REGENERATION")` raises no prompt. No skill
 /// re-rolls that action, so its terms are: an unused skill of the player that re-rolls a
-/// single die once per period; then, for a player of the re-roll team only, the team re-roll,
-/// the Team Mascot and Pro. `false`: one of them could be offered, or it is not decided here
-/// (`reroll::team_offer_any`; Pro is not looked into).
+/// single die once per period; then, for a player of the re-roll team only, the team re-roll
+/// and the Team Mascot. Pro is never listed: REGENERATION is a passive re-roll action at the
+/// newest revision (`is_passive_re_roll_action` with REGENERATION_RE_ROLL_SOURCES). `false`:
+/// one of them could be offered, or it is not decided here (`reroll::team_offer_any`).
 fn failed_regeneration_passes(pos: &Position, defender: Slot) -> bool {
-    let p = &pos.players[defender as usize];
     pos.turn[!is_home_slot(defender) as usize].inducements & ind::REGENERATION == 0
         && !has_unused_skill_with(pos, defender, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
-        && !p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
         && team_offer_any(pos, defender) == Offer::None
 }
 
 /// After a failed Regeneration roll the re-roll prompt is raised, and by nothing but the team
 /// re-roll or the Team Mascot (`reroll::team_offer_any` is `Asked`): no Regeneration
-/// inducement (it is offered first), no single-die re-roll skill and no Pro.
+/// inducement (it is offered first) and no single-die re-roll skill (Pro is never listed).
 fn failed_regeneration_asks(pos: &Position, defender: Slot) -> bool {
-    let p = &pos.players[defender as usize];
     pos.turn[!is_home_slot(defender) as usize].inducements & ind::REGENERATION == 0
         && !has_unused_skill_with(pos, defender, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
-        && !p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
         && team_offer_any(pos, defender) == Offer::Asked
 }
 
@@ -1106,6 +1104,21 @@ mod tests {
         let mut fx = Box::new(Fx::new());
         assert_eq!(command(&mut c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
         assert_eq!(c.dice.main_calls(), 1);
+        assert_eq!(c.pos.board.state(P).map(|s| s.base()), Some(BADLY_HURT));
+        // The engine's `bb2025_excludes_the_passive_swoop_actions_from_the_pro_offer` (REGENERATION from
+        // REGENERATION_RE_ROLL_SOURCES): the acting player with Pro, no team re-roll left: no
+        // prompt, the casualty is applied at once.
+        let mut c = regenerating(&[3]);
+        c.pos.g.home_playing = true;
+        c.pos.turn[0].rerolls = 0;
+        let mut skills = crate::state::SkillSet::EMPTY;
+        skills.insert(crate::enums::SkillId::Regeneration);
+        skills.insert(crate::enums::SkillId::Pro);
+        c.pos.players[P as usize].set_skills(skills);
+        c.pos.acting.slot = P;
+        c.pos.acting.flags |= crate::state::ap::HAS_MOVED;
+        let (_, flow) = started(&mut c, result_of(BADLY_HURT));
+        assert_eq!((flow, c.dice.main_calls()), (Flow::Next, 1));
         assert_eq!(c.pos.board.state(P).map(|s| s.base()), Some(BADLY_HURT));
         // Used (the engine's `accepted_regen_reroll_spends_trr_and_rolls_fresh`):
         // the team re-roll is spent and a fresh die of 4 or more saves the player; a failed

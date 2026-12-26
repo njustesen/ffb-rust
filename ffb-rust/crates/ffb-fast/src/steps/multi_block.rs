@@ -21,10 +21,9 @@
 //! re-roll to offer) is ported for its decline (`act::RE_ROLL_FOR_TARGET`, no source).
 //!
 //! Unported (the step hands back): a re-roll used in the hook's dialog, the Indomitable dialog of
-//! StepDoubleStrength, the re-roll commands of StepBlockRollMultiple and a Hatred carrier there
-//! (the engine lists Hatred when the skill's value, lower case, contains one of the current
-//! defender's keywords as a substring: neither `PlayerData::hates` nor the keyword bits say that),
-//! and of StepApothecaryMultiple a Regeneration roll, a Bretonnian Pastries offer, an apothecary
+//! StepDoubleStrength, the re-roll commands of StepBlockRollMultiple (Hatred is listed there by
+//! `PlayerData::hatred_of` against the game's defender; a keyword that is not held leaves it
+//! undecided), and of StepApothecaryMultiple a Regeneration roll, a Bretonnian Pastries offer, an apothecary
 //! to offer, a keyword question, two Getting Even pushes, a raise with a choice.
 
 use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
@@ -837,10 +836,17 @@ pub mod block_roll_multiple {
         let Some((team, single, pro)) = availability(&ctx.pos, actor) else { return Flow::Unported };
         let p = &ctx.pos.players[actor as usize];
         let brawler = p.has_prop(prop::CAN_REROLL_SINGLE_BOTH_DOWN);
-        // Hatred is listed by the defender's keywords: not ported.
-        if p.has_prop(prop::CAN_REROLL_SINGLE_SKULL) {
-            return Flow::Unported;
-        }
+        // `evaluateHatredAvailability`: the value of the actor's Hatred holds a keyword of the
+        // game's defender (`PlayerData::hatred_of`); undecided with a keyword that is not held.
+        let defender = ctx.pos.g.defender;
+        let hatred = if defender == NO_SLOT {
+            false
+        } else {
+            match p.hatred_of(&ctx.pos.players[defender as usize]) {
+                Some(h) => h,
+                None => return Flow::Unported,
+            }
+        };
         let consummate = p.has_prop(prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD);
         let mut sources = 0;
         if team {
@@ -854,6 +860,9 @@ pub mod block_roll_multiple {
         }
         if brawler {
             sources |= src::BRAWLER;
+        }
+        if hatred {
+            sources |= src::HATRED;
         }
         if consummate {
             sources |= src::CONSUMMATE;
@@ -1434,6 +1443,45 @@ mod tests {
         assert_eq!(e.p[ROLL] & src::ALL, 0);
         assert_ne!(e.p[ROLL + 1] & src::TRR, 0);
         assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK_CHOICE, 0, 0), &mut Fx::new()), Flow::Next);
+    }
+
+    /// step_block_roll_multiple.rs `hatred_is_listed_only_against_a_hated_keyword`: Hatred
+    /// ("Undead") joins the rolls' sources only when the game's defender has the keyword, and it
+    /// stays with a skull; a defender keyword that is not held leaves it undecided.
+    #[test]
+    fn hatred_is_listed_only_against_a_hated_keyword() {
+        use block_roll_multiple::*;
+        use crate::state::keyword;
+        const UNDEAD: u64 = 1 << 36;
+        const LINEMAN: u64 = 1 << 18;
+        assert_eq!((keyword::NAMES[36], keyword::NAMES[18]), ("Undead", "Lineman"));
+        for (kw, listed) in [(LINEMAN, Some(false)), (UNDEAD, Some(true)), (keyword::UNHELD, None)] {
+            // ST 5 (3) against two ST 2 who assist each other: one die each, two skulls.
+            let mut c = game(&[1, 1]);
+            c.pos.players[ATT as usize] = player(5, &[SkillId::Hatred]);
+            c.pos.players[ATT as usize].hatred = keyword::UNHELD | UNDEAD;
+            for d in [D1, D2] {
+                c.pos.players[d as usize] = player(2, &[]);
+                c.pos.players[d as usize].keywords = kw;
+            }
+            c.pos.turn[0].rerolls = 0;
+            c.pos.g.home_playing = true;
+            c.pos.g.defender = D1;
+            let mut e = Entry::new(StepId::BlockRollMultiple);
+            set_param(&mut e, &Param { key: ParamKey::BlockTargets, v: pair_of(D1, D2) as i32 });
+            let flow = start(&mut c, &mut e, &mut Fx::new());
+            if reroll::team_available(&c.pos, ATT).is_none() {
+                assert_eq!(flow, Flow::Unported);
+                continue;
+            }
+            match listed {
+                None => assert_eq!(flow, Flow::Unported),
+                Some(l) => {
+                    assert_eq!(flow, Flow::Continue);
+                    assert_eq!((e.p[ROLL] & src::HATRED != 0, e.p[ROLL + 1] & src::HATRED != 0), (l, l), "{kw:#x}");
+                }
+            }
+        }
     }
 
     /// `execute_multiple` with Foul Appearance: every target failed and the label set → the
