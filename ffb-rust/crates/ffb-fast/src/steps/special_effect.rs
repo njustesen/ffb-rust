@@ -20,8 +20,13 @@
 //! the mode SPECIAL_EFFECT, no attacker) goes out in a plain steady-footing context
 //! (`Sfc::Drop`, eligible for Safe Pair of Hands); no END_TURN.
 //!
-//! Unported, each at its branch: the effects other than the bomb and the fireball (lightning,
-//! zap); an injury `injury::handle_fireball` or `injury::handle_bomb` does not hold.
+//! The zap (12-26): one d6 with `rollForEffect`, a 6 or above 1 and at least the player's
+//! strength; the player becomes the frog ([`zapped`], a remade players' table), the ball on his
+//! square scatters, a standing player of the acting team ends the turn ([`zap_player`]).
+//!
+//! Unported, each at its branch: lightning (dead in bb2025: no spell carries it); a zap of a
+//! player with something temporary or an overlay entry, or whose table cannot be remade; an
+//! injury `injury::handle_fireball` or `injury::handle_bomb` does not hold.
 //!
 //! Payload: the failure label, the player (slot + 1), `rollForEffect`, the effect (its index in
 //! [`seqs::special_effect_key::NAMES`] + 1, 0 = none).
@@ -36,7 +41,8 @@ use crate::rules::Ctx;
 use crate::seqs::special_effect_key;
 use crate::stack::Entry;
 use crate::geom::Coord;
-use crate::state::{opt, Position};
+use crate::state::{opt, PlayerData, Position};
+use crate::steps::catch_scatter_throw_in::mode as catch_mode;
 use crate::steps::{Field, FieldKind, NO_PLAYER};
 
 pub const GOTO_ON_FAILURE: usize = 0;
@@ -65,18 +71,25 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let is_standing = state.map_or(true, |s| !s.is_prone_or_stunned());
     let was_active = state.is_some_and(|s| s.is_active());
     let fireball = e.p[EFFECT] == special_effect_key::FIREBALL as i16 + 1;
+    let zap = e.p[EFFECT] == special_effect_key::ZAP as i16 + 1;
     if e.p[FLAGS] & F_ROLL_FOR_EFFECT != 0 {
         let roll = ctx.dice.d6(RollKind::Other);
-        // `is_special_effect_successful`: the bomb and the fireball on 4 or more.
-        if e.p[EFFECT] != special_effect_key::BOMB as i16 + 1 && !fireball {
+        // `is_special_effect_successful`: the bomb and the fireball on 4 or more; the zap on a 6,
+        // or above 1 and at least the player's strength.
+        let success = if zap {
+            roll == 6 || (roll > 1 && roll >= ctx.pos.players[slot as usize].stats[crate::state::stat::ST] as i32)
+        } else if e.p[EFFECT] == special_effect_key::BOMB as i16 + 1 || fireball {
+            roll >= 4
+        } else {
             return Flow::Unported;
-        }
-        if roll < 4 {
+        };
+        if !success {
             return Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8));
         }
     }
     match e.p[EFFECT] {
         0 => return Flow::Next,
+        _ if zap => return zap_player(ctx, slot, is_standing, fx),
         v if v == special_effect_key::BOMB as i16 + 1 => {}
         _ if fireball => {
             // `InjuryTypeFireball`; the context `DropPlayerContext::with_injury(result, player,
@@ -106,6 +119,64 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let Some(injury) = handle_bomb(ctx, slot, if for_spp { bomber } else { NO_SLOT }) else { return Flow::Unported };
     let causes_turnover = causes_turnover(&ctx.pos, slot, is_standing);
     fx.publish(ParamKey::SteadyFootingContext, Sfc::DropFromBomb { injury, was_active, causes_turnover }.pack());
+    Flow::Next
+}
+
+/// The player `p` zapped (`Game::add_zapped_player`): the bb2025 frog's stats (MA 5, ST 1,
+/// AG 2, PA 0, AV 5) and skills (Dodge, No Ball, Titchy, Stunty, Very Long Legs, Leap: his own
+/// starting and extra skills gone), no keywords, no lineman, no thrall; his niggling injuries,
+/// his type and (none here: [`Raise::zap_plain`](crate::players::Raise::zap_plain)) his
+/// temporary skills, properties and modifiers stay. The per-player values of skills he no
+/// longer has go back to what a player without them reads.
+pub fn zapped(p: &PlayerData) -> PlayerData {
+    use crate::enums::SkillId;
+    let mut skills = crate::state::SkillSet::EMPTY;
+    for s in [SkillId::Dodge, SkillId::NoBall, SkillId::Titchy, SkillId::Stunty, SkillId::VeryLongLegs, SkillId::Leap] {
+        skills.insert(s);
+    }
+    let mut d = PlayerData::new([5, 1, 2, 0, 5], skills, crate::props::PropSet::EMPTY);
+    d.niggling = p.niggling;
+    d.star = p.star;
+    d
+}
+
+/// The ZAP branch (a player whose zap is held): the players' table with the frog in his slot
+/// (`Players::remade`), the zapped bit and the drive-end state the fast core does not hold
+/// (`drive_end_unheld`: the unzap); the ball on his square scatters
+/// (CATCH_SCATTER_THROW_IN_MODE SCATTER_BALL); standing, a player of the acting team ends the
+/// turn. Unported: a player with something temporary (`zap_plain` clear), an overlay entry, or a
+/// table that cannot be remade (a grant held, a raised player).
+fn zap_player<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, is_standing: bool, fx: &mut Fx) -> Flow {
+    let pos = &mut ctx.pos;
+    let s = slot as usize;
+    if s >= SLOTS
+        || pos.players.raise().zap_plain >> s & 1 == 0
+        || pos.g.overlay.entries().iter().any(|x| x.slot == slot)
+    {
+        return Flow::Unported;
+    }
+    let mut t: crate::players::Table = *pos.players;
+    t[s] = zapped(&t[s]);
+    let raise = *pos.players.raise();
+    let Some(players) = pos.players.remade(&t, &raise) else { return Flow::Unported };
+    pos.players = players;
+    pos.g.zapped[s / crate::board::TEAM_SLOTS] |= 1 << (s % crate::board::TEAM_SLOTS);
+    pos.g.drive_end_unheld = true;
+    let at = pos.board.coord(slot);
+    let at = if at.is_none() { Coord::new(0, 0) } else { at };
+    if pos.g.ball.is_some() && pos.g.ball == at {
+        fx.publish(ParamKey::CatchScatterThrowInMode, catch_mode::SCATTER_BALL as i32 - 1);
+    }
+    if is_standing {
+        let acting = match pos.g.turn_mode {
+            TurnMode::BombHome | TurnMode::BombHomeBlitz => is_home_slot(slot),
+            TurnMode::BombAway | TurnMode::BombAwayBlitz => !is_home_slot(slot),
+            _ => is_home_slot(slot) == pos.g.home_playing,
+        };
+        if acting {
+            fx.publish(ParamKey::EndTurn, 1);
+        }
+    }
     Flow::Next
 }
 
@@ -423,6 +494,78 @@ mod tests {
         assert_eq!(e.p[PLAYER], 0);
     }
 
+    fn zap(player: Slot, roll: bool) -> Entry {
+        let mut e = step(player, roll);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::SpecialEffectKey, v: special_effect_key::ZAP }), Recv::Pass);
+        e
+    }
+
+    fn plain(c: &mut Ctx<SeededDice>) {
+        let mut r = *c.pos.players.raise();
+        r.zap_plain = !0;
+        c.pos.players.set_raise(r);
+    }
+
+    /// `is_special_effect_successful` (ZAP: a 6, or above 1 and at least the strength) and the
+    /// ZAP arm of `execute_step`: `add_zapped_player` (the frog's stats and skills, no keywords,
+    /// the niggling injuries kept), the ball on his square scattered, END_TURN for a standing
+    /// player of the acting team.
+    #[test]
+    fn the_zap_makes_the_frog() {
+        let mut seen = [false; 2];
+        for seed in 0..40 {
+            let mut c = game(seed);
+            c.pos.g.turn_mode = TurnMode::Regular;
+            plain(&mut c);
+            c.pos.players[OPP as usize].stats[crate::state::stat::ST] = 4;
+            c.pos.players[OPP as usize].niggling = 1;
+            c.pos.players[OPP as usize].keywords = 3;
+            let before = c.pos.players[OPP as usize];
+            let roll = SeededDice::new(seed).d6(RollKind::Other);
+            let mut fx = Box::new(Fx::new());
+            let flow = start(&mut c, &mut zap(OPP, true), &mut fx);
+            if roll == 6 || (roll > 1 && roll >= 4) {
+                assert_eq!(flow, Flow::Next);
+                let p = c.pos.players[OPP as usize];
+                assert_eq!((p.stats, p.base_agility, p.base_strength, p.niggling, p.keywords, p.can_pass), ([5, 1, 2, 0, 5], 2, 1, 1, 0, false));
+                assert!(p.has_skill(SkillId::NoBall) && p.has_skill(SkillId::Stunty) && !p.has_skill(SkillId::Block));
+                assert!(crate::injury::is_zapped(&c.pos, OPP) && c.pos.g.drive_end_unheld);
+                // An opponent of the playing team: no END_TURN; not on the ball.
+                assert_eq!(fx.published(0), None);
+                seen[1] = true;
+            } else {
+                assert_eq!(flow, Flow::Goto(Label::END_SPECIAL_EFFECT));
+                assert_eq!(c.pos.players[OPP as usize], before);
+                assert!(!crate::injury::is_zapped(&c.pos, OPP));
+                seen[0] = true;
+            }
+        }
+        assert_eq!(seen, [true, true]);
+        // A standing player of the playing team on the ball: the scatter, then END_TURN.
+        let mut c = game(1);
+        c.pos.g.turn_mode = TurnMode::Regular;
+        plain(&mut c);
+        c.pos.g.ball = c.pos.board.coord(MATE);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut zap(MATE, false), &mut fx), Flow::Next);
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::CatchScatterThrowInMode, v: catch_mode::SCATTER_BALL as i32 - 1 }));
+        assert_eq!(fx.published(1), Some(Param { key: ParamKey::EndTurn, v: 1 }));
+        // The zapped player's bit is cleared: zapping him again is unported. Prone: no END_TURN.
+        assert_eq!(c.pos.players.raise().zap_plain >> MATE & 1, 0);
+        let mut c = game(1);
+        c.pos.g.turn_mode = TurnMode::Regular;
+        plain(&mut c);
+        c.pos.board.set_state(MATE, PState(PRONE));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut zap(MATE, false), &mut fx), Flow::Next);
+        assert_eq!(fx.published(0), None);
+        // A player with an overlay entry (the Dodgy Snack): unported.
+        let mut c = game(1);
+        plain(&mut c);
+        assert!(c.pos.g.overlay.add(MATE, crate::state::ov::SNACK, 0));
+        assert_eq!(start(&mut c, &mut zap(MATE, false), &mut Fx::new()), Flow::Unported);
+    }
+
     fn fireball(player: Slot, roll: bool) -> Entry {
         let mut e = step(player, roll);
         assert_eq!(
@@ -501,6 +644,27 @@ mod tests {
             }
             assert_eq!(kinds, [true, !iron_hard_skin, true]);
         }
+        // A Ball & Chain player (`handle_injury`: the failed armour places prone, so his armour
+        // is broken before the type): no armour dice, the injury roll with the +1 (7 + 1 a
+        // knock-out, made no apothecary's), and a stun made a knock-out.
+        let mut kos = 0;
+        for seed in 0..100 {
+            let mut c = game(seed);
+            let mut set = SkillSet::EMPTY;
+            set.insert(SkillId::BallAndChain);
+            c.pos.players[MATE as usize].set_skills(set);
+            assert!(c.pos.players[MATE as usize].has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL));
+            let mut d = SeededDice::new(seed);
+            let injury = d.d6(RollKind::Injury) + d.d6(RollKind::Injury);
+            let Some(i) = crate::injury::handle_fireball(&mut c, MATE) else { panic!() };
+            assert!(i.armor_broken);
+            if injury + 1 <= 9 {
+                assert_eq!(i.base, crate::pstate::KNOCKED_OUT, "{seed}");
+                assert!(!i.request, "no apothecary for a knocked-out Ball & Chain player");
+                kos += 1;
+            }
+        }
+        assert!(kos > 0);
         // The result packs and comes back.
         let i = crate::injury::Injury { defender: MATE, mode: ApothecaryMode::SpecialEffect, kind: kind::FIREBALL, ..crate::injury::Injury::FALL };
         assert_eq!(crate::injury::Injury::unpack(i.pack()), Some(i));

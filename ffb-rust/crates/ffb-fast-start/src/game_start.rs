@@ -285,6 +285,8 @@ pub fn raise_of(teams: [&TeamSpec; 2], protos: &[Vec<Proto>; 2], slots: &Slots, 
         for (i, p) in team.players.iter().enumerate() {
             let s = t * TEAM_SLOTS + i;
             r.hires.trainable_slots[s] = trainable(&protos[t][i]);
+            // `players::Raise::zap_plain`: nothing temporary on a player in the start.
+            r.zap_plain |= 1u64 << s;
             let (kind, name) = match p.pos {
                 Pos::Lineman => (0, ""),
                 Pos::Roster(k) => (team::position(k).team_kind, team::position(k).name),
@@ -440,8 +442,15 @@ pub fn option_bits(o: &Options) -> u32 {
             bits |= bit;
         }
     }
-    if o.get(id::OVERTIME_KICK_OFF_RESULTS).unwrap_or("all") == "all" {
-        bits |= opt::OVERTIME_KICKOFF_ALL;
+    match o.get(id::OVERTIME_KICK_OFF_RESULTS).unwrap_or("all") {
+        "all" => bits |= opt::OVERTIME_KICKOFF_ALL,
+        "randomBlitzOrSolidDefence" => bits |= opt::OVERTIME_KICKOFF_RANDOM,
+        "blitz" => bits |= opt::OVERTIME_KICKOFF_BLITZ,
+        "solidDefence" => bits |= opt::OVERTIME_KICKOFF_SOLID_DEFENCE,
+        _ => {}
+    }
+    if o.is_enabled(id::OVERTIME_GOLDEN_GOAL) {
+        bits |= opt::OVERTIME_GOLDEN_GOAL;
     }
     if o.is_enabled("extraMvp") {
         bits |= opt::EXTRA_MVP;

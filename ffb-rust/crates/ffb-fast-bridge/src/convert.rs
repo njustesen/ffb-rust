@@ -628,6 +628,10 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
             small(game.game_result.home.score, "home score")?,
             small(game.game_result.away.score, "away score")?,
         ],
+        penalty_score: [
+            small(game.game_result.home.penalty_score, "home penalty score")?,
+            small(game.game_result.away.penalty_score, "away penalty score")?,
+        ],
         weather: fe::Weather::from_u8(fm.weather as u8),
         ball: opt_coord(fm.ball_coordinate)?,
         ball_moving: fm.ball_moving,
@@ -659,8 +663,16 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
                 }
             }
             // `StepKickoffResultRoll`: `options.get(OVERTIME_KICK_OFF_RESULTS).unwrap_or("all")`.
-            if game.options.get(id::OVERTIME_KICK_OFF_RESULTS).unwrap_or("all") == "all" {
-                bits |= opt::OVERTIME_KICKOFF_ALL;
+            match game.options.get(id::OVERTIME_KICK_OFF_RESULTS).unwrap_or("all") {
+                "all" => bits |= opt::OVERTIME_KICKOFF_ALL,
+                "randomBlitzOrSolidDefence" => bits |= opt::OVERTIME_KICKOFF_RANDOM,
+                "blitz" => bits |= opt::OVERTIME_KICKOFF_BLITZ,
+                "solidDefence" => bits |= opt::OVERTIME_KICKOFF_SOLID_DEFENCE,
+                _ => {}
+            }
+            // `touchdown_ends_game`: `game.options.is_enabled("overtimeGoldenGoal")`.
+            if game.options.is_enabled(id::OVERTIME_GOLDEN_GOAL) {
+                bits |= opt::OVERTIME_GOLDEN_GOAL;
             }
             // `StepMvp`: `game.options.is_enabled("extraMvp")`.
             if game.options.is_enabled("extraMvp") {
@@ -1131,6 +1143,17 @@ pub fn raise_of(game: &Game, map: &SlotMap, players: &Table, g: &Scalars) -> Res
             use ffb_fast::players::{hire, name_key};
             use ffb_model::enums::PlayerType;
             r.hires.trainable_slots[s] = trainable(p);
+            // `players::Raise::zap_plain`: nothing temporary on the player.
+            if p.temporary_skills.is_empty()
+                && p.temporary_properties.is_empty()
+                && p.temporary_stat_mods.is_empty()
+                && p.temporary_skill_sources.is_empty()
+                && p.temporary_skills_map.is_empty()
+                && p.temporary_modifiers_map.is_empty()
+                && p.temporary_properties_map.is_empty()
+            {
+                r.zap_plain |= 1u64 << s;
+            }
             let kind = match p.player_type {
                 PlayerType::Star => hire::STAR,
                 PlayerType::InfamousStaff => hire::STAFF,
@@ -2216,6 +2239,7 @@ mod tests {
             ("home_playing", Box::new(|x| x.home_playing = !x.home_playing)),
             ("stalling", Box::new(|x| x.stalling = !x.stalling)),
             ("score", Box::new(|x| x.game_result.away.score += 1)),
+            ("penalty score", Box::new(|x| x.game_result.home.penalty_score += 1)),
             ("ball", Box::new(|x| x.field_model.ball_coordinate = Some(FieldCoordinate::new(0, 0)))),
             ("ball_moving", Box::new(|x| x.field_model.ball_moving = !x.field_model.ball_moving)),
             ("rerolls", Box::new(|x| x.turn_data_home.rerolls += 1)),

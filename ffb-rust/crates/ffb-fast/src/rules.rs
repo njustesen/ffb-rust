@@ -263,6 +263,10 @@ pub mod act {
     /// `Action::FuriousOutburstSquare { coord }`: `a` its `Coord::pack`. Only
     /// StepFirstMoveFuriousOutburst and StepSecondMoveFuriousOutburst take it.
     pub const FURIOUS_OUTBURST_SQUARE: u8 = 90;
+    // (100-109: the never-reached rules, 12-26.)
+    /// `Action::KickOffResultChoice { result }`: `a` = the result as `steps::kickoff::result`
+    /// numbers it (its 2d6 total). Only `StepKickoffResultRoll` takes it.
+    pub const KICKOFF_RESULT_CHOICE: u8 = 100;
 
     /// Bit of `b` of [`ACTIVATE_WITH_TARGET`]: the declaration is the fired MOVE form
     /// (`PlayerActionChoice::PassMoveFired` / `HandOffMoveFired`), which declares PASS_MOVE /

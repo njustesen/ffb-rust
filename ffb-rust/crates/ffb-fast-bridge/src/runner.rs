@@ -101,6 +101,24 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
                 bomber != NO_SLOT && hit != NO_SLOT && ffb_fast::board::is_home_slot(bomber) != ffb_fast::board::is_home_slot(hit),
             )
         }
+        StepId::Prayer => format!(", payload {:?}", f.m.current().map(|e| e.p)),
+        StepId::TrapDoor => {
+            use ffb_fast::props::prop;
+            let e = f.m.current().map(|e| e.p);
+            let p = e.map_or(NO_SLOT, |p| match p[1] & 0x7f {
+                0 => NO_SLOT,
+                v => (v - 1) as u8,
+            });
+            format!(
+                ", payload {:?}, player {} single-die {} active team {} acting {} mascot {:?}",
+                e,
+                skills(p, &[SkillId::Pro, SkillId::Stunty, SkillId::ThickSkull]),
+                p != NO_SLOT && ffb_fast::reroll::has_unused_skill_with(pos, p, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD),
+                p != NO_SLOT && pos.is_active_team(p),
+                pos.acting.slot,
+                [pos.turn[0].inducements & ffb_fast::state::ind::MASCOT, pos.turn[1].inducements & ffb_fast::state::ind::MASCOT],
+            )
+        }
         StepId::BlockChoice | StepId::BlockDodge | StepId::BlockRoll => {
             use ffb_fast::props::prop;
             let (d, a) = (pos.g.defender, pos.acting.slot);
@@ -461,9 +479,12 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
         // apart as the crowd push is: the plain type has no attacker, the "for SPP" one has one.
         Some("trapdoorFall") if o.get("attackerId").is_none_or(Value::is_null) => kind::TRAP_DOOR_FALL,
         Some("trapdoorFallForSpp") if o.get("attackerId").is_some_and(Value::is_string) => kind::TRAP_DOOR_FALL,
-        // The stab, mode DEFENDER (the round trip below refuses another).
+        // The stab, mode DEFENDER, or CATCHER without an attacker (the spiked ball; the round
+        // trip below refuses another).
         Some("stab") => kind::STAB,
         Some("stabForSpp") => kind::STAB_FOR_SPP,
+        // The Quick Bite, mode QUICK_BITE (the round trip refuses another).
+        Some("quickBite") => kind::QUICK_BITE,
         // The vomit, mode DEFENDER or ATTACKER (checked below).
         Some("projectileVomit") => kind::PROJECTILE_VOMIT,
         // The fire, mode DEFENDER or ATTACKER (checked below). The "for SPP" type is not made.
@@ -556,6 +577,8 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
     if kind::may_have_no_injury(k) {
         let mode_held = match injury.mode {
             ffb_fast::enums::ApothecaryMode::Defender => true,
+            // The spiked ball's stab (`injury::handle_spiked_ball`): no attacker.
+            ffb_fast::enums::ApothecaryMode::Catcher => k == kind::STAB && injury.attacker == ffb_fast::board::NO_SLOT,
             ffb_fast::enums::ApothecaryMode::Attacker => match k {
                 kind::PROJECTILE_VOMIT | kind::CHAINSAW_KICKBACK => injury.attacker == injury.defender,
                 kind::CHAINSAW_FOUL_KICKBACK => injury.attacker == ffb_fast::board::NO_SLOT,
@@ -1746,6 +1769,12 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
             Some(_) => None,
             None => Some(Action::new(act::SELECT_NONE, 0, 0)),
         },
+        // `StepQuickBite::handle_command` reads the first of `player_ids` as it reads
+        // `SelectPlayer`: that player bites (when he is a candidate), or nobody does.
+        EngineAction::PlayerChoice { player_ids, mode, .. } if mode == "QUICK_BITE" => match player_ids.first() {
+            Some(id) => Some(Action::new(act::SELECT_PLAYER, map.slot(id)? as i16, 0)),
+            None => Some(Action::new(act::SELECT_NONE, 0, 0)),
+        },
         // `StepBribes::handle_command` asks only whether the list holds the acting player: a
         // list of at most one player says it with that player.
         EngineAction::ArgueTheCall { player_ids } if player_ids.len() <= 1 => {
@@ -1869,6 +1898,27 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         EngineAction::ConfirmSetup => Some(Action::new(act::CONFIRM_SETUP, 0, 0)),
         EngineAction::CoinChoice { heads } => Some(Action::new(act::COIN_CHOICE, *heads as i16, 0)),
         EngineAction::ReceiveChoice { receive } => Some(Action::new(act::RECEIVE_CHOICE, *receive as i16, 0)),
+        // `StepKickoffResultRoll::handle_command`: the overtime result, as the bb2025 table's 2d6
+        // total (`steps::kickoff::result`); the other editions' results are not mapped.
+        EngineAction::KickOffResultChoice { result } => {
+            use ffb_fast::steps::kickoff::result as r;
+            use ffb_model::enums::KickoffResult as K;
+            let v = match result {
+                K::GetTheRef => r::GET_THE_REF,
+                K::TimeOut => r::TIME_OUT,
+                K::SolidDefence => r::SOLID_DEFENCE,
+                K::HighKick => r::HIGH_KICK,
+                K::CheeringFans => r::CHEERING_FANS,
+                K::BrilliantCoaching => r::BRILLIANT_COACHING,
+                K::WeatherChange => r::WEATHER_CHANGE,
+                K::QuickSnap => r::QUICK_SNAP,
+                K::Charge => r::CHARGE,
+                K::DodgySnack => r::DODGY_SNACK,
+                K::PitchInvasion => r::PITCH_INVASION,
+                _ => return None,
+            };
+            Some(Action::new(act::KICKOFF_RESULT_CHOICE, v as i16, 0))
+        }
         // `StepMvp::handle_command`: the whole list, else the single player, in the path.
         EngineAction::PlayerChoice { player_id, player_ids, mode } if mode == "MVP" => {
             let ids: Vec<&String> = if player_ids.is_empty() { player_id.iter().collect() } else { player_ids.iter().collect() };
@@ -3127,6 +3177,11 @@ mod tests {
         }
         assert!(injury_words(&fall("trapdoorFall", Some(h.as_str()), "trapDoor"), &map).is_err());
         assert!(injury_words(&fall("trapdoorFallForSpp", None, "trapDoor"), &map).is_err());
+        // The spiked ball's stab (`InjuryTypeStab(true)` without an attacker, mode CATCHER).
+        let w = injury_words(&fall("stab", None, "catcher"), &map).unwrap();
+        let i = Injury::of_words(w[0], w[1]).unwrap();
+        assert_eq!((i.kind, i.mode, i.attacker), (kind::STAB, ffb_fast::enums::ApothecaryMode::Catcher, ffb_fast::board::NO_SLOT));
+        assert!(injury_words(&fall("stab", Some(h.as_str()), "catcher"), &map).is_err());
     }
 
     /// The engine's `modifiedInjuryContext` (`InjuryContext::write_json`, nested in the result's
@@ -3433,7 +3488,7 @@ mod tests {
         assert!(load(&step(serde_json::json!({"gotoLabel": "next", "other": 0}))).is_err());
         assert!(load(&step(serde_json::json!({"gotoLabel": "next", "other": true}))).is_err());
         // An unported kind is taken as it is.
-        let unported = OracleStep { entry: Entry::new(StepId::QuickBite), json: serde_json::json!({"other": 3}) };
+        let unported = OracleStep { entry: Entry::new(StepId::LookIntoMyEyes), json: serde_json::json!({"other": 3}) };
         assert!(load(&unported).is_ok());
     }
 
