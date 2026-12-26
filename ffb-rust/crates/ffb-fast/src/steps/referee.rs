@@ -6,7 +6,8 @@
 //! the option SNEAKY_GIT_BAN_TO_KO) or, with the armour broken, of the injury dice, or a
 //! broken armour of a team Under Scrutiny; not spotted, one d6 for each Biased Referee of the
 //! team that does not play until one shows 5 or more (12-25 inducement round). Spotted: the
-//! next step; else the end label.
+//! next step; else the end label. An armour broken without a roll (`F_NO_ARMOUR_ROLL`) whose
+//! dice are looked at: the step waits without a prompt (JD-002, as the engine).
 //!
 //! Not carried: the referee and Biased Referee reports and events, the whistle.
 //!
@@ -20,7 +21,7 @@
 use crate::board::NO_SLOT;
 use crate::dice::{Dice, RollKind};
 use crate::enums::{ApothecaryMode, Label, ParamKey, SkillId};
-use crate::injury::{kind, Injury, FOUL_ARMOUR_DOUBLE, FOUL_INJURY_DOUBLE};
+use crate::injury::{kind, Injury, FOUL_ARMOUR_DOUBLE, FOUL_INJURY_DOUBLE, FOUL_NO_ARMOUR_ROLL};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::rules::Ctx;
 use crate::stack::Entry;
@@ -36,6 +37,8 @@ pub const F_ARMOUR_BROKEN: i16 = 1 << 1;
 pub const F_ARMOUR_DOUBLE: i16 = 1 << 2;
 /// The two injury dice are equal.
 pub const F_INJURY_DOUBLE: i16 = 1 << 3;
+/// The armour broke without an armour roll (a Ball & Chain defender).
+pub const F_NO_ARMOUR_ROLL: i16 = 1 << 4;
 
 pub const FIELDS: &[Field] =
     &[Field::label("gotoLabelOnEnd", GOTO_ON_END), Field::new("injuryResultDefender", FACTS, FieldKind::FoulFacts, 0)];
@@ -58,6 +61,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     let broken = facts & F_ARMOUR_BROKEN != 0;
     let sneaky_git = pos.players[fouler as usize].has_skill(SkillId::SneakyGit);
     let ban_to_ko = pos.g.options & crate::state::opt::SNEAKY_GIT_BAN_TO_KO != 0;
+    // JD-002: the armour dice looked at and none rolled: the engine's step waits, without a
+    // prompt (Java's NullPointerException).
+    if (!sneaky_git || broken || ban_to_ko) && facts & F_NO_ARMOUR_ROLL != 0 {
+        return Flow::Continue;
+    }
     let mut spotted = (!sneaky_git || broken || ban_to_ko) && facts & F_ARMOUR_DOUBLE != 0;
     if !spotted && broken {
         spotted = facts & F_INJURY_DOUBLE != 0;
@@ -87,9 +95,12 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
         ParamKey::GotoLabelOnEnd => e.p[GOTO_ON_END] = p.v as i16,
         ParamKey::FoulDoubles => {
-            e.p[FACTS] &= !(F_ARMOUR_DOUBLE | F_INJURY_DOUBLE);
+            e.p[FACTS] &= !(F_ARMOUR_DOUBLE | F_INJURY_DOUBLE | F_NO_ARMOUR_ROLL);
             if p.v & FOUL_ARMOUR_DOUBLE != 0 {
                 e.p[FACTS] |= F_ARMOUR_DOUBLE;
+            }
+            if p.v & FOUL_NO_ARMOUR_ROLL != 0 {
+                e.p[FACTS] |= F_NO_ARMOUR_ROLL;
             }
             if p.v & FOUL_INJURY_DOUBLE != 0 {
                 e.p[FACTS] |= F_INJURY_DOUBLE;
@@ -219,6 +230,24 @@ mod tests {
         let frenzy = Injury { defender: 40, mode: ApothecaryMode::Defender, attacker: FOULER, kind: kind::FOUL_FOR_SPP, ..Injury::FALL };
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::InjuryResult, v: frenzy.pack() }), Recv::Pass);
         assert_eq!(e.p[FACTS], F_HELD);
+    }
+
+    /// jd002_referee.rs (the defect left in): a broken armour without an armour roll (a Ball &
+    /// Chain defender) whose dice are looked at parks the step without a prompt, whatever the
+    /// injury dice; a Sneaky Git's are looked at too, the armour being broken.
+    #[test]
+    fn a_broken_armour_without_a_roll_parks_the_step() {
+        for sneaky_git in [false, true] {
+            for doubles in [FOUL_NO_ARMOUR_ROLL, FOUL_NO_ARMOUR_ROLL | FOUL_INJURY_DOUBLE] {
+                let mut e = entry(true, doubles);
+                assert_ne!(e.p[FACTS] & F_NO_ARMOUR_ROLL, 0);
+                assert_eq!(run(&mut ctx(sneaky_git), &mut e), Flow::Continue);
+            }
+        }
+        // The next doubles clear it.
+        let mut e = entry(true, FOUL_NO_ARMOUR_ROLL);
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::FoulDoubles, v: 0 }), Recv::Consumed);
+        assert_eq!(run(&mut ctx(false), &mut e), END);
     }
 
     /// `set_parameter`: a result of another mode is not stored; one that is no foul's is not

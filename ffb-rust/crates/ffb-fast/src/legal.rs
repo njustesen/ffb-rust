@@ -800,12 +800,7 @@ impl<D: Dice + Clone> Lister<'_, D> {
     fn activations(&mut self) {
         // (A kick-off return, rare, is tried: whether a declaration that ends at once ends the
         // turn there depends on more than the direct rules read.)
-        // (Also tried: a selection whose sequence holds a CatchScatterThrowIn with a phase left
-        // from an earlier run, after a blitz target selection given up. A declaration then
-        // sometimes resets it and sometimes not (skill set oracle, 12-26: about 650 of 182,836
-        // selections).)
-        let stale_scatter = self.m.stack.entries().iter().any(|e| e.step == StepId::CatchScatterThrowIn && e.phase != 0);
-        if self.direct && !stale_scatter && self.pos().target.is_none() && self.pos().g.turn_mode != crate::enums::TurnMode::KickoffReturn {
+        if self.direct && self.pos().target.is_none() && self.pos().g.turn_mode != crate::enums::TurnMode::KickoffReturn {
             self.activations_direct();
         } else {
             self.activations_trial();
@@ -820,6 +815,11 @@ impl<D: Dice + Clone> Lister<'_, D> {
     fn activations_direct(&mut self) {
         let ctx = self.ctx;
         let pos = &ctx.pos;
+        // (Above the selection sequence's EndSelecting only: the fresh sequence it pushes runs
+        // on top of what lies below it.)
+        let es = self.m.stack.entries();
+        let seq = es.iter().rposition(|e| e.step == StepId::EndSelecting).map_or(es, |i| &es[i + 1..]);
+        let stale_scatter = seq.iter().any(|e| e.step == StepId::CatchScatterThrowIn && e.phase != 0);
         for slot in 0..SLOTS as u8 {
             if !pos.is_active_team(slot)
                 || !on_pitch(pos, slot)
@@ -830,7 +830,10 @@ impl<D: Dice + Clone> Lister<'_, D> {
             }
             // With a player declared, any other declaration changes the acting player (taken);
             // with none, a declaration that is given up at once leaves the position as it was.
-            let declared = pos.acting.slot != NO_SLOT;
+            // A CatchScatterThrowIn of the selection sequence with a phase left from an earlier
+            // run (a blitz target selection given up): a declaration given up at once ends the
+            // sequence, whose fresh copy has it cleared, so it changes the machine.
+            let declared = pos.acting.slot != NO_SLOT || stale_scatter;
             let standing = pos.board.state(slot).is_some_and(|s| s.is_standing());
             // What a declaration given up at once still changes: the pass state every
             // declaration resets (a bombardier left from before); an enforced time-out, which

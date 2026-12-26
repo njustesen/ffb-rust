@@ -157,9 +157,13 @@ pub mod fall {
         }
     }
 
+    /// `InjuryTypeCrowdPush` of a Ball and Chain player who scattered off the pitch
+    /// (`StepMoveBallAndChain`; JSON "crowdpush").
+    pub const CROWD_PUSH: i32 = 100;
+
     /// One of the types above.
     pub const fn is_known(t: i32) -> bool {
-        t == GFI || t == DODGE || arm_bar_of(t).is_some() || jump_tackler_of(t).is_some()
+        t == GFI || t == DODGE || t == CROWD_PUSH || arm_bar_of(t).is_some() || jump_tackler_of(t).is_some()
     }
 }
 
@@ -185,7 +189,9 @@ pub mod kind {
     /// (with one: the acting player of a team with the Fan Interaction prayer); with the
     /// apothecary mode CROWD_PUSH, as whose fourth code it packs, or THROWN_PLAYER (a thrown
     /// player who left the pitch, `TtmToCrowdHandler`, no attacker), in which it packs as the
-    /// code of [`GFI`] (no GFI fall has that mode).
+    /// code of [`GFI`] (no GFI fall has that mode), or ATTACKER (the Ball and Chain player's
+    /// fall off the pitch, `StepFallDown`, no attacker), in which it packs as the third-bit code
+    /// of [`PROJECTILE_VOMIT`] without an attacker (the vomiter's own result has himself).
     pub const CROWD_PUSH: u8 = 7;
     /// `InjuryTypeStab` (an attacker without `grantsSppFromSpecialActionsCas`); the mode
     /// DEFENDER. A result whose armour held has no injury (`pstate::UNKNOWN`). Its drop-player
@@ -446,6 +452,9 @@ impl Injury {
             kind::DODGE as i32
         } else if self.kind == kind::CROWD_PUSH && matches!(self.mode, ApothecaryMode::ThrownPlayer) {
             kind::GFI as i32
+        } else if self.kind == kind::CROWD_PUSH && matches!(self.mode, ApothecaryMode::Attacker) {
+            // PROJECTILE_VOMIT's code, without an attacker.
+            (kind::PROJECTILE_VOMIT - kind::HIGH) as i32 | 4
         } else if self.kind == kind::CHAINSAW || self.kind == kind::THROW_A_ROCK {
             kind::GFI as i32
         } else if self.kind == kind::FOUL_CHAINSAW {
@@ -537,6 +546,7 @@ impl Injury {
                 (kind::STAB, ApothecaryMode::Attacker) => kind::CHAINSAW_KICKBACK,
                 (kind::STAB_FOR_SPP, ApothecaryMode::Attacker) => kind::CHAINSAW_FOUL_KICKBACK,
                 (kind::STAB, ApothecaryMode::Defender) if attacker == 0 => kind::BLASTIN,
+                (kind::PROJECTILE_VOMIT, ApothecaryMode::Attacker) if attacker == 0 => kind::CROWD_PUSH,
                 (k, _) => k,
             }
         } else if v >> 23 & 3 == kind::GFI as i32 && matches!(mode, ApothecaryMode::Defender) {
@@ -1434,6 +1444,22 @@ pub fn handle_crowd_push<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Sl
         &ctx.pos,
         Injury { defender, mode: ApothecaryMode::CrowdPush, base, armor_broken: true, attacker, request: false, kind: kind::CROWD_PUSH },
     )
+}
+
+/// `StepFallDown`'s `handle_injury` for `InjuryTypeCrowdPush` (no attacker, mode ATTACKER): the
+/// Ball and Chain player who scattered off the pitch (`StepMoveBallAndChain`). The dice as
+/// [`handle_crowd_push`]; the armour is broken without a roll, so the chainsaw adds nothing. The
+/// defender's Ball & Chain properties as [`handle_fall`] applies them: no apothecary for his
+/// knock-out. `None`: a property [`handle_fall`] does not hold, no die drawn.
+pub fn handle_crowd_fall<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Injury> {
+    if defender as usize >= SLOTS {
+        return None;
+    }
+    let (ball_and_chain, convert_stun) = ball_and_chain_props(&ctx.pos.players[defender as usize])?;
+    let rolled = injury_roll(ctx, defender, 0)?;
+    let base = if rolled == KNOCKED_OUT || matches!(rolled, BADLY_HURT | SERIOUS_INJURY | RIP) { rolled } else { RESERVE };
+    let fallen = Injury { defender, mode: ApothecaryMode::Attacker, base, armor_broken: true, attacker: NO_SLOT, request: false, kind: kind::CROWD_PUSH };
+    evaluated_converting(&ctx.pos, fallen, convert_stun, ball_and_chain)
 }
 
 /// `StepTrapDoor::trap_door_triggered`'s `handle_injury`: `InjuryTypeTrapDoorFall` (`attacker`
@@ -2513,6 +2539,8 @@ pub fn net_foul_assists(pos: &Position, attacker: Slot, defender: Slot) -> i32 {
 pub const FOUL_ARMOUR_DOUBLE: i32 = 1;
 /// The injury dice of a foul were a double.
 pub const FOUL_INJURY_DOUBLE: i32 = 2;
+/// The foul broke the armour without an armour roll (a Ball & Chain defender).
+pub const FOUL_NO_ARMOUR_ROLL: i32 = 4;
 
 /// `handle_injury` for `InjuryTypeFoul` (no chainsaw): the armour roll with the net foul
 /// assists (`foul_assist_armor_modifier`: a net of -5 to 7, anything else adds nothing), which
@@ -2529,8 +2557,11 @@ pub const FOUL_INJURY_DOUBLE: i32 = 2;
 /// `opt::FOUL_BONUS` and `opt::FOUL_BONUS_OUTSIDE_TACKLEZONE` (with a fouler in no tackle
 /// zone) add the Foul +1, not against Iron Hard Skin.
 ///
+/// A Ball & Chain defender: the armour broken without dice ([`FOUL_NO_ARMOUR_ROLL`]), the injury
+/// roll with Dirty Player's 1, `convertStunToKO`, no apothecary for his knock-out.
+///
 /// `None`: `Scalars::foul_unheld`; a fouler and a defender of one team; a defender that is
-/// not plain (but for the chainsaw); Iron Hard Skin marked used; a fouler with A Sneaky Pair,
+/// not plain (but for the chainsaw and Ball & Chain); Iron Hard Skin marked used; a fouler with A Sneaky Pair,
 /// or with two unused injury modification skills; after the dice, a fouler's injury
 /// modification (Old Pro, Savage Mauling, Lone Fouler) that may give the armour or the injury
 /// an alternate context (`armour_may_fire`, `injury_may_fire`; 12-26: before, any such skill
@@ -2552,7 +2583,10 @@ pub fn handle_foul<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, us
     }
     let a = &ctx.pos.players[attacker as usize];
     let d = &ctx.pos.players[defender as usize];
-    if !plain_but_chainsaw(d) || a.has_skill(SkillId::ASneakyPair) {
+    // A Ball & Chain defender (`placedProneCausesInjuryRoll`: the foul places a failed armour
+    // prone, so `handle_injury` breaks his armour before the type runs): no armour dice.
+    let (ball_and_chain, convert_stun) = ball_and_chain_props(d)?;
+    if !(plain_but_chainsaw(d) || ball_and_chain) || a.has_skill(SkillId::ASneakyPair) {
         return None;
     }
     // `StepFoul`: the acting team's Fouling Frenzy makes the type `InjuryTypeFoulForSpp` (with
@@ -2570,6 +2604,19 @@ pub fn handle_foul<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, us
     let iron_hard_skin = ignores_skill_armour_modifiers(&ctx.pos, defender)?;
     let av = ctx.pos.av(defender) as i32;
     let dirty_player = a.has_skill(SkillId::DirtyPlayer);
+    if ball_and_chain {
+        // The broken armour without a roll (no assists, Dirty Player on the injury roll);
+        // `convertStunToKO`, and no apothecary for his knock-out. A fouler's modification
+        // (Dwarfen Grit too) is not held here.
+        if modification.is_some() || grit_blocks(&ctx.pos, defender) {
+            return None;
+        }
+        let k = if frenzy { kind::FOUL_FOR_SPP } else if using_chainsaw { kind::FOUL_CHAINSAW } else { kind::FOUL };
+        let (base, double) = injury_roll_dice(ctx, defender, dirty_player as i32);
+        let fallen = Injury { defender, mode: ApothecaryMode::Defender, attacker, kind: k, base: base?, armor_broken: true, ..Injury::FALL };
+        let injury = evaluated_converting(&ctx.pos, fallen, convert_stun, true)?;
+        return Some((injury, FOUL_NO_ARMOUR_ROLL | if double { FOUL_INJURY_DOUBLE } else { 0 }));
+    }
     let net = if iron_hard_skin { 0 } else { net_foul_assists(&ctx.pos, attacker, defender) };
     let mut assists = if (-5..=7).contains(&net) { net } else { 0 };
     // The Foul +1 of the options (`ARMOR_FOUL`), not for an Iron Hard Skin defender.
@@ -3813,6 +3860,7 @@ mod tests {
             (kind::CROWD_PUSH, M::CrowdPush, NO_SLOT),
             (kind::CROWD_PUSH, M::CrowdPush, A),
             (kind::CROWD_PUSH, M::ThrownPlayer, NO_SLOT),
+            (kind::CROWD_PUSH, M::Attacker, NO_SLOT),
             (kind::STAB, M::Defender, A),
             (kind::STAB_FOR_SPP, M::Defender, A),
             (kind::PROJECTILE_VOMIT, M::Defender, A),
@@ -3867,6 +3915,12 @@ mod tests {
             }
             seen[n] = (v, k);
         }
+        // An empty drop-player context word (a step that holds none) stays none, and the crowd
+        // push of the mode ATTACKER goes through a drop-player context.
+        assert_eq!(DropCtx::unpack(0), None);
+        let crowd = Injury { defender: 0, mode: M::Attacker, base: RESERVE, armor_broken: true, attacker: NO_SLOT, request: false, kind: kind::CROWD_PUSH };
+        let d = DropCtx { injury: crowd, end_turn: false, eligible_for_safe_pair_of_hands: true, requires_armour_break: false, already_dropped: false, end_turn_without_knockdown: false };
+        assert_eq!(DropCtx::unpack(d.pack()), Some(d));
     }
 
     /// injury_type_trap_door_fall.rs `armor_always_broken`, `injury_is_reserve_or_ko_or_casualty`,
@@ -4232,6 +4286,24 @@ mod tests {
         let mut c = game(&[1, 2], 9);
         c.pos.players[P as usize].niggling = 1;
         assert_eq!(foul(&mut c), (Some((PRONE, false, 0)), 2));
+        // A Ball & Chain defender (goblin v snotling 62108 d137): `handle_injury` breaks the
+        // armour before the foul's armour roll, so no armour dice; the injury roll with Dirty
+        // Player's 1; `convertStunToKO`; his knock-out gets no apothecary, a casualty does.
+        for (rolls, dirty_player, base, request) in
+            [(&[2, 2][..], false, KNOCKED_OUT, false), (&[6, 3, 1, 1][..], false, KNOCKED_OUT, false), (&[6, 3, 1, 1][..], true, BADLY_HURT, true)]
+        {
+            let mut b = game(rolls, 9);
+            b.pos.turn[0].apothecaries = 1;
+            with_skill(&mut b, SkillId::BallAndChain);
+            if dirty_player {
+                dirty(&mut b);
+            }
+            let (i, d) = handle_foul(&mut b, A, P, false).unwrap();
+            assert_eq!((i.base, i.armor_broken, i.request, i.kind), (base, true, request, kind::FOUL), "{rolls:?}");
+            let double = if rolls[0] == rolls[1] { FOUL_INJURY_DOUBLE } else { 0 };
+            assert_eq!(d, FOUL_NO_ARMOUR_ROLL | double);
+            assert_eq!(b.dice.main_calls() as usize, if base == BADLY_HURT { 4 } else { 2 });
+        }
     }
 
     /// `InjuryTypeBlock::armour_roll` / `injury_roll` for an attacker without modifiers, and

@@ -576,9 +576,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 t.set_flag(td::TURN_STARTED, false);
                 t.set_flag(td::FIRST_TURN_AFTER_KICKOFF, false);
             }
-            // Any other mode keeps the play and goes on to the Kickoff sequence: not met in a
-            // ported flow.
-            _ => return Flow::Unported,
+            // Any other mode (a Quick Snap's, slann v underworld 63512 d130) keeps the play and
+            // the turn and goes on to the Kickoff sequence (`push_next_sequence`).
+            _ => {}
         }
     }
     if refresh_players_for_turn_start(pos).is_err() {
@@ -598,11 +598,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Unported;
     }
     let end_game = new_half && pos.g.half == 2;
+    // A turn of a mode other than REGULAR (after the KICKOFF arm above) ends in a kick-off too.
+    let kickoff = drive_end || pos.g.turn_mode != TurnMode::Regular;
     if end_game {
         // (The engine pushes it in its last pass; a game that ends asks nothing, so the first
         // pass is the last.)
         crate::seqs::end_game(fx);
-    } else if drive_end {
+    } else if kickoff {
         // Half 1 ends, or a touchdown before overtime: the kick-off (`drive_end_is_held`).
         crate::seqs::kickoff(fx, false, pos.g.options & opt::ASK_FOR_KICK_AFTER_ROLL != 0);
     } else {
@@ -615,7 +617,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     s.new_half = new_half;
     s.end_game = end_game;
     // `push_next_sequence`: with every kick-off it pushes.
-    s.remove_used_secret_weapons = drive_end && !end_game;
+    s.remove_used_secret_weapons = kickoff && !end_game;
     // `report_secret_weapons_used`, at every drive end (the end of the game too).
     if drive_end {
         report_secret_weapons_used(ctx);
@@ -1843,10 +1845,16 @@ mod tests {
         assert_eq!(run(&mut c).0, Flow::Next);
         assert_eq!(c.pos.g.half, 2);
         assert_eq!(c.pos.turn[1].inducements, ind::CONDITIONAL_REROLL | ind::MASCOT);
-        // A turn mode that goes on to the Kickoff sequence.
+        // A turn mode that goes on to the Kickoff sequence (`push_next_sequence`, `turn_mode !=
+        // Regular`; a Quick Snap's, slann v underworld 63512 d130): the play, the turn and the
+        // mode stay; the kick-off is pushed.
         let mut c = ctx();
-        c.pos.g.turn_mode = TurnMode::Setup;
-        assert_eq!(run(&mut c).0, Flow::Unported);
+        c.pos.g.turn_mode = TurnMode::QuickSnap;
+        let (flow, _, fx) = run(&mut c);
+        assert_eq!(flow, Flow::Next);
+        assert!(c.pos.g.home_playing);
+        assert_eq!((c.pos.g.turn_mode, c.pos.turn[0].turn_nr, c.pos.turn[1].turn_nr), (TurnMode::QuickSnap, 3, 2));
+        assert_eq!(fx.pushed()[0].step, StepId::InitKickoff);
         // A secret weapon on the pitch; one in the reserve box is not marked.
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::SecretWeapon);

@@ -570,6 +570,40 @@ expects. goblin v snotling 61113 d103: a Ball & Chain player's SECURE_THE_BALL b
 StepEndBlocking as a plain block (`Unported(EndBlocking)` before). Both 720-game sets
 (`f2_esp18a`, `f2_esp18b`): 0 positions differ, 0 out of sync.
 
+**Round 4 (`f2_*`, 12-26).** goblin v snotling 62085 d80: a Ball & Chain player who scatters
+off the pitch falls into the crowd (`StepMoveBallAndChain`: InjuryTypeCrowdPush to
+StepFallDown, END_TURN for a player of the playing team); the fast core rolls the crowd injury
+in attacker mode as the engine (armour broken, short of KO = reserve, a KO without the
+apothecary), its drop ends no turn (`Unported(MoveBallAndChain)` before; `fall::CROWD_PUSH`,
+JSON "crowdpush"). goblin v snotling 62108 d137: a foul on a Ball & Chain defender (not a plain
+player): the engine breaks the armour without a roll, rolls the injury with Dirty Player and
+converts a stun to KO; its StepReferee then finds no armour roll and waits without a prompt
+(JD-002, Java's NullPointerException; `sneaky_git_behaviour.rs` referee). The fast core does
+both (`FOUL_NO_ARMOUR_ROLL`, `referee::F_NO_ARMOUR_ROLL`), so the game ends as class B
+(`Unported(Foul)` before). snotling v khorne 62311 d157 `ArgueTheCall {away_11}` (class B,
+established): the engine ejects the fouler and runs EjectPlayer, EndFouling, the
+EndPlayerAction sequence and StepEndFeeding, which pushes nothing (its end-turn arm for a turn
+mode other than Regular, PassBlock and KickoffReturn, or its KickoffReturn / PassBlock
+publish), so the stack is empty, no prompt, the game not over; the fast core stops `Empty`
+there. Section D's stale CatchScatterThrowIn phase is now a direct rule: with it inside the
+selection sequence (above its EndSelecting), a declaration given up at once ends the
+sequence, whose fresh copy has the phase cleared, so every such declaration is taken; one
+below the EndSelecting (an inducement sequence under it) is never reached and changes
+nothing. The trial fallback is gone. Third set (`f2_matchups18c.txt`, seeds 63001-63720), two
+class-A ends: slann v underworld 63512 d130, StepEndTurn in QUICK_SNAP (`Unported(EndTurn)`):
+the engine's mode match has no arm for it (`_ => {}`, step_end_turn.rs 1024-1044), the turn
+and the play stay, and `push_next_sequence` pushes the Kickoff sequence for any mode other
+than REGULAR (1416-1420, removing the used secret weapons); the fast core does the same.
+amazon v undead 63017 d156, a scatter caught by a player of the thrower's team during
+PASS_BLOCK (`Unported(CatchScatterThrowIn)`): with PASS_BLOCK_TEAM_RE_ROLL the re-roll team is
+the thrower's (`re_roll_home_team`, roll_mechanic.rs 111-117), so his team's re-roll and
+mascot are offered and spent; `reroll.rs` decides it now (only DUMP_OFF_PASS_BLOCK stays
+undecided). Self-play on the final code: 61001-61720 720 games, 155,703 decisions, 698 over,
+22 class B; 62001-62720 720 games, 156,230 decisions, 694 over, 24 + 1 (62108) + 1 (62311)
+class B; 63001-63720 720 games, 155,453 decisions, 701 over, 18 + 1 class B; 0 out of sync and
+0 position differences in all three. The skill set was re-recorded (`f2_skill_rec`): round 3's
+`view.rs` change moved the slow key (7c9bc5667b889269 to 32c995918d83b0db).
+
 ## Capacities
 
 | Buffer | Capacity | Largest seen |
