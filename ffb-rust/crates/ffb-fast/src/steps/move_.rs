@@ -76,9 +76,14 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if let Some(skill) = once_skill {
         let possible_free_rushes = 2 + p.has_prop(prop::CAN_MAKE_AN_EXTRA_GFI) as i16;
         if pos.acting.current_move > pos.ma(slot) as i16 + possible_free_rushes {
-            if once_skills > 1 {
-                // The engine marks the first one in the player's own skill order, which is
-                // not held.
+            // (m37, class a) The engine marks the first one in the player's own skill order,
+            // which is not held; two such skills on one player (bb2025: none has the property
+            // but Burst of Speed's editions, never both on a player) are a debug assertion, as
+            // in `reroll::only_skill_with`.
+            let several = once_skills > 1;
+            #[cfg(not(test))]
+            debug_assert!(!several, "Move: two skills with canMakeAnExtraGfiOnce");
+            if several {
                 return Flow::Unported;
             }
             // `mark_skill_used`: the activation's set, and the player's when the skill is
@@ -99,8 +104,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     pos.board.set_coord(slot, to);
     let rush = is_next_move_going_for_it(pos);
     pos.acting.set_flag(ap::GOES_FOR_IT, rush);
-    if e.p[MOVE_STACK_SIZE] == 0 && update_move_squares(pos, false).is_err() {
-        return Flow::Unported;
+    // (m37) `update_move_squares` refuses nothing.
+    if e.p[MOVE_STACK_SIZE] == 0 {
+        let _ = update_move_squares(pos, false);
     }
     fx.publish(ParamKey::PlayerEnteringSquare, slot as i32);
     Flow::Next

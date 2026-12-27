@@ -83,7 +83,7 @@ src/steps/pick_up.rs	rescue_other	None => return Flow::Unported,	b	helper: rerol
 src/steps/pick_up.rs	rescue_other	if secure	b	Secure the Ball rolled by a player on the ball who is not the acting player (after Trickster)
 src/steps/pick_up.rs	set_param	p.v >= crate::board::SLOTS	a	PLAYER_ON_BALL_ID is published by the fast core only, a slot
 # m37 r4 closed (a), debug assert in the source: pick_up.rs set_param THROWN_PLAYER_ID (its one publisher above a PickUp is InitMoving's team-mate throw arm, refused at the decision)
-src/steps/end_moving.rs	execute_step	ctx.path.is_empty() || held == START_UNHELD	b	the rest of a path the fast core does not hold (no path, or a move start the payload cannot hold)
+# m37 r5 closed (a), debug assert in the source: end_moving.rs execute_step a move stack without a path (MOVE_STACK is published with the path's length) or a move start off the pitch (the mover's square at the selection or InitMoving)
 src/steps/end_moving.rs	execute_step	update_move_squares	b	helper: moves::update_move_squares refusals (moves.rs lane)
 src/steps/end_moving.rs	dispatch	action_of_word	a	DISPATCH holds only words set_param wrote from a PlayerAction
 src/steps/end_moving.rs	dispatch	change_player_action	b	helper: select::change_player_action refusals (select.rs lane)
@@ -93,17 +93,18 @@ src/steps/end_moving.rs	set_param	v as usize >= crate::board::SLOTS	a	BLOCK_DEFE
 # m37 r4 closed (a), debug assert in the source: end_moving.rs set_param USING_CHAINSAW true (only the GUI's block-kind / chainsaw-foul commands at InitMoving set it; no agent action)
 src/steps/catch_scatter_throw_in.rs	spiked_ball	handle_spiked_ball	b	helper: injury::handle_spiked_ball undecided (injury.rs lane)
 src/steps/catch_scatter_throw_in.rs	spiked_ball	drop_player(	b	helper: drop_player of a Ball and Chain player (injury.rs lane)
-src/steps/catch_scatter_throw_in.rs	start	Ask::Unported	b	the diving catch question in a shape the step does not hold (ask_for_diving_catch)
+src/steps/catch_scatter_throw_in.rs	start	Ask::Unported	a	m37 r5: ask_for_diving_catch refuses only a divers count that differs from the list's; the list is made in the step's first run with the mode and nothing moves a player while the step waits between the questions (debug assertion in the source)
 src/steps/catch_scatter_throw_in.rs	start	Caught::Unported	b	a catch or bomb catch branch the step does not hold (regular_catch, handle_bomb)
 src/steps/catch_scatter_throw_in.rs	start	ctx.pos.g.ball.is_none()	a	a ball in play always has a square (nothing sets one without)
 src/steps/catch_scatter_throw_in.rs	start	!is_edge(from) || !from.is_on_pitch()	a	THROW_IN_COORDINATE is the last square on the pitch at its edge (the out-of-bounds ball's)
-src/steps/catch_scatter_throw_in.rs	start	_ => return Flow::Unported,	b	a catch-scatter-throw-in mode the step does not hold
+src/steps/catch_scatter_throw_in.rs	start	the mode {m} on bb2025	a	m37 r5: the deflection modes (DEFLECTED, DEFLECTED_BOMB, FAILED_DEFLECTION_CONVERSION): no bb2025 step publishes the first two (StepResolvePass opens its branch on the interception; StepIntercept never sets the deflection) and the third only follows a DEFLECTED catch (debug assertion in the source)
+src/steps/catch_scatter_throw_in.rs	player_choice	_ => return Flow::Unported,	d	m37 r5: a command other than SELECT_PLAYER / SELECT_NONE while the catch choice is open (the legal list offers only those)
 src/steps/catch_scatter_throw_in.rs	set_param	!c.is_on_pitch()	a	THROW_IN_COORDINATE is published by the fast core only, a square on the pitch
 # m37 r4 closed (a), debug assert in the source: catch_scatter_throw_in.rs set_param USING_MODIFYING_SKILL false (no bb2025 step publishes false)
-src/steps/end_blocking.rs	run	_ => return Flow::Unported,	c	two skills with IGNORES_DEFENDER_STUMBLES_RESULT_FOR_FIRST_BLOCK on one player (no bb2025 roster), or one used on the player's own set while unused for the property
+src/steps/end_blocking.rs	run	the Watch Out! skill undecided	a	m37 r5, debug assert: has_unused_prop found the one skill unused (bb2025 grants the property for no time; two such skills are only_skill_with's assertion)
 src/steps/end_blocking.rs	set_param	_ => return Recv::Unknown,	a	OLD_DEFENDER_STATE is published by the fast core only, a held state
 src/steps/end_blocking.rs	set_param	Injury::unpack	a	INJURY_RESULT is published by the fast core only, a packed injury
-src/steps/end_blocking.rs	set_param	let Some(free)	b	a fifth knocked-down player in one block. m37 r4: can occur, not provably bounded (the engine's list is a Vec): a push block gives at most 3 by itself (defender down, the same defender through a trap door, the chain's end into the crowd; an attacker-down block pushes nobody), and Spiked Ball stabs of failed catches as the ball bounces after the drop add one each. Holding more needs a new list kind (FieldKind::PlayerRun reads whole words; phase and word 4's high bits are free)
+src/steps/end_blocking.rs	set_param	if !in_set	b	m37 r5: the knocked-down players are a set without a count limit (the engine's list order and repeats change nothing: only its emptiness and the Pile Driver choice's players are read): a bit for each team slot below 20 and two entries for higher team slots (Riotous Rookies, stars after a full roster); refused only for a third knocked-down player in team slot 20 or up in one block (50 payload bits: the whole 64-slot mask does not fit without growing the entry)
 # m37 r4 closed (a), debug assert in the source: end_blocking.rs set_param a third TARGET_PLAYER_ID (only BlockRollMultiple publishes it, once a roll, two rolls at most)
 src/steps/end_blocking.rs	rest	change_player_action	b	helper: select::change_player_action refusals (select.rs lane)
 src/steps/end_blocking.rs	rest	pos.g.defender = before.1	b	helper: select::change_player_action refusals of the Blood Lust action (select.rs lane)
@@ -115,12 +116,16 @@ src/steps/followup.rs	execute	attacker == NO_SLOT	a	a block always has an acting
 # m37 r4 closed (a), debug assert in the source: followup.rs execute MULTIPLE_BLOCK (no multiple-block sequence holds a Followup; no Frenzy block follows one)
 src/steps/followup.rs	execute	None if fend || taunt	a	a defender on the pitch always has a state
 src/steps/followup.rs	execute	update_move_squares	b	helper: moves::update_move_squares refusals (moves.rs lane)
-src/steps/block_chainsaw.rs	start	{ return Flow::Unported;	b	a chainsaw block whose labels, turnover option or granted SPP skill the step does not hold
+src/steps/followup.rs	execute	if elsewhere	a	m37 r5, debug assert: Fend's or Taunt's property without the skill (only the two skills carry them in every edition's lists; bb2025 grants temporary properties only by Incorporeal and Baleful Hex)
+src/steps/end_blocking.rs	rest	if granted	a	m37 r5, debug assert: a temporary canPerformSecondChainsawAttack (bb2025 grants temporary properties only by Incorporeal and Baleful Hex)
+src/steps/end_blocking.rs	rest	if vomit_elsewhere	a	m37 r5, debug assert: canUseVomitAfterBlock without Putrid Regurgitation's own (the one skill with it in every edition's lists; no bb2025 temporary grant)
+src/steps/end_blocking.rs	rest	if frenzy_elsewhere	a	m37 r5, debug assert: forceSecondBlock without Frenzy (the one skill with it in every edition's lists; no bb2025 temporary grant)
+src/steps/block_chainsaw.rs	start	chainsaw_turnover::OTHER	c	m37 r5: a CHAINSAW_TURNOVER option value the steps do not name (no game sets one), or grantsSppFromSpecialActionsCas as a temporary property (no bb2025 source grants it for a time; the engine reads skills only)
 src/steps/block_chainsaw.rs	start	unused_skill_with	c	two skills with BLOCKS_LIKE_CHAINSAW / CAN_PERFORM_SECOND_CHAINSAW_ATTACK on one player: no bb2025 roster has it
 src/steps/block_chainsaw.rs	start	handle_chainsaw_modified	b	helper: injury::handle_chainsaw_modified undecided (injury.rs lane)
-src/steps/block_chainsaw.rs	start	hold_alternate	b	an alternate injury the position cannot hold (injury.rs lane)
+# m37 r5 closed (a), debug assert in the source: stab.rs start and block_chainsaw.rs hold_alternate (start, kickback), an alternate result of an earlier context still held (the engine keeps it in its context; the consumer of the same sequence empties the word); replaced
 src/steps/block_chainsaw.rs	kickback	handle_chainsaw_modified	b	helper: injury::handle_chainsaw_modified undecided (injury.rs lane)
-src/steps/block_chainsaw.rs	kickback	hold_alternate	b	an alternate injury the position cannot hold (injury.rs lane)
+# m37 r5 closed (a), debug assert in the source: block_chainsaw.rs start, labels other than DEFENDER_DROPPED / ATTACKER_DROPPED (the Block and BlitzBlock sequences give those)
 src/steps/pushback.rs	execute	Outcome::Unported	b	a push the step does not hold (push_outcome refusals)
 src/steps/pushback.rs	execute	Flow::Unported	b	a crowd push whose chain or square the step cannot hold
 src/steps/pushback.rs	execute	pop_pushes	b	a chain of pushes the step cannot pop
@@ -134,7 +139,7 @@ src/steps/wrestle.rs	set_param	None => return Recv::Unknown,	a	OLD_DEFENDER_STAT
 src/steps/wrestle.rs	start	drop_player(	b	helper: drop_player of a Ball and Chain player (injury.rs lane)
 src/steps/wrestle.rs	start	handle_ball_and_chain_hit	b	helper: injury::handle_ball_and_chain_hit undecided (injury.rs lane)
 src/steps/stab.rs	start	handle_stab_modified	b	helper: injury::handle_stab_modified undecided (injury.rs lane)
-src/steps/stab.rs	start	ctx.pos.g.modified[0] != 0	b	a second alternate injury while one is held
+src/steps/jump.rs	leap	several_cancel	c	m37 r5: several skills that cancel Prehensile Tail on one jumper (bb2025: Pogo alone has cancelsMakesJumpingHarder); the one skill is ported (it cancels only when selected)
 src/steps/both_down.rs	set_param	None => return Recv::Unknown,	a	OLD_DEFENDER_STATE is published by the fast core only, a held state
 src/steps/juggernaut.rs	set_param	None => return Recv::Unknown,	a	OLD_DEFENDER_STATE is published by the fast core only, a held state
 src/steps/block_dodge.rs	set_param	None => return Recv::Unknown,	a	OLD_DEFENDER_STATE is published by the fast core only, a held state
@@ -150,7 +155,7 @@ src/steps/go_for_it.rs	rush	reroll::skill_roll_successful(e.p[ROLL] as i32, 2)	a
 src/steps/go_for_it.rs	rush	reroll::use_skill	b	helper: reroll::use_skill undecided (reroll.rs lane)
 src/steps/trap_door.rs	start	let Ok(slot) = player	b	two players on the two trap doors that the entry cannot order. m37 r4: not provably impossible: the doors are 13 squares apart ((6,1), (19,13)), so a Move or Block sequence needs a push chain of 14 players to put entering players on both; ordering them needs the order of the entering players (the entry holds the set and the last one)
 src/steps/trap_door.rs	start	None => return Flow::Unported,	b	helper: reroll::use_team undecided (reroll.rs lane)
-src/steps/trap_door.rs	start	_ => return Flow::Unported,	a	the step sets only the team source
+src/steps/trap_door.rs	start	a re-roll source the step never records	a	the step sets only the team source (debug assert)
 src/steps/trap_door.rs	set_param	p.v >= SLOTS as i32	a	PLAYER_ENTERING_SQUARE is published by the fast core only, a slot
 src/steps/trap_door.rs	triggered	handle_trap_door	b	helper: injury::handle_trap_door undecided (injury.rs lane)
 src/steps/jump_up.rs	start	reroll::action_of(e.p[RR], 0) != action::JUMP_UP	a	the open offer is the step's own JUMP_UP offer
@@ -161,7 +166,7 @@ src/steps/init_moving.rs	execute_step	update_move_squares	b	helper: moves::updat
 src/steps/fall_down.rs	start	ctx.pos.board.coord(slot) == Coord::NONE	a	the falling acting player stands on the pitch
 src/steps/fall_down.rs	start	let Some(injury) = injury	b	helper: injury handle_* undecided (injury.rs lane)
 src/steps/fall_down.rs	set_param	fall::is_known	a	INJURY_TYPE_NAME is published by the fast core only, a known fall
-src/steps/move_.rs	start	once_skills > 1	c	two skills with CAN_MAKE_AN_EXTRA_GFI_ONCE on one player: no bb2025 roster has it
+src/steps/move_.rs	start	if several	a	m37 r5, debug assert: two skills with CAN_MAKE_AN_EXTRA_GFI_ONCE on one player (Burst of Speed's editions only, never both on a player; as only_skill_with)
 src/steps/move_.rs	start	update_move_squares	b	helper: moves::update_move_squares refusals (moves.rs lane)
 src/steps/drop_diving_tackler.rs	start	drop_player(	b	helper: drop_player of a Ball and Chain player (injury.rs lane)
 src/steps/drop_diving_tackler.rs	start	update_move_squares	b	helper: moves::update_move_squares refusals (moves.rs lane)

@@ -115,6 +115,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     // The optional modifier of Consummate Professional (the dialog's modifier options).
     if p.has_skill(SkillId::ConsummateProfessional) {
+        debug_assert!(false, "Consummate Professional is refused at entry (entry::class_c)");
         return Flow::Unported;
     }
     // `jump_up_modifier_selection_service::find_modifiers`: the agility with modifiers and the
@@ -416,7 +417,8 @@ mod tests {
         skills.insert(SkillId::JumpUp);
         skills.insert(SkillId::ConsummateProfessional);
         c.pos.players[P1 as usize].set_skills(skills);
-        assert_eq!(go(&mut c, &mut step()).0, Flow::Unported);
+        // (m37) Consummate Professional is refused at entry (`entry::class_c`).
+        crate::entry::assert_refused_at_entry(Flow::Unported, || go(&mut c, &mut step()).0);
         let mut c = roller(&[1], 2);
         c.pos.g.home_playing = false;
         assert_eq!(go(&mut c, &mut step()).0, Flow::Unported);

@@ -52,7 +52,8 @@
 //!   without Catch is offered the team re-roll, the mascot or Pro (`re_roll_offer`, then
 //!   `pro_offer`; `reroll::pro_available`).
 //!
-//! Unported: the deflection modes, a throw-in from a square that is not
+//! Unported: the deflection modes (m37 r5, class a: no bb2025 step makes them; a debug
+//! assertion), a throw-in from a square that is not
 //! on the edge (the engine step rolls and waits without a question); a ball in play
 //! without a coordinate; a catcher who is not under the ball after the catch choice (a
 //! catcher held from elsewhere); a diving catcher named who is not on the pitch;
@@ -504,6 +505,7 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
         // `abstract_step_with_re_roll::skill_reroll_source` by edition: its catcher is any
         // catcher without Catch, 12-26.)
         if p.has_skill(SkillId::ConsummateProfessional) {
+            debug_assert!(false, "Consummate Professional is refused at entry (entry::class_c)");
             return Caught::Unported;
         }
         if p.has_skill(SkillId::Catch) {
@@ -706,9 +708,14 @@ fn ask_for_diving_catch(pos: &Position, e: &mut Entry, columns: (i8, i8)) -> Ask
         e.p[PHASE] = e.p[PHASE] & !PHASE_MASK | step_phase;
         return Ask::No;
     }
-    // Who the divers are: the board has not changed since the list was made.
+    // Who the divers are: the board has not changed since the list was made. (m37 r5, class a:
+    // the list is made in this step's first run with the mode and the step waits on it between
+    // the two questions; nothing moves a player meanwhile. Another number is a debug assertion,
+    // refused.)
     let n = divers(pos, ball, columns);
     if n[0] + n[1] != count {
+        #[cfg(not(test))]
+        debug_assert!(false, "CatchScatterThrowIn: {count} divers listed, {} now", n[0] + n[1]);
         return Ask::Unported;
     }
     while step_phase != phase::PROCESS {
@@ -890,7 +897,15 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 throw_in_ball(ctx, e, from)
             }
         }
-        _ => return Flow::Unported,
+        // (m37 r5, class a) The deflection modes: no bb2025 step publishes DEFLECTED or
+        // DEFLECTED_BOMB (bb2025 StepResolvePass opens its branch on the interception, and its
+        // StepIntercept never sets the deflection), and FAILED_DEFLECTION_CONVERSION only follows
+        // a DEFLECTED catch. A debug assertion; refused (no die drawn).
+        _ => {
+            #[cfg(not(test))]
+            debug_assert!(false, "CatchScatterThrowIn: the mode {m} on bb2025");
+            return Flow::Unported;
+        }
     };
     if e.p[MODE] != mode::NONE {
         // `pushCurrentStepOnStack()`: the step runs again in the new mode.
@@ -957,6 +972,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             let pos = &ctx.pos;
             let p = &pos.players[catcher as usize];
             if p.has_skill(SkillId::ConsummateProfessional) {
+                debug_assert!(false, "Consummate Professional is refused at entry (entry::class_c)");
                 return Flow::Unported;
             }
             if p.has_skill(SkillId::Catch) {
@@ -1560,9 +1576,9 @@ pub(crate) mod tests {
         let mut skills = crate::state::SkillSet::EMPTY;
         skills.insert(SkillId::ConsummateProfessional);
         r.c.pos.players[HOME as usize].set_skills(skills);
-        let (halt, at) = drive(&mut r, step(mode::CATCH_HAND_OFF));
-        assert_eq!(halt, Halt::Unported(StepId::CatchScatterThrowIn));
-        assert_eq!((at.p[ROLL], r.c.dice.calls), (1, 1));
+        // (m37) Refused at entry (`entry::class_c`), asserted at the site.
+        assert!(crate::entry::class_c(&r.c.pos).is_some());
+        crate::entry::assert_refused_at_entry(Halt::Unported(StepId::CatchScatterThrowIn), || drive(&mut r, step(mode::CATCH_HAND_OFF)).0);
         // A catcher who cannot catch: the ball bounces without a catch roll.
         let mut r = catch_rig(seed, HOME);
         grant(&mut r.c.pos, HOME, prop::PREVENT_CATCH);

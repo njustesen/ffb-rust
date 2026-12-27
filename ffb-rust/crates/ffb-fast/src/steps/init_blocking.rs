@@ -26,7 +26,6 @@ use crate::props::prop;
 use crate::pstate::{PState, BLOCKED, STANDING};
 use crate::reroll::mark_skill_used;
 use crate::rules::{act, Action, Ctx};
-use crate::select::change_player_action;
 use crate::stack::Entry;
 use crate::state::{ap, stat, Position};
 use crate::steps::block_chainsaw::unused_skill_with;
@@ -201,10 +200,8 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
             _ => None,
         };
         if let Some(property) = mark {
-            match unused_skill_with(pos, slot, property) {
-                Ok(Some(skill)) => mark_skill_used(pos, slot, skill),
-                Ok(None) => {}
-                Err(()) => return Flow::Unported,
+            if let Some(skill) = unused_skill_with(pos, slot, property) {
+                mark_skill_used(pos, slot, skill);
             }
         }
     }
@@ -216,9 +213,7 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     pos.board.set_state(defender, old_state.change_base(BLOCKED));
     if action == Some(PlayerAction::BlitzMove) && slot != NO_SLOT {
         let jumping = pos.acting.flag(ap::JUMPING);
-        if change_player_action(pos, slot, PlayerAction::Blitz, jumping).is_err() {
-            return Flow::Unported;
-        }
+        crate::select::change_player_action_held(pos, slot, PlayerAction::Blitz, jumping);
     }
     let square = pos.board.coord(defender);
     let square = if square.is_none() { Coord::new(0, 0) } else { square };

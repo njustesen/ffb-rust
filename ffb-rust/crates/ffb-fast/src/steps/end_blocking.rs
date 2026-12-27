@@ -67,13 +67,18 @@
 //!
 //! Payload: three flags, the old defender state (`PlayerState` id, 0 = none), the Blood Lust
 //! action (discriminant + 1) and one packed word. Of the three player lists the knocked-down
-//! players are held, up to four, next to `end_turn` and `end_player_action` (the defender of
-//! each INJURY_RESULT the fast core made, which is consumed; filtered on the normal path as the
-//! engine does; a fifth one is `Recv::Unknown`), and the players hit, up to two, next to
+//! players are held as a set (`knocked_set`; m37: the engine keeps a list, but asks only
+//! whether it is empty and offers its players in the Pile Driver choice, whose answers are a
+//! set: no die and no report reads its order or a repeated player): a bit a team slot below 20
+//! of each team, and two 5-bit entries for players in higher team slots (Riotous Rookies, stars
+//! after a full roster); a third such player is `Recv::Unknown`. (The defender of each
+//! INJURY_RESULT the fast core made, which is consumed; filtered on the normal path as the
+//! engine does.) The set takes 50 bits: the first two words' bits 1 to 15, bits 6 to 15 of the
+//! Blood Lust word, the flags' bits 14 and 15 and `Entry::phase`. And the players hit, up to two, next to
 //! `defender_pushed` (a third cannot come: a debug assertion). An INJURY_RESULT of another kind is
 //! `Recv::Unknown`.
 
-use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
+use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS, TEAM_SLOTS};
 use crate::dice::Dice;
 use crate::enums::{ParamKey, PlayerAction, SkillId, StepId};
 use crate::machine::{Flow, Fx, Param, Recv};
@@ -81,7 +86,7 @@ use crate::pstate::MOVING;
 use crate::rules::{act, Action};
 use crate::moves::{has_move_left, is_next_move_going_for_it, is_next_move_possible};
 use crate::reroll::mark_skill_used;
-use crate::select::change_player_action;
+use crate::select::change_player_action_held;
 use crate::props::prop;
 use crate::pstate::{PState, BLOCKED, STANDING};
 use crate::rules::Ctx;
@@ -93,9 +98,9 @@ use crate::steps::end_feeding::check_touchdown;
 use crate::steps::{Field, FieldKind, NO_PLAYER};
 
 /// Bit 0 of each of the first three words: `end_turn`, `end_player_action`, `defender_pushed`.
-/// Bits 1 to 14 of the first two: `knocked_down_players` (up to four, slot + 1 in seven bits
-/// each, two a word, the first lowest; `FieldKind::PlayerRun`); of the third:
-/// `targets_regular_multi_block` (up to two, the same way).
+/// Bits 1 to 15 of the first two: the first 30 bits of `knocked_down_players` ([`knocked_set`]);
+/// bits 1 to 14 of the third: `targets_regular_multi_block` (up to two, slot + 1 in seven bits
+/// each, the first lowest; `FieldKind::PlayerRun`).
 pub const END_TURN: usize = 0;
 pub const END_PLAYER_ACTION: usize = 1;
 pub const DEFENDER_PUSHED: usize = 2;
@@ -103,11 +108,11 @@ pub const DEFENDER_PUSHED: usize = 2;
 pub const HITS: usize = DEFENDER_PUSHED;
 /// The bit-0 flag of the three words.
 pub const F_SET: i16 = 1;
-/// The most knocked-down players held.
-pub const KNOCKED_MAX: usize = 4;
 pub const OLD_DEFENDER_STATE: usize = 3;
-/// `bloodlust_action`: discriminant + 1, 0 = none.
+/// `bloodlust_action`: discriminant + 1, 0 = none, in bits 0 to 5 ([`bloodlust_action`]); bits
+/// 6 to 15 hold raw bits 30 to 39 of the knocked-down set.
 pub const BLOODLUST_ACTION: usize = 4;
+/// The flags (bits 0 to 13); bits 14 and 15 hold raw bits 40 and 41 of the knocked-down set.
 pub const FLAGS: usize = 5;
 
 pub const F_USING_STAB: i16 = 1 << 0;
@@ -124,12 +129,13 @@ pub const FIELDS: &[Field] = &[
     Field::bit("endTurn", END_TURN, 0),
     Field::bit("endPlayerAction", END_PLAYER_ACTION, 0),
     Field::bit("defenderPushed", DEFENDER_PUSHED, 0),
-    // `knocked_down_players`: up to four players (a fifth refuses the step).
-    Field::new("playerIds", END_TURN, FieldKind::PlayerRun(2), 0),
+    // `knocked_down_players`: a set (`put_knocked_set`; a third player in team slot 20 or up
+    // refuses the step).
+    Field::new("playerIds", END_TURN, FieldKind::KnockedSet, 0),
     // `targets_regular_multi_block`: up to two players.
     Field::new("playerIdsHit", HITS, FieldKind::PlayerRun(1), 0),
     Field::new("oldDefenderState", OLD_DEFENDER_STATE, FieldKind::State, 0),
-    Field::new("playerAction", BLOODLUST_ACTION, FieldKind::PlayerAction, 0).plus_one(),
+    Field::new("playerAction", BLOODLUST_ACTION, FieldKind::PlayerAction, 0).plus_one().packed(0, 6),
     Field::bit("usingStab", FLAGS, 0),
     Field::bit("usingChainsaw", FLAGS, 1),
     Field::bit("usingVomit", FLAGS, 2),
@@ -151,36 +157,87 @@ fn hits(e: &Entry) -> [u8; 2] {
     [(w >> 1 & 0x7f) as u8, (w >> 8 & 0x7f) as u8]
 }
 
-/// The knocked-down players (slot + 1 each, 0 = no player), in the list's order.
-fn knocked(e: &Entry) -> [u8; KNOCKED_MAX] {
-    let mut list = [0u8; KNOCKED_MAX];
+/// The 50 bits the knocked-down set is stored in: bits 0 to 14 at bits 1 to 15 of the first
+/// word, 15 to 29 at bits 1 to 15 of the second, 30 to 39 at bits 6 to 15 of
+/// [`BLOODLUST_ACTION`], 40 and 41 at bits 14 and 15 of [`FLAGS`], 42 to 49 in `Entry::phase`.
+const fn knocked_raw(e: &Entry) -> u64 {
+    (e.p[0] as u16 >> 1) as u64
+        | ((e.p[1] as u16 >> 1) as u64) << 15
+        | ((e.p[BLOODLUST_ACTION] as u16 >> 6) as u64) << 30
+        | ((e.p[FLAGS] as u16 >> 14) as u64) << 40
+        | (e.phase as u64) << 42
+}
+
+fn put_knocked_raw(e: &mut Entry, v: u64) {
+    e.p[0] = (e.p[0] as u16 & 1 | ((v & 0x7fff) as u16) << 1) as i16;
+    e.p[1] = (e.p[1] as u16 & 1 | ((v >> 15 & 0x7fff) as u16) << 1) as i16;
+    e.p[BLOODLUST_ACTION] = (e.p[BLOODLUST_ACTION] as u16 & 0x3f | ((v >> 30 & 0x3ff) as u16) << 6) as i16;
+    e.p[FLAGS] = (e.p[FLAGS] as u16 & 0x3fff | ((v >> 40 & 3) as u16) << 14) as i16;
+    e.phase = (v >> 42 & 0xff) as u8;
+}
+
+/// The team slots below this are held as a bit each (raw bits 0 to 39, home first); a player in
+/// a higher team slot takes one of the two 5-bit entries (raw bits 40 and 45: 1 + team × 12 +
+/// team slot − 20, 0 = none, the lower slot first).
+pub const KNOCKED_TEAM_BITS: u32 = 20;
+const KNOCKED_TEAM_MASK: u64 = (1 << KNOCKED_TEAM_BITS) - 1;
+const HIGH_SLOTS: u32 = TEAM_SLOTS as u32 - KNOCKED_TEAM_BITS;
+/// The players in team slot 20 or up the set holds (a third: `put_knocked_set` refuses).
+pub const KNOCKED_HIGH_MAX: u32 = 2;
+
+/// The knocked-down players, a set of slots (bit = slot). (The engine keeps a list; it asks
+/// only whether it is empty and offers its players in the Pile Driver choice, so neither its
+/// order nor a repeated player changes anything.)
+pub const fn knocked_set(e: &Entry) -> u64 {
+    let raw = knocked_raw(e);
+    let mut v = (raw & KNOCKED_TEAM_MASK) | (raw >> KNOCKED_TEAM_BITS & KNOCKED_TEAM_MASK) << TEAM_SLOTS;
     let mut i = 0;
-    while i < KNOCKED_MAX {
-        list[i] = ((e.p[i / 2] as u16) >> (1 + 7 * (i % 2)) & 0x7f) as u8;
+    while i < KNOCKED_HIGH_MAX {
+        let code = (raw >> (2 * KNOCKED_TEAM_BITS + 5 * i) & 0x1f) as u32;
+        if code != 0 {
+            let team = (code - 1) / HIGH_SLOTS;
+            let t = (code - 1) % HIGH_SLOTS + KNOCKED_TEAM_BITS;
+            v |= 1 << (team * TEAM_SLOTS as u32 + t);
+        }
         i += 1;
     }
-    list
+    v
+}
+
+/// Writes the knocked-down set ([`knocked_set`], a set of slots); the other bits of its words
+/// stay. `false` (nothing written): more than [`KNOCKED_HIGH_MAX`] players in team slot 20 or
+/// up.
+pub fn put_knocked_set(e: &mut Entry, slots: u64) -> bool {
+    let low_mask = KNOCKED_TEAM_MASK | KNOCKED_TEAM_MASK << TEAM_SLOTS;
+    let mut raw = (slots & KNOCKED_TEAM_MASK) | (slots >> TEAM_SLOTS & KNOCKED_TEAM_MASK) << KNOCKED_TEAM_BITS;
+    let mut high = slots & !low_mask;
+    let mut n = 0;
+    while high != 0 {
+        if n == KNOCKED_HIGH_MAX {
+            return false;
+        }
+        let s = high.trailing_zeros();
+        high &= high - 1;
+        let (team, t) = (s / TEAM_SLOTS as u32, s % TEAM_SLOTS as u32);
+        let code = 1 + team * HIGH_SLOTS + (t - KNOCKED_TEAM_BITS);
+        raw |= (code as u64) << (2 * KNOCKED_TEAM_BITS + 5 * n);
+        n += 1;
+    }
+    put_knocked_raw(e, raw);
+    true
+}
+
+const _: () = assert!(PlayerAction::COUNT < 64);
+
+/// `bloodlust_action` (discriminant + 1, 0 = none; six bits).
+const fn bloodlust_action(e: &Entry) -> i16 {
+    e.p[BLOODLUST_ACTION] & 0x3f
 }
 
 /// The players the Pile Driver choice offers (the engine's PlayerChoice of mode PILE_DRIVER:
 /// the knocked-down players), a set of slots. Read by the legal list.
 pub(crate) fn pile_driver_candidates(e: &Entry) -> u64 {
-    let mut set = 0u64;
-    for s in knocked(e) {
-        if s != 0 && ((s - 1) as usize) < SLOTS {
-            set |= 1 << (s - 1);
-        }
-    }
-    set
-}
-
-fn set_knocked(e: &mut Entry, list: [u8; KNOCKED_MAX]) {
-    let mut w = 0;
-    while w < KNOCKED_MAX / 2 {
-        let bits = (list[2 * w] as u16) << 1 | (list[2 * w + 1] as u16) << 8;
-        e.p[w] = (e.p[w] as u16 & F_SET as u16 | bits) as i16;
-        w += 1;
-    }
+    knocked_set(e)
 }
 
 /// A flag of bit 0 of a list word.
@@ -268,7 +325,13 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, pile_target: Slot)
     if regular_block && defender != NO_SLOT && pos.has_unused_prop(defender, prop::IGNORES_DEFENDER_STUMBLES_RESULT_FOR_FIRST_BLOCK) {
         match crate::reroll::only_skill_with(pos, defender, prop::IGNORES_DEFENDER_STUMBLES_RESULT_FOR_FIRST_BLOCK) {
             Some(Some(s)) if !pos.used[defender as usize].has(s) => stumbles_skill = Some(s),
-            _ => return Flow::Unported,
+            // (m37 r5, class a) `has_unused_prop` found the one skill unused (bb2025 grants the
+            // property for no time; two such skills are `only_skill_with`'s assertion).
+            _ => {
+                #[cfg(not(test))]
+                debug_assert!(false, "EndBlocking: the Watch Out! skill undecided");
+                return Flow::Unported;
+            }
         }
     }
     // Every refusal of `rest` comes before it changes anything; this mark is made where the
@@ -325,20 +388,13 @@ fn rest<D: Dice>(
     // Blood Lust: the defender back in his old state, no defender, the action the player
     // changed to and the Move sequence (without the Blood Lust action). The dice decorations
     // are not held.
-    if pos.acting.flag(ap::SUFFERING_BLOOD_LUST) && e.p[BLOODLUST_ACTION] != 0 {
-        let action = PlayerAction::from_u8((e.p[BLOODLUST_ACTION] - 1) as u8);
-        let before = (pos.board.state(defender), pos.g.defender);
+    if pos.acting.flag(ap::SUFFERING_BLOOD_LUST) && bloodlust_action(e) != 0 {
+        let action = PlayerAction::from_u8((bloodlust_action(e) - 1) as u8);
         if e.p[OLD_DEFENDER_STATE] != 0 && defender != NO_SLOT {
             pos.board.set_state(defender, crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]));
         }
         pos.g.defender = NO_SLOT;
-        if change_player_action(pos, attacker, action, false).is_err() {
-            if let Some(s) = before.0 {
-                pos.board.set_state(defender, s);
-            }
-            pos.g.defender = before.1;
-            return Flow::Unported;
-        }
+        change_player_action_held(pos, attacker, action, false);
         seqs::move_(
             fx,
             &seqs::MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: crate::geom::Coord::NONE, bloodlust_action: None },
@@ -351,7 +407,13 @@ fn rest<D: Dice>(
     // own set, without temporary grants (`UtilCards::has_unused_skill_with_property`).
     let second_chainsaw = if using_chainsaw {
         let p = &pos.players[attacker as usize];
-        if p.temp_props().has(prop::CAN_PERFORM_SECOND_CHAINSAW_ATTACK) {
+        // (m37 r5, class a) bb2025 grants temporary properties only by Incorporeal
+        // (ignoreTacklezonesWhenMoving) and Baleful Hex (hasToMissTurn): a debug assertion,
+        // refused.
+        let granted = p.temp_props().has(prop::CAN_PERFORM_SECOND_CHAINSAW_ATTACK);
+        #[cfg(not(test))]
+        debug_assert!(!granted, "EndBlocking: a temporary canPerformSecondChainsawAttack");
+        if granted {
             return Flow::Unported;
         }
         pos.has_unused_prop(attacker, prop::CAN_PERFORM_SECOND_CHAINSAW_ATTACK)
@@ -384,8 +446,14 @@ fn rest<D: Dice>(
     let p = &pos.players[attacker as usize];
     // Putrid Regurgitation (`canUseVomitAfterBlock`, the skill the engine names by the property:
     // only Putrid Regurgitation itself is taken), unused in the activation and by the player.
+    // (m37 r5, class a) Putrid Regurgitation is the one skill with the property in every
+    // edition's lists, and bb2025 grants temporary properties only by Incorporeal and Baleful
+    // Hex: a debug assertion, refused.
     let vomit_after = p.has_prop(prop::CAN_USE_VOMIT_AFTER_BLOCK);
-    if vomit_after && (!p.has_skill(SkillId::PutridRegurgitation) || p.temp_props().has(prop::CAN_USE_VOMIT_AFTER_BLOCK)) {
+    let vomit_elsewhere = vomit_after && (!p.has_skill(SkillId::PutridRegurgitation) || p.temp_props().has(prop::CAN_USE_VOMIT_AFTER_BLOCK));
+    #[cfg(not(test))]
+    debug_assert!(!vomit_elsewhere, "EndBlocking: canUseVomitAfterBlock without Putrid Regurgitation's own");
+    if vomit_elsewhere {
         return Flow::Unported;
     }
     let putrid_unused = vomit_after
@@ -407,8 +475,14 @@ fn rest<D: Dice>(
     }
     // The engine finds the skill that forces a second block by the property lists of all
     // editions: only Frenzy itself is taken.
+    // (m37 r5, class a) Frenzy is the one skill with `forceSecondBlock` in every edition's
+    // lists (the Frenzied Rush enhancement grants the skill itself), and bb2025 grants
+    // temporary properties only by Incorporeal and Baleful Hex: a debug assertion, refused.
     let frenzy = p.has_skill(SkillId::Frenzy);
-    if p.has_prop(prop::FORCE_SECOND_BLOCK) != frenzy {
+    let frenzy_elsewhere = p.has_prop(prop::FORCE_SECOND_BLOCK) != frenzy;
+    #[cfg(not(test))]
+    debug_assert!(!frenzy_elsewhere, "EndBlocking: forceSecondBlock without Frenzy");
+    if frenzy_elsewhere {
         return Flow::Unported;
     }
     if lifted_used {
@@ -458,7 +532,7 @@ fn rest<D: Dice>(
     let can_pile_drive = fouls_after_block
         && attacker_state.base() == MOVING
         && (e.p[OLD_DEFENDER_STATE] == 0 || (regular_block && !old_state_down))
-        && knocked(e)[0] != 0
+        && knocked_set(e) != 0
         && pos.g.turn_mode != crate::enums::TurnMode::Blitz;
     let pile = if can_pile_drive { e.p[FLAGS] >> 8 & 3 } else { 1 };
     // Putrid Regurgitation: "no" unless a BLOCK-kind
@@ -489,9 +563,7 @@ fn rest<D: Dice>(
         // Used: the action PUTRID_REGURGITATION_BLOCK, no target selection, and a Block sequence
         // that publishes its defender (the game's defender stays).
         let jumping = pos.acting.flag(ap::JUMPING);
-        if change_player_action(pos, attacker, PlayerAction::PutridRegurgitationBlock, jumping).is_err() {
-            return Flow::Unported;
-        }
+        change_player_action_held(pos, attacker, PlayerAction::PutridRegurgitationBlock, jumping);
         pos.target = None;
         seqs::block_publishing_defender(fx, 0);
         return Flow::Next;
@@ -521,9 +593,7 @@ fn rest<D: Dice>(
         // Used: the action is FOUL and the Pile Driver sequence fouls the target. (The fouls
         // count of the player's result and the dice decorations are not held.)
         let jumping = pos.acting.flag(ap::JUMPING);
-        if change_player_action(pos, attacker, PlayerAction::Foul, jumping).is_err() {
-            return Flow::Unported;
-        }
+        change_player_action_held(pos, attacker, PlayerAction::Foul, jumping);
         seqs::pile_driver(fx, pile_target);
         return Flow::Next;
     }
@@ -547,9 +617,7 @@ fn rest<D: Dice>(
         } else {
             PlayerAction::BlitzMove
         };
-        if change_player_action(pos, attacker, next, jumping).is_err() {
-            return Flow::Unported;
-        }
+        change_player_action_held(pos, attacker, next, jumping);
         if flashes_blade {
             let _ = crate::moves::update_move_squares(pos, jumping);
         }
@@ -594,13 +662,9 @@ fn rest<D: Dice>(
         && (blitz_with_move_left || pos.acting.action == Some(PlayerAction::Chainsaw) || (is_blitz && rooted))
         && other_blockable_opponent(pos, attacker, defender)
     {
-        let last = pos.g.last_defender;
         pos.g.defender = NO_SLOT;
         pos.g.last_defender = defender;
-        if change_player_action(pos, attacker, PlayerAction::MaximumCarnage, false).is_err() {
-            (pos.g.defender, pos.g.last_defender) = (defender, last);
-            return Flow::Unported;
-        }
+        change_player_action_held(pos, attacker, PlayerAction::MaximumCarnage, false);
         if is_blitz {
             seqs::blitz_block(fx, &seqs::BlitzBlockParams { block_defender: NO_SLOT, publish_defender: true });
         } else {
@@ -668,23 +732,22 @@ fn can_move_after_block(pos: &Position, attacker: Slot) -> bool {
 
 /// The filter of the knocked-down players on the normal path (after the BLOCKED states are
 /// taken back): a player stays when he is of the other team, prone or stunned and next to the
-/// attacker, and an old defender state is held or he is one of the players hit. The order is
-/// kept.
+/// attacker, and an old defender state is held or he is one of the players hit.
 fn filter_knocked(pos: &Position, e: &mut Entry, attacker: Slot) {
-    let list = knocked(e);
-    if list[0] == 0 {
+    let mut rest = knocked_set(e);
+    if rest == 0 {
         return;
     }
+    let all = rest;
     let at = pos.board.coord(attacker);
     let old_held = e.p[OLD_DEFENDER_STATE] != 0;
     let hit = hits(e);
-    let mut kept = [0u8; KNOCKED_MAX];
-    let mut n = 0;
-    for v in list {
-        if v == 0 {
-            continue;
-        }
-        let s = v - 1;
+    let mut kept = 0u64;
+    while rest != 0 {
+        let bit = rest.trailing_zeros();
+        rest &= rest - 1;
+        let s = bit as Slot;
+        let v = s + 1;
         let held = old_held || hit[0] == v || hit[1] == v;
         let stays = held
             && at.is_some()
@@ -693,11 +756,13 @@ fn filter_knocked(pos: &Position, e: &mut Entry, attacker: Slot) {
             && pos.board.coord(s).is_some()
             && pos.board.coord(s).is_adjacent(at);
         if stays {
-            kept[n] = v;
-            n += 1;
+            kept |= 1 << bit;
         }
     }
-    set_knocked(e, kept);
+    // A subset of a held set: it is held too.
+    debug_assert!(kept & !all == 0);
+    let _held = put_knocked_set(e, kept);
+    debug_assert!(_held);
 }
 
 /// `handle_command`: the Pile Driver choice; CLIENT_USE_SKILL for the Hit and Run question, declined or used. (The
@@ -760,7 +825,8 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             let ok = p.v >= -1 && p.v < PlayerAction::COUNT as i32;
             #[cfg(not(test))]
             debug_assert!(ok, "EndBlocking: BLOOD_LUST_ACTION {}", p.v);
-            e.p[BLOODLUST_ACTION] = if ok { p.v as i16 + 1 } else { 0 };
+            let v = if ok { p.v as i16 + 1 } else { 0 };
+            e.p[BLOODLUST_ACTION] = e.p[BLOODLUST_ACTION] & !0x3f | v;
         }
         ParamKey::UsingStab => set_flag(e, F_USING_STAB, on),
         ParamKey::UsingChainsaw => set_flag(e, F_USING_CHAINSAW, on),
@@ -783,11 +849,11 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             if injury.defender == NO_SLOT {
                 return Recv::Consumed;
             }
-            let mut list = knocked(e);
-            // A fifth player is not held.
-            let Some(free) = list.iter().position(|v| *v == 0) else { return Recv::Unknown };
-            list[free] = injury.defender + 1;
-            set_knocked(e, list);
+            // A third player in team slot 20 or up is not held.
+            let in_set = (injury.defender as usize) < SLOTS && put_knocked_set(e, knocked_set(e) | 1 << injury.defender);
+            if !in_set {
+                return Recv::Unknown;
+            }
         }
         // The fast core's own key (`apothecary::share`): no step below this one holds the
         // result of an Apothecary step above it, because this step consumed its INJURY_RESULT.
@@ -836,6 +902,57 @@ mod tests {
     const ATT: Slot = 1;
     const DEF: Slot = 40;
     const OLD: u32 = STANDING | BIT_ACTIVE;
+
+    /// A set of slots.
+    fn slots(players: &[Slot]) -> u64 {
+        players.iter().fold(0, |v, s| v | 1 << s)
+    }
+
+    /// Writes the knocked-down set of these players.
+    fn set_knocked(e: &mut Entry, players: &[Slot]) {
+        assert!(put_knocked_set(e, slots(players)));
+    }
+
+    /// The knocked-down players, a set of slots.
+    fn knocked(e: &Entry) -> u64 {
+        pile_driver_candidates(e)
+    }
+
+    /// The knocked-down set fills its words around the other fields: every team slot below 20
+    /// of each team, plus any two players in higher team slots, is held and read back; a third
+    /// high player is refused with nothing written; the flags, the Blood Lust action and the
+    /// bit-0 flags keep their values.
+    #[test]
+    fn the_knocked_down_set_holds_any_players_but_a_third_in_a_high_team_slot() {
+        let mut e = Entry::new(StepId::EndBlocking);
+        set_bit0(&mut e, END_TURN, true);
+        set_bit0(&mut e, END_PLAYER_ACTION, true);
+        assert_eq!(give(&mut e, ParamKey::BloodLustAction, PlayerAction::COUNT as i32 - 1), Recv::Consumed);
+        e.p[FLAGS] |= 0x3fff;
+        let low: Vec<Slot> = (0..20).chain(32..52).collect();
+        set_knocked(&mut e, &low);
+        assert_eq!(knocked_set(&e), slots(&low));
+        let high: Vec<Slot> = (20..32).chain(52..64).collect();
+        for (i, &a) in high.iter().enumerate() {
+            for &b in &high[i..] {
+                let mut players = low.clone();
+                players.extend([a, b]);
+                set_knocked(&mut e, &players);
+                assert_eq!(knocked(&e), slots(&players), "{a} {b}");
+                assert!(bit0(&e, END_TURN) && bit0(&e, END_PLAYER_ACTION));
+                assert_eq!(bloodlust_action(&e), PlayerAction::COUNT as i16);
+                assert_eq!(e.p[FLAGS] & 0x3fff, 0x3fff);
+            }
+        }
+        let before = e;
+        assert!(!put_knocked_set(&mut e, slots(&[20, 21, 52])));
+        assert_eq!(e, before);
+        assert!(put_knocked_set(&mut e, 0));
+        assert_eq!(knocked_set(&e), 0);
+        assert!(bit0(&e, END_TURN) && bit0(&e, END_PLAYER_ACTION));
+        assert_eq!(bloodlust_action(&e), PlayerAction::COUNT as i16);
+        assert_eq!((e.p[FLAGS], e.phase), (0x3fff, 0));
+    }
 
     fn game() -> Ctx<SeededDice> {
         let mut pos = Position::blank();
@@ -1204,25 +1321,25 @@ mod tests {
         c.pos.board.set_coord(DEF, Coord::new(6, 5));
         c.pos.board.set_state(DEF, PState(PRONE));
         let mut e = step();
-        set_knocked(&mut e, [DEF + 1, 0, 0, 0]);
+        set_knocked(&mut e, &[DEF]);
         assert_eq!(run(&mut c, &mut e).0, Flow::Continue);
-        assert_eq!(knocked(&e), [DEF + 1, 0, 0, 0]);
+        assert_eq!(knocked(&e), slots(&[DEF]));
         let mut c = hit_and_run();
         let mut e = step();
-        set_knocked(&mut e, [DEF + 1, 0, 0, 0]);
+        set_knocked(&mut e, &[DEF]);
         assert_eq!(run(&mut c, &mut e).0, Flow::Continue);
-        assert_eq!(knocked(&e), [0; KNOCKED_MAX]);
-        // An opponent lying next to the attacker who is not in the list stays out of it; the
-        // attacker's own entry goes, the defender's moves up.
+        assert_eq!(knocked(&e), 0);
+        // An opponent lying next to the attacker who is not in the set stays out of it; the
+        // attacker goes, the defender stays.
         let mut c = hit_and_run();
         c.pos.board.set_coord(DEF, Coord::new(6, 5));
         c.pos.board.set_state(DEF, PState(PRONE));
         c.pos.board.set_coord(41, Coord::new(5, 6));
         c.pos.board.set_state(41, PState(PRONE));
         let mut e = step();
-        set_knocked(&mut e, [ATT + 1, DEF + 1, ATT + 1, DEF + 1]);
+        set_knocked(&mut e, &[ATT, DEF]);
         assert_eq!(run(&mut c, &mut e).0, Flow::Continue);
-        assert_eq!(knocked(&e), [DEF + 1, DEF + 1, 0, 0]);
+        assert_eq!(knocked(&e), slots(&[DEF]));
 
         // Not asked: every free square has an opponent next to it; a pinned attacker; an
         // attacker who is not MOVING.
@@ -1511,7 +1628,7 @@ mod tests {
             c.pos.board.set_coord(41, Coord::new(6, 5));
             c.pos.board.set_state(41, PState(crate::pstate::PRONE));
             let mut e = step();
-            set_knocked(&mut e, [42, 0, 0, 0]);
+            set_knocked(&mut e, &[41]);
             (c, e)
         };
         let (mut c, mut e) = pile();
@@ -1534,7 +1651,7 @@ mod tests {
         assert_eq!(c.pos.acting.action, Some(PlayerAction::Foul));
         // no knocked-down player, a Blitz turn: no question
         let (mut c, mut e) = pile();
-        set_knocked(&mut e, [0; KNOCKED_MAX]);
+        set_knocked(&mut e, &[]);
         assert_eq!(run(&mut c, &mut e).0, Flow::Next);
         let (mut c, mut e) = pile();
         c.pos.g.turn_mode = crate::enums::TurnMode::Blitz;
@@ -1660,19 +1777,34 @@ mod tests {
             ..crate::injury::Injury::FALL
         };
         assert_eq!(give(&mut e, ParamKey::InjuryResult, injury.pack()), Recv::Consumed);
-        assert_eq!(e.p, [(DEF as i16 + 1) << 1, 0, 1, 0, 0, 0]);
-        // More players join, the same one again too; a fifth is not held.
+        // DEF (slot 40) is away team slot 8: bit 28 of the set, bit 14 of the second word.
+        assert_eq!(e.p, [0, 1 << 14, 1, 0, 0, 0]);
+        // More players join, the same one again too (a set: held once). (m37: no limit; the
+        // fifth player and more are held.)
         let other = crate::injury::Injury { defender: ATT, ..injury };
         for _ in 0..3 {
             assert_eq!(give(&mut e, ParamKey::InjuryResult, other.pack()), Recv::Consumed);
         }
-        assert_eq!(knocked(&e), [DEF + 1, ATT + 1, ATT + 1, ATT + 1]);
-        // The flags of bit 0 stay apart from the list.
+        assert_eq!(knocked(&e), slots(&[DEF, ATT]));
+        for s in [2, 3, 4, 41] {
+            let more = crate::injury::Injury { defender: s, ..injury };
+            assert_eq!(give(&mut e, ParamKey::InjuryResult, more.pack()), Recv::Consumed);
+        }
+        assert_eq!(knocked(&e), slots(&[DEF, ATT, 2, 3, 4, 41]));
+        // The flags of bit 0 stay apart from the set.
         assert_eq!(give(&mut e, ParamKey::EndTurn, 1), Recv::Consumed);
         assert!(bit0(&e, END_TURN) && !bit0(&e, END_PLAYER_ACTION) && bit0(&e, DEFENDER_PUSHED));
-        assert_eq!(knocked(&e)[0], DEF + 1);
+        assert_eq!(knocked(&e), slots(&[DEF, ATT, 2, 3, 4, 41]));
+        // Two players in team slot 20 or up are held (Riotous Rookies, stars after a full
+        // roster); a third is not.
+        for s in [32 + 20, 31] {
+            let far = crate::injury::Injury { defender: s, ..injury };
+            assert_eq!(give(&mut e, ParamKey::InjuryResult, far.pack()), Recv::Consumed);
+        }
+        assert_eq!(knocked(&e), slots(&[DEF, ATT, 2, 3, 4, 41, 52, 31]));
         let before = e;
-        assert_eq!(give(&mut e, ParamKey::InjuryResult, injury.pack()), Recv::Unknown);
+        let far = crate::injury::Injury { defender: 25, ..injury };
+        assert_eq!(give(&mut e, ParamKey::InjuryResult, far.pack()), Recv::Unknown);
         assert_eq!(e, before);
         // TARGET_PLAYER_ID: the player joins the players hit (consumed), next to
         // `defender_pushed`; a third (which cannot come: class a) is dropped.
@@ -1704,7 +1836,7 @@ mod tests {
         }
         assert_eq!(give(&mut e, ParamKey::TargetPlayerId, DEF as i32), Recv::Consumed);
         filter_knocked(&c.pos, &mut e, ATT);
-        assert_eq!(knocked(&e), [DEF + 1, 0, 0, 0]);
+        assert_eq!(knocked(&e), slots(&[DEF]));
         // Frenzy, a pushed defender who can be blocked next to the attacker: no second block.
         let mut c = game();
         c.pos.acting.action = Some(PlayerAction::MultipleBlock);

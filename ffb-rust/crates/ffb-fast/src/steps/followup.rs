@@ -121,7 +121,13 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, answered: Opti
             let d = &pos.players[defender as usize];
             fend = d.has_skill(SkillId::Fend);
             taunt = d.has_skill(SkillId::Taunt);
-            if d.has_prop(prop::PREVENT_OPPONENT_FOLLOWING_UP) != fend || d.has_prop(prop::FORCE_OPPONENT_TO_FOLLOW_UP) != taunt {
+            // (m37 r5, class a) Fend and Taunt are the one skills with the two properties in
+            // every edition's lists, and bb2025 grants temporary properties only by Incorporeal
+            // and Baleful Hex: a debug assertion, refused.
+            let elsewhere = d.has_prop(prop::PREVENT_OPPONENT_FOLLOWING_UP) != fend || d.has_prop(prop::FORCE_OPPONENT_TO_FOLLOW_UP) != taunt;
+            #[cfg(not(test))]
+            debug_assert!(!elsewhere, "Followup: Fend's or Taunt's property without the skill");
+            if elsewhere {
                 return Flow::Unported;
             }
             // A defender without a state has the engine's default state (not held).
@@ -215,9 +221,8 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, answered: Opti
                 pos.g.ball = to;
             }
             pos.board.set_coord(attacker, to);
-            if update_move_squares(pos, false).is_err() {
-                return Flow::Unported;
-            }
+            // (m37) `update_move_squares` refuses nothing.
+            let _ = update_move_squares(pos, false);
             fx.publish(ParamKey::PlayerEnteringSquare, attacker as i32);
         }
     } else {

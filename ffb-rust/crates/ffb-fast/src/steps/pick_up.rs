@@ -224,6 +224,7 @@ fn pick_up<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secu
         } else {
             // `find_options`: Consummate Professional's optional modifier.
             if pos.players[slot as usize].has_skill(SkillId::ConsummateProfessional) {
+                debug_assert!(false, "Consummate Professional is refused at entry (entry::class_c)");
                 return Flow::Unported;
             }
             if used {
@@ -268,6 +269,7 @@ fn rescue_other<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8,
     let pos = &mut ctx.pos;
     // `find_options`: Consummate Professional's optional modifier.
     if pos.players[slot as usize].has_skill(SkillId::ConsummateProfessional) {
+        debug_assert!(false, "Consummate Professional is refused at entry (entry::class_c)");
         return Flow::Unported;
     }
     if e.p[STATE] & USED != 0 {
@@ -675,7 +677,8 @@ mod tests {
     #[test]
     fn a_failed_roll_with_a_modifier_option_or_an_undecided_offer_is_unported() {
         let mut c = picker(&[2], PlayerAction::Move, Some(SkillId::ConsummateProfessional), 2);
-        assert_eq!(run(&mut c, &mut entry()), Flow::Unported);
+        // (m37) Refused at entry (`entry::class_c`), asserted at the site.
+        crate::entry::assert_refused_at_entry(Flow::Unported, || run(&mut c, &mut entry()));
         let mut c = picker(&[2], PlayerAction::Move, None, 2);
         c.pos.g.home_playing = false;
         assert_eq!(run(&mut c, &mut entry()), Flow::Unported);
@@ -857,7 +860,8 @@ mod tests {
         skills.insert(SkillId::ConsummateProfessional);
         c.pos.players[40].set_skills(skills);
         let mut e = on_ball_entry();
-        assert_eq!(command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut Fx::new()), Flow::Unported);
+        // (m37) Refused at entry (`entry::class_c`), asserted at the site.
+        crate::entry::assert_refused_at_entry(Flow::Unported, || command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut Fx::new()));
         // His Sure Hands (find_player_reroll_source) re-rolls at once.
         let mut c = rig(&[2, 3]);
         let mut skills = SkillSet::EMPTY;

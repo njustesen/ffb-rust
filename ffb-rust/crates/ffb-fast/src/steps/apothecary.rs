@@ -423,6 +423,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             let roll = ctx.dice.d6(RollKind::Other);
             if roll >= 4 {
                 if regenerate(&mut ctx.pos, defender).is_err() {
+                    debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
                     return Flow::Unported;
                 }
                 injury.base = RESERVE;
@@ -538,6 +539,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // DO_NOT_USE_APOTHECARY, RESULT_CHOICE and the statuses above that go on:
     // `InjuryResult::apply_to`.
     if apply(&mut ctx.pos, injury).is_err() {
+        debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
         return Flow::Unported;
     }
     // `handle_pump_up` (12-26): it reads and writes nothing the tail's choices read, so it runs
@@ -685,6 +687,7 @@ fn igor_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, mut injury:
             }
             if ctx.dice.d6(RollKind::Other) >= 4 {
                 if regenerate(&mut ctx.pos, defender).is_err() {
+                    debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
                     return Flow::Unported;
                 }
                 injury.base = RESERVE;
