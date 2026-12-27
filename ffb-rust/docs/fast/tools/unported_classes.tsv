@@ -43,14 +43,15 @@ src/steps/mod.rs	set_param	opaque_receiver	a	a parameter delivered to an unporte
 #   alone has its property; the thrower never throws himself). Test: a_single_skill_has_each_ttm_property.
 #   After the helper lane (reroll.rs total): the Offer::Unknown / Answered::Unknown / use_team None arms of
 #   throw_team_mate, always_hungry, right_stuff, swoop and init_scatter_player are debug asserts too.
-src/steps/always_hungry.rs	start	{ return Flow::Unported;	b	the thrown player's Pro or unused single-die re-roll skill shapes the escape re-roll dialog (step_always_hungry.rs ask_for_reroll for the thrown player): not ported
+#   After the injury.rs port (Ball & Chain for every injury helper): the injury None arms of
+#   init_scatter_player to_crowd / handle_landing and right_stuff start are debug asserts (class c: only
+#   Dwarfen Grit or a property no bb2025 player has, injury::unfielded_props, is left); right_stuff's
+#   use_skill(Swoop) and other_choice Unknown arms are debug asserts (a); always_hungry's escape offer
+#   is ported (reroll::other_offer).
 src/steps/end_throw_team_mate.rs	start	move_due_to_bloodlust	c	not fielded: a team-mate thrower who suffers Blood Lust (no bb2025 position or star has Blood Lust with Throw Team-Mate or Kick Team-Mate, and both are traits no advancement gives); entry gate: a player with Blood Lust and Throw Team-Mate / Kick Team-Mate
 src/steps/init_scatter_player.rs	start	None => return Flow::Unported,	c	not fielded: a negative swoopDistance game option (the swoop branch's only None since the helper lane); entry gate swoopDistance < 0
 src/steps/init_scatter_player.rs	bullseye_command	reduction_undecided	d	a Bullseye answer with no reduction or re-roll question open: the lists do not offer it
-src/steps/init_scatter_player.rs	to_crowd	handle_ttm_crowd	b	helper: injury::handle_ttm_crowd undecided (injury.rs lane)
-src/steps/init_scatter_player.rs	handle_landing	injury else	b	helper: injury::handle_ttm_hit / handle_ttm_hit_for_spp undecided (injury.rs lane)
-src/steps/init_throw_team_mate.rs	execute	change_player_action	b	helper: select::change_player_action refusals (select.rs lane)
-src/steps/right_stuff.rs	start	None => return Flow::Unported,	b	helper: reroll::use_skill (Swoop) undecided (reroll.rs)
-src/steps/right_stuff.rs	start	landed else	b	helper: injury::handle_ttm_landing / handle_ktm_fumble undecided (injury.rs lane)
+src/steps/init_throw_team_mate.rs	execute	change_player_action	b	helper: select::change_player_action refusals: the Wisdom of the White Dwarf grant removal of acting::change_acting_player (the players table's limit; I'll Carry You, the other refusal on this path, is in Grak's bb2025 dropped_skills: not fielded)
+src/steps/right_stuff.rs	start	ConsummateProfessional	c	not fielded: Consummate Professional is dropped from every bb2025 star (data/star_players/bb2025.json) and in no roster; entry gate: skill Consummate Professional
 src/steps/swoop.rs	take_off	TurnMode::Blitz	b	Swoop in the kick-off Blitz turn mode: the engine's blitz turn state changes its acting player too, not held (the bomb blitz modes have no team-mate throw; the pass square is always set)
 src/steps/swoop.rs	take_off	change_acting_player	b	helper: acting::change_acting_player refusals (acting.rs)

@@ -1267,15 +1267,16 @@ mod tests {
             assert_eq!(c.pos.g.ball.is_some(), false);
             c.pos.board.check().unwrap();
         }
-        // An injury that is not held: nothing changes.
+        // A Ball & Chain defender (m37: held, `injury::handle_crowd_push`): the crowd's injury
+        // roll as for anyone.
         let mut c = game();
         c.pos.board.set_coord(DEF, Coord::new(6, 0));
         with_skill(&mut c, DEF, SkillId::BallAndChain);
         let mut e = step();
         e.p[STARTING_SQUARE] = square_word(Coord::new(6, 0), Dir::North, true, false, false);
-        let before = e;
-        assert_eq!(wait(&mut c, &mut e), Flow::Unported);
-        assert_eq!((e, c.pos.board.coord(DEF)), (before, Coord::new(6, 0)));
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Next);
+        assert!(c.dice.calls >= 2);
+        assert_eq!(c.pos.board.coord(DEF), Coord::NONE);
     }
 
     /// eye_gouge_behaviour.rs: `main_defender_with_gouge_property_gets_gouged_and_reports`,

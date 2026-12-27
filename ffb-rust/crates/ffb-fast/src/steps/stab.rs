@@ -239,12 +239,14 @@ mod tests {
     }
 
     /// The stabs that are not held, no die drawn: an injury modification of the attacker (Master
-    /// Assassin), a defender who is not plain, another label. (A Sneaky Pair is held,
+    /// Assassin), another label. (A Sneaky Pair and a Ball & Chain defender are held,
     /// `injury::handle_stab_modified`.)
     #[test]
     fn the_stabs_not_held_are_unported() {
-        let (flow, _, rolls) = stab(&[], 8, &[SkillId::IronHardSkin, SkillId::BallAndChain]);
-        assert_eq!((flow, rolls), (Flow::Unported, 0));
+        // (m37: a Ball & Chain defender is held, `injury::handle_stab_modified`: his armour is
+        // rolled, 3 + 3 holds.)
+        let (flow, _, rolls) = stab(&[3, 3], 8, &[SkillId::IronHardSkin, SkillId::BallAndChain]);
+        assert!(flow != Flow::Unported && rolls == 2);
         // (Two modifications on one player: no bb2025 position or star has them, m37
         // `injury::unused_modification`.)
         let mut c = ctx(true);

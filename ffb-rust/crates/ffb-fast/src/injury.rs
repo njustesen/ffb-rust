@@ -1167,26 +1167,31 @@ pub fn plain_defender(p: &PlayerData) -> bool {
 /// The defender's Ball & Chain properties, `(placedProneCausesInjuryRoll, convertStunToKO)`,
 /// which `handle_injury` applies to every type (the armour broken before a type that places a
 /// failed armour prone; STUNNED made KNOCKED_OUT; no apothecary for a knocked-out Ball & Chain
-/// player: `evaluated_converting`). `None`: a property the fast core does not hold (Lucky
-/// Charm's `ignoreFirstArmourBreak`, the armour and injury modification blockers).
+/// player: `evaluated_converting`). `None`: a property no bb2025 player has ([`unfielded_props`]).
 fn ball_and_chain_props(p: &PlayerData) -> Option<(bool, bool)> {
-    if p.has_prop(prop::IGNORE_FIRST_ARMOUR_BREAK)
-        || p.has_prop(prop::PREVENT_ARMOUR_MODIFICATIONS)
-        || p.has_prop(prop::PREVENT_DAMAGING_INJURY_MODIFICATIONS)
-    {
+    if unfielded_props(p) {
         return None;
     }
     Some((p.has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL), p.has_prop(prop::CONVERT_STUN_TO_K_O)))
 }
 
+/// (m37, class c) The defender properties `handle_injury` and the dice interpreter read that no
+/// bb2025 player has: `ignoreFirstArmourBreak` (the bb2016 card Lucky Charm; the bb2025 prayers,
+/// `PrayerHandlerFactory`, have no such result), `preventArmourModifications` and
+/// `preventDamagingInjuryModifications` (bb2016 cards too); no bb2025 skill, roster or star
+/// carries them. Debug-asserted; the callers refuse with them.
+fn unfielded_props(p: &PlayerData) -> bool {
+    let any = p.has_prop(prop::IGNORE_FIRST_ARMOUR_BREAK)
+        || p.has_prop(prop::PREVENT_ARMOUR_MODIFICATIONS)
+        || p.has_prop(prop::PREVENT_DAMAGING_INJURY_MODIFICATIONS);
+    debug_assert!(!any, "a defender property no bb2025 player has");
+    any
+}
+
 /// [`plain_defender`] but for the chainsaw (`blocksLikeChainsaw`), which the caller applies:
 /// its 3 on the armour roll of its own player.
 fn plain_but_chainsaw(p: &PlayerData) -> bool {
-    !(p.has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL)
-        || p.has_prop(prop::IGNORE_FIRST_ARMOUR_BREAK)
-        || p.has_prop(prop::CONVERT_STUN_TO_K_O)
-        || p.has_prop(prop::PREVENT_ARMOUR_MODIFICATIONS)
-        || p.has_prop(prop::PREVENT_DAMAGING_INJURY_MODIFICATIONS))
+    !(p.has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL) || p.has_prop(prop::CONVERT_STUN_TO_K_O) || unfielded_props(p))
 }
 
 /// The armour modifier of the chainsaw.
@@ -1382,28 +1387,33 @@ fn fall_with_arm_bar<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, mode: Apothecary
 /// alone did not break, else one to the injury roll. The dodger's own chainsaw adds 3 to the
 /// armour roll first (`standard_armour_roll`, as [`handle_fall`]). `None` as [`handle_fall`].
 pub fn handle_dodge_for_spp<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, arm_bar: Slot) -> Option<Injury> {
-    if defender as usize >= SLOTS || arm_bar as usize >= SLOTS || !plain_but_chainsaw(&ctx.pos.players[defender as usize]) {
-        return None;
-    }
+    debug_assert!((defender as usize) < SLOTS && (arm_bar as usize) < SLOTS, "a dodge fall without its players");
+    let (ball_and_chain, convert_stun) = ball_and_chain_props(&ctx.pos.players[defender as usize])?;
     let av = ctx.pos.av(defender) as i32;
     // `has_av_or_inj_skill`: none against a defender who ignores the modifiers of skills.
     let ignores = ignores_skill_armour_modifiers(&ctx.pos, defender)?;
     let adds = (!ignores && ctx.pos.players[arm_bar as usize].has_prop(prop::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_DODGE)) as i32;
-    let chainsaw = if !ignores && ctx.pos.players[defender as usize].has_prop(prop::BLOCKS_LIKE_CHAINSAW) { CHAINSAW } else { 0 };
-    let d1 = ctx.dice.d6(RollKind::Armour);
-    let d2 = ctx.dice.d6(RollKind::Armour);
-    let sum = d1 + d2 + chainsaw;
-    let (broken, injury_modifier) = if sum >= av { (true, adds) } else { (sum + adds >= av, 0) };
+    // A Ball & Chain defender (`handle_injury` breaks his armour before the type runs, which then
+    // rolls no armour): the Arm Bar goes on the injury roll.
+    let (broken, injury_modifier) = if ball_and_chain {
+        (true, adds)
+    } else {
+        let chainsaw = if !ignores && ctx.pos.players[defender as usize].has_prop(prop::BLOCKS_LIKE_CHAINSAW) { CHAINSAW } else { 0 };
+        let d1 = ctx.dice.d6(RollKind::Armour);
+        let d2 = ctx.dice.d6(RollKind::Armour);
+        let sum = d1 + d2 + chainsaw;
+        if sum >= av { (true, adds) } else { (sum + adds >= av, 0) }
+    };
     let fallen =
         Injury { defender, mode: ApothecaryMode::Attacker, attacker: arm_bar, kind: kind::DODGE_FOR_SPP, ..Injury::FALL };
     if !broken {
         return Some(fallen);
     }
-    if grit_blocks(&ctx.pos, defender) {
+    if !ball_and_chain && grit_blocks(&ctx.pos, defender) {
         return None;
     }
     let base = injury_roll(ctx, defender, injury_modifier)?;
-    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..fallen })
+    evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..fallen }, convert_stun, ball_and_chain)
 }
 
 /// `handle_injury` for `InjuryTypeDropJump` (`injury_type_drop_jump.rs`, modification-aware;
@@ -1472,33 +1482,39 @@ pub fn handle_ttm_hit<D: Dice>(ctx: &mut Ctx<D>, hit: Slot) -> Option<Injury> {
 /// Thick Skull but not Stunty), with Lethal Flight's 1 against an opponent unless the armour
 /// took it; a casualty the **D16, D6**.
 ///
-/// `None`, no die drawn: a defender who is not plain but for the chainsaw; after a broken
-/// armour, the defender's unused Dwarfen Grit; and as [`handle_fall`] for the outcome.
+/// A Ball & Chain hit player (`placedProneCausesInjuryRoll`; the type places a failed armour
+/// prone, so `handle_injury` breaks his armour before it runs): no armour dice, Lethal Flight's
+/// 1 on the injury roll against an opponent; `convertStunToKO` and the apothecary as
+/// [`handle_fall`].
+///
+/// `None`: after a rolled, broken armour, the defender's unused Dwarfen Grit (not fielded in
+/// bb2025); and as [`handle_fall`] for the outcome.
 pub fn handle_ttm_hit_for_spp<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, hit: Slot) -> Option<Injury> {
-    if attacker as usize >= SLOTS || hit as usize >= SLOTS || !plain_but_chainsaw(&ctx.pos.players[hit as usize]) {
-        return None;
-    }
+    debug_assert!((attacker as usize) < SLOTS && (hit as usize) < SLOTS, "a team-mate hit without its players");
+    let (ball_and_chain, convert_stun) = ball_and_chain_props(&ctx.pos.players[hit as usize])?;
     let ignores = ignores_skill_armour_modifiers(&ctx.pos, hit)?;
     let lethal_flight = ctx.pos.players[attacker as usize].has_prop(prop::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_TTM);
     let opponent = is_home_slot(attacker) != is_home_slot(hit);
-    let chainsaw = if ctx.pos.players[hit as usize].has_prop(prop::BLOCKS_LIKE_CHAINSAW) && !ignores { CHAINSAW } else { 0 };
     let held = Injury { defender: hit, mode: ApothecaryMode::HitPlayer, attacker, kind: kind::TTM_HIT_PLAYER, ..Injury::FALL };
-    let av = ctx.pos.av(hit) as i32;
-    let d1 = ctx.dice.d6(RollKind::Armour);
-    let d2 = ctx.dice.d6(RollKind::Armour);
-    let sum = d1 + d2 + chainsaw;
-    let mut broken = sum >= av;
-    // Lethal Flight's armour modifier (on the armour only when it held).
     let mut on_armour = false;
-    if !broken && lethal_flight && !ignores && opponent {
-        on_armour = true;
-        broken = sum + 1 >= av;
-    }
-    if !broken {
-        return evaluated(&ctx.pos, held);
-    }
-    if grit_blocks(&ctx.pos, hit) {
-        return None;
+    if !ball_and_chain {
+        let chainsaw = if ctx.pos.players[hit as usize].has_prop(prop::BLOCKS_LIKE_CHAINSAW) && !ignores { CHAINSAW } else { 0 };
+        let av = ctx.pos.av(hit) as i32;
+        let d1 = ctx.dice.d6(RollKind::Armour);
+        let d2 = ctx.dice.d6(RollKind::Armour);
+        let sum = d1 + d2 + chainsaw;
+        let mut broken = sum >= av;
+        // Lethal Flight's armour modifier (on the armour only when it held).
+        if !broken && lethal_flight && !ignores && opponent {
+            on_armour = true;
+            broken = sum + 1 >= av;
+        }
+        if !broken {
+            return evaluated(&ctx.pos, held);
+        }
+        if grit_blocks(&ctx.pos, hit) {
+            return None;
+        }
     }
     let modifier = (lethal_flight && opponent && !on_armour) as i32;
     let i1 = ctx.dice.d6(RollKind::Injury);
@@ -1513,7 +1529,7 @@ pub fn handle_ttm_hit_for_spp<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, hit: Sl
     } else {
         STUNNED
     };
-    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..held })
+    evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..held }, convert_stun, ball_and_chain)
 }
 
 /// `handle_injury` for `InjuryTypeTTMLanding` (a failed landing, `StepRightStuff`): the armour
@@ -1522,9 +1538,7 @@ pub fn handle_ttm_hit_for_spp<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, hit: Sl
 /// attacker; with one, his unused injury modification is looked up, and no modification but
 /// Dwarfen Grit (filtered out) lists "TTMLanding". `None`: as [`handle_fall`].
 pub fn handle_ttm_landing<D: Dice>(ctx: &mut Ctx<D>, thrower: Slot, thrown: Slot) -> Option<Injury> {
-    if thrower != NO_SLOT && thrower as usize >= SLOTS {
-        return None;
-    }
+    debug_assert!(thrower == NO_SLOT || (thrower as usize) < SLOTS, "a thrower off the slots");
     let landed = handle_fall(ctx, thrown, ApothecaryMode::ThrownPlayer, kind::TTM_LANDING)?;
     Some(Injury { attacker: thrower, ..landed })
 }
@@ -1534,17 +1548,20 @@ pub fn handle_ttm_landing<D: Dice>(ctx: &mut Ctx<D>, thrower: Slot, thrown: Slot
 /// (**D6, D6**, a casualty the **D16, D6**) takes no modifier of the kicker (the type passes no
 /// attacker to the injury modifiers); STUNNED is KNOCKED_OUT (`stun_is_treated_as_ko`). The mode
 /// is THROWN_PLAYER, `kicker` (the acting player, `NO_SLOT` for none) only the result's attacker.
-/// `None`: a defender whose own skills the plain rolls do not cover, no die drawn; and as
-/// [`handle_fall`] for the outcome.
+/// A Ball & Chain kicked player: the same rolls (the armour is broken either way); a knock-out
+/// of his gets no apothecary (`evaluated_converting`). `None`: as [`handle_fall`] for the
+/// outcome.
 pub fn handle_ktm_fumble<D: Dice>(ctx: &mut Ctx<D>, kicker: Slot, kicked: Slot) -> Option<Injury> {
-    if kicked as usize >= SLOTS || (kicker != NO_SLOT && kicker as usize >= SLOTS) || !plain_but_chainsaw(&ctx.pos.players[kicked as usize]) {
-        return None;
-    }
+    debug_assert!((kicked as usize) < SLOTS && (kicker == NO_SLOT || (kicker as usize) < SLOTS), "a fumbled kick off the slots");
+    let (ball_and_chain, _) = ball_and_chain_props(&ctx.pos.players[kicked as usize])?;
     let rolled = injury_roll(ctx, kicked, 0)?;
+    // `stun_is_treated_as_ko`.
     let base = if rolled == STUNNED { KNOCKED_OUT } else { rolled };
-    evaluated(
+    evaluated_converting(
         &ctx.pos,
         Injury { defender: kicked, mode: ApothecaryMode::ThrownPlayer, base, armor_broken: true, attacker: kicker, request: false, kind: kind::KTM_FUMBLE },
+        false,
+        ball_and_chain,
     )
 }
 
@@ -1565,22 +1582,21 @@ pub const fn eaten(defender: Slot) -> Injury {
 /// up in the edition's table, and the bb2025 one has none (`Bb2025InjuryModifiers`: Fireball and
 /// Lightning only); it counts on the casualty roll ([`casualty_modifier`]).
 ///
-/// `None`: a defender that is not plain (a chainsaw counts as plain: it modifies armour rolls
-/// only), no die drawn; and as [`handle_fall`] for the outcome.
+/// (The chainsaw's armour modifier has no armour roll to add to here.) A Ball & Chain defender:
+/// the same rolls (the armour is broken either way; the type made the stun a RESERVE before
+/// `convertStunToKO` looks), and no apothecary for his knock-out (`evaluated_converting`).
+///
+/// `None`: as [`handle_fall`] for the outcome.
 pub fn handle_crowd_push<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) -> Option<Injury> {
-    if defender as usize >= SLOTS {
-        return None;
-    }
-    let d = &ctx.pos.players[defender as usize];
-    // (The chainsaw's armour modifier has no armour roll to add to here: plain.)
-    if !plain_but_chainsaw(d) {
-        return None;
-    }
+    debug_assert!((defender as usize) < SLOTS, "a crowd push off the slots");
+    let (ball_and_chain, convert_stun) = ball_and_chain_props(&ctx.pos.players[defender as usize])?;
     let rolled = injury_roll(ctx, defender, 0)?;
     let base = if rolled == KNOCKED_OUT || matches!(rolled, BADLY_HURT | SERIOUS_INJURY | RIP) { rolled } else { RESERVE };
-    evaluated(
+    evaluated_converting(
         &ctx.pos,
         Injury { defender, mode: ApothecaryMode::CrowdPush, base, armor_broken: true, attacker, request: false, kind: kind::CROWD_PUSH },
+        convert_stun,
+        ball_and_chain,
     )
 }
 
@@ -1656,17 +1672,18 @@ pub fn handle_rock<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Injury> 
 /// (`do_injury_roll_for_player`: **D6, D6**, Stunty and Thick Skull, no niggling modifier; a
 /// casualty the **D16, D6**). `attacker` is the result's attacker.
 ///
-/// `None`, no die drawn: an attacker with an injury modification skill, a defender that is not
-/// plain (Dwarfen Grit, the first armour break, stun-to-KO, Ball and Chain, ...). A defender's
-/// chainsaw changes nothing here: `do_armor_roll` adds no modifier (a prone Looney hit by a
-/// Ball and Chain, goblin v snotling seeds 61113 and 61115 of the engine self-play).
+/// A Ball & Chain defender: `handle_injury` breaks his armour before the type runs, but the
+/// type's `armour_roll` rolls it again (no already-broken check), so he rolls as anyone;
+/// `convertStunToKO` (a held BlockStunned too) and the apothecary as [`handle_fall`].
+///
+/// `None`: an attacker's injury modification that may give an alternate result (the coach's
+/// choice, not played); after a rolled, broken armour, the defender's unused Dwarfen Grit (not
+/// fielded in bb2025). A defender's chainsaw changes nothing here: `do_armor_roll` adds no
+/// modifier (a prone Looney hit by a Ball and Chain, goblin v snotling seeds 61113 and 61115 of
+/// the engine self-play).
 pub fn handle_block_prone<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, stunned: bool) -> Option<Injury> {
-    if attacker as usize >= SLOTS || defender as usize >= SLOTS {
-        return None;
-    }
-    if !plain_but_chainsaw(&ctx.pos.players[defender as usize]) {
-        return None;
-    }
+    debug_assert!((attacker as usize) < SLOTS && (defender as usize) < SLOTS, "a prone block without its players");
+    let (ball_and_chain, convert_stun) = ball_and_chain_props(&ctx.pos.players[defender as usize])?;
     let t = if stunned { itype::BLOCK_STUNNED } else { itype::BLOCK_PRONE };
     let modification = modification_or_refuse(&ctx.pos, attacker, t)?;
     let held = Injury {
@@ -1677,20 +1694,21 @@ pub fn handle_block_prone<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: S
         kind: if stunned { kind::BLOCK_STUNNED } else { kind::BLOCK_PRONE },
         ..Injury::FALL
     };
+    // (`armour_roll` rolls even an armour `handle_injury` broke before: a Ball & Chain
+    // defender's armour is rolled as anyone's.)
     let d1 = ctx.dice.d6(RollKind::Armour);
     let d2 = ctx.dice.d6(RollKind::Armour);
     let broken = d1 + d2 >= ctx.pos.av(defender) as i32;
     if let Some(m) = modification {
-        // (A defender whose Iron Hard Skin cannot be told is taken as without it: the
-        // modification is then asked, and refused when it may fire.)
-        let ignores = ignores_skill_armour_modifiers(&ctx.pos, defender).unwrap_or(false);
+        let ignores = ignores_skill_armour_modifiers(&ctx.pos, defender)?;
         let facts = ArmourFacts { dice: Some((d1, d2)), broken, modifier: Some(0), mighty_blow: false, ignores };
         if armour_may_fire(&ctx.pos, m, t, attacker, defender, ApothecaryMode::Defender, facts) {
             return None;
         }
     }
     if !broken {
-        return Some(held);
+        // (A held BlockStunned is STUNNED: `convertStunToKO` makes it a knock-out.)
+        return evaluated_converting(&ctx.pos, held, convert_stun, ball_and_chain);
     }
     if grit_blocks(&ctx.pos, defender) {
         return None;
@@ -1699,7 +1717,7 @@ pub fn handle_block_prone<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: S
     if modification.is_some_and(|m| injury_may_fire(&ctx.pos, m, t, attacker, defender, ApothecaryMode::Defender, base)) {
         return None;
     }
-    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..held })
+    evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..held }, convert_stun, ball_and_chain)
 }
 
 /// `handle_injury` for `InjuryTypeSaboteur` (`StepDropFallingPlayers`, the Saboteur player
@@ -1718,19 +1736,18 @@ pub const fn saboteur(attacker: Slot, defender: Slot, mode: ApothecaryMode) -> I
 /// the **D16, D6**). `attacker` (the Saboteur player) is the result's attacker, `mode`
 /// DEFENDER or ATTACKER.
 ///
-/// `None`, no die drawn: an attacker with an injury modification skill, a defender whose own
-/// properties change the injury (`plain_but_chainsaw`: Ball and Chain, the first armour break,
-/// stun-to-KO, the modification blockers; the chainsaw adds nothing here, the type gathers no
-/// armour modifier); after a broken armour, the defender's unused Dwarfen Grit.
+/// The chainsaw adds nothing here (the type gathers no armour modifier). A Ball & Chain
+/// defender: `handle_injury` breaks his armour, but `armour_roll` rolls it again (no
+/// already-broken check), so he rolls as anyone; `convertStunToKO` and the apothecary as
+/// [`handle_fall`].
+///
+/// `None`: after a rolled, broken armour, the defender's unused Dwarfen Grit (not fielded in
+/// bb2025).
 pub fn handle_sabotaged<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, mode: ApothecaryMode) -> Option<Injury> {
-    if attacker as usize >= SLOTS || defender as usize >= SLOTS {
-        return None;
-    }
+    debug_assert!((attacker as usize) < SLOTS && (defender as usize) < SLOTS, "a sabotage without its players");
     // (No modification but Dwarfen Grit lists "Sabotaged": the attacker brings none,
     // `unused_modification` with `itype::OTHER`.)
-    if !plain_but_chainsaw(&ctx.pos.players[defender as usize]) {
-        return None;
-    }
+    let (ball_and_chain, convert_stun) = ball_and_chain_props(&ctx.pos.players[defender as usize])?;
     let held = Injury { defender, mode, attacker, kind: kind::SABOTAGED, ..Injury::FALL };
     if !armour_roll(ctx, defender, 0) {
         return Some(held);
@@ -1750,7 +1767,7 @@ pub fn handle_sabotaged<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slo
     } else {
         STUNNED
     };
-    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..held })
+    evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..held }, convert_stun, ball_and_chain)
 }
 
 /// `handle_injury` for `InjuryTypeBlock` (REGULAR, the attacker's chainsaw not allowed): a
@@ -1790,10 +1807,7 @@ pub fn handle_block_modified<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender
     // Ball & Chain (`placedProneCausesInjuryRoll`, `convertStunToKO`): held here (below).
     let ball_and_chain = d.has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL);
     let convert_stun = d.has_prop(prop::CONVERT_STUN_TO_K_O);
-    let held = !(d.has_prop(prop::IGNORE_FIRST_ARMOUR_BREAK)
-        || d.has_prop(prop::PREVENT_ARMOUR_MODIFICATIONS)
-        || d.has_prop(prop::PREVENT_DAMAGING_INJURY_MODIFICATIONS));
-    if !held {
+    if unfielded_props(d) {
         return None;
     }
     // The attacker's injury modification (`modification_aware_handle_injury`): played here
@@ -2280,9 +2294,10 @@ fn evaluate_converting(pos: &Position, mut injury: Injury, convert_stun: bool, b
 ///
 /// `None`, no die drawn: an attacker with A Sneaky Pair (its modifier on the armour roll the
 /// dice did not break, else on the injury roll) or an injury modification skill (Master
-/// Assassin and the others: the alternate context), a defender who is not plain but for a
-/// chainsaw (a stab adds no chainsaw); and as [`handle_fall`] for the outcome. (A niggling
-/// injury: as [`handle_crowd_push`].)
+/// Assassin and the others: the alternate context); after a broken armour, the defender's
+/// unused Dwarfen Grit (not fielded in bb2025); and as [`handle_fall`] for the outcome. A stab
+/// adds no chainsaw; a Ball & Chain defender rolls his armour (no prone placement), his stun is
+/// a knock-out without the apothecary. (A niggling injury: as [`handle_crowd_push`].)
 pub fn handle_stab<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) -> Option<Injury> {
     match handle_stab_modified(ctx, attacker, defender)? {
         (injury, None) => Some(injury),
@@ -2306,14 +2321,11 @@ pub fn handle_stab<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) ->
 /// `None` as [`handle_stab`]; also A Sneaky Pair with a modification, and any other
 /// modification.
 pub fn handle_stab_modified<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) -> Option<(Injury, Option<Injury>)> {
-    if attacker as usize >= SLOTS || defender as usize >= SLOTS {
-        return None;
-    }
+    debug_assert!((attacker as usize) < SLOTS && (defender as usize) < SLOTS, "a stab without its players");
     let a = &ctx.pos.players[attacker as usize];
-    let d = &ctx.pos.players[defender as usize];
-    if !plain_but_chainsaw(d) {
-        return None;
-    }
+    // The stab does not place a failed armour prone: a Ball & Chain defender rolls his armour;
+    // `convertStunToKO` and the apothecary as [`handle_fall`].
+    let (ball_and_chain, convert_stun) = ball_and_chain_props(&ctx.pos.players[defender as usize])?;
     // A Sneaky Pair (bb2025, 12-26): `stab_armour_roll` holds the +1 back for a second pass
     // after the roll; not spent there, it goes on the injury roll. Not with a modification.
     let sneaky = a.has_skill(SkillId::ASneakyPair) && partner_marks_defender(&ctx.pos, defender);
@@ -2358,7 +2370,7 @@ pub fn handle_stab_modified<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender:
             } else {
                 Injury { base: UNKNOWN, ..stabbed }
             };
-            return Some((saved, Some(evaluated(&ctx.pos, Injury { request: false, ..alt })?)));
+            return Some((saved, Some(evaluated_converting(&ctx.pos, Injury { request: false, ..alt }, convert_stun, ball_and_chain)?)));
         }
         return Some((saved, None));
     }
@@ -2380,9 +2392,9 @@ pub fn handle_stab_modified<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender:
             modified = Some(Injury { base: alt_base, ..injury });
         }
     }
-    let injury = evaluated(&ctx.pos, injury)?;
+    let injury = evaluated_converting(&ctx.pos, injury, convert_stun, ball_and_chain)?;
     let modified = match modified {
-        Some(alt) => Some(evaluated(&ctx.pos, Injury { request: false, ..alt })?),
+        Some(alt) => Some(evaluated_converting(&ctx.pos, Injury { request: false, ..alt }, convert_stun, ball_and_chain)?),
         None => None,
     };
     Some((injury, modified))
@@ -2417,12 +2429,14 @@ pub fn handle_treacherous_stab<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defend
 /// modifiers alone (no attacker: Stunty and Thick Skull as [`injury_roll`] applies them). No
 /// attacker and not a chainsaw or vomit: no injury modification but the defender's Dwarfen Grit.
 ///
-/// `None`, no die drawn: a defender who is not plain but for a chainsaw; and as
-/// [`handle_fall`] for the outcome. (A niggling injury: as [`handle_crowd_push`].)
+/// A Ball & Chain defender rolls his armour (the type does not place a failed armour prone);
+/// `convertStunToKO` and the apothecary as [`handle_fall`].
+///
+/// `None`: after a broken armour, the defender's unused Dwarfen Grit (not fielded in bb2025);
+/// and as [`handle_fall`] for the outcome. (A niggling injury: as [`handle_crowd_push`].)
 pub fn handle_blastin<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Injury> {
-    if defender as usize >= SLOTS || !plain_but_chainsaw(&ctx.pos.players[defender as usize]) {
-        return None;
-    }
+    debug_assert!((defender as usize) < SLOTS, "a blast off the slots");
+    let (ball_and_chain, convert_stun) = ball_and_chain_props(&ctx.pos.players[defender as usize])?;
     let hit = Injury { defender, mode: ApothecaryMode::Defender, kind: kind::BLASTIN, ..Injury::FALL };
     if !armour_roll(ctx, defender, 0) {
         return evaluated(&ctx.pos, Injury { base: UNKNOWN, ..hit });
@@ -2431,7 +2445,7 @@ pub fn handle_blastin<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Injur
         return None;
     }
     let base = injury_roll(ctx, defender, 0)?;
-    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..hit })
+    evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..hit }, convert_stun, ball_and_chain)
 }
 
 /// `handle_injury` for the spiked ball (`StepCatchScatterThrowIn::handle_failed_catch`:
@@ -2443,12 +2457,14 @@ pub fn handle_blastin<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Injur
 /// [`injury_roll`] applies them). No attacker: no injury modification but the defender's Dwarfen
 /// Grit. The kind is [`kind::STAB`] in the mode CATCHER, without an attacker.
 ///
-/// `None`, no die drawn: a defender who is not plain but for a chainsaw (a stab adds no
-/// chainsaw); and as [`handle_fall`] for the outcome.
+/// A stab adds no chainsaw. A Ball & Chain defender rolls his armour (a stab does not place a
+/// failed armour prone); `convertStunToKO` and the apothecary as [`handle_fall`].
+///
+/// `None`: after a broken armour, the defender's unused Dwarfen Grit (not fielded in bb2025);
+/// and as [`handle_fall`] for the outcome.
 pub fn handle_spiked_ball<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Injury> {
-    if defender as usize >= SLOTS || !plain_but_chainsaw(&ctx.pos.players[defender as usize]) {
-        return None;
-    }
+    debug_assert!((defender as usize) < SLOTS, "a spiked ball off the slots");
+    let (ball_and_chain, convert_stun) = ball_and_chain_props(&ctx.pos.players[defender as usize])?;
     let hit = Injury { defender, mode: ApothecaryMode::Catcher, kind: kind::STAB, ..Injury::FALL };
     if !armour_roll(ctx, defender, 0) {
         return evaluated(&ctx.pos, Injury { base: UNKNOWN, ..hit });
@@ -2457,7 +2473,7 @@ pub fn handle_spiked_ball<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<I
         return None;
     }
     let base = injury_roll(ctx, defender, 0)?;
-    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..hit })
+    evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..hit }, convert_stun, ball_and_chain)
 }
 
 /// `handle_injury` for `InjuryTypeQuickBite` (`StepQuickBite`: the bite of `attacker` on the
@@ -2541,31 +2557,33 @@ pub fn handle_vomit<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, m
 /// `None`, no die drawn: the mode DEFENDER with an attacker who has
 /// `grantsSppFromSpecialActionsCas` (the engine names `InjuryTypeBreatheFireForSpp`, which the
 /// fast core does not make), an attacker with an injury modification skill (the alternate
-/// context), a defender who is not plain but for a chainsaw (the fire adds no armour modifier;
-/// a Ball and Chain defender would arrive with the armour broken); and as [`handle_fall`] for
-/// the outcome. (A niggling injury: as [`handle_crowd_push`].)
+/// context); after a rolled, broken armour, the defender's unused Dwarfen Grit (not fielded in
+/// bb2025); and as [`handle_fall`] for the outcome. (A niggling injury: as
+/// [`handle_crowd_push`].)
+///
+/// The fire adds no armour modifier, so a chainsaw plays no part. A Ball & Chain defender (the
+/// type places a failed armour prone, so `handle_injury` breaks his armour first, and
+/// `armour_roll` rolls none on a broken one): no armour dice, the injury roll;
+/// `convertStunToKO` and the apothecary as [`handle_fall`].
 pub fn handle_breathe_fire<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, mode: ApothecaryMode) -> Option<Injury> {
-    if attacker as usize >= SLOTS || defender as usize >= SLOTS {
-        return None;
-    }
+    debug_assert!((attacker as usize) < SLOTS && (defender as usize) < SLOTS, "a fire without its players");
     let a = &ctx.pos.players[attacker as usize];
-    let d = &ctx.pos.players[defender as usize];
     // (No modification but Dwarfen Grit lists "BreatheFire": the attacker brings none.)
-    if !plain_but_chainsaw(d) {
-        return None;
-    }
+    let (ball_and_chain, convert_stun) = ball_and_chain_props(&ctx.pos.players[defender as usize])?;
     if matches!(mode, ApothecaryMode::Defender) && a.has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS) {
         return None;
     }
     let hit = Injury { defender, mode, attacker, kind: kind::BREATHE_FIRE, ..Injury::FALL };
-    if !armour_roll(ctx, defender, 0) {
-        return evaluated(&ctx.pos, hit);
-    }
-    if grit_blocks(&ctx.pos, defender) {
-        return None;
+    if !ball_and_chain {
+        if !armour_roll(ctx, defender, 0) {
+            return evaluated(&ctx.pos, hit);
+        }
+        if grit_blocks(&ctx.pos, defender) {
+            return None;
+        }
     }
     let base = injury_roll(ctx, defender, 0)?;
-    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..hit })
+    evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..hit }, convert_stun, ball_and_chain)
 }
 
 /// `handle_injury` for `InjuryTypeChainsaw` (`injury_type_chainsaw.rs`): kind
@@ -2739,10 +2757,7 @@ pub fn handle_bomb<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, bombardier: Slot) 
     let d = &ctx.pos.players[defender as usize];
     let ball_and_chain = d.has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL);
     let convert_stun = d.has_prop(prop::CONVERT_STUN_TO_K_O);
-    let held = !(d.has_prop(prop::IGNORE_FIRST_ARMOUR_BREAK)
-        || d.has_prop(prop::PREVENT_ARMOUR_MODIFICATIONS)
-        || d.has_prop(prop::PREVENT_DAMAGING_INJURY_MODIFICATIONS));
-    if !held {
+    if unfielded_props(d) {
         return None;
     }
     let hit = Injury { defender, mode: ApothecaryMode::SpecialEffect, attacker: bombardier, kind: k, ..Injury::FALL };
@@ -2778,10 +2793,7 @@ pub fn handle_fireball<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Inju
     let d = &ctx.pos.players[defender as usize];
     let convert_stun = d.has_prop(prop::CONVERT_STUN_TO_K_O);
     let ball_and_chain = d.has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL);
-    if d.has_prop(prop::IGNORE_FIRST_ARMOUR_BREAK)
-        || d.has_prop(prop::PREVENT_ARMOUR_MODIFICATIONS)
-        || d.has_prop(prop::PREVENT_DAMAGING_INJURY_MODIFICATIONS)
-    {
+    if unfielded_props(d) {
         return None;
     }
     let hit = Injury { defender, mode: ApothecaryMode::SpecialEffect, kind: kind::FIREBALL, ..Injury::FALL };
@@ -3038,9 +3050,6 @@ pub fn handle_foul_modified<D: Dice>(
     // A Ball & Chain defender (`placedProneCausesInjuryRoll`: the foul places a failed armour
     // prone, so `handle_injury` breaks his armour before the type runs): no armour dice.
     let (ball_and_chain, convert_stun) = ball_and_chain_props(d)?;
-    if !(plain_but_chainsaw(d) || ball_and_chain) {
-        return None;
-    }
     // A Sneaky Pair (bb2025, 12-26): the fouler's +1, held back for the last armour pass, else
     // on the injury roll; with a modification of the fouler as well: not held.
     let sneaky = a.has_skill(SkillId::ASneakyPair) && partner_marks_defender(&ctx.pos, defender);
@@ -3068,13 +3077,16 @@ pub fn handle_foul_modified<D: Dice>(
         // The broken armour without a roll (no assists; Dirty Player and A Sneaky Pair on the
         // injury roll: `InjuryTypeFoul.armourRoll` adds the skill modifiers only to an unbroken
         // armour, so neither is spent there); `convertStunToKO`, and no apothecary for his
-        // knock-out. A fouler's modification (Dwarfen Grit too) is not held here.
-        if modification.is_some() || grit_blocks(&ctx.pos, defender) {
-            return None;
-        }
+        // knock-out. Without an armour roll no armour modification fires (Old Pro and Lone
+        // Fouler need rolled dice, Savage Mauling has none) and Dwarfen Grit does not come in;
+        // the fouler's injury modification is asked after the injury roll as below.
         let k = if frenzy { kind::FOUL_FOR_SPP } else if using_chainsaw { kind::FOUL_CHAINSAW } else { kind::FOUL };
         let (base, double) = injury_roll_dice(ctx, defender, dirty_player as i32 + sneaky as i32);
-        let fallen = Injury { defender, mode: ApothecaryMode::Defender, attacker, kind: k, base: base?, armor_broken: true, ..Injury::FALL };
+        let base = base?;
+        if modification.is_some_and(|m| injury_may_fire(&ctx.pos, m, t, attacker, defender, ApothecaryMode::Defender, base)) {
+            return None;
+        }
+        let fallen = Injury { defender, mode: ApothecaryMode::Defender, attacker, kind: k, base, armor_broken: true, ..Injury::FALL };
         let injury = evaluated_converting(&ctx.pos, fallen, convert_stun, true)?;
         return Some((injury, FOUL_NO_ARMOUR_ROLL | if double { FOUL_INJURY_DOUBLE } else { 0 }, None));
     }
@@ -3695,6 +3707,14 @@ mod tests {
         assert_eq!(handle_dodge_for_spp(&mut c, P, A).map(|i| i.base), Some(KNOCKED_OUT));
         // An attacker's Dwarfen Grit is filtered out (`!applies_to_defender`): no modification.
         assert!(!has_modification_skill(&c.pos.players[P as usize]));
+        // A Ball & Chain dodger (`handle_injury` breaks the armour; `standard_armour_roll` rolls
+        // none on a broken one): the +1 on the injury roll (3 + 3 + 1 = 7, a stun made a
+        // knock-out, without the apothecary).
+        let mut c = rig(&[3, 3], 8);
+        with_skill(&mut c, SkillId::BallAndChain);
+        let i = handle_dodge_for_spp(&mut c, P, A).unwrap();
+        assert_eq!((i.base, i.armor_broken, i.request, i.attacker), (KNOCKED_OUT, true, false, A));
+        assert_eq!(c.dice.main_calls(), 2);
     }
 
     /// The kinds that go with one apothecary mode share the fourth kind code; the turn-over
@@ -3850,12 +3870,20 @@ mod tests {
         let v = Sfc::Drop(d).pack();
         assert!(v > 0);
         assert_eq!(Sfc::unpack(v), Some(Sfc::Drop(d)));
-        for (skill, dice) in [(SkillId::BallAndChain, 0), (SkillId::DwarfenGrit, 2)] {
-            let mut c = ctx(&[4, 4, 4, 4], 8);
-            with_skill(&mut c, skill);
-            assert_eq!(handle_blastin(&mut c, P), None);
-            assert_eq!(c.dice.main_calls(), dice);
-        }
+        let mut c = ctx(&[4, 4, 4, 4], 8);
+        with_skill(&mut c, SkillId::DwarfenGrit);
+        assert_eq!(handle_blastin(&mut c, P), None);
+        assert_eq!(c.dice.main_calls(), 2);
+        // A Ball & Chain defender rolls his armour (the type does not place a failed armour
+        // prone); `convertStunToKO` makes his stun a knock-out, which gets no apothecary.
+        let mut c = ctx(&[4, 4, 3, 3], 8);
+        with_skill(&mut c, SkillId::BallAndChain);
+        let i = handle_blastin(&mut c, P).unwrap();
+        assert_eq!((i.base, i.armor_broken, i.request), (KNOCKED_OUT, true, false));
+        assert_eq!(c.dice.main_calls(), 4);
+        let mut c = ctx(&[3, 4], 8);
+        with_skill(&mut c, SkillId::BallAndChain);
+        assert_eq!(handle_blastin(&mut c, P).map(|i| (i.base, i.armor_broken)), Some((UNKNOWN, false)));
     }
 
     /// `InjuryTypeBreatheFire` (`armor_save_results_in_prone`, `armor_break_results_in_injury_roll`,
@@ -3873,14 +3901,19 @@ mod tests {
         let i = handle_breathe_fire(&mut c, P, P, ApothecaryMode::Attacker).unwrap();
         assert_eq!((i.base, i.armor_broken, i.attacker, i.mode), (KNOCKED_OUT, true, P, ApothecaryMode::Attacker));
         assert_eq!(c.dice.main_calls(), 4);
-        // Not held: a Ball and Chain defender (no die); an unused Dwarfen Grit on the broken
-        // armour (after the armour dice).
-        for (skill, dice) in [(SkillId::BallAndChain, 0), (SkillId::DwarfenGrit, 2)] {
-            let mut c = ctx(&[4, 4, 4, 4], 8);
-            with_skill(&mut c, skill);
-            assert_eq!(handle_breathe_fire(&mut c, A, P, ApothecaryMode::Defender), None);
-            assert_eq!(c.dice.main_calls(), dice);
-        }
+        // Not held: an unused Dwarfen Grit on the broken armour (after the armour dice).
+        let mut c = ctx(&[4, 4, 4, 4], 8);
+        with_skill(&mut c, SkillId::DwarfenGrit);
+        assert_eq!(handle_breathe_fire(&mut c, A, P, ApothecaryMode::Defender), None);
+        assert_eq!(c.dice.main_calls(), 2);
+        // `pre_broken_armour_is_not_rerolled`: a Ball and Chain defender arrives with the
+        // armour broken, rolls none, and his injury roll's stun is a knock-out without the
+        // apothecary.
+        let mut c = ctx(&[3, 3], 8);
+        with_skill(&mut c, SkillId::BallAndChain);
+        let i = handle_breathe_fire(&mut c, A, P, ApothecaryMode::Defender).unwrap();
+        assert_eq!((i.base, i.armor_broken, i.request), (KNOCKED_OUT, true, false));
+        assert_eq!(c.dice.main_calls(), 2);
         let mut c = ctx(&[4, 4, 4, 4], 8);
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::ViolentInnovator);
@@ -3929,6 +3962,20 @@ mod tests {
         let mut c = ctx(&[4, 4, 4, 3], 8);
         with_skill(&mut c, SkillId::Stunty);
         assert_eq!(handle_ttm_hit_for_spp(&mut c, LF, P).map(|i| i.base), Some(STUNNED));
+        // `lethal_flight_applies_to_injury_when_armor_already_broken`: a Ball & Chain victim
+        // arrives with the armour broken (no armour dice), Lethal Flight's 1 on the injury:
+        // 4 + 3 + 1 = 8, KO, which gets no apothecary.
+        let mut c = ctx(&[4, 3], 8);
+        lethal(&mut c, LF);
+        with_skill(&mut c, SkillId::BallAndChain);
+        let i = handle_ttm_hit_for_spp(&mut c, LF, P).unwrap();
+        assert_eq!((i.base, i.armor_broken, i.request), (KNOCKED_OUT, true, false));
+        assert_eq!(c.dice.main_calls(), 2);
+        // From a team-mate: no modifier, the stun of 3 + 3 is a knock-out (`convertStunToKO`).
+        let mut c = ctx(&[3, 3], 8);
+        lethal(&mut c, MATE);
+        with_skill(&mut c, SkillId::BallAndChain);
+        assert_eq!(handle_ttm_hit_for_spp(&mut c, MATE, P).map(|i| (i.base, i.request)), Some((KNOCKED_OUT, false)));
     }
 
     /// `InjuryTypeTTMHitPlayer` / `InjuryTypeTTMLanding` (`armor_save_results_in_prone`,
@@ -4173,11 +4220,11 @@ mod tests {
         let mut c = ctx(&[3, 3], 8);
         with_skill(&mut c, SkillId::DwarfenGrit);
         assert_eq!(handle_ktm_fumble(&mut c, 7, P).map(|i| i.base), Some(KNOCKED_OUT));
-        // A defender whose own skills the plain rolls do not cover: not held, no die.
+        // A Ball & Chain player: the same rolls; his knock-out gets no apothecary.
         let mut c = ctx(&[3, 3], 8);
         with_skill(&mut c, SkillId::BallAndChain);
-        assert_eq!(handle_ktm_fumble(&mut c, 7, P), None);
-        assert_eq!(c.dice.main_calls(), 0);
+        assert_eq!(handle_ktm_fumble(&mut c, 7, P).map(|i| (i.base, i.request)), Some((KNOCKED_OUT, false)));
+        assert_eq!(c.dice.main_calls(), 2);
     }
 
     /// `InjuryTypeEatPlayer` (`armor_always_broken`, `injury_is_ps_rip`, `can_use_apo_is_false`):
@@ -4232,6 +4279,20 @@ mod tests {
         skills.insert(Tc);
         c.pos.players[A as usize].set_skills(skills);
         assert!(handle_stab(&mut c, A, P).is_none());
+        // A Ball & Chain victim rolls his armour (the stab does not place a failed armour prone:
+        // 3 + 3 holds, no injury); broken, his stun is a knock-out without the apothecary.
+        let mut c = ctx(&[3, 3], 8);
+        with_skill(&mut c, SkillId::BallAndChain);
+        assert_eq!(handle_stab(&mut c, A, P).map(|i| (i.base, i.armor_broken)), Some((UNKNOWN, false)));
+        let mut c = ctx(&[4, 4, 3, 3], 8);
+        with_skill(&mut c, SkillId::BallAndChain);
+        assert_eq!(handle_stab(&mut c, A, P).map(|i| (i.base, i.request)), Some((KNOCKED_OUT, false)));
+        assert_eq!(c.dice.main_calls(), 4);
+        // The spiked ball (a stab without an attacker): the same.
+        let mut c = ctx(&[4, 4, 3, 3], 8);
+        with_skill(&mut c, SkillId::BallAndChain);
+        assert_eq!(handle_spiked_ball(&mut c, P).map(|i| (i.base, i.request)), Some((KNOCKED_OUT, false)));
+        assert_eq!(c.dice.main_calls(), 4);
     }
 
     /// injury_type_stab.rs `sneaky_pair_breaks_armour_only_on_the_second_pass`,
@@ -4682,13 +4743,26 @@ mod tests {
         with_skill(&mut c, SkillId::Chainsaw);
         let i = handle_crowd_push(&mut c, 40, P).unwrap();
         assert_eq!((c.dice.1, i.mode, i.kind, i.base, i.armor_broken), (2, ApothecaryMode::CrowdPush, kind::CROWD_PUSH, KNOCKED_OUT, true));
+        // A Ball & Chain player: the same roll; his knock-out gets no apothecary, a stun is the
+        // crowd's RESERVE before `convertStunToKO` looks. As a thrown player
+        // (`handle_ttm_crowd`) and through a trap door the same.
+        let mut c = ctx(&[4, 4], 9);
+        c.pos.turn[0].apothecaries = 1;
+        with_skill(&mut c, SkillId::BallAndChain);
+        assert_eq!(handle_crowd_push(&mut c, 40, P).map(|i| (i.base, i.request)), Some((KNOCKED_OUT, false)));
+        let mut c = ctx(&[3, 3], 9);
+        with_skill(&mut c, SkillId::BallAndChain);
+        assert_eq!(handle_ttm_crowd(&mut c, P).map(|i| (i.base, i.mode)), Some((RESERVE, ApothecaryMode::ThrownPlayer)));
+        let mut c = ctx(&[4, 4], 9);
+        with_skill(&mut c, SkillId::BallAndChain);
+        assert_eq!(handle_trap_door(&mut c, NO_SLOT, P).map(|i| (i.base, i.request)), Some((KNOCKED_OUT, false)));
     }
 
     /// injury_type_sabotaged.rs: the armour roll without modifiers (the attacker's Mighty Blow
     /// and Claws add nothing): held PRONE; broken, the injury roll without modifiers, Stunty
     /// ignored (`stuntyDefenderAtTotal7Bb2020`: 7 is STUNNED), Thick Skull kept (8 STUNNED); a
-    /// casualty rolls the casualty dice; an attacker with an injury modification skill and a
-    /// Ball and Chain defender are not held (no die).
+    /// casualty rolls the casualty dice; an attacker's Old Pro plays no part; a Ball and Chain
+    /// defender rolls his armour as anyone.
     #[test]
     fn the_sabotaged_player_rolls_without_modifiers() {
         let attacker = 40;
@@ -4717,10 +4791,46 @@ mod tests {
         skills.insert(SkillId::OldPro);
         c.pos.players[attacker as usize].set_skills(skills);
         assert_eq!(handle_sabotaged(&mut c, attacker, P, ApothecaryMode::Defender).map(|i| i.base), Some(STUNNED));
-        let mut c = ctx(&[6, 6], 9);
+        // A Ball & Chain defender: `armourRoll` has no already-broken check, so his armour is
+        // rolled (4 + 3 holds against 9: PRONE); broken, his stun is a knock-out without the
+        // apothecary.
+        let mut c = ctx(&[4, 3], 9);
         with_skill(&mut c, SkillId::BallAndChain);
-        assert_eq!(handle_sabotaged(&mut c, attacker, P, ApothecaryMode::Defender), None);
-        assert_eq!(c.dice.main_calls(), 0);
+        assert_eq!(handle_sabotaged(&mut c, attacker, P, ApothecaryMode::Defender).map(|i| (i.base, i.armor_broken)), Some((PRONE, false)));
+        let mut c = ctx(&[6, 6, 3, 4], 9);
+        with_skill(&mut c, SkillId::BallAndChain);
+        assert_eq!(handle_sabotaged(&mut c, attacker, P, ApothecaryMode::Defender).map(|i| (i.base, i.request)), Some((KNOCKED_OUT, false)));
+        assert_eq!(c.dice.main_calls(), 4);
+    }
+
+    /// injury_type_block_prone.rs / injury_type_block_stunned.rs (`armour_roll` calls
+    /// `do_armor_roll` with no already-broken check) with util_server_injury.rs `handle_injury`
+    /// (Java :72-76, :115-133): held, PRONE or STUNNED; broken, the injury roll. A Ball & Chain
+    /// defender rolls his armour as anyone; a held BlockStunned's STUNNED and a rolled stun are
+    /// knock-outs (`convertStunToKO`) without the apothecary.
+    #[test]
+    fn a_block_on_a_prone_or_stunned_player() {
+        const A: Slot = 40;
+        let mut c = ctx(&[3, 4], 9);
+        assert_eq!(handle_block_prone(&mut c, A, P, false).map(|i| (i.base, i.armor_broken, i.kind)), Some((PRONE, false, kind::BLOCK_PRONE)));
+        let mut c = ctx(&[3, 4], 9);
+        assert_eq!(handle_block_prone(&mut c, A, P, true).map(|i| (i.base, i.kind)), Some((STUNNED, kind::BLOCK_STUNNED)));
+        let mut c = ctx(&[5, 4, 4, 4], 9);
+        assert_eq!(handle_block_prone(&mut c, A, P, false).map(|i| (i.base, i.armor_broken)), Some((KNOCKED_OUT, true)));
+        let mut c = ctx(&[3, 4], 9);
+        c.pos.turn[0].apothecaries = 1;
+        with_skill(&mut c, SkillId::BallAndChain);
+        assert_eq!(handle_block_prone(&mut c, A, P, false).map(|i| (i.base, i.armor_broken)), Some((PRONE, false)));
+        assert_eq!(c.dice.main_calls(), 2);
+        let mut c = ctx(&[3, 4], 9);
+        c.pos.turn[0].apothecaries = 1;
+        with_skill(&mut c, SkillId::BallAndChain);
+        assert_eq!(handle_block_prone(&mut c, A, P, true).map(|i| (i.base, i.armor_broken, i.request)), Some((KNOCKED_OUT, false, false)));
+        let mut c = ctx(&[5, 4, 3, 3], 9);
+        c.pos.turn[0].apothecaries = 1;
+        with_skill(&mut c, SkillId::BallAndChain);
+        assert_eq!(handle_block_prone(&mut c, A, P, false).map(|i| (i.base, i.armor_broken, i.request)), Some((KNOCKED_OUT, true, false)));
+        assert_eq!(c.dice.main_calls(), 4);
     }
 
     /// `armor_save_results_in_prone` (injury_type_drop_dodge.rs, injury_type_drop_gfi.rs): two

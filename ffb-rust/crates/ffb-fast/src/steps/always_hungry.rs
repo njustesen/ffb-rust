@@ -13,15 +13,12 @@
 //!    is marked used (the activation's set, and the player's own when it is tracked outside
 //!    the activation), the answered escape re-roll is spent first (declined or not available:
 //!    the failure label), one d6, 2 or more publishes the pass result FUMBLE and goes to the
-//!    success label; a failed first roll offers the team re-roll for the thrown player and
+//!    success label; a failed first roll offers the re-roll for the thrown player
+//!    (`reroll::other_offer`: his unused single-die skill, the team re-roll or the mascot) and
 //!    waits; else the failure label;
 //! 4. neither: the next step.
 //!
-//! Unported, each at its branch: a thrower with two such skills (which one is marked is the
-//! engine's skill order); an offer `reroll::offer` / `reroll::team_offer` does not decide (a
-//! pass-block or bomb turn mode, an unused Pro); a thrown player with Pro or an unused
-//! single-die re-roll skill (they shape his dialog); a re-roll source other than the team
-//! re-roll; every command but the two re-roll answers.
+//! Refused at the decision: every command but the two re-roll answers.
 //!
 //! Payload: the two labels, the thrown player (slot + 1, 0 = none), `is_kicked`, the re-roll
 //! state (`reroll` payload convention, shift 0).
@@ -153,15 +150,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Goto(Label::from_u8(e.p[GOTO_ON_SUCCESS] as u8));
     }
     if !rerolling {
-        let p = &ctx.pos.players[thrown as usize];
         // (a): InitThrowTeamMate takes a team-mate, never the thrower himself.
         debug_assert!(thrown != thrower, "a thrower who throws himself");
-        if p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
-            || reroll::has_unused_skill_with(&ctx.pos, thrown, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
-        {
-            return Flow::Unported;
-        }
-        let offer = reroll::team_offer(&ctx.pos, thrown);
+        // `ask_for_reroll_if_available_for(thrown, ESCAPE, 2, false)` (`reroll::other_offer`):
+        // the thrown player's unused single-die skill raises the offer whatever the team re-roll
+        // (an accept naming it spends it in `use_team`), else the team re-roll or the mascot;
+        // Pro is listed for the acting player only, and the thrown player is not acting.
+        let offer = reroll::other_offer(&ctx.pos, thrown);
         debug_assert!(offer != Offer::Unknown, "an undecided offer");
         if offer == Offer::Asked {
             reroll::set_action(&mut e.p[RR], 0, action::ESCAPE);
@@ -410,5 +405,42 @@ mod tests {
         let mut e = step();
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
         assert_eq!(command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut fx), Flow::Unported);
+    }
+
+    /// `ask_for_reroll_if_available_for(thrown, ESCAPE, 2, false)` for a thrown player with a
+    /// single-die skill (Halfling Luck) and no team re-roll: the offer is raised; an accept
+    /// naming the skill spends it and rolls again; a bare accept finds no team re-roll and the
+    /// roll stands. The thrown player's Pro raises nothing (he is not acting).
+    #[test]
+    fn a_thrown_players_own_re_roll_skill_shapes_the_escape_offer() {
+        let lucky = |dice: &'static [i32]| {
+            let mut c = game(dice);
+            c.pos.acting.used_skills.insert(SkillId::AlwaysHungry);
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::HalflingLuck);
+            c.pos.players[MATE as usize].set_skills(skills);
+            c
+        };
+        let mut c = lucky(&[1, 4]);
+        let mut fx = Box::new(Fx::new());
+        let mut e = step();
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(state(&e), (action::ESCAPE, source::TEAM));
+        c.pos.g.named_re_roll = reroll::named::skill(SkillId::HalflingLuck);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), OK);
+        assert_eq!(c.dice.1, 2);
+
+        let mut c = lucky(&[1, 4]);
+        let mut e = step();
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), FAIL);
+        assert_eq!(c.dice.1, 1);
+
+        let mut c = game(&[1]);
+        c.pos.acting.used_skills.insert(SkillId::AlwaysHungry);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Pro);
+        c.pos.players[MATE as usize].set_skills(skills);
+        assert_eq!(start(&mut c, &mut step(), &mut fx), FAIL);
     }
 }

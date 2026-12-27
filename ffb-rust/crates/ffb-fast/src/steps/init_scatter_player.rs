@@ -18,13 +18,12 @@
 //! Impossible by construction (m37 class (a): debug builds assert, release builds go on as the
 //! engine does): more than one skill with Bullseye's property, a throw scatter that starts off
 //! the pitch, a swoop of a player who is not acting, a parameter value no fast publisher gives.
+//! Not fielded (class (c), debug-asserted): a crowd injury or a hit (`injury::handle_ttm_crowd`,
+//! `handle_ttm_hit`, `handle_ttm_hit_for_spp`) that meets Dwarfen Grit or a defender property no
+//! bb2025 player has; every Ball & Chain case is held since m37.
 //!
 //! Unported, each at its branch: a Bullseye answer with nothing to answer (or outside a
-//! throw scatter); a negative `swoopDistance` option (not fielded: m37 entry refusal); a
-//! crowd injury `injury::handle_ttm_crowd` does not hold
-//! (after the scatter dice); a hit player or outcome `injury::handle_ttm_hit` (or, for a hit
-//! that counts for star player points, Lethal Flight or a kick by a Violent Innovator,
-//! `injury::handle_ttm_hit_for_spp`, 12-26) does not hold.
+//! throw scatter); a negative `swoopDistance` option (not fielded: m37 entry refusal).
 //!
 //! Payload: the thrown player's state and his state before the throw (`PlayerState` ids; held
 //! when `PH_STATE` / `PH_OLD` of `Entry::phase` are set), his coordinate (held with
@@ -40,7 +39,7 @@ use crate::steps::{sq9_word, word_sq9};
 use crate::geom::Coord;
 use crate::dice::RollKind;
 use crate::geom::Dir;
-use crate::injury::{handle_ttm_crowd, handle_ttm_hit, handle_ttm_hit_for_spp, DropCtx, Sfc};
+use crate::injury::{handle_ttm_crowd, handle_ttm_hit, handle_ttm_hit_for_spp, DropCtx, Injury, Sfc};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
 use crate::pstate::{PState, FALLING, IN_THE_AIR, PICKED_UP};
@@ -441,10 +440,14 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
 /// apothecary step applies the result), the crowd injury at the last square on the pitch is
 /// published, a ball carrier's ball is thrown in from there and ends the turn; then
 /// (CROWD_TURNOVER_BB2025) a player of the playing team ends the turn, and the step's four
-/// parameters. `Unported`: an injury `injury::handle_ttm_crowd` does not hold.
+/// parameters.
 fn to_crowd<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, thrown: Slot, end: Coord) -> Flow {
     ctx.pos.board.set_state(thrown, PState(FALLING));
-    let Some(injury) = handle_ttm_crowd(ctx, thrown) else { return Flow::Unported };
+    // (m37, class c) `handle_ttm_crowd`'s only `None` left: a defender property no bb2025 player
+    // has (`injury::unfielded_props`). Debug-asserted; a reserve stands in.
+    let injury = handle_ttm_crowd(ctx, thrown);
+    debug_assert!(injury.is_some(), "a crowd injury of a player not fielded in bb2025");
+    let injury = injury.unwrap_or(Injury { defender: thrown, mode: ApothecaryMode::ThrownPlayer, base: crate::pstate::RESERVE, ..Injury::FALL });
     fx.publish(ParamKey::InjuryResult, injury.pack());
     let has_ball = e.p[FLAGS] & F_HAS_BALL != 0;
     if has_ball {
@@ -487,7 +490,11 @@ fn handle_landing<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, thrown:
         } else {
             handle_ttm_hit(ctx, hit)
         };
-        let Some(injury) = injury else { return Flow::Unported };
+        // (m37, class c) The functions' only `None` left: the hit player's unused Dwarfen Grit or
+        // a defender property no bb2025 player has (`injury::unfielded_props`), neither fielded
+        // in bb2025. Debug-asserted; a plain fall stands in.
+        debug_assert!(injury.is_some(), "a team-mate hit on a player not fielded in bb2025");
+        let injury = injury.unwrap_or(Injury { defender: hit, mode: ApothecaryMode::HitPlayer, ..Injury::FALL });
         let pos = &ctx.pos;
         let turn_over = pos.g.options & opt::END_TURN_WHEN_HITTING_ANY_PLAYER_WITH_TTM != 0 || !vs_opponent;
         let context = DropCtx {

@@ -19,12 +19,11 @@
 //! steady-footing context with the drop-player context of the thrown player (the turn ends when
 //! he had the ball).
 //!
-//! Unported, each at its branch: a failed roll of a player with Consummate Professional (the
-//! modifier options), and, while the re-roll is still open, of the acting player, of a player
-//! with two unused single-die re-roll skills (their order is not held), or an offer
-//! `reroll::team_offer` does not decide; an injury the two injury functions do not hold. (Any
-//! other command than the two re-roll answers runs the step again with the
-//! team re-roll the offer named, as the engine does; Pro is the acting player's only.)
+//! Not fielded (m37 class (c)): a failed roll of a player with Consummate Professional (the
+//! modifier options; the skill is dropped from every bb2025 star), a landing that meets Dwarfen
+//! Grit or a defender property no bb2025 player has (debug-asserted). (Any other command than
+//! the two re-roll answers runs the step again with the team re-roll the offer named, as the
+//! engine does; Pro is the acting player's only.)
 //!
 //! Not held: the landing and completion statistics (no rule reads them), the selected
 //! modifier skills.
@@ -157,10 +156,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                     used.unwrap_or(false)
                 }
                 // `use_pro_or_skill_re_roll`, the skill branch (the source names the skill).
-                SWOOP => match reroll::use_skill(pos, &mut ctx.dice, thrown, SkillId::Swoop) {
-                    Some(used) => used,
-                    None => return Flow::Unported,
-                },
+                // (a): `use_skill` is total since m37.
+                SWOOP => {
+                    let used = reroll::use_skill(pos, &mut ctx.dice, thrown, SkillId::Swoop);
+                    debug_assert!(used.is_some(), "use_skill undecided");
+                    used.unwrap_or(false)
+                }
                 // (a): the step records only the team re-roll and Swoop.
                 _ => {
                     debug_assert!(false, "a Right Stuff re-roll source the step never records");
@@ -202,6 +203,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // `offer_rescue`
         reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::RIGHT_STUFF);
         let p = &pos.players[thrown as usize];
+        // (m37, class c) Consummate Professional's modifier options: the skill is dropped from
+        // every bb2025 star (`data/star_players/bb2025.json`) and in no roster.
         if p.has_skill(SkillId::ConsummateProfessional) {
             return Flow::Unported;
         }
@@ -233,8 +236,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 "a Right Stuff dialog of the acting player"
             );
             let asked = if reroll::has_unused_skill_with(pos, thrown, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
+                // (a): `other_choice` is never `Unknown` (it reads no acting player).
                 match reroll::other_choice(pos, thrown) {
-                    Choice::Unknown => return Flow::Unported,
+                    o @ Choice::Unknown => {
+                        debug_assert!(o != Choice::Unknown, "other_choice undecided");
+                        false
+                    }
                     Choice::Asked(_) => true,
                     Choice::None => false,
                 }
@@ -253,7 +260,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // The failed landing: a fumbled kick is `InjuryTypeFumbledKtmApoKo`.
     let thrower = ctx.pos.acting.slot;
     let landed = if fumbled_ktm { handle_ktm_fumble(ctx, thrower, thrown) } else { handle_ttm_landing(ctx, thrower, thrown) };
-    let Some(injury) = landed else { return Flow::Unported };
+    // (m37, class c) The two functions' only `None` left: a thrown player's unused Dwarfen Grit
+    // or a defender property no bb2025 player has (`injury::unfielded_props`); neither is
+    // fielded in bb2025. Debug-asserted; a plain fall stands in.
+    debug_assert!(landed.is_some(), "a landing injury of a player not fielded in bb2025");
+    let injury = landed.unwrap_or(crate::injury::Injury { defender: thrown, ..crate::injury::Injury::FALL });
     let context = DropCtx {
         injury,
         end_turn: has_ball,

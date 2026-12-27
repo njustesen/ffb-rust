@@ -13,7 +13,8 @@ use crate::enums::StepId;
 pub const fn early_stop(step: StepId) -> bool {
     matches!(
         step,
-        StepId::Bombardier
+        StepId::AlwaysHungry
+        | StepId::Bombardier
         | StepId::CoinChoice
         | StepId::EatTeamMate
         | StepId::GotoLabel
