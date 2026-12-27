@@ -198,6 +198,9 @@ use multi_block::{
     multiple_block_fork,
 };
 pub mod baleful_hex;
+// Look Into My Eyes (12-27).
+pub mod look_into_my_eyes;
+use look_into_my_eyes::{init_look_into_my_eyes, look_into_my_eyes as look_into_my_eyes_step};
 // Catch of the Day (12-26).
 pub mod catch_of_the_day;
 pub mod treacherous;
@@ -670,6 +673,8 @@ wired! {
     EndThenIStartedBlastin => end_blastin,
     AllYouCanEat => all_you_can_eat,
     BalefulHex => baleful_hex,
+    InitLookIntoMyEyes => init_look_into_my_eyes,
+    LookIntoMyEyes => look_into_my_eyes_step,
     CatchOfTheDay => catch_of_the_day,
     Treacherous => treacherous,
     QuickBite => quick_bite,
@@ -838,6 +843,8 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                     | StepId::BlockRollMultiple
                     | StepId::ApothecaryMultiple
                     | StepId::PenaltyShootout
+                    // The "failed" dialog of Look Into My Eyes (12-27).
+                    | StepId::LookIntoMyEyes
             )
         || a.kind == crate::rules::act::SELECT_WEATHER && e.step != StepId::WeatherMage
         || a.kind == crate::rules::act::WIZARD_SPELL && e.step != StepId::Wizard
@@ -1016,6 +1023,8 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::EndThenIStartedBlastin => end_blastin::command(ctx, e, a, fx),
         StepId::AllYouCanEat => all_you_can_eat::command(ctx, e, a, fx),
         StepId::BalefulHex => baleful_hex::command(ctx, e, a, fx),
+        StepId::InitLookIntoMyEyes => init_look_into_my_eyes::command(ctx, e, a, fx),
+        StepId::LookIntoMyEyes => look_into_my_eyes_step::command(ctx, e, a, fx),
         StepId::CatchOfTheDay => catch_of_the_day::command(ctx, e, a, fx),
         StepId::Treacherous => treacherous::command(ctx, e, a, fx),
         StepId::QuickBite => quick_bite::command(ctx, e, a, fx),

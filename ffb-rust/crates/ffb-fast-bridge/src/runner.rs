@@ -1776,10 +1776,12 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
                 | PlayerActionChoice::CatchOfTheDay
                 | PlayerActionChoice::ThenIStartedBlastin
                 | PlayerActionChoice::Treacherous
-                | PlayerActionChoice::MultipleBlock),
+                | PlayerActionChoice::MultipleBlock
+                | PlayerActionChoice::LookIntoMyEyes),
             block_defender_id: _,
         } => {
             let declared = match choice {
+                PlayerActionChoice::LookIntoMyEyes => ffb_fast::enums::PlayerAction::LookIntoMyEyes,
                 PlayerActionChoice::MultipleBlock => ffb_fast::enums::PlayerAction::MultipleBlock,
                 PlayerActionChoice::Treacherous => ffb_fast::enums::PlayerAction::Treacherous,
                 PlayerActionChoice::WisdomOfTheWhiteDwarf => ffb_fast::enums::PlayerAction::WisdomOfTheWhiteDwarf,
@@ -3731,7 +3733,7 @@ mod tests {
         assert!(load(&step(serde_json::json!({"gotoLabel": "next", "other": 0}))).is_err());
         assert!(load(&step(serde_json::json!({"gotoLabel": "next", "other": true}))).is_err());
         // An unported kind is taken as it is.
-        let unported = OracleStep { entry: Entry::new(StepId::LookIntoMyEyes), json: serde_json::json!({"other": 3}) };
+        let unported = OracleStep { entry: Entry::new(StepId::KickTeamMate), json: serde_json::json!({"other": 3}) };
         assert!(load(&unported).is_ok());
     }
 

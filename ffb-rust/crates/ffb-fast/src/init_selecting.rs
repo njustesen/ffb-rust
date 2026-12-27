@@ -718,6 +718,8 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
             | PlayerAction::BalefulHex
             | PlayerAction::CatchOfTheDay
             | PlayerAction::ThenIStartedBlastin
+            // LOOK_INTO_MY_EYES (12-27, step_init_selecting.rs :972-981).
+            | PlayerAction::LookIntoMyEyes
     ) {
         pos.g.original_bombardier = NO_SLOT;
         if change_player_action(pos, slot, PlayerAction::Move, false).is_err() {
@@ -1245,6 +1247,7 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
             PlayerAction::BalefulHex,
             PlayerAction::CatchOfTheDay,
             PlayerAction::ThenIStartedBlastin,
+            PlayerAction::LookIntoMyEyes,
             PlayerAction::Treacherous,
             PlayerAction::MultipleBlock,
             // FURIOUS_OUTBURST (12-26): EndSelecting pushes its sequence alone.

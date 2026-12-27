@@ -160,9 +160,50 @@ def second():
         print(f"{path}: {len(ls)} cells")
 
 
+# --- the third forced set (12-27, `--third`) -----------------------------------------------------
+# Written by `python -I docs/fast/tools/gen_forced_matchups.py --third [OUT_DIR]`: forced3.txt only
+# (every other file stays as it is). Run with `--coverage-bias 1 --inducement-cash 2000000` and the
+# cache D:/ffb_fast/cache2, as forced2. The rules aimed at are the ones the m29 ledger (with the
+# report evidence of the skills, `ledger::skill_evidence`) never saw run natively
+# (docs/fast/COVERAGE_STATUS.md, 12-27). Seeds: the fixed range 48001-48400 in the unused upper
+# part of the seed map's `options` block (bias/skill/star/full have blocks of their own; options
+# 40001-40500, inducement 40601-40710, forced 45001-45360, forced2 46001-46680, options2
+# 47001-47140), the same on every run.
+CELLS3 = [
+    # Look Into My Eyes (ported 12-27): Boa Kon'ssstriktr against ball carriers that stand still.
+    ("lizardman+star.boa_kon_ssstriktr", "human", 40, "Look Into My Eyes v human"),
+    ("lizardman+star.boa_kon_ssstriktr", "dwarf", 40, "Look Into My Eyes v dwarf"),
+    ("amazon+star.boa_kon_ssstriktr", "orc", 20, "Look Into My Eyes v orc"),
+    # Right Stuff with a single-die skill re-roll (Puggy Baconbreath's Halfling Luck) on throwing
+    # teams.
+    ("halfling+star.puggy_baconbreath", "dwarf", 30, "Right Stuff, Halfling Luck (halfling)"),
+    ("old_world_alliance_ogre+star.puggy_baconbreath", "human", 30, "Right Stuff, Halfling Luck (ogre)"),
+    # The jump's dialogs: Griff Oberwald's and Jordell Freshbreeze's Leap (Swift as the Breeze).
+    ("human+star.griff_oberwald", "dwarf", 25, "Jump, Griff Oberwald"),
+    ("halfling+star.jordell_freshbreeze", "dwarf", 25, "Jump, Jordell Freshbreeze"),
+    ("elf+star.jordell_freshbreeze", "undead+star.grak_and_crumbleberry", 20, "Jump, Jordell v Grak"),
+]
+FIRST3 = 48001
+
+
+def third():
+    lines, a = [], FIRST3
+    for home, away, n, label in CELLS3:
+        lines.append(f"{home} {away} {a}-{a + n - 1}   # forced3 {label}")
+        a += n
+    assert a - 1 <= 48400, a
+    path = os.path.join(OUT3, "forced3.txt")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    print(f"{path}: {len(lines)} cells, seeds {FIRST3}-{a - 1}")
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--second":
         OUT2 = sys.argv[2] if len(sys.argv) > 2 else "D:/ffb_fast/runs/matchups"
         second()
+    elif len(sys.argv) > 1 and sys.argv[1] == "--third":
+        OUT3 = sys.argv[2] if len(sys.argv) > 2 else "D:/ffb_fast/runs/matchups"
+        third()
     else:
         main()

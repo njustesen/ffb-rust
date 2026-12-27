@@ -508,6 +508,12 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             seqs::baleful_hex(fx);
             Flow::Next
         }
+        // The LookIntoMyEyes sequence alone (PUSH_SELECT: the step pushes the Select sequence
+        // itself when it fails; 12-27).
+        PlayerAction::LookIntoMyEyes => {
+            seqs::look_into_my_eyes(fx);
+            Flow::Next
+        }
         // The Select sequence, then the CatchOfTheDay sequence over it (12-26).
         PlayerAction::CatchOfTheDay => {
             seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false });
@@ -1119,6 +1125,7 @@ mod tests {
             PlayerAction::Treacherous,
             PlayerAction::MultipleBlock,
             PlayerAction::FuriousOutburst,
+            PlayerAction::LookIntoMyEyes,
         ];
         let mut n = 0;
         for a in PlayerAction::ALL {

@@ -533,8 +533,14 @@ fn ledger_merge(dirs: &str, out: &str) {
         // The ledger's rows of this kind by normalized id (an option row is `name=value`).
         let mut have: BTreeMap<String, [u64; 3]> = BTreeMap::new();
         let mut named: BTreeMap<String, String> = BTreeMap::new();
+        // A skill counts its touches and the reports that name it (`skillrep`,
+        // `ledger::skill_evidence`); the skills seen by reports alone are listed (SKILLREP).
+        let mut touched: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         for ((k, id), v) in &all.rows {
-            if k != kind {
+            if kind == "skill" && k == "skill" && v[0] > 0 {
+                touched.insert(norm(id));
+            }
+            if k != kind && !(kind == "skill" && k == "skillrep") {
                 continue;
             }
             let key = norm(if kind == "option" { id.split('=').next().unwrap_or(id) } else { id });
@@ -560,6 +566,13 @@ fn ledger_merge(dirs: &str, out: &str) {
         for (id, v) in &zero {
             let what = if v[2] == 0 { "never reached".to_string() } else { format!("handed back {} engine total {}", v[1], v[2]) };
             writeln!(text, "ZERO {kind} {id}: {what}").unwrap();
+        }
+        if kind == "skill" {
+            for i in ids.iter().filter(|i| !touched.contains(&norm(i))) {
+                if let Some(v) = have.get(&norm(i)).filter(|v| v[0] > 0) {
+                    writeln!(text, "SKILLREP {i}: native by reports only, native={} handed_back={} engine_total={}", v[0], v[1], v[2]).unwrap();
+                }
+            }
         }
         for (key, v) in &have {
             if !wanted.contains(key) {

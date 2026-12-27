@@ -864,6 +864,23 @@ fn baleful_hex_build(seq: &mut Builder) {
     seq.add_labelled(StepId::BalefulHex, end, &[(K::GotoLabelOnFailure, Label::END_SELECTING as i32)]);
 }
 
+/// `generator/bb2025/look_into_my_eyes.rs` `LookIntoMyEyes::build_sequence` as StepEndSelecting
+/// pushes it (12-27; PUSH_SELECT true, no end label), on the newest revision: the activation
+/// (failure END), INIT_LOOK_INTO_MY_EYES, FOUL_APPEARANCE (failure END), TRICKSTER
+/// (STAR_PLAYER_RULE), LOOK_INTO_MY_EYES (END).
+pub fn look_into_my_eyes(fx: &mut Fx) {
+    emit(fx, &templates!(1)[0], look_into_my_eyes_build);
+}
+
+fn look_into_my_eyes_build(seq: &mut Builder) {
+    let end = Label::END;
+    Activation::new(end).add_to(seq);
+    seq.add(StepId::InitLookIntoMyEyes, &[]);
+    seq.add(StepId::FoulAppearance, &[(K::GotoLabelOnFailure, end as i32)]);
+    seq.add(StepId::Trickster, &[(K::TricksterTrigger, trickster_trigger::STAR_PLAYER_RULE)]);
+    seq.add_labelled(StepId::LookIntoMyEyes, end, &[(K::PushSelect, 1), (K::GotoLabelOnEnd, Label::None as i32)]);
+}
+
 /// `generator/bb2025/catch_of_the_day.rs` `CatchOfTheDay::build_sequence` as StepEndSelecting
 /// pushes it: the activation (failure END), CATCH_OF_THE_DAY (END) with the failure label
 /// END_SELECTING.

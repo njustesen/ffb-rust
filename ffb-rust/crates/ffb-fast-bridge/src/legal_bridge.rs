@@ -119,6 +119,7 @@ fn candidates(a: &Action, map: &SlotMap, game: &GameState) -> Vec<EngineAction> 
         C::KickEmBlock,
         C::ViciousVines,
         C::MultipleBlock,
+        C::LookIntoMyEyes,
     ];
     match a.kind {
         act::ACTIVATE | act::ACTIVATE_WITH_TARGET | act::ACTIVATE_BLOCK | act::ACTIVATE_SKILL_MOVE => {

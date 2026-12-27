@@ -1366,6 +1366,8 @@ const DECLARABLE: &[PlayerAction] = &[
     PlayerAction::KickEmBlock,
     PlayerAction::ViciousVines,
     PlayerAction::MultipleBlock,
+    // Look Into My Eyes (12-27).
+    PlayerAction::LookIntoMyEyes,
 ];
 
 /// The declarations that have a composite form with a target player: `Some(true)` when the
@@ -1494,6 +1496,7 @@ fn skill_action_skill(a: PlayerAction) -> Option<SkillId> {
         PlayerAction::KickEmBlock => SkillId::KickEmWhileTheyReDown,
         PlayerAction::ViciousVines => SkillId::ViciousVines,
         PlayerAction::MultipleBlock => SkillId::MultipleBlock,
+        PlayerAction::LookIntoMyEyes => SkillId::LookIntoMyEyes,
         _ => return None,
     })
 }
@@ -2016,6 +2019,26 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 l.try_kind(act::USE_APOTHECARY, slot, 1);
             }
             l.try_kind(act::ACKNOWLEDGE, 0, 0);
+            // The keyword question of Getting Even (`keyword_answer`): the waiting player's
+            // answer, a keyword each (the engine takes any keyword unchecked; the oracle tries
+            // every slot).
+            if e.phase & am::PH_KEYWORD_ASKED != 0 {
+                let waiting = (0..am::MAX)
+                    .find(|&i| am::status_of(e, i) == am::status::WAIT_FOR_GETTING_EVEN)
+                    .and_then(|i| am::result(e, i))
+                    .map(|r| r.defender as i16);
+                for slot in 0..SLOTS as i16 {
+                    if direct && waiting != Some(slot) {
+                        continue;
+                    }
+                    if l.try_kind(act::KEYWORD_SELECTION, slot, 0) == Trial::Unported {
+                        continue;
+                    }
+                    for k in 1..crate::state::keyword::COUNT as i16 {
+                        l.try_kind(act::KEYWORD_SELECTION, slot, k);
+                    }
+                }
+            }
         }
         StepId::Intercept => {
             l.yes_no(act::INTERCEPT);
@@ -2546,6 +2569,15 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         // The penalty shoot-out: each coach's acknowledgement.
         StepId::PenaltyShootout => {
             l.try_kind(act::ACKNOWLEDGE, 0, 0);
+        }
+        // Look Into My Eyes (12-27): the "failed" dialog's acknowledgement (any command ends
+        // it), else the re-roll answers.
+        StepId::LookIntoMyEyes => {
+            if e.phase & crate::steps::look_into_my_eyes::PH_DIALOG != 0 {
+                l.try_kind(act::ACKNOWLEDGE, 0, 0);
+            } else {
+                l.rerolls();
+            }
         }
         // StepRightStuff: the default answers and the skill re-rolls of the thrown player, whom
         // `about` does not name (Halfling Luck, star slice).

@@ -151,6 +151,8 @@ pub const TAKES: &[(StepId, &[K])] = &[
     (StepId::EndThenIStartedBlastin, &[K::EndPlayerAction, K::EndTurn]),
     (StepId::AllYouCanEat, &[]),
     (StepId::BalefulHex, &[K::EndTurn, K::EndPlayerAction, K::GotoLabelOnFailure]),
+    (StepId::InitLookIntoMyEyes, &[]),
+    (StepId::LookIntoMyEyes, &[K::EndTurn, K::EndPlayerAction, K::GotoLabelOnEnd]),
     (StepId::CatchOfTheDay, &[K::EndTurn, K::EndPlayerAction, K::GotoLabelOnFailure]),
     (StepId::Treacherous, &[K::EndTurn, K::EndPlayerAction, K::GotoLabelOnFailure]),
     (StepId::QuickBite, &[K::CatcherId]),
@@ -460,7 +462,7 @@ mod tests {
         pairs.push(("InitSelecting".into(), "init_selecting".into()));
         pairs.push(("GotoLabel".into(), "goto_label".into()));
         assert!(pairs.len() > 100);
-        let files = ["steps/kickoff.rs", "steps/end_game.rs", "steps/pass_steps.rs", "steps/bomb_steps.rs", "steps/punt_steps.rs", "steps/throw_keg_steps.rs", "steps/then_i_started_blastin.rs", "steps/multi_block.rs", "rules.rs"];
+        let files = ["steps/kickoff.rs", "steps/end_game.rs", "steps/pass_steps.rs", "steps/bomb_steps.rs", "steps/punt_steps.rs", "steps/throw_keg_steps.rs", "steps/then_i_started_blastin.rs", "steps/multi_block.rs", "steps/look_into_my_eyes.rs", "rules.rs"];
         let mut checked = 0;
         let mut missing: Vec<String> = Vec::new();
         for (kind, module) in pairs {
