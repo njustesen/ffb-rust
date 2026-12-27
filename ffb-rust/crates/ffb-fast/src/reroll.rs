@@ -24,10 +24,11 @@
 //! team has no team re-roll and no mascot (2 and 3 fail); a player of the thrower's team has his
 //! team's (its turn data).
 //!
-//! Not decided here ([`Offer::Unknown`], the caller returns `Flow::Unported`): DUMP_OFF_PASS_BLOCK
-//! (the re-roll team term), a player who is not on the
-//! playing team, and an unused Pro when nothing before it raised the prompt (`eligible_for_pro`
-//! reads what the activation did, negative traits apart).
+//! Every offer is decided (m37): DUMP_OFF_PASS_BLOCK is no prohibiting mode and keeps the
+//! playing team as the re-roll team (`mechanic/bb2025/roll_mechanic.rs` `re_roll_home_team`,
+//! the test `no_pro_but_team_re_rolls_in_a_dump_off_pass_block`), and `eligible_for_pro` reads
+//! the negative-trait table ([`NEGATIVE_TRAITS`]). [`Offer::Unknown`] is no longer produced; the
+//! callers' arms for it are removable.
 //!
 //! # The use
 //!
@@ -65,7 +66,7 @@ use crate::board::{is_home_slot, Slot, NO_SLOT};
 use crate::dice::{Dice, RollKind};
 use crate::enums::{LeaderState, SkillId, TurnMode};
 use crate::props::{prop, skill_props, Prop, SKILLS_USAGE_REGULAR};
-use crate::state::{ind, td, Position, TurnData};
+use crate::state::{ind, td, Position, SkillSet, TurnData};
 use crate::steps::{Field, FieldKind};
 
 /// Bits of a payload word the two fields take together.
@@ -335,7 +336,9 @@ pub fn has_unused_skill_with(pos: &Position, slot: Slot, property: Prop) -> bool
 
 /// The dialog skill `find_re_roll_options` adds for `slot` (`ask_for_re_roll_modifier_choice_for`
 /// with no other skill): his first skill with `canRerollSingleDieOncePerPeriod` not in his own
-/// used set. `Err`: more than one (their order in his list is not held).
+/// used set. Never `Err` (m37): the two skills with the property, Halfling Luck and Thinking
+/// Man's Troll, belong to different star players, so no player holds both (debug-asserted; a
+/// release build takes the first in skill order). The `Result` is kept for the callers.
 pub fn unused_single_die_skill(pos: &Position, slot: Slot) -> Result<Option<SkillId>, ()> {
     let (p, used) = (&pos.players[slot as usize], &pos.used[slot as usize]);
     if !p.has_prop(prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
@@ -347,13 +350,48 @@ pub fn unused_single_die_skill(pos: &Position, slot: Slot) -> Result<Option<Skil
         let s = SkillId::ALL[i];
         i += 1;
         if p.has_skill(s) && !used.has(s) && skill_props(s).has(prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
-            if found.is_some() {
-                return Err(());
+            debug_assert!(found.is_none(), "two unused single-die re-roll skills on one player");
+            if found.is_none() {
+                found = Some(s);
             }
-            found = Some(s);
         }
     }
     Ok(found)
+}
+
+/// `Skill::isNegativeTrait` of the bb2025 skills (`skill_id.rs` `is_negative_trait_in`): the
+/// used skills `has_acted_ignoring_negative_traits` does not count.
+pub const NEGATIVE_TRAITS: SkillSet = {
+    let mut s = SkillSet::EMPTY;
+    let list = [
+        SkillId::BoneHead,
+        SkillId::ReallyStupid,
+        SkillId::AnimalSavagery,
+        SkillId::BloodLust,
+        SkillId::TakeRoot,
+        SkillId::UnchannelledFury,
+        SkillId::SquigRage,
+    ];
+    let mut i = 0;
+    while i < list.len() {
+        let id = list[i] as usize;
+        s.0[id >> 6] |= 1 << (id & 63);
+        i += 1;
+    }
+    s
+};
+
+/// `ActingPlayer::has_acted_ignoring_negative_traits` (FORGONE_COUNTS_AS_ACTED on): moved,
+/// fouled, blocked, passed, forgone, or a used skill of the activation that is no negative trait.
+pub fn has_acted_ignoring_negative_traits(pos: &Position) -> bool {
+    use crate::state::ap;
+    const ACTED: u32 = ap::HAS_MOVED | ap::HAS_FOULED | ap::HAS_BLOCKED | ap::HAS_PASSED | ap::FORGONE;
+    if pos.acting.flags & ACTED != 0 {
+        return true;
+    }
+    let u = &pos.acting.used_skills.0;
+    let n = &NEGATIVE_TRAITS.0;
+    (u[0] & !n[0]) | (u[1] & !n[1]) | (u[2] & !n[2]) | (u[3] & !n[3]) != 0
 }
 
 /// What `re_roll_offer` answers for a failed roll of the acting player.
@@ -363,22 +401,21 @@ pub enum Offer {
     None,
     /// The re-roll prompt is raised.
     Asked,
-    /// Not decided here (see the module comment).
+    /// Never produced since m37 (every offer is decided); kept until the callers drop their
+    /// arms for it.
     Unknown,
 }
 
 /// `modesProhibitingReRolls` of the bb2025 `RollMechanic` with PASS_BLOCK allowed (the switch).
+/// DUMP_OFF_PASS_BLOCK is not among them (`no_pro_but_team_re_rolls_in_a_dump_off_pass_block`).
 const fn mode_allows_team_re_roll(m: TurnMode) -> bool {
     !matches!(m, TurnMode::Kickoff | TurnMode::DumpOff | TurnMode::QuickSnap | TurnMode::BetweenTurns)
 }
 
-/// The turn mode in which the re-roll team decides, which is not held: DUMP_OFF_PASS_BLOCK.
-fn mode_undecided(pos: &Position, _slot: Slot) -> bool {
-    pos.g.turn_mode == TurnMode::DumpOffPassBlock
-}
-
 /// bb2025 `RollMechanic.isHomeTeamActive` (PASS_BLOCK_TEAM_RE_ROLL): the re-roll team is the
-/// home team. During PASS_BLOCK it is the thrower's team, the one that does not play.
+/// home team. During PASS_BLOCK it is the thrower's team, the one that does not play. During
+/// DUMP_OFF_PASS_BLOCK it is the playing team: the pass blockers, of the team whose turn it is
+/// (`step_pass_block.rs` does not switch `home_playing` for it).
 const fn re_roll_home(pos: &Position) -> bool {
     pos.g.home_playing != matches!(pos.g.turn_mode, TurnMode::PassBlock)
 }
@@ -412,8 +449,8 @@ fn bomb_side_ok(pos: &Position, slot: Slot) -> bool {
 }
 
 /// `RollMechanic::is_team_re_roll_available_amount` for `slot`, a player of the playing team
-/// (or, during PASS_BLOCK, of the thrower's team), outside the undecided turn modes, with
-/// `amount` and the re-roll team's turn data.
+/// (or, during PASS_BLOCK, of the thrower's team), with `amount` and the re-roll team's turn
+/// data.
 fn team_re_roll_open(pos: &Position, slot: Slot, turn: &TurnData, amount: i32) -> bool {
     !turn.flag(td::REROLL_USED) && amount > 0 && mode_allows_team_re_roll(pos.g.turn_mode) && bomb_side_ok(pos, slot) && !pass_blocker(pos, slot)
 }
@@ -451,8 +488,12 @@ pub fn offer_passive(pos: &Position) -> Offer {
 
 fn offer_core(pos: &Position, action_skill: bool, pro: bool) -> Offer {
     let slot = pos.acting.slot;
-    if slot == NO_SLOT || mode_undecided(pos, slot) {
-        return Offer::Unknown;
+    if slot == NO_SLOT {
+        // `re_roll_offer(player_id = None)`: no skill, no mascot, no Pro; the membership and
+        // bomb terms hold for no player, so the team re-roll alone decides.
+        let turn = &pos.turn[re_roll_turn_at(pos)];
+        let open = !turn.flag(td::REROLL_USED) && turn.rerolls > 0 && mode_allows_team_re_roll(pos.g.turn_mode);
+        return if open { Offer::Asked } else { Offer::None };
     }
     if action_skill {
         return Offer::Asked;
@@ -478,25 +519,25 @@ fn offer_core(pos: &Position, action_skill: bool, pro: bool) -> Offer {
         return Offer::None;
     }
     // `pro_offer`: Pro alone raises the offer (recorded as the team re-roll).
-    match pro_available(pos, slot) {
-        Some(true) => Offer::Asked,
-        Some(false) => Offer::None,
-        None => Offer::Unknown,
+    if pro_available(pos, slot) == Some(true) {
+        Offer::Asked
+    } else {
+        Offer::None
     }
 }
 
 /// `RollMechanic::is_pro_re_roll_available` (bb2025) for `slot`: Pro (the property), unused
 /// this turn, not during DUMP_OFF_PASS_BLOCK, and `eligible_for_pro`: the acting player, not
 /// prone or stunned, in REGULAR, BLITZ, BOMB_HOME or BOMB_AWAY (in a bomb turn only the original
-/// bombardier), and either not standing up or acted (`has_acted_ignoring_negative_traits` with
-/// FORGONE_COUNTS_AS_ACTED: moved, fouled, blocked, passed, forgone, or a used skill that is no
-/// negative trait). `None`, not decided: a player who stood up, did none of these and used a
-/// skill this activation (the negative-trait table is not held).
+/// bombardier), and either not standing up or acted
+/// ([`has_acted_ignoring_negative_traits`]). Always `Some` since m37 (the `Option` is kept for
+/// the callers; their `None` arms are removable). A player off the pitch reads the default state
+/// (`unwrap_or_default`), as the engine does.
 pub fn pro_available(pos: &Position, slot: Slot) -> Option<bool> {
     if slot == NO_SLOT || !pos.players[slot as usize].has_prop(prop::CAN_REROLL_ONCE_PER_TURN) {
         return Some(false);
     }
-    let Some(state) = pos.board.state(slot) else { return None };
+    let state = pos.board.state(slot).unwrap_or(crate::pstate::PState(0));
     let mode = pos.g.turn_mode;
     if state.has_used_pro()
         || mode == TurnMode::DumpOffPassBlock
@@ -508,25 +549,30 @@ pub fn pro_available(pos: &Position, slot: Slot) -> Option<bool> {
         return Some(false);
     }
     use crate::state::ap;
-    const ACTED: u32 = ap::HAS_MOVED | ap::HAS_FOULED | ap::HAS_BLOCKED | ap::HAS_PASSED | ap::FORGONE;
-    if !pos.acting.flag(ap::STANDING_UP) || pos.acting.flags & ACTED != 0 {
-        return Some(true);
-    }
-    if pos.acting.used_skills == crate::state::SkillSet::EMPTY {
-        return Some(false);
-    }
-    None
+    Some(!pos.acting.flag(ap::STANDING_UP) || has_acted_ignoring_negative_traits(pos))
+}
+
+/// The team re-roll of `re_roll_offer` / `is_team_re_roll_available` for no player
+/// (`player_id = None`): the membership and bomb terms hold, the rest is the re-roll team's turn
+/// data and the turn mode. The fast steps always name a player; this is the natural answer
+/// should one not.
+fn no_player_open(pos: &Position, amount: fn(&TurnData) -> i32) -> bool {
+    let turn = &pos.turn[re_roll_turn_at(pos)];
+    !turn.flag(td::REROLL_USED) && amount(turn) > 0 && mode_allows_team_re_roll(pos.g.turn_mode)
 }
 
 /// The team half of `ask_for_re_roll_modifier_choice_for` (`find_team_re_roll_properties`) for
 /// a failed roll of `slot`, who need not be the acting player: is a team re-roll or the Team
 /// Mascot listed. The caller rules out what the player's own skills add (a skill that re-rolls
-/// the action, a single-die skill, Pro). [`Offer::Unknown`]: a turn mode in which the re-roll
-/// team or the bomb side decide, or a player who is not on the playing team (outside
-/// PASS_BLOCK, where the thrower's team is the re-roll team).
+/// the action, a single-die skill, Pro). A player who is not on the re-roll team has neither
+/// (`is_team_re_roll_available_amount`: `re_roll_team(game).has_player`). Never
+/// [`Offer::Unknown`] since m37.
 pub fn team_offer(pos: &Position, slot: Slot) -> Offer {
-    if slot == NO_SLOT || mode_undecided(pos, slot) || !pos.is_active_team(slot) && !on_re_roll_team(pos, slot) {
-        return Offer::Unknown;
+    if slot == NO_SLOT {
+        return if no_player_open(pos, |t| t.rerolls as i32) { Offer::Asked } else { Offer::None };
+    }
+    if !pos.is_active_team(slot) && !on_re_roll_team(pos, slot) {
+        return Offer::None;
     }
     let turn = &pos.turn[re_roll_turn_at(pos)];
     if team_re_roll_open(pos, slot, turn, turn.rerolls as i32) || (turn.inducements & ind::MASCOT != 0 && team_re_roll_open(pos, slot, turn, 1)) {
@@ -537,10 +583,11 @@ pub fn team_offer(pos: &Position, slot: Slot) -> Offer {
 }
 
 /// `UtilServerReRoll::is_team_re_roll_available` for `slot` (the team re-rolls, no mascot).
-/// `None`, not decided: a turn mode in which the re-roll team decides.
+/// Always `Some` since m37 (the `Option` is kept for the callers; their `None` arms are
+/// removable).
 pub fn team_available(pos: &Position, slot: Slot) -> Option<bool> {
-    if slot == NO_SLOT || mode_undecided(pos, slot) {
-        return None;
+    if slot == NO_SLOT {
+        return Some(no_player_open(pos, |t| t.rerolls as i32));
     }
     // `re_roll_team(game).has_player` (during PASS_BLOCK the thrower's team; a pass blocker is
     // turned away by `team_re_roll_open`).
@@ -552,10 +599,10 @@ pub fn team_available(pos: &Position, slot: Slot) -> Option<bool> {
 }
 
 /// `UtilServerReRoll::is_single_use_re_roll_available` for `slot` (the single-use re-rolls of
-/// the turn data, by the same rules as the team re-roll). `None` as in [`team_available`].
+/// the turn data, by the same rules as the team re-roll). Always `Some`, as [`team_available`].
 pub fn single_use_available(pos: &Position, slot: Slot) -> Option<bool> {
-    if slot == NO_SLOT || mode_undecided(pos, slot) {
-        return None;
+    if slot == NO_SLOT {
+        return Some(no_player_open(pos, |t| t.single_use_rerolls as i32));
     }
     if !pos.is_active_team(slot) && !on_re_roll_team(pos, slot) {
         return Some(false);
@@ -564,16 +611,9 @@ pub fn single_use_available(pos: &Position, slot: Slot) -> Option<bool> {
     Some(team_re_roll_open(pos, slot, turn, turn.single_use_rerolls as i32))
 }
 
-/// [`team_offer`] for a player of either team: a player who is not on the playing team is not
-/// on the re-roll team (outside PASS_BLOCK), so neither a team re-roll nor the Team Mascot is
-/// listed for him (`is_team_re_roll_available_amount`: `re_roll_team(game).has_player`).
+/// [`team_offer`] for a player of either team (the same answer since m37: [`team_offer`] turns a
+/// player who is not on the re-roll team away itself).
 pub fn team_offer_any(pos: &Position, slot: Slot) -> Offer {
-    if slot == NO_SLOT || mode_undecided(pos, slot) {
-        return Offer::Unknown;
-    }
-    if !pos.is_active_team(slot) && !on_re_roll_team(pos, slot) {
-        return Offer::None;
-    }
     team_offer(pos, slot)
 }
 
@@ -587,7 +627,7 @@ pub fn team_offer_any(pos: &Position, slot: Slot) -> Offer {
 pub fn other_choice(pos: &Position, slot: Slot) -> Choice {
     let single = match unused_single_die_skill(pos, slot) {
         Ok(s) => s,
-        Err(()) => return Choice::Unknown,
+        Err(()) => None,
     };
     if let Some(s) = single {
         if crate::state::SkillSet(crate::props::SKILLS_USABLE_EVERY_TURN).has(s) {
@@ -595,12 +635,11 @@ pub fn other_choice(pos: &Position, slot: Slot) -> Choice {
         }
     }
     match team_offer_any(pos, slot) {
-        Offer::Asked => Choice::Asked(Bare::Team),
         Offer::None => match single {
             Some(s) => Choice::Asked(Bare::Skill(s)),
             None => Choice::None,
         },
-        Offer::Unknown => Choice::Unknown,
+        _ => Choice::Asked(Bare::Team),
     }
 }
 
@@ -626,16 +665,14 @@ pub fn other_choice(pos: &Position, slot: Slot) -> Choice {
 /// 3. Pro, listed for the acting player only ([`pro_available`]).
 pub fn other_offer(pos: &Position, slot: Slot) -> Offer {
     if slot == NO_SLOT {
-        return Offer::Unknown;
+        return team_offer(pos, slot);
     }
     if has_unused_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
         return Offer::Asked;
     }
-    let pro = if pos.is_active_team(slot) && pos.acting.slot == slot { pro_available(pos, slot) } else { Some(false) };
-    let Some(pro) = pro else { return Offer::Unknown };
+    let pro = pos.is_active_team(slot) && pos.acting.slot == slot && pro_available(pos, slot) == Some(true);
     match team_offer_any(pos, slot) {
         Offer::None if !pro => Offer::None,
-        Offer::Unknown => Offer::Unknown,
         _ => Offer::Asked,
     }
 }
@@ -645,9 +682,15 @@ pub fn other_offer(pos: &Position, slot: Slot) -> Offer {
 pub enum Bare {
     /// The prompt lists a team re-roll, the mascot or Pro: the team re-roll.
     Team,
-    /// It lists none of them: the offered re-roll skill.
+    /// It lists none of them: the offered re-roll skill. From [`choice`] a skill
+    /// [`source_of_skill`] holds; from [`other_choice`] the player's single-die skill (the steps
+    /// name it through [`named::skill`]).
     Skill(SkillId),
-    /// Not decided here.
+    /// From [`choice`]: it lists none of them and the offered skill is one [`source_of_skill`]
+    /// does not hold, the single-die skills (Halfling Luck, Thinking Man's Troll): the engine
+    /// spends that skill (`ReRollSource::new(skill)`); a step names it through [`named::skill`].
+    SingleDie(SkillId),
+    /// Never produced since m37; kept until the callers drop their arms for it.
     Unknown,
 }
 
@@ -659,52 +702,69 @@ pub enum Choice {
     None,
     /// The prompt is raised.
     Asked(Bare),
-    /// Not decided here.
+    /// Since m37 only for an acting player off the playing team, which play never makes
+    /// ([`choice`]).
     Unknown,
 }
 
-/// `SkillUsageType::is_usable_every_turn` (REGULAR or ONCE_PER_TURN) of the skills
-/// [`skill_for`] names: Dodge and Sure Feet are ONCE_PER_TURN, Sure Hands is REGULAR.
-const fn usable_every_turn(s: SkillId) -> bool {
-    matches!(s, SkillId::Dodge | SkillId::SureFeet | SkillId::SureHands)
+/// `SkillUsageType::is_usable_every_turn` (REGULAR or ONCE_PER_TURN) of a skill
+/// (`SKILLS_USABLE_EVERY_TURN`): Dodge and Sure Feet are ONCE_PER_TURN, Sure Hands is REGULAR.
+fn usable_every_turn(s: SkillId) -> bool {
+    SkillSet(crate::props::SKILLS_USABLE_EVERY_TURN).has(s)
 }
 
 /// `ask_for_re_roll_modifier_choice(game, action, .., re_roll_skill = None, ignore = the
 /// action's skill when canceled, options = [], re_roll_allowed = true)` for a failed roll of
-/// the acting player (the dialog of the bb2025 dodge and pick-up):
+/// the acting player (the dialog of the bb2025 dodge and pick-up;
+/// `util_server_re_roll.rs` `ask_for_re_roll_modifier_choice_for` and `re_roll_properties`):
 ///
 /// 1. the dialog's skill: the acting player's unused skill for the action (no turn-mode guard;
-///    skipped when `canceled`), else an unused single-die skill;
-/// 2. the re-roll properties as in [`offer`] (mascot, team re-roll, Pro); a dialog skill that
-///    is usable every turn leaves Pro alone of them;
-/// 3. the prompt is raised with a dialog skill or one of the three properties;
-/// 4. a bare accept uses the team re-roll when one of the three is listed, else the skill.
+///    skipped when `canceled`), else his unused single-die skill (his own used set);
+/// 2. the re-roll properties: the team ones of [`team_offer`] (the mascot, the team re-roll; the
+///    drive bonus, Leader and Loner properties are no actual re-roll) and Pro
+///    ([`pro_available`]); a dialog skill that is usable every turn leaves Pro alone of them;
+/// 3. the prompt is raised with a dialog skill or an actual re-roll (TRR, mascot, Pro);
+/// 4. a bare accept (`step_move_dodge.rs` `handle_command`): the team re-roll when an actual
+///    re-roll is listed (`team_re_roll_option`), else the dialog's skill.
+///
+/// Every case of play is decided since m37 (DUMP_OFF_PASS_BLOCK, Pro after a stand-up, the
+/// single-die skill as the bare accept): [`Bare::Unknown`] is not produced, and
+/// [`Choice::Unknown`] only for an acting player off the playing team, which play never makes
+/// (class a, see the body).
 pub fn choice(pos: &Position, a: i16, canceled: bool) -> Choice {
     let slot = pos.acting.slot;
-    if slot == NO_SLOT || mode_undecided(pos, slot) || !pos.is_active_team(slot) {
+    if slot == NO_SLOT {
+        // `ask_for_re_roll_modifier_choice` needs the acting player (`player_id.clone()?`).
+        return Choice::None;
+    }
+    if !pos.is_active_team(slot) {
+        // Impossible in play: the dodger, the picker and the player standing up act for the
+        // playing team (in PASS_BLOCK `home_playing` is the pass blockers', in
+        // DUMP_OFF_PASS_BLOCK they are of the team whose turn it is). Not debug-asserted: the
+        // fast path's random positions make such a mover, and the fast path leaves an
+        // `Unknown` dialog to the machine (`fastpath.rs` `failed_dodge_asks`).
         return Choice::Unknown;
     }
-    let p = &pos.players[slot as usize];
-    let pro = p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN) && !pos.board.state(slot).is_some_and(|s| s.has_used_pro());
     let action_skill = if canceled { None } else { unused_action_skill(pos, a) };
-    if let Some(skill) = action_skill {
-        // Every skill of `skill_for` is usable every turn: the team properties are dropped.
-        return Choice::Asked(if !usable_every_turn(skill) || pro { Bare::Unknown } else { Bare::Skill(skill) });
-    }
-    if has_unused_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
-        return Choice::Asked(Bare::Unknown);
-    }
-    let turn = &pos.turn[!pos.g.home_playing as usize];
-    if team_re_roll_open(pos, slot, turn, turn.rerolls as i32)
-        || (turn.inducements & ind::MASCOT != 0 && team_re_roll_open(pos, slot, turn, 1))
-    {
+    let dialog = match action_skill {
+        Some(s) => Some(s),
+        None => match unused_single_die_skill(pos, slot) {
+            Ok(s) => s,
+            Err(()) => None,
+        },
+    };
+    let pro = pro_available(pos, slot) == Some(true);
+    let team = match dialog {
+        Some(s) if usable_every_turn(s) => false,
+        _ => team_offer(pos, slot) == Offer::Asked,
+    };
+    if team || pro {
         return Choice::Asked(Bare::Team);
     }
-    // `pro_offer` (recorded as the team re-roll, which a bare accept uses).
-    match pro_available(pos, slot) {
-        Some(true) => Choice::Asked(Bare::Team),
-        Some(false) => Choice::None,
-        None => Choice::Unknown,
+    match dialog {
+        Some(s) if source_of_skill(s) != source::NONE => Choice::Asked(Bare::Skill(s)),
+        Some(s) => Choice::Asked(Bare::SingleDie(s)),
+        None => Choice::None,
     }
 }
 
@@ -814,8 +874,8 @@ fn take_named(pos: &mut Position) -> u16 {
 }
 
 /// `use_reroll` with the source "TRR" for a roll of `slot` (see the module comment): the
-/// composition TEAM_RE_ROLL, or the source the command named. `None`: not decided here,
-/// nothing was changed and no die drawn.
+/// composition TEAM_RE_ROLL, or the source the command named. Always `Some` since m37 (the
+/// `Option` is kept for the callers; their `None` arms are removable).
 pub fn use_team<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot) -> Option<bool> {
     match take_named(pos) {
         named::NONE => team_re_rolls(pos, dice, slot, named::TEAM_RE_ROLL),
@@ -823,10 +883,13 @@ pub fn use_team<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot) -> Option
     }
 }
 
-/// `use_reroll` with the source the command named (a [`named`] value, not NONE).
+/// `use_reroll` with the source the command named (a [`named`] value, not NONE). A use always
+/// names its player (`use_reroll(game, source, player_id)`), and the bridge lets only valid
+/// names through (`named::valid`): the other answers are debug-asserted, no re-roll.
 fn use_named<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, n: u16) -> Option<bool> {
+    debug_assert!(slot != NO_SLOT && named::valid(n), "a re-roll use without a player or with an invalid source");
     if slot == NO_SLOT || !named::valid(n) {
-        return None;
+        return Some(false);
     }
     if n & !0xf == named::COMPOSED {
         if n & named::PRO != 0 {
@@ -902,10 +965,11 @@ pub const MASCOT_MINIMUM_ROLL: i32 = 4;
 /// 4. the team part: the bank loses one and the spent source its re-roll (or the Leader
 ///    becomes USED), then the Loner roll.
 ///
-/// `None`: not decided here (a turn mode in which the re-roll team decides, no player).
+/// Always `Some` since m37 (a use always names its player: debug-asserted, no re-roll).
 fn team_re_rolls<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, n: u16) -> Option<bool> {
-    if slot == NO_SLOT || mode_undecided(pos, slot) {
-        return None;
+    debug_assert!(slot != NO_SLOT, "a team re-roll use without a player");
+    if slot == NO_SLOT {
+        return Some(false);
     }
     let turn_at = re_roll_turn_at(pos);
     let t = pos.turn[turn_at];
@@ -986,17 +1050,20 @@ pub const fn tracked(skill: SkillId) -> bool {
     SKILLS_USAGE_REGULAR[skill as usize >> 6] >> (skill as usize & 63) & 1 == 0
 }
 
-/// `player.skill_id_with_property(property)` for `slot`: `Some(None)` when no skill of his has
-/// it, `Some(Some(skill))` for the one skill that has it. `None`, not decided: several skills
-/// have it (the engine takes the first in the player's list, which the skill set does not
-/// keep), or the player holds it through a temporary property.
+/// `player.skill_id_with_property(property)` for `slot` (`player.rs`: the first of his skills
+/// with the property; a temporary property is no skill): `Some(None)` when no skill of his has
+/// it, `Some(Some(skill))` for the skill that has it. Always `Some` since m37 (the `Option` is
+/// kept for the callers; their `None` arms are removable).
+///
+/// Several skills of one player with the property would need the order of his skill list,
+/// which the skill set does not keep. The properties two bb2025 skills share are those of an
+/// edition pair (Pogo / Pogo Stick, Safe Pass / Safe Throw, Then I Started Blastin' / Blastin'
+/// Solves Everything), never both on one player: debug-asserted, and a release build takes the
+/// first in skill order.
 pub fn only_skill_with(pos: &Position, slot: Slot, property: Prop) -> Option<Option<SkillId>> {
     let p = &pos.players[slot as usize];
     if !p.has_prop(property) {
         return Some(None);
-    }
-    if p.temp_props().has(property) {
-        return None;
     }
     let mut found = None;
     let mut i = 0;
@@ -1004,10 +1071,10 @@ pub fn only_skill_with(pos: &Position, slot: Slot, property: Prop) -> Option<Opt
         let s = SkillId::ALL[i];
         i += 1;
         if p.has_skill(s) && skill_props(s).has(property) {
-            if found.is_some() {
-                return None;
+            debug_assert!(found.is_none(), "two skills of one player share a property");
+            if found.is_none() {
+                found = Some(s);
             }
-            found = Some(s);
         }
     }
     Some(found)
@@ -1017,8 +1084,7 @@ pub fn only_skill_with(pos: &Position, slot: Slot, property: Prop) -> Option<Opt
 pub const MINIMUM_PRO_ROLL: i32 = 3;
 
 /// `use_reroll` with the source "Pro" (`decompose` → Pro alone → `use_pro_re_roll`) for a roll
-/// of `slot`, or with the source the command named. `None`: not decided here (nothing
-/// changed, no die drawn).
+/// of `slot`, or with the source the command named. Always `Some` since m37.
 pub fn use_pro<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot) -> Option<bool> {
     match take_named(pos) {
         named::NONE => pro_re_roll(pos, dice, slot, named::PRO_ALONE),
@@ -1032,18 +1098,16 @@ pub fn use_pro<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot) -> Option<
 /// of a composition with a fallback (the mascot or a team part) tries `use_team_re_rolls` with
 /// it; when that grants a re-roll, Pro is rolled again and that roll is the answer.
 fn pro_re_roll<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, n: u16) -> Option<bool> {
+    debug_assert!(slot != NO_SLOT, "a Pro re-roll use without a player");
     if slot == NO_SLOT {
-        return None;
+        return Some(false);
     }
     let fallback = n & (named::MASCOT | named::PART_MASK) != 0;
-    // Decided before anything changes: `team_re_rolls` would hand the fallback back.
-    if fallback && mode_undecided(pos, slot) {
-        return None;
-    }
-    let Some(skill) = only_skill_with(pos, slot, prop::CAN_REROLL_ONCE_PER_TURN)? else {
+    let Some(Some(skill)) = only_skill_with(pos, slot, prop::CAN_REROLL_ONCE_PER_TURN) else {
         return Some(false);
     };
-    let state = pos.board.state(slot)?;
+    // `player_state(..).unwrap_or_default()`.
+    let state = pos.board.state(slot).unwrap_or(crate::pstate::PState(0));
     if state.has_used_pro() {
         return Some(false);
     }
@@ -1059,20 +1123,25 @@ fn pro_re_roll<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, n: u16) ->
 }
 
 /// `use_reroll` with the source a step holds ([`source`]) for a roll of the acting player, or
-/// with the source the command named. `None`: not decided here (nothing changed, no die
-/// drawn).
+/// with the source the command named. Always `Some` since m37 (the `Option` is kept for the
+/// callers; their `None` arms are removable).
 pub fn use_source<D: Dice>(pos: &mut Position, dice: &mut D, src: i16) -> Option<bool> {
     let slot = pos.acting.slot;
     use_source_of(pos, dice, slot, src)
 }
 
-/// [`use_source`] for a roll of `slot` (the Hail Mary's `use_reroll(.., thrower)`).
+/// [`use_source`] for a roll of `slot` (the Hail Mary's `use_reroll(.., thrower)`). A step
+/// calls it only with a source it recorded (`reRollSource != null`; [`answered_of`] turns
+/// [`source::NONE`] away first): no source is debug-asserted and re-rolls nothing.
 pub fn use_source_of<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, src: i16) -> Option<bool> {
     match src {
         source::TEAM => use_team(pos, dice, slot),
         _ => match skill_of_source(src) {
             Some(skill) => use_skill(pos, dice, slot, skill),
-            None => None,
+            None => {
+                debug_assert!(src == source::NONE, "a source value the field does not hold");
+                Some(false)
+            }
         },
     }
 }
@@ -1086,7 +1155,8 @@ pub enum Answered {
     ReRoll,
     /// The offer was declined (no source) or the source did not work: the roll stands failed.
     Failed,
-    /// Not decided here.
+    /// Never produced since m37 ([`use_source_of`] is total); kept until the callers drop their
+    /// arms for it.
     Unknown,
 }
 
@@ -1236,19 +1306,31 @@ mod tests {
 
     /// `pro_offer` with `is_pro_re_roll_available` and skill_mechanic.rs
     /// `eligible_for_pro_counts_a_used_non_negative_skill_of_a_stood_up_player`: Pro alone raises
-    /// the offer; a player who stood up and did nothing is not eligible; one who stood up and
-    /// used a skill is not decided here (the negative-trait table); outside the four turn modes
-    /// no Pro. What is not decided either: DUMP_OFF_PASS_BLOCK.
+    /// the offer; a player who stood up and did nothing is not eligible, nor one whose only
+    /// used skill is a negative trait; a used Dodge counts; outside the four turn modes no Pro.
+    /// roll_mechanic.rs `no_pro_but_team_re_rolls_in_a_dump_off_pass_block`: DUMP_OFF_PASS_BLOCK
+    /// allows the playing team's re-rolls and no Pro.
     #[test]
-    fn pro_alone_and_the_special_turn_modes_are_unknown() {
+    fn pro_alone_and_the_special_turn_modes() {
         let mut p = pos(&[]);
         p.players[P as usize].set_temp_props(prop_set(prop::CAN_REROLL_ONCE_PER_TURN));
         assert_eq!(offer(&p, action::RUSH, false), Offer::Asked);
         assert_eq!(choice(&p, action::RUSH, false), Choice::Asked(Bare::Team));
         p.acting.set_flag(crate::state::ap::STANDING_UP, true);
         assert_eq!(offer(&p, action::RUSH, false), Offer::None);
+        p.acting.used_skills.insert(SkillId::BoneHead);
+        assert_eq!((offer(&p, action::RUSH, false), pro_available(&p, P)), (Offer::None, Some(false)), "a negative trait does not count");
+        for s in [SkillId::ReallyStupid, SkillId::AnimalSavagery, SkillId::BloodLust, SkillId::TakeRoot, SkillId::UnchannelledFury, SkillId::SquigRage] {
+            p.acting.used_skills.insert(s);
+        }
+        assert_eq!(offer(&p, action::RUSH, false), Offer::None);
         p.acting.used_skills.insert(SkillId::Dodge);
-        assert_eq!(offer(&p, action::RUSH, false), Offer::Unknown);
+        assert_eq!((offer(&p, action::RUSH, false), pro_available(&p, P)), (Offer::Asked, Some(true)), "a used Dodge does");
+        assert_eq!(choice(&p, action::RUSH, false), Choice::Asked(Bare::Team));
+        p.acting.used_skills = crate::state::SkillSet::EMPTY;
+        p.acting.set_flag(crate::state::ap::FORGONE, true);
+        assert_eq!(offer(&p, action::RUSH, false), Offer::Asked, "FORGONE_COUNTS_AS_ACTED");
+        p.acting.set_flag(crate::state::ap::FORGONE, false);
         p.acting.set_flag(crate::state::ap::HAS_MOVED, true);
         assert_eq!(offer(&p, action::RUSH, false), Offer::Asked);
         p.g.turn_mode = TurnMode::Kickoff;
@@ -1267,8 +1349,20 @@ mod tests {
         assert_eq!(offer(&p, action::RUSH, false), Offer::Asked);
         let mut p = pos(&[]);
         p.g.turn_mode = TurnMode::DumpOffPassBlock;
-        assert_eq!(offer(&p, action::DODGE, false), Offer::Unknown);
-        assert_eq!(use_team(&mut p, &mut Fixed(&[], 0), P), None);
+        assert_eq!(offer(&p, action::DODGE, false), Offer::None);
+        assert_eq!(use_team(&mut p, &mut Fixed(&[], 0), P), Some(false));
+        p.turn[0].rerolls = 1;
+        p.players[P as usize].set_temp_props(prop_set(prop::CAN_REROLL_ONCE_PER_TURN));
+        assert_eq!(pro_available(&p, P), Some(false), "no Pro in a dump-off pass block");
+        assert_eq!((offer(&p, action::DODGE, false), team_available(&p, P)), (Offer::Asked, Some(true)));
+        assert_eq!(choice(&p, action::DODGE, false), Choice::Asked(Bare::Team));
+        assert_eq!(use_team(&mut p, &mut Fixed(&[], 0), P), Some(true));
+        assert_eq!((p.turn[0].rerolls, p.turn[1].rerolls), (0, 0), "spent from the playing team");
+        // An away player (the dump-off thrower) is not on the re-roll team.
+        p.turn[0].rerolls = 1;
+        let away = crate::board::TEAM_SLOTS as Slot + P;
+        assert!(!is_home_slot(away));
+        assert_eq!((team_available(&p, away), team_offer(&p, away)), (Some(false), Offer::None));
         // util_server_re_roll.rs `on_re_roll_team` / roll_mechanic.rs `re_roll_home_team`
         // (PASS_BLOCK_TEAM_RE_ROLL): during PASS_BLOCK the re-roll team is the thrower's, so a
         // pass blocker (of the playing team) has no team re-roll and no mascot, offered or used.
@@ -1533,7 +1627,7 @@ mod tests {
         assert!(p.acting.used_skills.has(SkillId::Dodge) && !p.acting.used_skills.has(SkillId::SureHands));
         assert!(!p.used[P as usize].has(SkillId::SureHands));
         assert_eq!(use_skill(&mut p, &mut d, P, SkillId::SureFeet), Some(false), "a skill the player does not have");
-        assert_eq!(use_source(&mut p, &mut Fixed(&[], 0), source::NONE), None);
+        assert_eq!(use_source(&mut p, &mut Fixed(&[], 0), source::NONE), Some(false));
     }
 
     /// `ask_for_re_roll_modifier_choice`: the action's skill hides the team re-roll (a bare
@@ -1552,18 +1646,58 @@ mod tests {
         p.used[P as usize].insert(SkillId::Dodge);
         p.turn[0].inducements = 0;
         assert_eq!(choice(&p, action::DODGE, false), Choice::None);
-        // A single-die skill and Pro are not decided as a bare accept.
-        let p = pos(&[SkillId::ThinkingMansTroll]);
-        assert_eq!(choice(&p, action::DODGE, false), Choice::Asked(Bare::Unknown));
+        // A single-die skill as the dialog's skill (`find_re_roll_options`): alone it is the
+        // bare accept; one not usable every turn keeps the team properties, and a listed team
+        // re-roll is then the bare accept (`team_re_roll_option`).
+        let mut p = pos(&[SkillId::ThinkingMansTroll]);
+        assert_eq!(choice(&p, action::DODGE, false), Choice::Asked(Bare::SingleDie(SkillId::ThinkingMansTroll)));
+        p.turn[0].rerolls = 1;
+        let every_turn = usable_every_turn(SkillId::ThinkingMansTroll);
+        assert_eq!(
+            choice(&p, action::DODGE, false),
+            Choice::Asked(if every_turn { Bare::SingleDie(SkillId::ThinkingMansTroll) } else { Bare::Team })
+        );
+        p.used[P as usize].insert(SkillId::ThinkingMansTroll);
+        assert_eq!(choice(&p, action::DODGE, false), Choice::Asked(Bare::Team), "a used one is not listed");
+        // Pro stays listed beside a usable-every-turn skill, and is an actual re-roll: the bare
+        // accept is the team re-roll (step_move_dodge.rs `handle_command`).
         let mut p = pos(&[SkillId::Dodge]);
         p.players[P as usize].set_temp_props(prop_set(prop::CAN_REROLL_ONCE_PER_TURN));
-        assert_eq!(choice(&p, action::DODGE, false), Choice::Asked(Bare::Unknown));
+        assert_eq!(choice(&p, action::DODGE, false), Choice::Asked(Bare::Team));
+        p.board.set_state(P, PState(STANDING | BIT_ACTIVE | BIT_USED_PRO));
+        assert_eq!(choice(&p, action::DODGE, false), Choice::Asked(Bare::Skill(SkillId::Dodge)));
+        p.board.set_state(P, PState(STANDING | BIT_ACTIVE));
         // Pro alone (`pro_offer`, recorded as the team re-roll).
         assert_eq!(choice(&p, action::DODGE, true), Choice::Asked(Bare::Team));
         p.turn[0].rerolls = 1;
         assert_eq!(choice(&p, action::DODGE, true), Choice::Asked(Bare::Team));
+        // An acting player off the playing team (impossible in play, left to the machine): no
+        // team re-roll for him.
         p.g.home_playing = false;
+        assert_eq!(team_offer(&p, P), Offer::None);
         assert_eq!(choice(&p, action::DODGE, true), Choice::Unknown);
+        // No acting player: no dialog.
+        p.acting.slot = NO_SLOT;
+        assert_eq!(choice(&p, action::DODGE, true), Choice::None);
+    }
+
+    /// player.rs `skill_id_with_property`: the skill with the property; a property held only
+    /// as a temporary property is no skill (`Some(None)`), and Pro granted that way is no Pro
+    /// to re-roll with (`use_pro_re_roll`: no Pro skill, no die).
+    #[test]
+    fn only_skill_with_reads_the_skills_not_the_temporary_properties() {
+        let mut p = pos(&[SkillId::Pro]);
+        assert_eq!(only_skill_with(&p, P, prop::CAN_REROLL_ONCE_PER_TURN), Some(Some(SkillId::Pro)));
+        p.players[P as usize].set_temp_props(prop_set(prop::CAN_REROLL_ONCE_PER_TURN));
+        assert_eq!(only_skill_with(&p, P, prop::CAN_REROLL_ONCE_PER_TURN), Some(Some(SkillId::Pro)));
+        let mut p = pos(&[]);
+        assert_eq!(only_skill_with(&p, P, prop::CAN_REROLL_ONCE_PER_TURN), Some(None));
+        p.players[P as usize].set_temp_props(prop_set(prop::CAN_REROLL_ONCE_PER_TURN));
+        assert_eq!(only_skill_with(&p, P, prop::CAN_REROLL_ONCE_PER_TURN), Some(None));
+        let mut d = Fixed(&[], 0);
+        assert_eq!(use_pro(&mut p, &mut d, P), Some(false));
+        assert_eq!(d.1, 0);
+        assert!(!p.board.state(P).unwrap().has_used_pro());
     }
 
     #[test]

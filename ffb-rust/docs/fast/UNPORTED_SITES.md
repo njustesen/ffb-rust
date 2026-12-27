@@ -55,58 +55,58 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | ApothecaryMultiple | 24 | 154 |  |
 | EndBlocking | 23 | 233 | AnimalSavagery, Apothecary, BlockBallAndChain, BlockChainsaw, BlockChoice, BlockDodge, BlockRoll, BlockStatistics ... |
 | EndSelecting | 21 | 257 | AlwaysHungry, AnimalSavagery, Animosity, Apothecary, ApothecaryMultiple, AutoGazeZoat, BlackInk, BlockBallAndChain ... |
-| BlockRoll | 20 | 110 |  |
+| BlockRoll | 20 | 109 |  |
 | Jump | 19 | 213 |  |
 | Apothecary | 14 | 154 |  |
-| CatchScatterThrowIn | 13 | 245 | CatchScatterThrowIn |
+| CatchScatterThrowIn | 13 | 246 | CatchScatterThrowIn |
 | EndMoving | 13 | 236 | AlwaysHungry, AnimalSavagery, Animosity, Apothecary, BlockBallAndChain, BlockChainsaw, BlockChoice, BlockDodge ... |
 | Prayer | 13 | 81 |  |
-| BlockRollMultiple | 12 | 141 | BlockChoice, BlockDodge, BothDown, ConsumeParameter, DropFallingPlayers, HandleDropPlayerContext, Pushback, SteadyFooting ... |
+| BlockRollMultiple | 12 | 142 | BlockChoice, BlockDodge, BothDown, ConsumeParameter, DropFallingPlayers, HandleDropPlayerContext, Pushback, SteadyFooting ... |
 | EndTurn | 12 | 184 | Apothecary, ApplyKickoffResult, BlitzTurn, CatchScatterThrowIn, DwarfenWisdom, EndKickoff, InitKickoff, Kickoff ... |
 | RightStuff | 12 | 140 |  |
-| SpecialEffect | 12 | 185 |  |
+| SpecialEffect | 12 | 186 |  |
 | HandleDropPlayerContext | 11 | 170 |  |
 | PickUp | 11 | 121 |  |
 | SelectBlitzTargetEnd | 11 | 195 | AnimalSavagery, Apothecary, BloodLust, BoneHead, CatchScatterThrowIn, EndFeeding, EndSelecting, HandleDropPlayerContext ... |
 | SteadyFooting | 11 | 215 |  |
-| DropFallingPlayers | 10 | 124 |  |
+| DropFallingPlayers | 10 | 125 |  |
 | EndBomb | 10 | 207 | AllYouCanEat, AnimalSavagery, Animosity, Apothecary, BloodLust, BoneHead, CatchScatterThrowIn, DispatchPassing ... |
 | InitScatterPlayer | 10 | 177 |  |
 | InitSelecting | 10 | 86 |  |
-| Pass | 10 | 119 |  |
+| Pass | 10 | 118 |  |
 | Swoop | 10 | 128 |  |
 | BlockChainsaw | 9 | 130 |  |
 | Followup | 9 | 151 |  |
-| MoveDodge | 9 | 136 |  |
+| MoveDodge | 9 | 137 |  |
 | EndFeeding | 8 | 130 | AnimalSavagery, Apothecary, BloodLust, BoneHead, CatchScatterThrowIn, EndSelecting, EndTurn, ForgoneStalling ... |
 | KickoffReturn | 8 | 144 | AnimalSavagery, Apothecary, BloodLust, BoneHead, CatchScatterThrowIn, EndSelecting, HandleDropPlayerContext, InitSelecting ... |
-| AlwaysHungry | 7 | 90 |  |
-| AnimalSavagery | 7 | 152 |  |
-| Animosity | 7 | 82 |  |
+| AlwaysHungry | 7 | 91 |  |
+| AnimalSavagery | 7 | 151 |  |
+| Animosity | 7 | 81 |  |
 | BreatheFire | 7 | 217 |  |
-| DauntlessMultiple | 7 | 73 |  |
-| FoulAppearanceMultiple | 7 | 73 |  |
-| GettingEven | 7 | 107 |  |
-| HailMaryPass | 7 | 112 |  |
+| DauntlessMultiple | 7 | 74 |  |
+| FoulAppearanceMultiple | 7 | 74 |  |
+| GettingEven | 7 | 108 |  |
+| HailMaryPass | 7 | 111 |  |
 | InitBlocking | 7 | 180 |  |
 | EndFouling | 6 | 198 | AnimalSavagery, Apothecary, BloodLust, BoneHead, CatchScatterThrowIn, DivingTackle, DropDivingTackler, DumpOff ... |
 | EndPassing | 6 | 168 | AnimalSavagery, Apothecary, BloodLust, BoneHead, CatchScatterThrowIn, DivingTackle, DropDivingTackler, DumpOff ... |
-| GoForIt | 6 | 125 |  |
+| GoForIt | 6 | 124 |  |
 | InitThrowTeamMate | 6 | 172 |  |
-| MissedPass | 6 | 23 |  |
+| MissedPass | 6 | 21 |  |
 | ProjectileVomit | 6 | 118 |  |
 | RaidingParty | 6 | 173 | CatchScatterThrowIn |
-| TrapDoor | 6 | 111 |  |
+| TrapDoor | 6 | 110 |  |
 | BalefulHex | 5 | 194 |  |
 | EndThrowTeamMate | 5 | 104 | Apothecary, CatchScatterThrowIn, EndFeeding, HandleDropPlayerContext, InitFeeding, PlaceBall, RemoveTargetSelectionState, StallingPlayer ... |
-| Foul | 5 | 94 |  |
+| Foul | 5 | 95 |  |
 | PassBlock | 5 | 193 | AnimalSavagery, Apothecary, BloodLust, BoneHead, CatchScatterThrowIn, EndSelecting, HandleDropPlayerContext, InitSelecting ... |
-| Pro | 5 | 76 |  |
+| Pro | 5 | 75 |  |
 | Pushback | 5 | 195 |  |
 | SelectBlitzTarget | 5 | 112 | Apothecary, CatchScatterThrowIn, EndFeeding, HandleDropPlayerContext, InitFeeding, PlaceBall, RemoveTargetSelectionState, StallingPlayer ... |
 | Stab | 5 | 65 |  |
-| ThrowKeg | 5 | 117 |  |
-| ThrowTeamMate | 5 | 116 |  |
+| ThrowKeg | 5 | 115 |  |
+| ThrowTeamMate | 5 | 115 |  |
 | Wrestle | 5 | 161 |  |
 | ApplyKickoffResult | 4 | 191 |  |
 | AutoGazeZoat | 4 | 167 |  |
@@ -116,17 +116,17 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | ForgoneStalling | 4 | 69 |  |
 | FoulChainsaw | 4 | 121 |  |
 | Intercept | 4 | 110 |  |
-| JumpUp | 4 | 90 |  |
-| PuntDirection | 4 | 111 |  |
+| JumpUp | 4 | 92 |  |
+| PuntDirection | 4 | 110 |  |
 | Trickster | 4 | 170 |  |
 | WisdomOfTheWhiteDwarf | 4 | 66 |  |
-| AllYouCanEat | 3 | 93 |  |
+| AllYouCanEat | 3 | 91 |  |
 | BlackInk | 3 | 168 |  |
 | BloodLust | 3 | 92 |  |
 | BuyInducements | 3 | 73 | Apothecary, ApplyKickoffResult, BlitzTurn, CatchScatterThrowIn, DwarfenWisdom, EndKickoff, InitKickoff, Kickoff ... |
 | CatchOfTheDay | 3 | 99 |  |
 | Chomp | 3 | 93 |  |
-| Dauntless | 3 | 75 |  |
+| Dauntless | 3 | 74 |  |
 | DispatchDumpOff | 3 | 31 | DumpOff |
 | DispatchPassing | 3 | 4 |  |
 | DoubleStrength | 3 | 16 |  |
@@ -140,14 +140,14 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | InitPassing | 3 | 29 |  |
 | MultipleBlockFork | 3 | 72 | BlockRollMultiple, CatchScatterThrowIn, DauntlessMultiple, DoubleStrength, PickUp, Trickster |
 | Mvp | 3 | 19 |  |
-| PuntDistance | 3 | 101 |  |
+| PuntDistance | 3 | 100 |  |
 | QuickBite | 3 | 69 |  |
 | Referee | 3 | 14 |  |
-| StandUp | 3 | 123 |  |
+| StandUp | 3 | 122 |  |
 | Swarming | 3 | 67 |  |
 | TakeRoot | 3 | 190 |  |
-| ThenIStartedBlastin | 3 | 79 |  |
-| Treacherous | 3 | 88 |  |
+| ThenIStartedBlastin | 3 | 78 |  |
+| Treacherous | 3 | 87 |  |
 | AssignTouchdowns | 2 | 2 |  |
 | BlockDodge | 2 | 62 |  |
 | BoneHead | 2 | 100 |  |
@@ -160,7 +160,7 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | LookIntoMyEyes | 2 | 145 | Apothecary, CatchScatterThrowIn, EndFeeding, HandleDropPlayerContext, InitFeeding, PlaceBall, RemoveTargetSelectionState, StallingPlayer ... |
 | Move | 2 | 147 |  |
 | PlaceBall | 2 | 70 |  |
-| ReallyStupid | 2 | 114 |  |
+| ReallyStupid | 2 | 113 |  |
 | RemoveTargetSelectionState | 2 | 42 |  |
 | ResetToMove | 2 | 2 |  |
 | ResolvePass | 2 | 21 |  |
@@ -249,10 +249,6 @@ themselves (the step that receives the `None` decides), so not in the per-file c
 | src/legal.rs | encode | 17 | no |
 | src/players.rs | temp::apply | 4 | yes |
 | src/players.rs | derive | 9 | yes |
-| src/reroll.rs | pro_available | 1 | yes |
-| src/reroll.rs | team_available | 1 | yes |
-| src/reroll.rs | team_re_rolls | 2 | yes |
-| src/reroll.rs | only_skill_with | 2 | yes |
 | src/state.rs | hatred_of | 1 | yes |
 | src/steps/always_hungry.rs | spend | 1 | yes |
 | src/steps/block_roll.rs | add_block_die_skill | 1 | yes |
