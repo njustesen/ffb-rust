@@ -11,7 +11,7 @@
 //! Payload: the thrown player's coordinate (held when `PH_COORDINATE` is set), the thrown
 //! player (slot + 1, 0 = none).
 
-use crate::board::{Slot, SLOTS};
+use crate::board::Slot;
 use crate::dice::Dice;
 use crate::enums::ParamKey;
 use crate::geom::Coord;
@@ -20,7 +20,7 @@ use crate::machine::{Flow, Fx, Param, Recv};
 use crate::rules::Ctx;
 use crate::stack::Entry;
 use crate::steps::catch_scatter_throw_in::mode as catch_mode;
-use crate::steps::{Field, FieldKind, NO_PLAYER};
+use crate::steps::{Field, FieldKind};
 
 pub const COORDINATE: usize = 0;
 /// `thrown_player_id`: slot + 1, 0 = none.
@@ -65,15 +65,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
                 e.phase |= PH_COORDINATE;
             }
         }
-        ParamKey::ThrownPlayerId => {
-            e.p[THROWN] = if p.v == NO_PLAYER as i32 {
-                0
-            } else if p.v >= 0 && p.v < SLOTS as i32 {
-                p.v as i16 + 1
-            } else {
-                return Recv::Unknown;
-            }
-        }
+        ParamKey::ThrownPlayerId => e.p[THROWN] = crate::steps::throw_team_mate::player_word(p.v),
         _ => {}
     }
     Recv::Pass
@@ -88,6 +80,7 @@ mod tests {
     use crate::injury::{kind, Injury};
     use crate::pstate::RIP;
     use crate::state::Position;
+    use crate::steps::NO_PLAYER;
 
     const MATE: Slot = 2;
     const AT: Coord = Coord::new(5, 5);

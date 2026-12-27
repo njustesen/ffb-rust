@@ -16,19 +16,19 @@ The class is the script's rule (`CLASS_RULES`), named in the per-site table.
 
 ## Totals
 
-982 sites.
+944 sites.
 
 | phase | a | b | c | d | unclassified | total |
 |---|---|---|---|---|---|---|
-| post-die | 4 | 75 | 0 | 0 | 576 | 655 |
-| decision | 40 | 9 | 0 | 216 | 61 | 326 |
+| post-die | 4 | 88 | 1 | 0 | 525 | 618 |
+| decision | 40 | 10 | 0 | 217 | 58 | 325 |
 | other | 0 | 0 | 0 | 0 | 1 | 1 |
-| all | 44 | 84 | 0 | 216 | 638 | 982 |
+| all | 44 | 98 | 1 | 217 | 584 | 944 |
 
 | kind | count |
 |---|---|
-| flow | 820 |
-| recv | 141 |
+| flow | 811 |
+| recv | 112 |
 | err | 21 |
 
 Form (`helper`: the site answers a helper's `None` / `Err` / `Unknown` / failed store and
@@ -36,16 +36,16 @@ goes when the helper's own sites go; `own`: the step's own condition):
 
 | phase | own | helper |
 |---|---|---|
-| post-die | 390 | 265 |
-| decision | 270 | 56 |
+| post-die | 368 | 250 |
+| decision | 269 | 56 |
 | other | 1 | 0 |
 
 ## Step kinds
 
-Clean start closure (no site reachable from `start` / `set_param`): 30 of 178 kinds.
-Early-stop set (clean, and every kind they push is in the set): 24 kinds.
+Clean start closure (no site reachable from `start` / `set_param`): 33 of 178 kinds.
+Early-stop set (clean, and every kind they push is in the set): 25 kinds.
 
-Early-stop set: Bombardier, CoinChoice, GotoLabel, Horns, InitActivation, InitFuriousOutburst, InitInducement, InitLookIntoMyEyes, InitPunt, InitStartGame, KickoffAnimation, KickoffResultRoll, KickoffScatterRollAskAfter, NextStep, NextStepAndRepeat, PettyCash, PickMeUp, PlaceCarriedPlayer, ResetFumblerooskie, SetDefender, Touchback, Weather, WeatherMage, Winnings.
+Early-stop set: Bombardier, CoinChoice, EatTeamMate, GotoLabel, Horns, InitActivation, InitFuriousOutburst, InitInducement, InitLookIntoMyEyes, InitPunt, InitStartGame, KickoffAnimation, KickoffResultRoll, KickoffScatterRollAskAfter, NextStep, NextStepAndRepeat, PettyCash, PickMeUp, PlaceCarriedPlayer, ResetFumblerooskie, SetDefender, Touchback, Weather, WeatherMage, Winnings.
 
 Unported step kinds a ported kind's start closure can push (each would halt the machine with
 `Halt::Unported(kind)`): none.
@@ -63,7 +63,6 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | Prayer | 13 | 81 |  |
 | BlockRollMultiple | 12 | 141 | BlockChoice, BlockDodge, BothDown, ConsumeParameter, DropFallingPlayers, HandleDropPlayerContext, Pushback, SteadyFooting ... |
 | EndTurn | 12 | 184 | Apothecary, ApplyKickoffResult, BlitzTurn, CatchScatterThrowIn, DwarfenWisdom, EndKickoff, InitKickoff, Kickoff ... |
-| RightStuff | 12 | 140 |  |
 | SpecialEffect | 12 | 185 |  |
 | HandleDropPlayerContext | 11 | 170 |  |
 | PickUp | 11 | 121 |  |
@@ -71,16 +70,13 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | SteadyFooting | 11 | 215 |  |
 | DropFallingPlayers | 10 | 124 |  |
 | EndBomb | 10 | 207 | AllYouCanEat, AnimalSavagery, Animosity, Apothecary, BloodLust, BoneHead, CatchScatterThrowIn, DispatchPassing ... |
-| InitScatterPlayer | 10 | 177 |  |
 | InitSelecting | 10 | 86 |  |
 | Pass | 10 | 119 |  |
-| Swoop | 10 | 128 |  |
 | BlockChainsaw | 9 | 130 |  |
 | Followup | 9 | 151 |  |
 | MoveDodge | 9 | 136 |  |
 | EndFeeding | 8 | 130 | AnimalSavagery, Apothecary, BloodLust, BoneHead, CatchScatterThrowIn, EndSelecting, EndTurn, ForgoneStalling ... |
 | KickoffReturn | 8 | 144 | AnimalSavagery, Apothecary, BloodLust, BoneHead, CatchScatterThrowIn, EndSelecting, HandleDropPlayerContext, InitSelecting ... |
-| AlwaysHungry | 7 | 90 |  |
 | AnimalSavagery | 7 | 152 |  |
 | Animosity | 7 | 82 |  |
 | BreatheFire | 7 | 217 |  |
@@ -92,29 +88,29 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | EndFouling | 6 | 198 | AnimalSavagery, Apothecary, BloodLust, BoneHead, CatchScatterThrowIn, DivingTackle, DropDivingTackler, DumpOff ... |
 | EndPassing | 6 | 168 | AnimalSavagery, Apothecary, BloodLust, BoneHead, CatchScatterThrowIn, DivingTackle, DropDivingTackler, DumpOff ... |
 | GoForIt | 6 | 125 |  |
-| InitThrowTeamMate | 6 | 172 |  |
 | MissedPass | 6 | 23 |  |
 | ProjectileVomit | 6 | 118 |  |
 | RaidingParty | 6 | 173 | CatchScatterThrowIn |
+| RightStuff | 6 | 146 |  |
 | TrapDoor | 6 | 111 |  |
+| AlwaysHungry | 5 | 92 |  |
 | BalefulHex | 5 | 194 |  |
-| EndThrowTeamMate | 5 | 104 | Apothecary, CatchScatterThrowIn, EndFeeding, HandleDropPlayerContext, InitFeeding, PlaceBall, RemoveTargetSelectionState, StallingPlayer ... |
 | Foul | 5 | 94 |  |
 | PassBlock | 5 | 193 | AnimalSavagery, Apothecary, BloodLust, BoneHead, CatchScatterThrowIn, EndSelecting, HandleDropPlayerContext, InitSelecting ... |
 | Pro | 5 | 76 |  |
 | Pushback | 5 | 195 |  |
 | SelectBlitzTarget | 5 | 112 | Apothecary, CatchScatterThrowIn, EndFeeding, HandleDropPlayerContext, InitFeeding, PlaceBall, RemoveTargetSelectionState, StallingPlayer ... |
 | Stab | 5 | 65 |  |
+| Swoop | 5 | 134 |  |
 | ThrowKeg | 5 | 117 |  |
-| ThrowTeamMate | 5 | 116 |  |
 | Wrestle | 5 | 161 |  |
 | ApplyKickoffResult | 4 | 191 |  |
 | AutoGazeZoat | 4 | 167 |  |
 | BlockChoice | 4 | 55 |  |
 | Bribes | 4 | 30 |  |
-| DispatchScatterPlayer | 4 | 87 | Apothecary, CatchScatterThrowIn, EndScatterPlayer, HandleDropPlayerContext, InitScatterPlayer, PlaceBall, SteadyFooting, Swoop ... |
 | ForgoneStalling | 4 | 69 |  |
 | FoulChainsaw | 4 | 121 |  |
+| InitThrowTeamMate | 4 | 174 |  |
 | Intercept | 4 | 110 |  |
 | JumpUp | 4 | 90 |  |
 | PuntDirection | 4 | 111 |  |
@@ -131,13 +127,13 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | DispatchPassing | 3 | 4 |  |
 | DoubleStrength | 3 | 16 |  |
 | DropDivingTackler | 3 | 165 |  |
-| EndScatterPlayer | 3 | 76 | Apothecary, CatchScatterThrowIn, EndScatterPlayer, HandleDropPlayerContext, InitScatterPlayer, PlaceBall, SteadyFooting, Swoop ... |
 | FallDown | 3 | 72 |  |
 | FirstMoveFuriousOutburst | 3 | 73 |  |
 | HitAndRun | 3 | 163 |  |
 | HypnoticGaze | 3 | 90 |  |
 | InitMoving | 3 | 139 |  |
 | InitPassing | 3 | 29 |  |
+| InitScatterPlayer | 3 | 184 |  |
 | MultipleBlockFork | 3 | 72 | BlockRollMultiple, CatchScatterThrowIn, DauntlessMultiple, DoubleStrength, PickUp, Trickster |
 | Mvp | 3 | 19 |  |
 | PuntDistance | 3 | 101 |  |
@@ -167,6 +163,7 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | RiotousRookies | 2 | 64 |  |
 | SecondMoveFuriousOutburst | 2 | 74 |  |
 | Tentacles | 2 | 39 |  |
+| ThrowTeamMate | 2 | 120 |  |
 | UnchannelledFury | 2 | 102 |  |
 | BlockBallAndChain | 1 | 53 |  |
 | BlockStatistics | 1 | 9 |  |
@@ -174,10 +171,10 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | DedicatedFans | 1 | 4 |  |
 | DivingTackle | 1 | 45 |  |
 | DwarfenWisdom | 1 | 72 |  |
-| EatTeamMate | 1 | 10 |  |
 | EjectPlayer | 1 | 71 |  |
 | EndGame | 1 | 2 |  |
 | EndThenIStartedBlastin | 1 | 149 | Apothecary, CatchScatterThrowIn, EndFeeding, HandleDropPlayerContext, InitFeeding, PlaceBall, RemoveTargetSelectionState, StallingPlayer ... |
+| EndThrowTeamMate | 1 | 108 | Apothecary, CatchScatterThrowIn, EndFeeding, HandleDropPlayerContext, InitFeeding, PlaceBall, RemoveTargetSelectionState, StallingPlayer ... |
 | HandOver | 1 | 22 |  |
 | InitBomb | 1 | 42 |  |
 | InitEndGame | 1 | 4 |  |
@@ -203,9 +200,12 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | BlitzTurn | 0 | 113 | AnimalSavagery, Apothecary, BloodLust, BoneHead, CatchScatterThrowIn, EndSelecting, HandleDropPlayerContext, InitSelecting ... |
 | Bombardier | 0 | 11 |  |
 | CoinChoice | 0 | 5 |  |
+| DispatchScatterPlayer | 0 | 93 | Apothecary, CatchScatterThrowIn, EndScatterPlayer, HandleDropPlayerContext, InitScatterPlayer, PlaceBall, SteadyFooting, Swoop ... |
 | DumpOff | 0 | 85 | AnimalSavagery, Animosity, Apothecary, BloodLust, BoneHead, CatchScatterThrowIn, DispatchPassing, EndPassing ... |
+| EatTeamMate | 0 | 12 |  |
 | EndInducement | 0 | 92 | AnimalSavagery, Apothecary, BloodLust, BoneHead, CatchScatterThrowIn, EndSelecting, EndTurn, ForgoneStalling ... |
 | EndKickoff | 0 | 66 | Apothecary, CatchScatterThrowIn, EndTurn, ForgoneStalling, HandleDropPlayerContext, PlaceBall, SteadyFooting |
+| EndScatterPlayer | 0 | 80 | Apothecary, CatchScatterThrowIn, EndScatterPlayer, HandleDropPlayerContext, InitScatterPlayer, PlaceBall, SteadyFooting, Swoop ... |
 | EndThrowKeg | 0 | 63 | Apothecary, CatchScatterThrowIn, EndFeeding, HandleDropPlayerContext, InitFeeding, PlaceBall, RemoveTargetSelectionState, StallingPlayer ... |
 | GotoLabel | 0 | 3 |  |
 | Horns | 0 | 11 |  |
@@ -262,8 +262,7 @@ themselves (the step that receives the `None` decides), so not in the per-file c
 | src/steps/block_roll.rs | defender_chooses | 1 | no |
 | src/steps/block_roll.rs | attacker_re_rolls | 3 | no |
 | src/steps/catch_scatter_throw_in.rs | may_use_skill_re_roll_automatically | 1 | yes |
-| src/steps/init_scatter_player.rs | scatter_thrown_player | 2 | yes |
-| src/steps/init_scatter_player.rs | swoop | 6 | yes |
+| src/steps/init_scatter_player.rs | swoop | 3 | yes |
 | src/steps/jump.rs | free_optional | 1 | yes |
 | src/steps/jump.rs | free_skills | 2 | yes |
 | src/steps/jump.rs | ignore_after_roll_option | 2 | yes |
@@ -284,27 +283,22 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 
 | key | recv sites | publishers | published values |
 |---|---|---|---|
-| OldDefenderState | 16 | 11 | `crate::steps::block_ball_and_chain::word_state(e.p[OLD_STATE`; `if e.phase & PH_OLD != 0 { crate::steps::block_ball_and_chai`; `old.0 as i32`; `old_state.0 as i32`; `s.0 as i32`; `state_param(states[0], 0)` (+2) |
-| ThrownPlayerId | 11 | 8 | `params.thrown_player as i32`; `target as i32`; `thrown as i32` |
+| OldDefenderState | 11 | 11 | `crate::steps::block_ball_and_chain::word_state(e.p[OLD_STATE`; `if e.phase & PH_OLD != 0 { crate::steps::block_ball_and_chai`; `old.0 as i32`; `old_state.0 as i32`; `s.0 as i32`; `state_param(states[0], 0)` (+2) |
 | CatcherId | 10 | 14 | `(catcher - 1) as i32`; `NO_PLAYER as i32`; `a.a as i32`; `catcher as i32`; `if catcher == NO_SLOT { NO_PLAYER as i32 } else { catcher as`; `params.catcher as i32` (+2) |
 | BlockTargets | 7 | 7 | `0`; `a.a as i32`; `t` |
 | InjuryResult | 7 | 11 | `eaten(thrown).pack()`; `injury.pack()`; `result.pack()` |
-| BloodLustAction | 6 | 3 | `a as i32`; `e.p[ACTION] as i32 - 1`; `if e.p[ACTION] == 0 { NONE as i32 } else { e.p[ACTION] as i3` |
-| PassResultParam | 6 | 8 | `RESULT_COMPLETE`; `RESULT_FUMBLE`; `RESULT_INACCURATE`; `if stored == 0 { result_value(TtmResult::Fumble) } else { st`; `result_value(TtmResult::Fumble)`; `result_value(result)` |
+| BloodLustAction | 5 | 3 | `a as i32`; `e.p[ACTION] as i32 - 1`; `if e.p[ACTION] == 0 { NONE as i32 } else { e.p[ACTION] as i3` |
 | (none found) | 4 | 0 |  |
 | TargetPlayerId | 4 | 3 | `t as i32`; `target as i32` |
-| ThrownPlayerState | 4 | 7 | `if e.phase & PH_STATE != 0 { word_state(e.p[THROWN_STATE]).0`; `old.0 as i32`; `state`; `state.0 as i32` |
 | BlockDefenderId | 3 | 14 | `a.a as i32`; `defender as i32`; `pair_slot(targets, i) as i32`; `params.block_defender as i32`; `self.eventual_defender as i32`; `self.old_defender as i32` (+1) |
 | DispatchPlayerAction | 3 | 16 | `PlayerAction::Blitz as i32`; `PlayerAction::BlitzMove as i32`; `PlayerAction::BlitzSelect as i32`; `PlayerAction::Block as i32`; `PlayerAction::Foul as i32`; `PlayerAction::Gaze as i32` (+7) |
 | InjuryResultShared | 3 | 1 | `injury.pack() / bits << SHARED_STATE_SHIFT` |
 | PlayerIdDauntlessSuccess | 3 | 1 | `t as i32` |
 | PlayerIdToRemove | 3 | 1 | `t as i32` |
+| ThrownPlayerId | 3 | 8 | `params.thrown_player as i32`; `target as i32`; `thrown as i32` |
 | UsingModifyingSkill | 3 | 0 |  |
 | BallAndChainRrSetting | 2 | 2 | `NONE as i32` |
-| Direction | 2 | 2 | `dir as i32` |
 | FoulDefenderId | 2 | 2 | `params.defender as i32`; `target as i32` |
-| KickedPlayerId | 2 | 0 |  |
-| KickedPlayerState | 2 | 0 |  |
 | ParametersToConsume | 2 | 2 | `BLOCK_KEY_SET`; `crate::steps::multi_block::BLOCK_KEY_SET` |
 | PlayerId | 2 | 3 | `if defender == NO_SLOT { NO_PLAYER as i32 } else { defender `; `params.player as i32`; `target as i32` |
 | SelectedDodgeModifierSkills | 2 | 0 |  |
@@ -313,7 +307,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | BlockResult | 1 | 3 | `e.p[BLOCK_RESULT] as i32 - 1`; `result::PUSHBACK`; `result_for_roll(packed_die(dice_word(e, r), sel))` |
 | BlockRollId | 1 | 1 | `roll_id` |
 | ChoosingTeamId | 1 | 1 | `!away_chooses as i32` |
-| CoordinateTo | 1 | 3 | `coordinate_to.pack() as i32`; `new.pack() as i32`; `word_sq(e.p[TO]).pack() as i32` |
+| Direction | 1 | 2 | `dir as i32` |
 | DoubleTargetStrengthForPlayer | 1 | 0 |  |
 | DropPlayerContext | 1 | 16 | `context.pack()`; `d.pack()`; `v` |
 | GazeVictimId | 1 | 4 | `ctx.pos.g.defender as i32`; `target as i32`; `victim` |
@@ -326,6 +320,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | NrOfDice | 1 | 2 | `e.p[NR_OF_DICE] as i32`; `k as i32` |
 | OldPlayerState | 1 | 2 | `s` |
 | PassBlockResume | 1 | 0 |  |
+| PassResultParam | 1 | 8 | `RESULT_COMPLETE`; `RESULT_FUMBLE`; `RESULT_INACCURATE`; `if stored == 0 { result_value(TtmResult::Fumble) } else { st`; `result_value(TtmResult::Fumble)`; `result_value(result)` |
 | PassingDistance | 1 | 6 | `d` |
 | PlayerEnteringSquare | 1 | 8 | `attacker as i32`; `defender as i32`; `player as i32`; `shadower as i32`; `slot as i32`; `thrown as i32` |
 | PlayerOnBallId | 1 | 0 |  |
@@ -359,10 +354,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/prayer.rs | 16 | 2 | 0 | 18 | 13 | 5 | 0 | 1 | 0 | 0 | 5 | 12 |
 | src/steps/move_dodge.rs | 14 | 1 | 0 | 15 | 7 | 8 | 0 | 1 | 2 | 0 | 6 | 6 |
 | src/steps/pick_up.rs | 13 | 2 | 0 | 15 | 11 | 4 | 0 | 0 | 5 | 0 | 4 | 6 |
-| src/steps/right_stuff.rs | 12 | 3 | 0 | 15 | 12 | 3 | 0 | 1 | 3 | 0 | 2 | 9 |
-| src/steps/swoop.rs | 11 | 4 | 0 | 15 | 7 | 8 | 0 | 2 | 2 | 0 | 3 | 8 |
 | src/steps/handle_drop_player_context.rs | 13 | 1 | 0 | 14 | 10 | 4 | 0 | 0 | 0 | 0 | 4 | 10 |
-| src/steps/init_scatter_player.rs | 9 | 5 | 0 | 14 | 10 | 4 | 0 | 0 | 0 | 0 | 2 | 12 |
 | src/steps/bomb_steps.rs | 9 | 4 | 0 | 13 | 12 | 1 | 0 | 0 | 1 | 0 | 1 | 11 |
 | src/steps/init_moving.rs | 11 | 1 | 0 | 12 | 3 | 9 | 0 | 3 | 0 | 0 | 3 | 6 |
 | src/steps/end_game.rs | 10 | 1 | 0 | 11 | 10 | 1 | 0 | 0 | 0 | 0 | 1 | 10 |
@@ -371,15 +363,17 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/end_moving.rs | 4 | 6 | 0 | 10 | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 10 |
 | src/steps/followup.rs | 9 | 1 | 0 | 10 | 9 | 1 | 0 | 0 | 2 | 0 | 1 | 7 |
 | src/steps/special_effect.rs | 8 | 2 | 0 | 10 | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 10 |
-| src/steps/always_hungry.rs | 8 | 1 | 0 | 9 | 7 | 2 | 0 | 0 | 2 | 0 | 2 | 5 |
+| src/steps/swoop.rs | 10 | 0 | 0 | 10 | 2 | 8 | 0 | 2 | 5 | 0 | 3 | 0 |
 | src/steps/animal_savagery.rs | 9 | 0 | 0 | 9 | 7 | 2 | 0 | 1 | 1 | 0 | 1 | 6 |
 | src/steps/block_chainsaw.rs | 9 | 0 | 0 | 9 | 9 | 0 | 0 | 0 | 1 | 0 | 0 | 8 |
 | src/steps/drop_falling_players.rs | 8 | 1 | 0 | 9 | 8 | 1 | 0 | 0 | 0 | 0 | 1 | 8 |
+| src/steps/right_stuff.rs | 9 | 0 | 0 | 9 | 6 | 3 | 0 | 1 | 6 | 0 | 2 | 0 |
 | src/steps/select_blitz_target.rs | 9 | 0 | 0 | 9 | 5 | 4 | 0 | 2 | 1 | 0 | 2 | 4 |
 | src/steps/buy_inducements.rs | 8 | 0 | 0 | 8 | 3 | 5 | 0 | 0 | 0 | 0 | 5 | 3 |
 | src/steps/getting_even.rs | 8 | 0 | 0 | 8 | 7 | 1 | 0 | 0 | 1 | 0 | 1 | 6 |
 | src/steps/raiding_party.rs | 8 | 0 | 0 | 8 | 6 | 2 | 0 | 1 | 1 | 0 | 1 | 5 |
 | src/steps/tentacles.rs | 8 | 0 | 0 | 8 | 2 | 6 | 0 | 1 | 1 | 0 | 1 | 5 |
+| src/steps/always_hungry.rs | 7 | 0 | 0 | 7 | 5 | 2 | 0 | 0 | 5 | 0 | 2 | 0 |
 | src/steps/go_for_it.rs | 7 | 0 | 0 | 7 | 6 | 1 | 0 | 0 | 1 | 0 | 1 | 5 |
 | src/steps/projectile_vomit.rs | 7 | 0 | 0 | 7 | 6 | 1 | 0 | 0 | 1 | 0 | 1 | 5 |
 | src/steps/select_blitz_target_end.rs | 6 | 1 | 0 | 7 | 7 | 0 | 0 | 0 | 2 | 0 | 0 | 5 |
@@ -390,19 +384,17 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/bribes.rs | 6 | 0 | 0 | 6 | 4 | 2 | 0 | 0 | 0 | 0 | 2 | 4 |
 | src/steps/end_feeding.rs | 4 | 0 | 2 | 6 | 6 | 0 | 0 | 0 | 1 | 0 | 0 | 5 |
 | src/steps/end_passing.rs | 3 | 3 | 0 | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 6 |
+| src/steps/init_scatter_player.rs | 6 | 0 | 0 | 6 | 3 | 3 | 0 | 0 | 3 | 0 | 3 | 0 |
 | src/steps/jump_up.rs | 6 | 0 | 0 | 6 | 4 | 2 | 0 | 0 | 2 | 0 | 2 | 2 |
 | src/steps/pro.rs | 6 | 0 | 0 | 6 | 5 | 1 | 0 | 0 | 1 | 0 | 1 | 4 |
 | src/steps/throw_keg_steps.rs | 5 | 1 | 0 | 6 | 5 | 1 | 0 | 0 | 1 | 0 | 1 | 4 |
-| src/steps/throw_team_mate.rs | 3 | 3 | 0 | 6 | 5 | 1 | 0 | 0 | 1 | 0 | 1 | 4 |
 | src/steps/trickster.rs | 5 | 1 | 0 | 6 | 4 | 2 | 0 | 0 | 0 | 0 | 2 | 4 |
 | src/steps/wisdom_of_the_white_dwarf.rs | 6 | 0 | 0 | 6 | 4 | 2 | 0 | 2 | 1 | 0 | 0 | 3 |
 | src/injury.rs | 0 | 0 | 5 | 5 | 5 | 0 | 0 | 0 | 5 | 0 | 0 | 0 |
 | src/steps/auto_gaze_zoat.rs | 4 | 1 | 0 | 5 | 4 | 1 | 0 | 1 | 0 | 0 | 0 | 4 |
-| src/steps/end_throw_team_mate.rs | 1 | 4 | 0 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 5 |
 | src/steps/foul_chainsaw.rs | 5 | 0 | 0 | 5 | 4 | 1 | 0 | 0 | 1 | 0 | 1 | 3 |
 | src/steps/init_blocking.rs | 3 | 2 | 0 | 5 | 4 | 1 | 0 | 1 | 0 | 0 | 0 | 4 |
 | src/steps/init_passing.rs | 3 | 2 | 0 | 5 | 3 | 2 | 0 | 0 | 0 | 0 | 2 | 3 |
-| src/steps/init_throw_team_mate.rs | 4 | 1 | 0 | 5 | 3 | 2 | 0 | 1 | 0 | 0 | 1 | 3 |
 | src/steps/shadowing.rs | 5 | 0 | 0 | 5 | 1 | 4 | 0 | 0 | 0 | 0 | 4 | 1 |
 | src/steps/stab.rs | 5 | 0 | 0 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 5 |
 | src/steps/wrestle.rs | 4 | 1 | 0 | 5 | 4 | 1 | 0 | 0 | 0 | 0 | 1 | 4 |
@@ -410,7 +402,6 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/blood_lust.rs | 4 | 0 | 0 | 4 | 3 | 1 | 0 | 0 | 1 | 0 | 1 | 2 |
 | src/steps/chomp.rs | 4 | 0 | 0 | 4 | 3 | 1 | 0 | 0 | 1 | 0 | 1 | 2 |
 | src/steps/dauntless.rs | 4 | 0 | 0 | 4 | 3 | 1 | 0 | 0 | 1 | 0 | 1 | 2 |
-| src/steps/dispatch_scatter_player.rs | 0 | 4 | 0 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 4 |
 | src/steps/diving_tackle.rs | 3 | 1 | 0 | 4 | 1 | 3 | 0 | 1 | 0 | 0 | 2 | 1 |
 | src/steps/first_move_furious_outburst.rs | 4 | 0 | 0 | 4 | 3 | 1 | 0 | 0 | 0 | 0 | 1 | 3 |
 | src/steps/hypnotic_gaze.rs | 4 | 0 | 0 | 4 | 3 | 1 | 0 | 0 | 1 | 0 | 1 | 2 |
@@ -424,15 +415,16 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/bone_head.rs | 3 | 0 | 0 | 3 | 2 | 1 | 0 | 0 | 1 | 0 | 1 | 1 |
 | src/steps/catch_of_the_day.rs | 3 | 0 | 0 | 3 | 3 | 0 | 0 | 0 | 1 | 0 | 0 | 2 |
 | src/steps/end_fouling.rs | 2 | 1 | 0 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
-| src/steps/end_scatter_player.rs | 0 | 3 | 0 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
 | src/steps/fall_down.rs | 2 | 1 | 0 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
 | src/steps/foul.rs | 3 | 0 | 0 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
 | src/steps/foul_appearance.rs | 3 | 0 | 0 | 3 | 2 | 1 | 0 | 0 | 1 | 0 | 1 | 1 |
 | src/steps/hit_and_run.rs | 3 | 0 | 0 | 3 | 3 | 0 | 0 | 0 | 1 | 0 | 0 | 2 |
+| src/steps/init_throw_team_mate.rs | 3 | 0 | 0 | 3 | 1 | 2 | 0 | 1 | 1 | 0 | 1 | 0 |
 | src/steps/quick_bite.rs | 3 | 0 | 0 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
 | src/steps/really_stupid.rs | 3 | 0 | 0 | 3 | 2 | 1 | 0 | 0 | 1 | 0 | 1 | 1 |
 | src/steps/referee.rs | 1 | 2 | 0 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
 | src/steps/second_move_furious_outburst.rs | 3 | 0 | 0 | 3 | 2 | 1 | 0 | 0 | 0 | 0 | 1 | 2 |
+| src/steps/throw_team_mate.rs | 3 | 0 | 0 | 3 | 2 | 1 | 0 | 0 | 2 | 0 | 1 | 0 |
 | src/steps/treacherous.rs | 3 | 0 | 0 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
 | src/steps/unchannelled_fury.rs | 3 | 0 | 0 | 3 | 2 | 1 | 0 | 0 | 1 | 0 | 1 | 1 |
 | src/steps/both_down.rs | 1 | 1 | 0 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 2 |
@@ -454,8 +446,8 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/consume_parameter.rs | 0 | 1 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
 | src/steps/drop_acting_player.rs | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
 | src/steps/dump_off.rs | 1 | 0 | 0 | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
-| src/steps/eat_team_mate.rs | 0 | 1 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
 | src/steps/eject_player.rs | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
+| src/steps/end_throw_team_mate.rs | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | src/steps/forgone_stalling.rs | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
 | src/steps/init_furious_outburst.rs | 1 | 0 | 0 | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
 | src/steps/init_inducement.rs | 1 | 0 | 0 | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
@@ -481,8 +473,8 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | b | a rule of the engine not ported (said so at the site) | 3 |
 | b | a skill's rule not ported (the skill or property the condition names) | 22 |
 | b | a re-roll offer or choice the fast core does not decide (`reroll.rs` `Offer::Unknown` / `Choice::Unknown`) | 43 |
-| (any) | by hand (`docs/fast/tools/unported_classes.tsv`) | 17 |
-| unclassified | (none matched) | 638 |
+| (any) | by hand (`docs/fast/tools/unported_classes.tsv`) | 33 |
+| unclassified | (none matched) | 584 |
 
 ## Sites
 
@@ -574,15 +566,13 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/select.rs | is_considered_stalling | 97 | err | post-die | own | unclassified | `if p.has_prop(prop::REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION) { return Err(Unported("squig rage carrier stalling"));` |  |
 | src/select.rs | is_considered_stalling | 104 | err | post-die | own | b | `if pos.g.turn_mode == TurnMode::KickoffReturn { return Err(Unported("stalling route search in a kick-off return"));` | the stalling test's route search in a kick-off return (home half as the field) |
 | src/select.rs | staller_check | 243 | err | decision | own | b | `if slot != NO_SLOT && pos.players[slot as usize].has_prop(prop::CAN_CARRY_PARTNER) { return Err(Unported("pick-up partners"));` | the stalling test of a player who can carry a partner |
-| src/steps/always_hungry.rs | start | 100 | flow | post-die | own | unclassified | `if second { return Flow::Unported;` |  |
-| src/steps/always_hungry.rs | start | 115 | flow | post-die | helper | unclassified | `None => return Flow::Unported,` |  |
+| src/steps/always_hungry.rs | start | 115 | flow | post-die | helper | b | `None => return Flow::Unported,` | helper: reroll::use_team undecided (reroll.rs lane) |
 | src/steps/always_hungry.rs | start | 126 | flow | post-die | helper | b | `Offer::Unknown => return Flow::Unported,` |  |
-| src/steps/always_hungry.rs | start | 148 | flow | post-die | helper | unclassified | `None => return Flow::Unported,` |  |
-| src/steps/always_hungry.rs | start | 162 | flow | post-die | own | unclassified | `{ return Flow::Unported;` |  |
-| src/steps/always_hungry.rs | start | 165 | flow | post-die | helper | b | `Offer::Unknown => return Flow::Unported,` |  |
-| src/steps/always_hungry.rs | command | 181 | flow | decision | own | d | `if (asked != action::ALWAYS_HUNGRY && asked != action::ESCAPE) \|\| reroll::source_of(e.p[RR], 0) != source::TEAM { return Flow::Unported;` |  |
-| src/steps/always_hungry.rs | command | 186 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
-| src/steps/always_hungry.rs | set_param | 202 | recv | post-die | own | unclassified | `} else { return Recv::Unknown;` |  |
+| src/steps/always_hungry.rs | start | 148 | flow | post-die | helper | b | `None => return Flow::Unported,` | helper: reroll::use_team undecided (reroll.rs lane) |
+| src/steps/always_hungry.rs | start | 163 | flow | post-die | own | b | `{ return Flow::Unported;` | the thrown player's Pro or unused single-die re-roll skill shapes the escape re-roll dialog (step_always_hungry.rs ask_for_reroll for the thrown player): not ported |
+| src/steps/always_hungry.rs | start | 166 | flow | post-die | helper | b | `Offer::Unknown => return Flow::Unported,` |  |
+| src/steps/always_hungry.rs | command | 182 | flow | decision | own | d | `if (asked != action::ALWAYS_HUNGRY && asked != action::ESCAPE) \|\| reroll::source_of(e.p[RR], 0) != source::TEAM { return Flow::Unported;` |  |
+| src/steps/always_hungry.rs | command | 187 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
 | src/steps/animal_savagery.rs | start | 191 | flow | post-die | own | unclassified | `Answered::Unknown => return Flow::Unported,` |  |
 | src/steps/animal_savagery.rs | start | 214 | flow | post-die | helper | b | `Offer::Unknown => Flow::Unported,` |  |
 | src/steps/animal_savagery.rs | failure | 331 | flow | post-die | own | unclassified | `if at == Coord::NONE { return Flow::Unported;` |  |
@@ -749,10 +739,6 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/dauntless.rs | execute | 136 | flow | post-die | helper | unclassified | `None => return Flow::Unported,` |  |
 | src/steps/dauntless.rs | execute | 139 | flow | post-die | own | unclassified | `_ => return Flow::Unported,` |  |
 | src/steps/dauntless.rs | execute | 173 | flow | post-die | helper | b | `Offer::Unknown => return Flow::Unported,` |  |
-| src/steps/dispatch_scatter_player.rs | set_param | 132 | recv | post-die | own | unclassified | `} else { return Recv::Unknown;` |  |
-| src/steps/dispatch_scatter_player.rs | set_param | 140 | recv | post-die | helper | unclassified | `None => return Recv::Unknown,` |  |
-| src/steps/dispatch_scatter_player.rs | set_param | 144 | recv | post-die | helper | unclassified | `None => return Recv::Unknown,` |  |
-| src/steps/dispatch_scatter_player.rs | set_param | 150 | recv | post-die | helper | unclassified | `None => return Recv::Unknown,` |  |
 | src/steps/diving_tackle.rs | command | 84 | flow | decision | own | d | `if e.p[USING] != 0 \|\| e.phase & DECIDED != 0 { return Flow::Unported;` |  |
 | src/steps/diving_tackle.rs | command | 89 | flow | decision | own | a | `if a.a < 0 \|\| a.a >= crate::board::SLOTS as i16 { return Flow::Unported;` |  |
 | src/steps/diving_tackle.rs | command | 95 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
@@ -770,7 +756,6 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/drop_falling_players.rs | start | 313 | flow | post-die | helper | unclassified | `let Some(injury) = injury else { return Flow::Unported };` |  |
 | src/steps/drop_falling_players.rs | set_param | 359 | recv | post-die | helper | unclassified | `None => return Recv::Unknown,` |  |
 | src/steps/dump_off.rs | command | 124 | flow | decision | own | d | `if a.kind != act::USE_SKILL { return Flow::Unported;` |  |
-| src/steps/eat_team_mate.rs | set_param | 74 | recv | post-die | own | unclassified | `} else { return Recv::Unknown;` |  |
 | src/steps/eject_player.rs | start | 63 | flow | post-die | own | unclassified | `if !super::kickoff::update_player_state_dependent_properties(pos) { return Flow::Unported;` |  |
 | src/steps/end_blocking.rs | run | 272 | flow | post-die | own | unclassified | `{ return Flow::Unported;` |  |
 | src/steps/end_blocking.rs | run | 279 | flow | post-die | helper | unclassified | `None => return Flow::Unported,` |  |
@@ -832,9 +817,6 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/end_passing.rs | put_slot | 206 | recv | post-die | own | unclassified | `} else { return Recv::Unknown;` |  |
 | src/steps/end_passing.rs | set_param | 234 | recv | post-die | own | unclassified | `if p.v < 0 \|\| p.v >= DISTANCE_NAMES.len() as i32 { return Recv::Unknown;` |  |
 | src/steps/end_passing.rs | set_param | 240 | recv | post-die | own | unclassified | `if p.v < -1 \|\| p.v >= i16::MAX as i32 { return Recv::Unknown;` |  |
-| src/steps/end_scatter_player.rs | set_param | 91 | recv | post-die | own | unclassified | `} else { return Recv::Unknown;` |  |
-| src/steps/end_scatter_player.rs | set_param | 105 | recv | post-die | helper | unclassified | `None => Recv::Unknown,` |  |
-| src/steps/end_scatter_player.rs | set_param | 113 | recv | post-die | helper | unclassified | `None => Recv::Unknown,` |  |
 | src/steps/end_selecting.rs | start | 328 | flow | post-die | own | unclassified | `if !clear_multi_block_targets(&ctx.pos) { return Flow::Unported;` |  |
 | src/steps/end_selecting.rs | start | 346 | flow | post-die | helper | unclassified | `if change_player_action(pos, slot, PlayerAction::Blitz, jumping).is_err() { return Flow::Unported;` |  |
 | src/steps/end_selecting.rs | start | 360 | flow | post-die | helper | unclassified | `if change_player_action(pos, slot, PlayerAction::Move, jumping).is_err() { return Flow::Unported;` |  |
@@ -853,11 +835,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/end_selecting.rs | set_param | 659 | recv | post-die | own | unclassified | `if !c.is_on_pitch() { return Recv::Unknown;` |  |
 | src/steps/end_selecting.rs | set_param | 669 | recv | post-die | own | unclassified | `} else { return Recv::Unknown;` |  |
 | src/steps/end_selecting.rs | set_param | 690 | recv | post-die | own | unclassified | `} else if p.v != 0 { return Recv::Unknown;` |  |
-| src/steps/end_throw_team_mate.rs | start | 86 | flow | post-die | own | unclassified | `if move_due_to_bloodlust { return Flow::Unported;` |  |
-| src/steps/end_throw_team_mate.rs | set_param | 123 | recv | post-die | own | unclassified | `} else { return Recv::Unknown;` |  |
-| src/steps/end_throw_team_mate.rs | set_param | 129 | recv | post-die | helper | unclassified | `None => return Recv::Unknown,` |  |
-| src/steps/end_throw_team_mate.rs | set_param | 133 | recv | post-die | helper | unclassified | `None => return Recv::Unknown,` |  |
-| src/steps/end_throw_team_mate.rs | set_param | 141 | recv | post-die | own | unclassified | `} else { return Recv::Unknown;` |  |
+| src/steps/end_throw_team_mate.rs | start | 86 | flow | post-die | own | c | `if move_due_to_bloodlust { return Flow::Unported;` | not fielded: a team-mate thrower who suffers Blood Lust (no bb2025 position or star has Blood Lust with Throw Team-Mate or Kick Team-Mate, and both are traits no advancement gives); entry gate: a player with Blood Lust and Throw Team-Mate / Kick Team-Mate |
 | src/steps/end_turn.rs | refresh_players_for_turn_start | 435 | err | post-die | own | b | `if pos.players.wisdom().is_some() && !pos.players.unwisdom() { return Err(Unported("wisdom of the white dwarf removal"));` | Wisdom of the White Dwarf removal at the turn start, the same table limit |
 | src/steps/end_turn.rs | refresh_players_for_turn_start | 478 | err | post-die | own | b | `if pos.players[slot as usize].has_prop(prop::HAS_TO_MISS_TURN) { return Err(Unported("baleful hex removal"));` | Baleful Hex: a player who has to miss a turn is not made active again (removal not ported) |
 | src/steps/end_turn.rs | start | 492 | flow | post-die | own | unclassified | `if e.p != [0; crate::stack::PAYLOAD] \|\| e.phase & PH_LOADED != 0 { return Flow::Unported;` |  |
@@ -973,25 +951,15 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/init_passing.rs | execute_step | 154 | flow | post-die | own | unclassified | `) { return Flow::Unported;` |  |
 | src/steps/init_passing.rs | set_param | 227 | recv | post-die | own | unclassified | `} else { return Recv::Unknown;` |  |
 | src/steps/init_passing.rs | set_param | 237 | recv | post-die | own | unclassified | `if !c.is_on_pitch() { return Recv::Unknown;` |  |
-| src/steps/init_scatter_player.rs | start | 174 | flow | post-die | helper | unclassified | `let Some(w) = state_word(up.0 as i32) else { return Flow::Unported };` |  |
-| src/steps/init_scatter_player.rs | start | 194 | flow | post-die | helper | unclassified | `None => return Flow::Unported,` |  |
-| src/steps/init_scatter_player.rs | start | 200 | flow | post-die | helper | unclassified | `None => return Flow::Unported,` |  |
-| src/steps/init_scatter_player.rs | bullseye_command | 309 | flow | decision | own | unclassified | `Err(()) => return Flow::Unported,` |  |
-| src/steps/init_scatter_player.rs | bullseye_command | 317 | flow | decision | own | d | `if a.b != s as i16 \|\| !matches!(a.a, 0 \| 1) \|\| !unused_by_acting(&ctx.pos, s) \|\| e.p[FLAGS] & F_THROW_SCATTER == 0 { return Flow::Unported;` |  |
-| src/steps/init_scatter_player.rs | bullseye_command | 323 | flow | decision | own | unclassified | `if !reduction_undecided(e, Some(s)) { return Flow::Unported;` |  |
-| src/steps/init_scatter_player.rs | command | 411 | flow | decision | own | d | `if !waiting \|\| !matches!(a.kind, act::USE_RE_ROLL \| act::DECLINE_RE_ROLL) { return Flow::Unported;` |  |
-| src/steps/init_scatter_player.rs | to_crowd | 427 | flow | post-die | helper | unclassified | `let Some(injury) = handle_ttm_crowd(ctx, thrown) else { return Flow::Unported };` |  |
-| src/steps/init_scatter_player.rs | handle_landing | 470 | flow | post-die | helper | unclassified | `let Some(injury) = injury else { return Flow::Unported };` |  |
-| src/steps/init_scatter_player.rs | set_param | 517 | recv | post-die | own | unclassified | `} else { return Recv::Unknown;` |  |
-| src/steps/init_scatter_player.rs | set_param | 536 | recv | post-die | helper | unclassified | `None => return Recv::Unknown,` |  |
-| src/steps/init_scatter_player.rs | set_param | 543 | recv | post-die | own | unclassified | `if !(0..8).contains(&p.v) { return Recv::Unknown;` |  |
-| src/steps/init_scatter_player.rs | set_param | 553 | recv | post-die | own | unclassified | `if !(0..=2).contains(&p.v) { return Recv::Unknown;` |  |
-| src/steps/init_scatter_player.rs | set_param | 563 | recv | post-die | helper | unclassified | `None => return Recv::Unknown,` |  |
+| src/steps/init_scatter_player.rs | start | 205 | flow | post-die | helper | b | `None => return Flow::Unported,` | helper: the swoop branch's reroll::use_team / offer_passive undecided (reroll.rs lane); also a negative swoopDistance option (c, entry gate swoopDistance < 0) |
+| src/steps/init_scatter_player.rs | bullseye_command | 334 | flow | decision | own | d | `if a.b != s as i16 \|\| !matches!(a.a, 0 \| 1) \|\| !unused_by_acting(&ctx.pos, s) \|\| e.p[FLAGS] & F_THROW_SCATTER == 0 { return Flow::Unported;` |  |
+| src/steps/init_scatter_player.rs | bullseye_command | 340 | flow | decision | own | d | `if !reduction_undecided(e, Some(s)) { return Flow::Unported;` | a Bullseye answer with no reduction or re-roll question open: the lists do not offer it |
+| src/steps/init_scatter_player.rs | command | 429 | flow | decision | own | d | `if !waiting \|\| !matches!(a.kind, act::USE_RE_ROLL \| act::DECLINE_RE_ROLL) { return Flow::Unported;` |  |
+| src/steps/init_scatter_player.rs | to_crowd | 445 | flow | post-die | helper | b | `let Some(injury) = handle_ttm_crowd(ctx, thrown) else { return Flow::Unported };` | helper: injury::handle_ttm_crowd undecided (injury.rs lane) |
+| src/steps/init_scatter_player.rs | handle_landing | 488 | flow | post-die | helper | b | `let Some(injury) = injury else { return Flow::Unported };` | helper: injury::handle_ttm_hit / handle_ttm_hit_for_spp undecided (injury.rs lane) |
 | src/steps/init_throw_team_mate.rs | command | 76 | flow | decision | own | a | `if a.a < 0 \|\| a.a >= SLOTS as i16 { return Flow::Unported;` |  |
 | src/steps/init_throw_team_mate.rs | command | 81 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
-| src/steps/init_throw_team_mate.rs | execute | 114 | flow | post-die | own | unclassified | `if thrower == NO_SLOT { return Flow::Unported;` |  |
-| src/steps/init_throw_team_mate.rs | execute | 124 | flow | post-die | helper | unclassified | `if change_player_action(pos, thrower, action, false).is_err() { return Flow::Unported;` |  |
-| src/steps/init_throw_team_mate.rs | set_param | 145 | recv | post-die | own | unclassified | `} else { return Recv::Unknown;` |  |
+| src/steps/init_throw_team_mate.rs | execute | 124 | flow | post-die | helper | b | `if thrower != NO_SLOT && change_player_action(pos, thrower, action, false).is_err() { return Flow::Unported;` | helper: select::change_player_action refusals (select.rs lane) |
 | src/steps/juggernaut.rs | start | 73 | flow | post-die | own | unclassified | `if e.p[OLD_DEFENDER_STATE] == 0 \|\| e.p[GOTO_ON_SUCCESS] == 0 { return Flow::Unported;` |  |
 | src/steps/juggernaut.rs | set_param | 101 | recv | post-die | helper | unclassified | `None => return Recv::Unknown,` |  |
 | src/steps/jump.rs | start | 140 | flow | post-die | helper | unclassified | `None => return Flow::Unported,` |  |
@@ -1317,21 +1285,15 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/remove_target_selection_state.rs | start | 37 | flow | post-die | helper | unclassified | `if super::end_feeding::remove_tracked_effects(pos).is_err() { return Flow::Unported;` |  |
 | src/steps/reset_to_move.rs | start | 25 | flow | post-die | own | unclassified | `if e.phase != 0 { return Flow::Unported;` |  |
 | src/steps/reset_to_move.rs | set_param | 36 | recv | post-die | own | unclassified | `if p.v < 0 \|\| p.v as usize >= PlayerAction::COUNT { return Recv::Unknown;` |  |
-| src/steps/right_stuff.rs | start | 155 | flow | post-die | helper | unclassified | `None => return Flow::Unported,` |  |
-| src/steps/right_stuff.rs | start | 160 | flow | post-die | helper | unclassified | `None => return Flow::Unported,` |  |
-| src/steps/right_stuff.rs | start | 162 | flow | post-die | own | unclassified | `_ => return Flow::Unported,` |  |
-| src/steps/right_stuff.rs | start | 200 | flow | post-die | own | b | `if p.has_skill(SkillId::ConsummateProfessional) { return Flow::Unported;` |  |
-| src/steps/right_stuff.rs | start | 206 | flow | post-die | own | unclassified | `if reroll::only_skill_with(pos, thrown, prop::TTM_SCATTERS_IN_SINGLE_DIRECTION) != Some(Some(SkillId::Swoop)) { return Flow::Unported;` |  |
-| src/steps/right_stuff.rs | start | 220 | flow | post-die | own | unclassified | `if thrown == pos.acting.slot \|\| reroll::pro_available(pos, thrown) != Some(false) { return Flow::Unported;` |  |
-| src/steps/right_stuff.rs | start | 224 | flow | post-die | own | b | `Choice::Unknown => return Flow::Unported,` |  |
-| src/steps/right_stuff.rs | start | 230 | flow | post-die | helper | b | `Offer::Unknown => return Flow::Unported,` |  |
-| src/steps/right_stuff.rs | start | 245 | flow | post-die | helper | unclassified | `let Some(injury) = landed else { return Flow::Unported };` |  |
-| src/steps/right_stuff.rs | command | 262 | flow | decision | own | d | `if e.p[STATE] & AWAITING == 0 \|\| reroll::action_of(e.p[STATE], RR_SHIFT) != action::RIGHT_STUFF { return Flow::Unported;` |  |
-| src/steps/right_stuff.rs | command | 278 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
-| src/steps/right_stuff.rs | command | 288 | flow | decision | own | a | `if a.b < 0 \|\| a.b as usize >= SkillId::COUNT { return Flow::Unported;` |  |
-| src/steps/right_stuff.rs | set_param | 322 | recv | post-die | own | unclassified | `} else { return Recv::Unknown;` |  |
-| src/steps/right_stuff.rs | set_param | 329 | recv | post-die | own | unclassified | `if !(0..=2).contains(&p.v) { return Recv::Unknown;` |  |
-| src/steps/right_stuff.rs | set_param | 338 | recv | post-die | helper | unclassified | `None => return Recv::Unknown,` |  |
+| src/steps/right_stuff.rs | start | 155 | flow | post-die | helper | b | `None => return Flow::Unported,` | helper: reroll::use_team / use_skill undecided (reroll.rs lane) |
+| src/steps/right_stuff.rs | start | 160 | flow | post-die | helper | b | `None => return Flow::Unported,` | helper: reroll::use_team / use_skill undecided (reroll.rs lane) |
+| src/steps/right_stuff.rs | start | 204 | flow | post-die | own | b | `if p.has_skill(SkillId::ConsummateProfessional) { return Flow::Unported;` |  |
+| src/steps/right_stuff.rs | start | 235 | flow | post-die | own | b | `Choice::Unknown => return Flow::Unported,` |  |
+| src/steps/right_stuff.rs | start | 241 | flow | post-die | helper | b | `Offer::Unknown => return Flow::Unported,` |  |
+| src/steps/right_stuff.rs | start | 256 | flow | post-die | helper | b | `let Some(injury) = landed else { return Flow::Unported };` | helper: injury::handle_ttm_landing / handle_ktm_fumble undecided (injury.rs lane) |
+| src/steps/right_stuff.rs | command | 273 | flow | decision | own | d | `if e.p[STATE] & AWAITING == 0 \|\| reroll::action_of(e.p[STATE], RR_SHIFT) != action::RIGHT_STUFF { return Flow::Unported;` |  |
+| src/steps/right_stuff.rs | command | 289 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
+| src/steps/right_stuff.rs | command | 299 | flow | decision | own | a | `if a.b < 0 \|\| a.b as usize >= SkillId::COUNT { return Flow::Unported;` |  |
 | src/steps/riotous_rookies.rs | start | 45 | flow | post-die | own | unclassified | `_ => return Flow::Unported,` |  |
 | src/steps/riotous_rookies.rs | start | 57 | flow | post-die | own | unclassified | `if let Some(d) = saved.take() { *dice = d; } Flow::Unported` |  |
 | src/steps/second_move_furious_outburst.rs | execute | 91 | flow | post-die | helper | unclassified | `let Some(state) = pos.board.state(t) else { return Flow::Unported };` |  |
@@ -1390,21 +1352,16 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/steady_footing.rs | command | 332 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
 | src/steps/steady_footing.rs | set_param | 343 | recv | post-die | helper | unclassified | `let Some(c) = Sfc::unpack(p.v) else { return Recv::Unknown };` |  |
 | src/steps/steady_footing.rs | set_param | 354 | recv | post-die | own | unclassified | `_ => return Recv::Unknown,` |  |
-| src/steps/swoop.rs | take_off | 145 | flow | post-die | own | unclassified | `if e.phase & PH_TO != 0 { return Flow::Unported;` |  |
-| src/steps/swoop.rs | take_off | 151 | flow | post-die | helper | unclassified | `if pass.is_none() \|\| matches!(pos.g.turn_mode, TurnMode::Blitz \| TurnMode::BombHomeBlitz \| TurnMode::BombAwayBlitz) { return Flow::Unported;` |  |
-| src/steps/swoop.rs | take_off | 156 | flow | post-die | helper | unclassified | `if change_acting_player(pos, thrown, PlayerAction::Swoop, false).is_err() { return Flow::Unported;` |  |
-| src/steps/swoop.rs | swoop | 219 | flow | decision | own | b | `if player == NO_SLOT \|\| !pos.players[player as usize].has_prop(prop::TTM_SCATTERS_IN_SINGLE_DIRECTION) { return Flow::Unported;` |  |
-| src/steps/swoop.rs | swoop | 225 | flow | decision | helper | unclassified | `None => return Flow::Unported,` |  |
-| src/steps/swoop.rs | swoop | 234 | flow | decision | helper | a | `if from.is_none() { return Flow::Unported;` |  |
-| src/steps/swoop.rs | swoop | 260 | flow | decision | helper | b | `Offer::Unknown => return Flow::Unported,` |  |
-| src/steps/swoop.rs | command | 275 | flow | decision | own | d | `if e.p[THROWN] == 0 \|\| e.phase & PH_COORDINATE == 0 { return Flow::Unported;` |  |
-| src/steps/swoop.rs | command | 299 | flow | decision | own | d | `if a.kind != act::USE_SKILL \|\| e.p[FLAGS] & SWOOP_MASK != 0 { return Flow::Unported;` |  |
-| src/steps/swoop.rs | command | 302 | flow | decision | own | a | `let skill = if a.b >= 0 && (a.b as usize) < SkillId::COUNT { SkillId::ALL[a.b as usize] } else { return Flow::Unported };` |  |
-| src/steps/swoop.rs | command | 307 | flow | decision | own | d | `if Some(skill) != swoop && Some(skill) != bullseye { return Flow::Unported;` |  |
-| src/steps/swoop.rs | set_param | 329 | recv | post-die | own | unclassified | `} else { return Recv::Unknown;` |  |
-| src/steps/swoop.rs | set_param | 349 | recv | post-die | helper | unclassified | `None => return Recv::Unknown,` |  |
-| src/steps/swoop.rs | set_param | 354 | recv | post-die | own | unclassified | `if !(0..=2).contains(&p.v) { return Recv::Unknown;` |  |
-| src/steps/swoop.rs | set_param | 373 | recv | post-die | helper | unclassified | `if c.is_none() { return Recv::Unknown;` |  |
+| src/steps/swoop.rs | take_off | 152 | flow | post-die | helper | b | `if pass.is_none() \|\| matches!(pos.g.turn_mode, TurnMode::Blitz \| TurnMode::BombHomeBlitz \| TurnMode::BombAwayBlitz) { return Flow::Unported;` | Swoop in the kick-off Blitz turn mode: the engine's blitz turn state changes its acting player too, not held (the bomb blitz modes have no team-mate throw; the pass square is always set) |
+| src/steps/swoop.rs | take_off | 157 | flow | post-die | helper | b | `if change_acting_player(pos, thrown, PlayerAction::Swoop, false).is_err() { return Flow::Unported;` | helper: acting::change_acting_player refusals (acting.rs) |
+| src/steps/swoop.rs | swoop | 220 | flow | decision | own | b | `if player == NO_SLOT \|\| !pos.players[player as usize].has_prop(prop::TTM_SCATTERS_IN_SINGLE_DIRECTION) { return Flow::Unported;` |  |
+| src/steps/swoop.rs | swoop | 226 | flow | decision | helper | b | `None => return Flow::Unported,` | helper: reroll::use_team undecided (reroll.rs lane) |
+| src/steps/swoop.rs | swoop | 235 | flow | decision | helper | a | `if from.is_none() { return Flow::Unported;` |  |
+| src/steps/swoop.rs | swoop | 261 | flow | decision | helper | b | `Offer::Unknown => return Flow::Unported,` |  |
+| src/steps/swoop.rs | command | 276 | flow | decision | own | d | `if e.p[THROWN] == 0 \|\| e.phase & PH_COORDINATE == 0 { return Flow::Unported;` |  |
+| src/steps/swoop.rs | command | 300 | flow | decision | own | d | `if a.kind != act::USE_SKILL \|\| e.p[FLAGS] & SWOOP_MASK != 0 { return Flow::Unported;` |  |
+| src/steps/swoop.rs | command | 303 | flow | decision | own | a | `let skill = if a.b >= 0 && (a.b as usize) < SkillId::COUNT { SkillId::ALL[a.b as usize] } else { return Flow::Unported };` |  |
+| src/steps/swoop.rs | command | 308 | flow | decision | own | d | `if Some(skill) != swoop && Some(skill) != bullseye { return Flow::Unported;` |  |
 | src/steps/take_root.rs | cancel_player_action | 82 | flow | post-die | helper | unclassified | `if update_move_squares(pos, false).is_err() { return Flow::Unported;` |  |
 | src/steps/take_root.rs | start | 116 | flow | post-die | own | unclassified | `Answered::Unknown => return Flow::Unported,` |  |
 | src/steps/take_root.rs | start | 136 | flow | post-die | helper | b | `Offer::Unknown => Flow::Unported,` |  |
@@ -1431,12 +1388,9 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/throw_keg_steps.rs | throw_keg::hit_player | 138 | flow | post-die | helper | unclassified | `let Some(injury) = handle_fall(ctx, player, ApothecaryMode::Defender, kind::KEG_HIT) else { return Flow::Unported;` |  |
 | src/steps/throw_keg_steps.rs | throw_keg::command | 155 | flow | decision | own | d | `if !reroll::answer(&mut e.p[RR], 0, a.kind) { return Flow::Unported;` |  |
 | src/steps/throw_keg_steps.rs | throw_keg::set_param | 168 | recv | post-die | own | unclassified | `} else { return Recv::Unknown;` |  |
-| src/steps/throw_team_mate.rs | start | 93 | flow | post-die | own | unclassified | `Answered::Unknown => return Flow::Unported,` |  |
-| src/steps/throw_team_mate.rs | start | 121 | flow | post-die | helper | b | `Offer::Unknown => return Flow::Unported,` |  |
-| src/steps/throw_team_mate.rs | command | 137 | flow | decision | own | d | `if !reroll::answer(&mut e.p[RR], 0, a.kind) { return Flow::Unported;` |  |
-| src/steps/throw_team_mate.rs | set_param | 152 | recv | post-die | own | unclassified | `} else { return Recv::Unknown;` |  |
-| src/steps/throw_team_mate.rs | set_param | 157 | recv | post-die | helper | unclassified | `None => return Recv::Unknown,` |  |
-| src/steps/throw_team_mate.rs | set_param | 163 | recv | post-die | own | unclassified | `if !(0..=2).contains(&p.v) { return Recv::Unknown;` |  |
+| src/steps/throw_team_mate.rs | start | 144 | flow | post-die | own | b | `Answered::Unknown => return Flow::Unported,` | helper: reroll::answered's source the reroll lane does not decide (reroll.rs use_source_of None) |
+| src/steps/throw_team_mate.rs | start | 172 | flow | post-die | helper | b | `Offer::Unknown => return Flow::Unported,` |  |
+| src/steps/throw_team_mate.rs | command | 188 | flow | decision | own | d | `if !reroll::answer(&mut e.p[RR], 0, a.kind) { return Flow::Unported;` |  |
 | src/steps/trap_door.rs | start | 137 | flow | post-die | helper | unclassified | `let Ok(slot) = player(&ctx.pos, e) else { return Flow::Unported };` |  |
 | src/steps/trap_door.rs | start | 158 | flow | post-die | helper | unclassified | `None => return Flow::Unported,` |  |
 | src/steps/trap_door.rs | start | 160 | flow | post-die | own | unclassified | `_ => return Flow::Unported,` |  |

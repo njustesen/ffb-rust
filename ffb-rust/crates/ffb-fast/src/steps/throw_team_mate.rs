@@ -68,6 +68,57 @@ pub const fn result_value(r: TtmResult) -> i32 {
     r as i32
 }
 
+// The receivers of the team-mate throw family (m37, UNPORTED_SITES.md class (a)): every fast
+// publisher of these keys gives a value the payload holds (a slot or `NO_PLAYER`, a
+// `PlayerState`, a `PassOutcome` discriminant), so another value is a fault of the fast core:
+// debug builds stop on it, release builds read the plain default.
+
+/// Stops a debug build on a parameter value no fast publisher gives. Not in this crate's unit
+/// tests: their probes (`interest`, `seqs`) hand every kind every value on purpose.
+#[inline]
+pub fn bad_value(what: &'static str) {
+    if cfg!(all(debug_assertions, not(test))) {
+        panic!("{}", what);
+    }
+}
+
+/// A published player id as the payload word `slot + 1` (0 = none: `NO_PLAYER`, which is
+/// `NO_SLOT`).
+#[inline]
+pub fn player_word(v: i32) -> i16 {
+    if v >= 0 && v < SLOTS as i32 {
+        v as i16 + 1
+    } else {
+        if v != NO_PLAYER as i32 {
+            bad_value("a player id no fast publisher gives");
+        }
+        0
+    }
+}
+
+/// A published `PlayerState` as a payload word ([`state_word`]); none: 0.
+#[inline]
+pub fn state_word_of(v: i32) -> i16 {
+    match state_word(v) {
+        Some(w) => w,
+        None => {
+            bad_value("a player state no fast publisher gives");
+            0
+        }
+    }
+}
+
+/// A published PASS_RESULT: the `PassOutcome` discriminant, 0 to 2 (another: FUMBLE).
+#[inline]
+pub fn pass_result_of(v: i32) -> i32 {
+    if (0..=2).contains(&v) {
+        v
+    } else {
+        bad_value("a pass result no fast publisher gives");
+        result_value(TtmResult::Fumble)
+    }
+}
+
 fn set_result(e: &mut Entry, v: i32) {
     e.p[RR] = e.p[RR] & !RESULT_MASK | ((v as i16 + 1) << RESULT_SHIFT);
 }
@@ -143,27 +194,11 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
 /// another edition and is in no JSON.)
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
-        ParamKey::ThrownPlayerId => {
-            e.p[THROWN] = if p.v == NO_PLAYER as i32 {
-                0
-            } else if p.v >= 0 && p.v < SLOTS as i32 {
-                p.v as i16 + 1
-            } else {
-                return Recv::Unknown;
-            }
-        }
-        ParamKey::ThrownPlayerState => match state_word(p.v) {
-            Some(w) => e.p[THROWN_STATE] = w,
-            None => return Recv::Unknown,
-        },
+        ParamKey::ThrownPlayerId => e.p[THROWN] = player_word(p.v),
+        ParamKey::ThrownPlayerState => e.p[THROWN_STATE] = state_word_of(p.v),
         ParamKey::ThrownPlayerHasBall => e.p[RR] = e.p[RR] & !F_HAS_BALL | if p.v != 0 { F_HAS_BALL } else { 0 },
         ParamKey::IsKickedPlayer => e.p[RR] = e.p[RR] & !F_KICKED | if p.v != 0 { F_KICKED } else { 0 },
-        ParamKey::PassResultParam => {
-            if !(0..=2).contains(&p.v) {
-                return Recv::Unknown;
-            }
-            set_result(e, p.v);
-        }
+        ParamKey::PassResultParam => set_result(e, pass_result_of(p.v)),
         _ => {}
     }
     Recv::Pass

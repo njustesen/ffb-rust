@@ -16,7 +16,7 @@
 //! `usingBullseye` is not written by the newest revision and is not held (USING_BULLSEYE is
 //! stored by the engine and never read there).
 
-use crate::board::{Slot, NO_SLOT, SLOTS};
+use crate::board::{Slot, NO_SLOT};
 use crate::dice::Dice;
 use crate::enums::ParamKey;
 use crate::geom::Coord;
@@ -25,8 +25,8 @@ use crate::props::prop;
 use crate::rules::Ctx;
 use crate::seqs;
 use crate::stack::Entry;
-use crate::steps::block_ball_and_chain::state_word;
-use crate::steps::{Field, FieldKind, NO_PLAYER};
+use crate::steps::throw_team_mate::{pass_result_of, player_word, state_word_of};
+use crate::steps::{Field, FieldKind};
 
 pub const THROWN_STATE: usize = 0;
 pub const OLD_STATE: usize = 1;
@@ -123,32 +123,18 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 /// `set_parameter`; nothing is consumed.
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
-        ParamKey::ThrownPlayerId => {
-            e.p[THROWN] = if p.v == NO_PLAYER as i32 {
-                0
-            } else if p.v >= 0 && p.v < SLOTS as i32 {
-                p.v as i16 + 1
-            } else {
-                return Recv::Unknown;
-            }
+        ParamKey::ThrownPlayerId => e.p[THROWN] = player_word(p.v),
+        ParamKey::ThrownPlayerState => {
+            e.p[THROWN_STATE] = state_word_of(p.v);
+            e.phase |= PH_STATE;
         }
-        ParamKey::ThrownPlayerState => match state_word(p.v) {
-            Some(w) => {
-                e.p[THROWN_STATE] = w;
-                e.phase |= PH_STATE;
-            }
-            None => return Recv::Unknown,
-        },
-        ParamKey::OldDefenderState => match state_word(p.v) {
-            Some(w) => e.p[OLD_STATE] = w,
-            None => return Recv::Unknown,
-        },
+        ParamKey::OldDefenderState => e.p[OLD_STATE] = state_word_of(p.v),
         ParamKey::ThrownPlayerHasBall => e.p[FLAGS] = e.p[FLAGS] & !F_HAS_BALL | if p.v != 0 { F_HAS_BALL } else { 0 },
         ParamKey::IsKickedPlayer => e.p[FLAGS] = e.p[FLAGS] & !F_KICKED | if p.v != 0 { F_KICKED } else { 0 },
-        ParamKey::PassResultParam => match result_code(p.v) {
-            Some(code) => e.p[FLAGS] = e.p[FLAGS] & !RESULT_MASK | code << RESULT_SHIFT,
-            None => return Recv::Unknown,
-        },
+        ParamKey::PassResultParam => {
+            let code = result_code(pass_result_of(p.v)).unwrap_or(R_FUMBLE);
+            e.p[FLAGS] = e.p[FLAGS] & !RESULT_MASK | code << RESULT_SHIFT;
+        }
         // Stored by the engine and read only before BULLSEYE_SCATTER_CHOICE.
         ParamKey::UsingBullseye => {}
         _ => {}

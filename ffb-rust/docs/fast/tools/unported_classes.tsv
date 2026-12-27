@@ -19,3 +19,30 @@ src/steps/end_turn.rs	ask_for_secret_weapon_bribes	bribes that are not the one i
 src/steps/end_turn.rs	use_secret_weapon_bribes	bribes that are not the one inducement	b	the same
 src/steps/end_turn.rs	argue_the_call	argue the call with several inducements of a usage	b	Argue the Call with several inducements of one usage
 src/steps/mod.rs	set_param	opaque_receiver	a	a parameter delivered to an unported kind: the machine halts before such a kind runs, and no ported kind pushes one (UNPORTED_SITES "Step kinds")
+# m37 lane T: the team-mate throw family (engine: ffb-engine/src/step/bb2025/ttm/step_*.rs).
+# Closed as (a) in the source (debug assert + the engine's behaviour, no site any more):
+#   every recv site of throw_team_mate, init_throw_team_mate, end_throw_team_mate, dispatch_scatter_player,
+#   end_scatter_player, eat_team_mate, init_scatter_player, right_stuff, swoop, always_hungry
+#   (ThrownPlayerId / KickedPlayerId: slot or NO_PLAYER; ThrownPlayerState / OldDefenderState: a PState;
+#   PassResultParam: 0..=2; Direction: a Dir; BloodLustAction: an action or NONE; CoordinateTo: a square);
+#   init_throw_team_mate execute (no thrower: the sequence is built for the acting player);
+#   init_scatter_player start / swoop (change_base keeps a state word; the swooping player is acting;
+#   the direction is set), scatter_thrown_player and bullseye_command (Bullseye alone has its property,
+#   the scatter starts on the pitch); right_stuff start (a source the step never records; Swoop alone has
+#   its property; the thrown player is acting only when swooping, then he has no Pro dialog);
+#   swoop take_off (the take-off runs before the square is chosen); always_hungry start (Always Hungry
+#   alone has its property; the thrower never throws himself). Test: a_single_skill_has_each_ttm_property.
+src/steps/throw_team_mate.rs	start	Answered::Unknown	b	helper: reroll::answered's source the reroll lane does not decide (reroll.rs use_source_of None)
+src/steps/always_hungry.rs	start	None => return Flow::Unported,	b	helper: reroll::use_team undecided (reroll.rs lane)
+src/steps/always_hungry.rs	start	{ return Flow::Unported;	b	the thrown player's Pro or unused single-die re-roll skill shapes the escape re-roll dialog (step_always_hungry.rs ask_for_reroll for the thrown player): not ported
+src/steps/end_throw_team_mate.rs	start	move_due_to_bloodlust	c	not fielded: a team-mate thrower who suffers Blood Lust (no bb2025 position or star has Blood Lust with Throw Team-Mate or Kick Team-Mate, and both are traits no advancement gives); entry gate: a player with Blood Lust and Throw Team-Mate / Kick Team-Mate
+src/steps/init_scatter_player.rs	start	None => return Flow::Unported,	b	helper: the swoop branch's reroll::use_team / offer_passive undecided (reroll.rs lane); also a negative swoopDistance option (c, entry gate swoopDistance < 0)
+src/steps/init_scatter_player.rs	bullseye_command	reduction_undecided	d	a Bullseye answer with no reduction or re-roll question open: the lists do not offer it
+src/steps/init_scatter_player.rs	to_crowd	handle_ttm_crowd	b	helper: injury::handle_ttm_crowd undecided (injury.rs lane)
+src/steps/init_scatter_player.rs	handle_landing	injury else	b	helper: injury::handle_ttm_hit / handle_ttm_hit_for_spp undecided (injury.rs lane)
+src/steps/init_throw_team_mate.rs	execute	change_player_action	b	helper: select::change_player_action refusals (select.rs lane)
+src/steps/right_stuff.rs	start	None => return Flow::Unported,	b	helper: reroll::use_team / use_skill undecided (reroll.rs lane)
+src/steps/right_stuff.rs	start	landed else	b	helper: injury::handle_ttm_landing / handle_ktm_fumble undecided (injury.rs lane)
+src/steps/swoop.rs	take_off	TurnMode::Blitz	b	Swoop in the kick-off Blitz turn mode: the engine's blitz turn state changes its acting player too, not held (the bomb blitz modes have no team-mate throw; the pass square is always set)
+src/steps/swoop.rs	take_off	change_acting_player	b	helper: acting::change_acting_player refusals (acting.rs)
+src/steps/swoop.rs	swoop	None => return Flow::Unported,	b	helper: reroll::use_team undecided (reroll.rs lane)

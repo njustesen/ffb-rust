@@ -26,7 +26,7 @@
 //! Payload: the two labels, the thrown player (slot + 1, 0 = none), `is_kicked`, the re-roll
 //! state (`reroll` payload convention, shift 0).
 
-use crate::board::{Slot, NO_SLOT, SLOTS};
+use crate::board::{Slot, NO_SLOT};
 use crate::dice::{Dice, RollKind};
 use crate::enums::{Label, ParamKey, SkillId};
 use crate::machine::{Flow, Fx, Param, Recv};
@@ -37,7 +37,7 @@ use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
 use crate::state::{td, Position};
 use crate::steps::throw_team_mate::result_value;
-use crate::steps::{Field, FieldKind, NO_PLAYER};
+use crate::steps::{Field, FieldKind};
 
 pub const GOTO_ON_FAILURE: usize = 0;
 pub const GOTO_ON_SUCCESS: usize = 1;
@@ -96,9 +96,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     let (unused, second) = unused_eat_skill(&ctx.pos, thrower);
-    if second {
-        return Flow::Unported;
-    }
+    // (a): Always Hungry alone has the property
+    // (`init_scatter_player::a_single_skill_has_each_ttm_property`).
+    debug_assert!(!second, "two skills might eat the player to throw");
     let mut do_always_hungry = unused.is_some();
     let mut do_escape = ctx.pos.players[thrower as usize].has_prop(prop::MIGHT_EAT_PLAYER_TO_THROW) && !do_always_hungry;
     if do_always_hungry {
@@ -155,8 +155,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     if !rerolling {
         let p = &ctx.pos.players[thrown as usize];
-        if thrown == thrower
-            || p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
+        // (a): InitThrowTeamMate takes a team-mate, never the thrower himself.
+        debug_assert!(thrown != thrower, "a thrower who throws himself");
+        if p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
             || reroll::has_unused_skill_with(&ctx.pos, thrown, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
         {
             return Flow::Unported;
@@ -193,15 +194,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
         ParamKey::GotoLabelOnFailure => e.p[GOTO_ON_FAILURE] = p.v as i16,
         ParamKey::GotoLabelOnSuccess => e.p[GOTO_ON_SUCCESS] = p.v as i16,
-        ParamKey::ThrownPlayerId => {
-            e.p[THROWN] = if p.v == NO_PLAYER as i32 {
-                0
-            } else if p.v >= 0 && p.v < SLOTS as i32 {
-                p.v as i16 + 1
-            } else {
-                return Recv::Unknown;
-            }
-        }
+        ParamKey::ThrownPlayerId => e.p[THROWN] = crate::steps::throw_team_mate::player_word(p.v),
         ParamKey::IsKickedPlayer => e.p[KICKED] = (p.v != 0) as i16,
         _ => {}
     }
