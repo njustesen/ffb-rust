@@ -2002,6 +2002,21 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 }
             }
         }
+        StepId::ApothecaryMultiple => {
+            // The apothecaries dialog (`apothecary_multiple::command`): USE_APOTHECARY yes or no
+            // for a player of the step's results (the oracle tries every slot), and the
+            // dialog's decline for all (ACKNOWLEDGE).
+            use crate::steps::multi_block::apothecary_multiple as am;
+            let held = |slot: i16| (0..am::MAX).any(|i| am::result(e, i).is_some_and(|r| r.defender as i16 == slot));
+            for slot in 0..SLOTS as i16 {
+                if direct && !held(slot) {
+                    continue;
+                }
+                l.try_kind(act::USE_APOTHECARY, slot, 0);
+                l.try_kind(act::USE_APOTHECARY, slot, 1);
+            }
+            l.try_kind(act::ACKNOWLEDGE, 0, 0);
+        }
         StepId::Intercept => {
             l.yes_no(act::INTERCEPT);
             l.players(act::SELECT_PLAYER);
@@ -2211,6 +2226,11 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             for s in 0..SkillId::COUNT as i16 {
                 l.try_kind(act::SELECT_SKILL, s, 0);
             }
+        }
+        StepId::EndTurn if crate::steps::end_turn::star_waiting(&ctx.pos, e).is_some() => {
+            // The Star of the Show question (`end_turn::star_answer`): no and yes.
+            l.try_kind(act::USE_SKILL, 0, SkillId::StarOfTheShow as i16);
+            l.try_kind(act::USE_SKILL, 1, SkillId::StarOfTheShow as i16);
         }
         StepId::EndTurn => {
             // The argue-the-call and bribe answers: nobody, one player, or a set of the

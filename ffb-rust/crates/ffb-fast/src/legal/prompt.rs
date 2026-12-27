@@ -272,6 +272,9 @@ pub fn decider(m: &Machine<Action>, pos: &Position) -> bool {
         StepId::Apothecary if e.phase & crate::steps::apothecary::PH_RAISE_ASKED != 0 => crate::steps::apothecary::result(e)
             .and_then(|i| owner(pos, i.defender))
             .map_or(home, |h| !h),
+        // The apothecaries dialog of the multiple block: the step's team (the acting team's or
+        // the other's).
+        StepId::ApothecaryMultiple => crate::steps::multi_block::apothecary_multiple::team_home(pos, e),
         // The apothecary dialog names the injured player.
         StepId::Apothecary => crate::steps::apothecary::result(e)
             .and_then(|i| owner(pos, i.defender))
@@ -352,6 +355,10 @@ pub fn decider(m: &Machine<Action>, pos: &Position) -> bool {
             crate::steps::buy_inducements::AWAY => false,
             _ => home,
         },
+        // The Star of the Show question: the scorer's coach (DialogSkillUseParameter).
+        StepId::EndTurn if crate::steps::end_turn::star_waiting(pos, e).is_some() => {
+            crate::steps::end_turn::star_waiting(pos, e).and_then(|s| owner(pos, s)).unwrap_or(home)
+        }
         // `secret_weapon_gates`: argue the call away, home, then the bribes away, home.
         StepId::EndTurn => {
             use crate::steps::end_turn::{PH_ARGUE_AWAY, PH_ARGUE_HOME, PH_BRIBES_AWAY};
@@ -419,7 +426,8 @@ fn kind_of(e: &Entry, pos: &Position) -> PromptKind {
         S::Pushback => PromptKind::Pushback,
         S::Followup => PromptKind::FollowUp,
         S::Intercept => PromptKind::Interception,
-        S::Apothecary => PromptKind::Apothecary,
+        S::Apothecary | S::ApothecaryMultiple => PromptKind::Apothecary,
+        S::EndTurn if crate::steps::end_turn::star_waiting(pos, e).is_some() => PromptKind::SkillUse,
         S::Bribes | S::EndTurn => PromptKind::Bribe,
         S::Mvp => PromptKind::Mvp,
         S::GoForIt
@@ -466,6 +474,9 @@ fn subject_of(e: &Entry, pos: &Position, k: PromptKind) -> Slot {
     match e.step {
         StepId::Apothecary => crate::steps::apothecary::result(e).map_or(NO_SLOT, |i| i.defender),
         StepId::Intercept => pos.g.thrower,
+        // The apothecaries dialog may name several players: the first of the step's results.
+        StepId::ApothecaryMultiple => crate::steps::multi_block::apothecary_multiple::result(e, 0).map_or(NO_SLOT, |i| i.defender),
+        StepId::EndTurn if k == PromptKind::SkillUse => crate::steps::end_turn::star_waiting(pos, e).unwrap_or(NO_SLOT),
         StepId::Pass | StepId::HailMaryPass => {
             if pos.g.thrower != NO_SLOT {
                 pos.g.thrower

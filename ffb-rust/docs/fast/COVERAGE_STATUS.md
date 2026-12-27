@@ -6,6 +6,105 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-27 The reach, star and legal lanes merged into fast-core (m29)
+
+Merged on top of m28 (`99727e8ac`): `fast-core-start` (Catch of the Day, Blast It, Star of the
+Show, the zap of a player with prayer temporaries, the mercenary's Intensive Training),
+`fast-core-ind` (the Jump free-modifier dialog and declared Bounding Leap, the Swift Twins
+partner pass, the chainsaw for SPP, the Trickster pick-up in a block, Cannoneer on long passes
+only), `fast-core-legal` (legal round 5, `Game::decider()` / `Game::prompt()`, list tuning).
+
+Checked by reading:
+- `injury::handle_chainsaw` (the one textual conflict): fast-core's `ball_and_chain_props`
+  (a Ball & Chain defender rolls armour; the type places no failed armour prone) with the star
+  lane's `chainsaw_type` in `unused_modification`. `InjuryTypeChainsawForSpp` rolls exactly as
+  `InjuryTypeChainsaw` (+3 armour unless Iron Hard Skin, `failed_armour_places_prone` false,
+  the chainsaw injury modifiers), so the pairing holds for both types. The dropped
+  `plain_but_chainsaw` guard is covered by `ball_and_chain_props`. `handle_chainsaw_modified`
+  already had the same pairing; the "for SPP" type is no Old Pro type (`itype::OTHER`), so it
+  falls through to `handle_chainsaw`.
+- `players.rs`: `derive` copies `from.raise` whole, so a derived table keeps `temps`,
+  `zap_plain`, `zap_slot` / `zap_orig` and the hires (`merc_drop` / `merc_keep`).
+  `TableX::same` compares `raise` with the derived `PartialEq`, so it covers all of them, and
+  `tandem` is a `PlayerData` field in `t`. `content_hash` hashes a subset only: equal tables
+  still hash equal. A zap in a granted table is refused (`remade` / `unzapped` refuse a grant).
+  That is conservative, never a parity break.
+- `init_selecting`: the parked thrower's CLIENT_PASS checks range with `pass_distance`, and
+  `find_passing_distance` returns PASS_TO_PARTNER only for a pass already in range. The two
+  agree, and the distance itself is published by the pass steps.
+- data25 regenerated (`fast-bench --gen-data25`): unchanged apart from line endings;
+  `start_gen`'s up-to-date test passes.
+
+Fixed (legal and decider only, no step code changed):
+- **The Star of the Show question was not in the legal list.** StepEndTurn's wait listed only
+  argue and bribe answers, and the decider gave the away coach by the phase bits. New
+  `end_turn::star_waiting`. The list now holds USE_SKILL StarOfTheShow no / yes; the decider
+  is the scorer's coach; the prompt kind is SkillUse, about the scorer.
+- **StepApothecaryMultiple's dialog had no list** (`--legal` skill_dir: one agent miss,
+  ACKNOWLEDGE, and one DECIDER mismatch). The list now holds USE_APOTHECARY yes / no for the
+  step's injured players (every slot in the oracle) and ACKNOWLEDGE. The decider is the step's
+  team (`apothecary_multiple::team_home`, now public); the prompt kind is Apothecary.
+
+Conversion key `955629022686dde5` (was `97fcf4599a269993`): every recording was reconverted.
+Each set ran with `--ledger --cache D:/ffb_fast/cache2 --threads 5 --agent both` and its own
+flags: bias, forced `--coverage-bias 1`; inducement, forced2, options2 `--coverage-bias 1
+--inducement-cash 2000000`; inducement_same also `--hire-same-star`. Result: 0 differences and
+0 panics in every set.
+
+| set | games | OUTs m28 | OUTs m29 |
+|---|---|---|---|
+| full | 13,612 | 0 | 0 |
+| bias | 492 | 0 | 0 |
+| skill_dir | 862 | 1 (Jump) | 0 |
+| options | 1,000 | 0 | 0 |
+| star | 6,560 | 37 | 9 (RightStuff 8, Jump 1) |
+| inducement | 200 | 5 | 1 (TrapDoor) |
+| inducement_same | 20 | 1 | 1 (TrapDoor) |
+| forced | 720 | 2 | 2 (LookIntoMyEyes 2) |
+| forced2 | 760 | 33 | 8 (Tentacles 4, LookIntoMyEyes 2, EndPassing, TrapDoor) |
+| options2 | 280 | 9 | 5 (ThrowARock 2, ApothecaryMultiple 2, DropFallingPlayers) |
+
+Ledger (`m29_ledger.tsv`):
+- steps 166 / 178
+- skills 152 / 176
+- options 102 / 103
+- stars 63 / 63
+- inducements 16 / 17
+- prayers 16 / 16
+- kick-off results 11 / 11
+- prompts never native: 0 of 88
+
+Other checks:
+- **Stand-alone full matrix** (`m29_standalone_full`): 13,612 games, 0 differences, 0 OUTs,
+  0 panics, 123 stops.
+- **`--cache-confirm` on inducement_same**: 20 confirmed, 0 mismatches.
+- **`--legal` on skill_dir** (live, `m29_legal_skill_dir2`, after the two fixes): 655,604
+  decisions, sound refused 0, sound unported 7 (InitMoving). One agent miss: the old
+  Fumblerooskie declaration at InitSelecting (declared), the same as the legal lane's.
+  DECIDER: 655,604 checks, 5 mismatches, all the documented MoveDodge Arm Bar. BLOCKDICE:
+  12,867 checks, 0 mismatches.
+- **`--legal-oracle` on skill_dir** (`m29_oracle_skill_dir`): 655,160 checks, 655,153 equal,
+  0 missing, extra refused 0, extra unported 7.
+- **Decider live check on `k1_scope.txt`** (`m29_decider_scope`, 400 games): 308,488 checks,
+  0 mismatches; BLOCKDICE 6,036, 0 mismatches; 0 differences.
+- **Engine self-play** (`m29_selfplay`, the 720 games of `f1_matchups18.txt`): 0 position
+  differences, 0 out of sync, 0 class A, 697 over, 22 class B.
+  - The other game, goblin v snotling 61087, ends with the engine without a prompt after an
+    agent-played composite Foul declaration. No listed code mapped to it, and the fast core
+    stayed in sync.
+
+Speed (×2, lineman v lineman, seeds 1-20, ×100, `--verify-fastpath`):
+
+| run | apply_mean | engine alone_mean | ratio |
+|---|---|---|---|
+| 1 | 263.4 ns | 118.2 µs | 449 |
+| 2 | 262.1 ns | 117.0 µs | 446 |
+
+- FASTPATH 87.5 %, 0 mismatches.
+- Sizes unchanged: Position 4,520, Machine 3,368, Ctx 4,648.
+- The engine side is 50-85 % slower than in m28 (77.2 / 63.3 µs), and the fast side slowed
+  with it. These figures were taken on a loaded machine; measure again on a quiet one.
+
 ## 12-26 Grants on any table, the parked thrower's CLIENT_PASS, the chainsaw on Ball & Chain (m28)
 
 Grants on a raised table: `players::derive(from, Change, keep)` builds the table one change

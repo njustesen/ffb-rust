@@ -544,6 +544,18 @@ fn star_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     rest(ctx, e, fx, s, true, scorer)
 }
 
+/// The scorer the waiting step asks the Star of the Show question (`command`'s first arm: the
+/// touchdown kept, no answer yet, nothing pushed), for the legal lists and the decider (the
+/// engine's DialogSkillUseParameter names him: his coach answers). `None`: no such wait.
+pub fn star_waiting(pos: &Position, e: &Entry) -> Option<Slot> {
+    let s = state_of(e);
+    if s.next_sequence_pushed || s.touchdown != Some(true) || s.star.is_some() || s.within {
+        return None;
+    }
+    let scorer = pos.board.player_at(pos.g.ball);
+    (scorer != NO_SLOT && (scorer as usize) < crate::board::SLOTS).then_some(scorer)
+}
+
 /// `execute_step` after the Star of the Show question: the turn ends, the next sequence.
 fn rest<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, mut s: State, touchdown: bool, scorer: Slot) -> Flow {
     let pos = &mut ctx.pos;
