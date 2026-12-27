@@ -849,6 +849,17 @@ impl<D: Dice + Clone> Lister<'_, D> {
         self.buf.n = kept;
     }
 
+    /// [`Lister::put_kind`] of a slot-form kind (ACTIVATE, ACTIVATE_BLOCK, ACTIVATE_WITH_TARGET:
+    /// a player on the pitch in `slot`, `sq` and `arg` its other fields), the code written
+    /// directly (debug builds check it against [`encode`]).
+    #[inline(always)]
+    fn put_slot(&mut self, kind: u8, slot: Slot, sq: u32, arg: u32, a: i16, b: i16) {
+        let c = slot_form(kind, slot as u32, sq, arg);
+        debug_assert_eq!(Some(c), encode(&Action::new(kind, a, b)), "put_slot {kind} {a} {b}");
+        let _ = (a, b);
+        self.put(c);
+    }
+
     /// Lists `kind(a, b)` without a trial.
     #[inline]
     fn put_kind(&mut self, kind: u8, a: i16, b: i16) {
@@ -1348,6 +1359,22 @@ impl<D: Dice + Clone> Lister<'_, D> {
             }
             out
         };
+        // The declarations the turn's limits allow a player who is not acting (read once).
+        let team_allowed = declarable_mask(pos, NO_SLOT, move_only);
+        // The players on the pitch of the team that is not playing who can be blocked.
+        let blockable_idle = {
+            let idle = if pos.g.home_playing { !((1u64 << TEAM_SLOTS) - 1) } else { (1u64 << TEAM_SLOTS) - 1 };
+            let mut bits = on & idle;
+            let mut out = 0u64;
+            while bits != 0 {
+                let t = bits.trailing_zeros() as u8;
+                bits &= bits - 1;
+                if pos.board.state(t).is_some_and(|s| s.can_be_blocked()) {
+                    out |= 1 << t;
+                }
+            }
+            out
+        };
         // (`on_pitch` holds for the bits of `on` only: the other slots are skipped.)
         let mut on_left = on;
         while on_left != 0 {
@@ -1383,9 +1410,6 @@ impl<D: Dice + Clone> Lister<'_, D> {
                 && pos.turn[!pos.g.home_playing as usize].turn_nr <= 6
                 && crate::select::has_ball(pos, slot)
                 && crate::select::is_considered_stalling(pos, slot).unwrap_or(true);
-            // (Read only where a rule needs it: `has_block_target` walks every slot.)
-            let mut target_near_at: Option<bool> = None;
-            let mut target_near = || *target_near_at.get_or_insert_with(|| crate::steps::init_blocking::has_block_target(pos, slot));
             let others = on & !(1u64 << slot);
             let home_bits = (1u64 << TEAM_SLOTS) - 1;
             let mates = others & if is_home_slot(slot) { home_bits } else { !home_bits };
@@ -1408,10 +1432,24 @@ impl<D: Dice + Clone> Lister<'_, D> {
                 }
                 (n1, n2)
             };
-            for &a in DECLARABLE {
-                if !crate::limits::allows(pos, slot, Some(a)) || (move_only && a != PlayerAction::Move) {
-                    continue;
-                }
+            // `init_blocking::has_block_target` by the masks: a player of the team that is not
+            // playing, next to him, who can be blocked.
+            let target_near_v = near1 & blockable_idle != 0;
+            debug_assert_eq!(target_near_v, crate::steps::init_blocking::has_block_target(pos, slot));
+            let target_near = || target_near_v;
+            // The declarations `limits::allows` lets him make: the team's set ([`declarable_mask`])
+            // but for the acting player and a player with a second foul, whom `allows` reads
+            // himself.
+            let allowed = if slot == pos.acting.slot || pos.players[slot as usize].has_prop(prop::ALLOWS_ADDITIONAL_FOUL) {
+                declarable_mask(pos, slot, move_only)
+            } else {
+                team_allowed
+            };
+            debug_assert_eq!(allowed, declarable_mask(pos, slot, move_only));
+            let mut left = allowed;
+            while left != 0 {
+                let a = DECLARABLE[left.trailing_zeros() as usize];
+                left &= left - 1;
                 // Re-declaring a declared MOVE changes nothing (but a declared jump, which it
                 // takes back).
                 if a == PlayerAction::Move
@@ -1463,7 +1501,7 @@ impl<D: Dice + Clone> Lister<'_, D> {
                             if matches!(a, PlayerAction::TheFlashingBlade | PlayerAction::KickEmBlock | PlayerAction::ViciousVines) {
                                 self.try_kind(act::ACTIVATE_WITH_TARGET, slot as i16, a as i16 | (t as i16) << 8);
                             } else {
-                                self.put_kind(act::ACTIVATE_WITH_TARGET, slot as i16, a as i16 | (t as i16) << 8);
+                                self.put_slot(act::ACTIVATE_WITH_TARGET, slot, t as u32, a as u32, slot as i16, a as i16 | (t as i16) << 8);
                             }
                         }
                     }
@@ -1542,7 +1580,7 @@ impl<D: Dice + Clone> Lister<'_, D> {
                     _ => true,
                 };
                 if taken {
-                    self.put_kind(act::ACTIVATE, slot as i16, a as i16);
+                    self.put_slot(act::ACTIVATE, slot, 0, a as u32, slot as i16, a as i16);
                 }
             }
             if move_only {
@@ -1551,7 +1589,7 @@ impl<D: Dice + Clone> Lister<'_, D> {
             if crate::limits::allows(pos, slot, Some(PlayerAction::Block)) {
                 // The block without a defender: no stand-up (STANDING_UP is cleared).
                 if declared || pass_state || staller || target_near() {
-                    self.put_kind(act::ACTIVATE_BLOCK, slot as i16, crate::steps::NO_PLAYER);
+                    self.put_slot(act::ACTIVATE_BLOCK, slot, 0, NONE9, slot as i16, crate::steps::NO_PLAYER);
                 }
                 // The block with its defender: a standing opponent next to him (`block_target`
                 // holds an opponent on the pitch: only those bits are read).
@@ -1560,7 +1598,7 @@ impl<D: Dice + Clone> Lister<'_, D> {
                     let t = opp.trailing_zeros() as u8;
                     opp &= opp - 1;
                     if block_target(pos, slot, t) {
-                        self.put_kind(act::ACTIVATE_BLOCK, slot as i16, t as i16);
+                        self.put_slot(act::ACTIVATE_BLOCK, slot, 0, t as u32, slot as i16, t as i16);
                     }
                 }
             }
@@ -1931,6 +1969,20 @@ const DECLARABLE: &[PlayerAction] = &[
     // Look Into My Eyes (12-27, reach lane's port): its skill declaration, tried.
     PlayerAction::LookIntoMyEyes,
 ];
+
+/// Bit `i`: `DECLARABLE[i]` is allowed to `slot` by `limits::allows` (and is MOVE in a
+/// move-only turn).
+#[inline]
+fn declarable_mask(pos: &Position, slot: Slot, move_only: bool) -> u64 {
+    let mut m = 0u64;
+    for (i, &a) in DECLARABLE.iter().enumerate() {
+        if crate::limits::allows(pos, slot, Some(a)) && !(move_only && a != PlayerAction::Move) {
+            m |= 1 << i;
+        }
+    }
+    m
+}
+const _: () = assert!(DECLARABLE.len() <= 64);
 
 /// The declarations that have a composite form with a target player: `Some(true)` when the
 /// target is a team-mate, `Some(false)` an opponent.

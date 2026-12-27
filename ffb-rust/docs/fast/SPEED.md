@@ -9,6 +9,198 @@ runs on the same code, so read the ratios and the per-kind rows, not the absolut
 Executables (kept under `D:/ffb_fast/runs_start/`): `p1_bench_A.exe` is m31 as merged,
 `p1_bench_F.exe` is the kept state. `B` to `E` are the intermediate builds named below.
 
+## State at m35 (12-27, exe `D:/ffb_fast/m35.exe`; round 5 below)
+
+fast-core at m34 plus round 5 (the `legal.rs` activation masks and the bench's copy
+measurement). Sizes unchanged: Position 3,496 B, Machine 3,368 B, Ctx 3,624 B. No other run of
+mine during the timings. A = m34's code (`D:/ffb_fast/runs/m35_A.exe`), M = m35, P = the
+optional PGO build of m35 (`D:/ffb_fast/pgo35/fast-bench-pgo.exe`, see round 5 item 5). The
+self-play rows ran in the order A M P, then P M A; each cell gives the two runs.
+
+| measure (one thread unless said) | lineman v lineman | k1_scope |
+|---|---|---|
+| `legal()` hot (`legal_hot_ns`, TOTAL), A → M | 4,912 / 4,852 → **4,488 / 4,455** (−8.4 %) | 8,127 / 7,934 → **7,450 / 7,500** (−6.9 %) |
+| InitSelecting (select) `legal_hot_ns`, A → M | 4,112 / 4,065 → 2,263 / 2,254 (−45 %) | 5,251 / 5,138 → 3,197 / 3,199 (−38 %) |
+| ns per self-play decision (start + legal + pick + apply), A → M | 9,161 / 8,861 → **8,502 / 8,614** (−5.0 %) | 13,190 / 12,655 → **12,169 / 12,272** (−5.4 %) |
+| same, P (PGO) | 7,709 / 7,736 (−9.8 % against M) | 11,749 / 11,709 (−4.0 % against M) |
+| games/s, self-play with `legal()`, M / P | 496.5, 490.0 / 547.6, 545.7 | 368.7, 365.6 / 381.9, 383.2 |
+| apply, listed-code self-play, hot (`apply_hot_ns`), M / P | 327 / 329 ; 310 / 300 | 344 / 345 ; 312 / 309 |
+| copy, hot (`copy_ns`, now batched), M | 38 / 42 ns | 37 / 37 ns |
+| hash, hot (`hash_ns`), M / P | 233 / 236 ; 256 / 246 ns | 239 / 239 ; 249 / 250 ns |
+| apply, engine-agent mix (`--speed`, `apply_mean`), M / P | 124.1 / 91.0 ns | 140.2 ns (M) |
+| copy, engine-agent mix, M | 44.4 ns | 43.4 ns |
+| existing engine, same decisions (`alone_mean`), M run / P run | 66,102 / 56,540 ns | 68,545 ns |
+| **ratio** existing engine / fast apply, same run | **532.7** (M build), 621.6 (P build: both sides PGO-built) | **489.0** |
+| self-play decisions/s, `--scaling` lineman `--reps 50`, M: 1 / 2 / 4 / 8 / 16 threads | 119,125 / 223,525 / 426,520 / 674,820 / 891,996 | |
+| efficiency | 1.00 / 0.94 / 0.90 / 0.71 / 0.47 | |
+
+Targets of the task (lineman under 3 µs, k1_scope under 5 µs for `legal()`): **not met**
+(4.47 / 7.48 µs). What is left is in round 5 item 1.
+
+Java was not run (never allowed in this lane): there is no Java figure.
+
+Outputs: `D:/ffb_fast/runs/m35_t_{lin,k1}_{A,M,P}{1,2}` (selfplay.txt), `m35_scaling`,
+`m35_scal_B2`, `m35_proc2_*`, `m35_proc8_*`; `--speed` printed only.
+
+## Round 5 (12-27, m35): the activation masks, scaling, copy, PGO
+
+One change at a time, each measured against A (m34's code) back to back; parity after the
+kept change (below). Executables: `D:/ffb_fast/runs/m35_A.exe` (m34 code), `m35_B.exe`
+(the masks, before the bench's copy fix), `D:/ffb_fast/m35.exe` (frozen).
+
+### 1. `legal()` cost
+
+**Where a trial draws its first die.** A test-only probe
+(`legal_selfplay::tests::probe_where_a_trial_draws_its_first_die`, ignored; `FFB_PROBE_*`
+env) runs every listed code of every decision of lineman games on a copy, through a wrapper
+rule set that records the step and the work before and after the first die (release, per
+code):
+
+| kind | ns / code | steps before the first die | ns after the die, per rolled code | first-die steps |
+|---|---|---|---|---|
+| InitBlocking | 1,259 | 34.3 | 10 | BlockRoll (every code) |
+| BlockRoll | 186 | 1.4 | 712 | BlockRoll, DropFallingPlayers |
+| InitSelecting (declared) | 4,035 | 120 | 1,937 | MoveDodge, GoForIt, BlockRoll, Foul |
+| InitMoving (jumping) | 1,557 | 19 | 1,168 | Pass, Jump |
+| InitPassing | 1,347 | 29 | 971 | Pass |
+
+- InitBlocking, the costliest trial kind in lineman self-play, draws its die *last*: its 34
+  steps (45 parameter publishes) all run before BlockRoll rolls, and the run waits 10 ns
+  after. Stopping at the first die saves nothing there.
+- Where a die is followed by work (BlockRoll's re-roll codes, the declared kinds, the passes),
+  what follows is injury, apothecary, scatter, catch and landing chains. `Flow::Unported`
+  is reachable from about 1,000 sites in those steps, so "no unported step can follow" has no
+  per-step static answer: an "all successors ported" table would be false for nearly every
+  step that rolls. A trial that stopped at the die would turn today's exact unported
+  exclusion into the direct MOVE arm's "sound unported" (counted, not excluded), which the
+  lists must not do. **Not done**, as in round 4.
+
+**What was done: the activation masks, part 2** (`legal.rs` `activations_direct`; not in a
+cache key). The section probe (ticks per select code, temporary, removed) put 55 of the 75
+ns per code in the per-player loop over the 35 declarations:
+- `declarable_mask`: which declarations `limits::allows` lets a player make, read once per
+  decision for the team (`allows` reads the slot only for the acting player and for a player
+  with a second foul (`ALLOWS_ADDITIONAL_FOUL`); those two get their own mask). The loop walks
+  the mask's bits in `DECLARABLE` order, so the code order is unchanged.
+- `has_block_target` from masks: the blockable opponents on the pitch once per decision, and
+  per player `near1 & blockable`.
+- `put_slot`: the ACTIVATE / ACTIVATE_BLOCK / ACTIVATE_WITH_TARGET codes are written with
+  `slot_form` directly instead of building an `Action` (64-byte path) and `encode`.
+- Debug builds assert each against the old reader (`declarable_mask(pos, slot, ..)`,
+  `has_block_target`, `encode`). The debug ffb-fast tests and debug self-play of k1_scope
+  (200 games), f1_matchups18 (720) and skill_dir (431) ran with every assert on: no failure,
+  and the same games, ends and decisions as A (the lists are identical, so the random picks
+  are).
+
+Section probe: 55 → 26 ns per code in the declaration loop. Measured A → B, back to back:
+lineman `legal_hot` 4,843 → 4,440 (select 4,109 → 2,317); k1_scope 8,024 → 7,531 (select
+5,242 → 3,286). The m35 table above repeats it with the frozen exe.
+
+Not done (measured, too small or not exact): the `move_squares_into` hunk (about 40 ns of a
+19 µs InitMoving list); the jump-route trials at InitMoving (every route after a jump is
+tried, 3.2 µs each, 4.8 a decision on average; their cost is the run after the jump die,
+same argument as above); InitThrowTeamMate (41-44 % of k1_scope's `legal()`, 53.6 rolled
+trials of 1.35 µs from the round 4 snapshot).
+
+### 2. Multi-square fast path for blitz moves
+
+Not done in this round (time went to item 1 and the parity runs). `--verify-fastpath` still
+shows `NotMoveDeclaration` for every blitz activation (0.65 % of lineman decisions in the
+engine-agent mix). In listed-code self-play 53 of 65 multi-square MOVE codes are blitz or
+other moves (round 3), so this is the next apply item.
+
+### 3. Copy and hash
+
+- **Copy 129 ns in self-play against 46 ns in `--speed`: a measurement artefact.** The
+  self-play column was one `Instant` pair around a single `copy_from`. On Windows `Instant`
+  is QPC (100 ns ticks, about 20-30 ns a call), so a 40 ns copy read as 115-200 ns. The column
+  now takes the fastest of four batches of eight copies (`legal_selfplay.rs`, the bench only):
+  **37-42 ns**, the same as `--speed`'s 43-44 ns. No engine change was needed.
+- **Hash** (222-239 ns hot): not changed. An incremental (Zobrist) hash would need every
+  setter of every hashed field (board, acting, turn data, stack entries, move squares, pass
+  block, scalars) to update it, and the stack payload words change on nearly every step; it
+  cannot be proved equal in the time here without slowing apply. A faster full pass was tried
+  in round 1 (no measurable win). Left as it is.
+
+### 4. Scaling
+
+`--scaling` lineman, `--reps 100` (about 4 s a thread count), exe B:
+
+| threads | decisions/s | per thread | efficiency |
+|---|---|---|---|
+| 1 | 120,089 | 120,089 | 1.00 |
+| 2 | 207,396 | 103,698 | 0.86 |
+| 4 | 385,303 | 96,326 | 0.80 |
+| 8 | 657,091 | 82,136 | 0.68 |
+| 16 | 849,972 | 53,123 | 0.44 |
+
+Independent processes, one thread each, started together (same exe, same work):
+- 2 processes: 104,962 and 104,886 decisions/s each = **0.87** of one alone (2 threads: 0.86);
+- 8 processes: 87,300-89,975 each, mean 88,700 = **0.74** (8 threads: 0.68-0.71).
+
+So the loss is the machine, not shared state in the process: two separate processes lose the
+same 13 % as two threads. The CPU is an i7-10700KF (8 cores, 16 logical, 16 MB L3): turbo
+falls from 5.1 GHz (1-2 cores) to about 4.7 GHz all-core, and the cores share the L3 and the
+memory bus. At 16 threads two threads share each core (SMT). The 3-6 % between 8 threads and
+8 processes is the threads' own share (the start's table store `keep_table` takes a mutex once
+a game, the allocator) and the processes' staggered start. Checked and not a cause: per-thread
+buffers are separate boxes (`Bufs`), the hot path has no atomics (`counters` is a feature, off),
+the `OnceLock`s are read-only after the first game. Nothing of ours to fix. (A pinned run with
+`start /affinity` hung in Git Bash and was stopped; the process comparison answers the
+question without it.)
+
+### 5. PGO (optional, documented, not the default)
+
+`docs/fast/tools/pgo_build.py` (`python -I docs/fast/tools/pgo_build.py --work DIR [--jobs N]
+[--k1 FILE --k1-teams DIR]`):
+1. builds fast-bench with `-Cprofile-generate` (the msvc toolchain) into `DIR/target_gen`;
+2. runs the training set: lineman self-play 1-20 `--reps 3`, the k1_scope self-play, lineman
+   `--speed --reps 3`;
+3. merges the profiles with `llvm-profdata` from any installed toolchain's llvm-tools (here
+   the windows-gnu toolchain's; both are rustc 1.95.0 / LLVM 22.1.2);
+4. builds with `-Cprofile-use` into `DIR/target_use` and copies `DIR/fast-bench-pgo.exe`.
+
+It changes no file of either cache key. The PGO exe's RUSTFLAGS are part of the slow key, so
+it cannot read cache2; it was checked with the runs that need no cache.
+
+Built as `D:/ffb_fast/pgo35/fast-bench-pgo.exe` from the m35 sources. Gain against M (the m35
+table): self-play −9.8 % (lineman) and −4.0 % (k1_scope) per decision; engine-agent apply
+124.1 → 91.0 ns (−27 %). The hash is 5-10 % slower under PGO and the `--kinds` `legal_hot` of
+the select kind is higher (3.3 µs against 2.3 µs; the training's select decisions weigh less
+than the timed ones), so the gain is in the apply and the trials, not everywhere.
+
+Parity of the PGO exe: `--verify-fastpath` lineman 18,885 decisions, 0 mismatches, 0
+differences, fast path 87.5 %; engine self-play k1_scope 200 games, 42,296 decisions, 0
+differences (m35: the same 42,296); f1_matchups18 720 games, 151,930 decisions, 0 differences
+(m35: the same).
+
+### Parity of the kept state (exe `D:/ffb_fast/m35.exe`)
+
+- Tests: ffb-fast 1,514 passed, 6 ignored, plus 3 source checks (debug and release);
+  ffb-fast-bridge 109 passed, 7 ignored (the new probe), plus 2 (debug); ffb-fast-io and
+  ffb-fast-start 10 passed, 1 ignored (debug and release).
+- The eleven sets from `D:/ffb_fast/cache2` (`--diff --ledger --cache-only --threads 12
+  --agent both`, each set's flags: bias and forced `--coverage-bias 1`; inducement, forced2,
+  options2, forced3 `--coverage-bias 1 --inducement-cash 2000000`; inducement_same also
+  `--hire-same-star`; output `D:/ffb_fast/runs/m35_<set>`): every set 0 differences, 0
+  panics, 0 OUTs, 100 % hits, 0 recorded, 0 reconverted, 0 failed; games, decisions and stops
+  equal to m34 (full 13,612 / 10,310,090 / 123; star 6,560 / 4,994,937 / 68 with the 4
+  no-prompt games; skill_dir 862 / 655,604 / 38; options 1,000 / 762,361; bias 492 / 339,903;
+  forced 720 / 497,443; forced2 760 / 534,282; options2 280 / 228,187; forced3 460 / 328,688;
+  inducement 200 / 149,218; inducement_same 20 / 14,177). Keys unchanged (m34's).
+- `--legal` (cache): skill_dir 0 agent misses, 0 sound refused, 7 sound unported, sound_ok
+  223,128,549; full 0 / 0 / 161, sound_ok 3,628,221,775 (wall 592 s). Both equal to m34.
+- `--legal-oracle` skill_dir: 655,160 checks, 655,153 equal, 0 missing, 0 extra refused, 7
+  extra unported.
+- `--legal-dialog` (live): 0 off-dialog rows on k1_scope, skill_dir and star slice 300; the
+  agent's own off-dialog answers 5 / 34 / 19 and the decider mismatches 1,073 / 1,726 / 1,912,
+  all as m34.
+- Engine self-play (`--legal-engine-selfplay --no-cache --agent random`): a 151,930, b
+  153,699, c 152,579 decisions, 0 differences (m34's counts).
+- `--speed --verify-fastpath`: 0 differences and 0 mismatches on lineman (18,885, 87.5 %),
+  the nurgle_sk mirror (9,548, 82.6 %) and the star games (108,986, 6.9 %, `unconfirmed=1` as
+  m34).
+
 ## State at m34 (12-27, exe `D:/ffb_fast/m34.exe`)
 
 The m34 build (fast-core after the merge of `origin/fast-core-start`, the `unsaved_json` loads

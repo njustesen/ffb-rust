@@ -297,9 +297,17 @@ fn kinds_game(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed: 
                 ms_ns = ms_ns.min(t.elapsed().as_nanos() / 4);
             }
         }
-        let t1 = Instant::now();
-        copy.copy_from(std::hint::black_box(&g));
-        let copy_ns = t1.elapsed().as_nanos();
+        // The copy of the decision's game, hot: the fastest of four batches of eight (m35: one
+        // `Instant` pair around a single copy read 130-140 ns, most of it the clock's own cost
+        // and its 100 ns steps on Windows; the batches give the copy's own 40-50 ns).
+        let mut copy_ns = u128::MAX;
+        for _ in 0..4 {
+            let t1 = Instant::now();
+            for _ in 0..8 {
+                std::hint::black_box(&mut copy).copy_from(std::hint::black_box(&g));
+            }
+            copy_ns = copy_ns.min(t1.elapsed().as_nanos() / 8);
+        }
         // A trial of the picked command, and the comparison of two equal games, hot. The
         // list again, hot (the fastest of four).
         let (mut trial_ns, mut cmp_ns, mut legal_hot_ns) = (u128::MAX, u128::MAX, u128::MAX);
@@ -727,6 +735,190 @@ mod tests {
             );
             for e in g.machine().stack.entries() {
                 eprintln!("  stack {:?} phase {} p {:?}", e.step, e.phase, e.p);
+            }
+        }
+    }
+
+    /// F15 round 5 probe (m35): for every listed code at the decisions of random self-play games,
+    /// the code run by the step machine alone on a copy (no shortcut, no tail), with the step
+    /// after which the first die was drawn, the steps run after it and the time on each side.
+    /// `FFB_PROBE_TEAMS` (a teams dir), `FFB_PROBE_HOME` / `FFB_PROBE_AWAY`, `FFB_PROBE_SEEDS`
+    /// (`a-b`, default 1-20).
+    #[test]
+    #[ignore]
+    fn probe_where_a_trial_draws_its_first_die() {
+        use ffb_fast::dice::{Dice, SeededDice};
+        use ffb_fast::game::Status as GameStatus;
+        use ffb_fast::legal::selfplay::{pick_at, Rng};
+        use ffb_fast::legal::Status;
+        use ffb_fast::machine::{Flow, Fx, Halt, Machine, Param, Recv, Steps};
+        use ffb_fast::rules::{Action, Bb25, Ctx};
+        use ffb_fast::stack::Entry;
+        use std::cell::Cell;
+        thread_local! {
+            static BASE: Cell<u64> = const { Cell::new(0) };
+            static DIE_AT: Cell<u64> = const { Cell::new(0) };
+            static DIE_STEP: Cell<u16> = const { Cell::new(u16::MAX) };
+            static AFTER: Cell<u32> = const { Cell::new(0) };
+            static BEFORE: Cell<u32> = const { Cell::new(0) };
+        }
+        fn note(calls: u64, step: StepId) {
+            if DIE_STEP.with(|d| d.get()) == u16::MAX {
+                BEFORE.with(|b| b.set(b.get() + 1));
+                if calls != BASE.with(|b| b.get()) {
+                    DIE_STEP.with(|d| d.set(step as u16));
+                    DIE_AT.with(|d| d.set(tsc()));
+                }
+            } else {
+                AFTER.with(|a| a.set(a.get() + 1));
+            }
+        }
+        struct P<D>(std::marker::PhantomData<D>);
+        impl<D: Dice> Steps for P<D> {
+            type Ctx = Ctx<D>;
+            type Action = Action;
+            fn ported(step: StepId) -> bool {
+                <Bb25<D> as Steps>::ported(step)
+            }
+            fn start(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+                let f = <Bb25<D> as Steps>::start(ctx, e, fx);
+                note(ctx.dice.main_calls(), e.step);
+                f
+            }
+            fn command(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+                let f = <Bb25<D> as Steps>::command(ctx, e, a, fx);
+                note(ctx.dice.main_calls(), e.step);
+                f
+            }
+            fn set_param(ctx: &mut Ctx<D>, e: &mut Entry, p: &Param) -> Recv {
+                <Bb25<D> as Steps>::set_param(ctx, e, p)
+            }
+            fn takes(step: StepId, key: ffb_fast::enums::ParamKey) -> bool {
+                <Bb25<D> as Steps>::takes(step, key)
+            }
+            fn on_push(ctx: &mut Ctx<D>, seq: &[Entry]) {
+                <Bb25<D> as Steps>::on_push(ctx, seq)
+            }
+            fn finished(ctx: &Ctx<D>) -> bool {
+                <Bb25<D> as Steps>::finished(ctx)
+            }
+        }
+        #[derive(Default)]
+        struct Row {
+            trials: u64,
+            rolled: u64,
+            unported: u64,
+            unported_after_die: u64,
+            ticks: u64,
+            ticks_after: u64,
+            before: u64,
+            after: u64,
+            die_steps: BTreeMap<String, u64>,
+            counts: [u64; ffb_fast::counters::N],
+        }
+        let teams = std::env::var("FFB_PROBE_TEAMS").ok();
+        let side = |var: &str, s: &str| match (std::env::var(var), &teams) {
+            (Ok(n), Some(dir)) => ffb_fast_io::team(&n, s, &[std::path::PathBuf::from(dir)], None).expect("team"),
+            (Ok(n), None) => team(&n, s),
+            _ => TeamSpec::lineman(s, "lineman"),
+        };
+        let (home, away) = (side("FFB_PROBE_HOME", "home"), side("FFB_PROBE_AWAY", "away"));
+        let seeds = std::env::var("FFB_PROBE_SEEDS").unwrap_or_else(|_| "1-20".into());
+        let (a, b) = seeds.split_once('-').unwrap();
+        let options = ffb_fast_start::data25::BASELINE_OPTIONS;
+        let mut b2 = Bufs::new();
+        let mut rows: BTreeMap<String, Row> = BTreeMap::new();
+        let mut fx = Box::new(Fx::new());
+        let mut m2 = Box::new(Machine::<Action>::new());
+        for seed in a.parse::<u64>().unwrap()..=b.parse::<u64>().unwrap() {
+            let Ok((mut g, _)) = ffb_fast_start::start_game(&home, &away, options, seed) else { continue };
+            let mut rng = Rng(seed ^ 0x5e1f_91a7);
+            for _ in 0..20_000 {
+                let step = match g.status() {
+                    GameStatus::Decision(d) => d.step,
+                    _ => break,
+                };
+                let dice_seed = rng.next();
+                let action = match g.legal(&mut b2.buf, &mut b2.s) {
+                    Status::Listed if b2.buf.n > 0 => {
+                        let code = pick_at(b2.buf.as_slice(), g.pos(), step, Pick::Guided, &mut rng);
+                        ffb_fast::legal::decode(code, &b2.buf)
+                    }
+                    Status::Unsupported(StepId::BuyInducements) => ffb_fast::rules::Action::new(ffb_fast::rules::act::BUY_NOTHING, 0, 0),
+                    _ => break,
+                };
+                let mut key = format!("{step:?}");
+                if step == StepId::InitSelecting {
+                    key.push_str(if g.pos().acting.slot == ffb_fast::board::NO_SLOT { " (select)" } else { " (declared)" });
+                }
+                if g.pos().acting.flag(ffb_fast::state::ap::JUMPING) {
+                    key.push_str(" jumping");
+                }
+                let r = rows.entry(key).or_default();
+                for &c in b2.buf.as_slice().iter().take(400) {
+                    let a = ffb_fast::legal::decode(c, &b2.buf);
+                    m2.copy_from(g.machine());
+                    let mut c2 = Ctx { pos: g.ctx().pos, dice: g.ctx().dice.clone(), path: g.ctx().path };
+                    BASE.with(|x| x.set(c2.dice.main_calls()));
+                    DIE_STEP.with(|d| d.set(u16::MAX));
+                    AFTER.with(|x| x.set(0));
+                    BEFORE.with(|x| x.set(0));
+                    let _ = ffb_fast::counters::take();
+                    let t0 = tsc();
+                    let h = m2.apply_generic::<P<SeededDice>>(&mut c2, a, &mut fx);
+                    let t1 = tsc();
+                    for (x, y) in r.counts.iter_mut().zip(ffb_fast::counters::take()) {
+                        *x += y;
+                    }
+                    r.trials += 1;
+                    r.ticks += t1 - t0;
+                    let die = DIE_STEP.with(|d| d.get());
+                    r.before += BEFORE.with(|x| x.get()) as u64;
+                    if matches!(h, Halt::Unported(_)) {
+                        r.unported += 1;
+                    }
+                    if die != u16::MAX {
+                        r.rolled += 1;
+                        r.ticks_after += t1 - DIE_AT.with(|d| d.get());
+                        r.after += AFTER.with(|x| x.get()) as u64;
+                        if matches!(h, Halt::Unported(_)) {
+                            r.unported_after_die += 1;
+                        }
+                        let name = StepId::ALL.iter().find(|s| **s as u16 == die).map(|s| format!("{s:?}")).unwrap_or_default();
+                        *r.die_steps.entry(name).or_default() += 1;
+                    }
+                }
+                *g.dice_mut() = SeededDice::new(dice_seed);
+                g.apply(action, &mut b2.fx);
+            }
+        }
+        let tpn = ticks_per_ns();
+        let mut v: Vec<_> = rows.iter().collect();
+        v.sort_by(|x, y| y.1.ticks.cmp(&x.1.ticks));
+        for (k, r) in v.iter().take(14) {
+            let mut ds: Vec<_> = r.die_steps.iter().collect();
+            ds.sort_by(|x, y| y.1.cmp(x.1));
+            eprintln!(
+                "PROBE {k}: codes {} rolled {} unported {} (after die {}) ns/code {:.0} ns after die/rolled {:.0} steps before {:.1} after/rolled {:.1} first-die steps {:?}",
+                r.trials,
+                r.rolled,
+                r.unported,
+                r.unported_after_die,
+                r.ticks as f64 / tpn / r.trials.max(1) as f64,
+                r.ticks_after as f64 / tpn / r.rolled.max(1) as f64,
+                r.before as f64 / r.trials.max(1) as f64,
+                r.after as f64 / r.rolled.max(1) as f64,
+                &ds[..ds.len().min(5)]
+            );
+            if ffb_fast::counters::ENABLED {
+                let per: Vec<String> = (0..ffb_fast::counters::N)
+                    .map(|i| {
+                        let v = r.counts[i] as f64 / r.trials.max(1) as f64;
+                        let v = if ffb_fast::counters::is_time(i) { v / tpn } else { v };
+                        format!("{}={v:.1}", ffb_fast::counters::NAMES[i])
+                    })
+                    .collect();
+                eprintln!("PROBE-COUNTS {k}: {}", per.join(" "));
             }
         }
     }
