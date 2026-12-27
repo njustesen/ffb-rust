@@ -56,8 +56,8 @@ pub const PREVENT: usize = 3;
 pub const SQUARES: usize = 4;
 
 pub const PHASE_NAMES: &[&str] = &["ASK", "SELECT", "PLACE", "DONE"];
-const ASK: i16 = 0;
-const SELECT: i16 = 1;
+pub(crate) const ASK: i16 = 0;
+pub(crate) const SELECT: i16 = 1;
 const PLACE: i16 = 2;
 const DONE: i16 = 3;
 

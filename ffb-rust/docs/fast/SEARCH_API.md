@@ -279,11 +279,13 @@ g.apply_code_own(&mut self, code: Code, buf: &LegalBuf, fx: &mut Fx) -> game::St
 - *Complete for the agents*: every answer the recorded agents gave is listed, except the misses
   `LEGAL_ACTIONS.md` explains (fast-core unported commands, the dialogs the fast state cannot
   tell apart).
-- *Dialog-bound*: at the waits the audit fixed (MoveDodge, GoForIt and the re-roll-only steps,
-  SelectBlitzTarget, the Pushback skill question) the list holds only what the wait's dialog
-  offers to the coach who is asked. At the other waits the list is still "what the step
-  accepts", and the audit table in `LEGAL_ACTIONS.md` names the waits where that is more than
-  the dialog. It is not yet true everywhere.
+- *Dialog-bound*: at the waits the audit fixed (round n1: MoveDodge, GoForIt and the
+  re-roll-only steps, SelectBlitzTarget, the Pushback skill question; round 2, 12-27:
+  Followup, Pass and HailMaryPass, RightStuff, Touchback, Shadowing, Tentacles,
+  AnimalSavagery, DivingTackle, the Diving Catch choice, the Pile Driver choice, Bribes,
+  PickUp, Trickster, PlaceBall, SteadyFooting) the list holds only what the wait's dialog
+  offers to the coach who is asked. The waits still wider than their dialog are listed below
+  and in `LEGAL_ACTIONS.md` ("The dialog rule, round 2").
 - *Not* a promise that every code is a rules-legal play. Where the dialog itself offers
   something the rules would not, the list follows the dialog:
   - **Weather Mage**: SELECT_WEATHER lists every weather; the rolled options are not kept.
@@ -306,10 +308,10 @@ g.apply_code_own(&mut self, code: Code, buf: &LegalBuf, fx: &mut Fx) -> game::St
     attacker could pick the defender's die (BLOCK_CHOICE = decline + the die of his choice).
     A search must treat BLOCK_CHOICE at this wait as the defender's answer: give it to the
     other coach (`prompt().block.chooser_home`), not to `decider()`. This needs a step bit in
-    `block_roll.rs` to close; it was not changed in this round.
-  - **Followup, the Fend / Taunt question**: FOLLOWUP is listed next to the defender's
-    USE_SKILL answers; it lets the defender's coach answer the attacker's follow-up.
-  - **Pass re-roll**: USE_SKILL (the Pass / Safe Pass answers) is listed at the re-roll offer.
+    `block_roll.rs` to close; the design is in `LEGAL_ACTIONS.md` (it goes in with the
+    certification re-record, as does the MoveDodge bit).
+  - (Closed in round 2: FOLLOWUP is no longer listed at the Fend / Taunt question, nor
+    USE_SKILL at the Pass re-roll offer.)
 
 A code is valid with the buffer of the list it came from (a move code names a square and a
 route length of that list's route table). `buf.prob(code)` is a move's route success

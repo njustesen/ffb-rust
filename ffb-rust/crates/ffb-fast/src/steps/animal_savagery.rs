@@ -270,6 +270,32 @@ fn adjacent_targets(pos: &Position, at: Coord, home: bool) -> u64 {
     targets
 }
 
+/// The lash-out targets of the player at `at` with the lash-out answer of `e` set: the
+/// blockable players of the attacked team next to him (and the game's defender among them),
+/// and the thrown player. A set of slots.
+fn targets(pos: &Position, e: &Entry, at: Coord) -> u64 {
+    let home = pos.g.home_playing;
+    let mut targets = adjacent_targets(pos, at, if attack(e) == ATTACK_OPPONENTS { !home } else { home });
+    if e.p[THROWN_PLAYER] != 0 {
+        targets |= 1 << (e.p[THROWN_PLAYER] - 1);
+    }
+    targets
+}
+
+/// The players the target choice offers (the engine's PlayerChoice of mode ANIMAL_SAVAGERY):
+/// `Some(set of slots)` while the step waits for that choice, `None` at its other waits (the
+/// re-roll offer, the Primal Savagery question). Read by the legal list.
+pub(crate) fn choice_targets(pos: &Position, e: &Entry) -> Option<u64> {
+    if (e.p[END_TURN] >> IDS_SHIFT) & IDS_MASK == 0 {
+        return None;
+    }
+    let slot = pos.acting.slot;
+    if slot == NO_SLOT {
+        return None;
+    }
+    Some(targets(pos, e, pos.board.coord(slot)))
+}
+
 /// The failure branch of the hook: the targets among the team's
 /// players, then nobody (the action is cancelled), the one (he is lashed out at), or the
 /// choice.
@@ -295,10 +321,7 @@ fn failure<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
         set_attack(e, ATTACK_TEAM_MATES);
     }
-    let mut targets = adjacent_targets(pos, at, if attack(e) == ATTACK_OPPONENTS { !home } else { home });
-    if e.p[THROWN_PLAYER] != 0 {
-        targets |= 1 << (e.p[THROWN_PLAYER] - 1);
-    }
+    let targets = targets(pos, e, at);
     if targets == 0 {
         cancel_action(pos);
         if let Some(state) = pos.board.state(slot) {

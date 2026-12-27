@@ -213,7 +213,12 @@ pub fn offer(gs: &GameState) -> Option<Offer> {
                 "SHADOWING" | "TENTACLES" => k(&[act::SHADOW_CHOICE]),
                 "ANIMAL_SAVAGERY" => k(&[act::SAVAGERY_TARGET]),
                 "IRON_MAN" | "KNUCKLE_DUSTERS" | "BLESSED_STATUE_OF_NUFFLE" => k(&[act::PRAYER_CHOICE]),
-                "SOLID_DEFENCE" | "CHARGE" => k(&[act::KICKOFF_CHOICE]),
+                // The multi-player choice: a set (KICKOFF_CHOICE), one player or nobody, as
+                // the agents answer it; the step shares its state with the placement that
+                // follows (END_TURN / CONFIRM_SETUP end it there), so those are the union.
+                "SOLID_DEFENCE" | "CHARGE" => {
+                    k(&[act::KICKOFF_CHOICE, act::SELECT_PLAYER, act::SELECT_NONE, act::END_TURN, act::CONFIRM_SETUP])
+                }
                 _ if min > 0 => k(&[act::SELECT_PLAYER]),
                 _ => k(&[act::SELECT_PLAYER, act::SELECT_NONE]),
             }
