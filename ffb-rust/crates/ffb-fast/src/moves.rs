@@ -981,7 +981,7 @@ pub(crate) mod tests {
                     skills.insert(s);
                 }
             }
-            let mut used = SkillSet::EMPTY;
+            let mut used = crate::state::UsedSet::EMPTY;
             if r.below(4) == 0 {
                 used.insert(SkillId::BreakTackle);
             }

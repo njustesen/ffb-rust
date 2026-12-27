@@ -32,7 +32,7 @@ use ffb_fast::props::PropSet;
 use ffb_fast::pstate::PState;
 use ffb_fast::state::{
     Acting, MoveSq, MoveSquares, OvEntry, Overlay, PassBlockSave, PlayerData, Position, Pregame, Scalars, SkillSet, TargetSel,
-    TurnData,
+    TurnData, UsedSet,
 };
 
 /// Bytes being read.
@@ -212,7 +212,7 @@ macro_rules! newtype {
         }
     )*};
 }
-newtype!(SkillSet = SkillSet::EMPTY, PropSet = PropSet::EMPTY, PState = PState(0));
+newtype!(SkillSet = SkillSet::EMPTY, UsedSet = UsedSet::EMPTY, PropSet = PropSet::EMPTY, PState = PState(0));
 
 fields!(Coord { x, y });
 impl Fill for Coord {
@@ -868,13 +868,15 @@ mod tests {
                 q.g.overlay.add(r.below(64) as u8, 1 + r.below(3) as u8, r.byte());
             }
             for u in q.used.iter_mut() {
-                *u = r.skills();
+                *u = UsedSet([r.next(), r.next()]);
             }
             let mut squares = Vec::new();
             for _ in 0..r.below(MoveSquares::CAP as u64 + 1) {
                 let c = Coord::new(r.below(26) as i8, r.below(15) as i8);
                 if !squares.iter().any(|m: &MoveSq| m.c == c) {
-                    squares.push(MoveSq { c, dodge: r.byte(), gfi: r.byte() });
+                    // (No Furious Outburst marker: next to entries on its derived squares, which
+                    // a real position never holds, its expansion depends on the entries' order.)
+                    squares.push(MoveSq { c, dodge: r.byte().min(ffb_fast::fo_squares::FO_MARK - 1), gfi: r.byte() });
                 }
             }
             q.move_squares.replace(&squares);

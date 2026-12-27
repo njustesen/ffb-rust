@@ -310,3 +310,240 @@ and 1 costs one reconversion.
    (`NotMoveDeclaration` for Blitz, `NegatraitFailed`, `BlockSkill`), each about 0.4-1 % of
    decisions at 1-2 µs.
 4. PGO and target-cpu, once a second cache is acceptable.
+
+## Round 3 (12-27): used skills compacted, the multi-square fast path, the refused-trial compare
+
+Executables under `D:/ffb_fast/runs_start/`:
+- `p2_bench_L.exe`: round 2, as committed;
+- `p3_bench_M.exe`: item 1;
+- `p3_bench_N.exe`: items 1 and 2;
+- `p3_bench_O.exe`: items 1, 2 and 3, plus an env-gated route probe (removed again);
+- `p3_bench_P.exe`: the kept state.
+
+The machine was quiet (CPU load 14-16 %). Each pair ran back to back, and the engine's
+`alone_mean` from the same run is given with each `--speed` row.
+
+### 1. Used skills compacted (conversion key)
+
+- `Position::used` was `[SkillSet; 64]`: 4 words per slot, 2,048 of 4,520 bytes. It is now
+  `[UsedSet; 64]`: 2 words per slot, 1,024 bytes.
+- `UsedSet` (`state.rs`) is a bit set over `USED_ORDER`, 127 skills:
+  - the 67 skills that are not regular-usage (`props::SKILLS_USAGE_REGULAR`);
+  - the 42 regular skills that the engine or fast sources mark by name;
+  - 18 further regular skills.
+- A skill outside the order sets bit 127 (`OVERFLOW`) and fails a debug assertion. The
+  conversion refuses a game with such a used skill (`UsedSet::of`), so nothing is lost
+  silently.
+- The per-turn and the Regular reset masks are built at compile time from the `SkillSet` masks
+  (`UsedSet::of_lossy`).
+- The hash writes the two words of each non-empty set. The form is canonical, so equal states
+  hash equal.
+- Tests:
+  - every non-regular skill has a bit;
+  - 20,000 random sets give the same answers as `SkillSet`;
+  - an unindexed skill is refused;
+  - Position is 3,496 B in release (`size_of` minus the test-cfg inline table plus 16).
+- Per-player masks: not done. Copy size was the bigger, sure win, and the remaining time went
+  to items 2 and 3.
+
+| Run | position / ctx B | engine alone_mean ns | copy ns | apply mean ns | copy+apply ns | ratio |
+|---|---|---|---|---|---|---|
+| L (`--speed`, lineman 1-20, reps 100) | 4,520 / 4,648 | 69,372 | 50.7 | 128.6 | 179.4 | 539 |
+| M | 3,496 / 3,624 | 68,139 | 45.8 | 133.8 | 179.6 | 509 |
+
+Self-play (lineman 1-20, TOTAL row, ns):
+
+| Pair | copy L → M | trial L → M | cmp L → M | legal_hot L → M |
+|---|---|---|---|---|
+| reps 3, `--kinds 2` | 158 → 134 | 568 → 567 | 508 → 483 | 5,898 → 5,884 |
+| reps 10, `--kinds 1`, M first | 152 → 137 | 577 → 539 | 509 → 461 | 5,922 → 5,546 |
+
+Result:
+- the copy is 10-15 % cheaper;
+- the compare is 5-9 % cheaper;
+- `legal()` is 0-6 % cheaper.
+
+Kept.
+
+### 2. The multi-square fast path (`fastpath.rs`, not keyed)
+
+`plain_route` takes a MOVE path of 2-16 squares at InitSelecting (a declared Move) and at
+InitMoving:
+- It trims the path as InitMoving does (`moves::trim_unsafe_move_stack`).
+- It then runs `plain_square` per square and continues while the machine would wait at
+  InitMoving with the rest of the path.
+- If a later square ends anywhere else, it restores the snapshot (machine, position, path,
+  dice) and leaves the command to the machine. This covers:
+  - a failed dodge's dialog with squares left (EndMoving's `p[3]` carries the count, which
+    the fast dialog stack does not);
+  - a mover standing up (refused at select).
+
+Tests:
+- The random fastpath-vs-machine test now builds 2-7 square routes: 204 routes, 942 squares,
+  all equal to the machine.
+- The failed-dodge test uses 2-4 square routes one time in three: 7,824 route prompts, all
+  left to the machine and equal.
+- Debug builds hold every fast answer to the machine (`shortcut`), as before.
+
+Measured:
+- A route the fast path takes costs 0.34-0.76 µs, against 2.0-6.0 µs in the machine for the
+  same command and state. Probe: the fastest of 4 × 8 copies of 20 self-play routes of 3-8
+  squares.
+- But in lineman self-play only 8 of 65 multi-square MOVE codes are plain Move actions. Of the
+  rest:
+  - 53 are blitz moves or other actions (`NotMoveAction`);
+  - 2 are rushes;
+  - 1 is a mover standing up.
+- So self-play shows no measurable change. `--speed` (one square per decision) shows no
+  regression: P against M gave 143.2 / 139.3 ns, then 138.1 / 142.8 ns with the order
+  reversed.
+
+Kept for the Move routes. The next step would be BLITZ_MOVE routes, which need the blitz
+sequence's constants.
+
+### 3. The refused-trial compare (`fastpath.rs` `same_position`, `board.rs`)
+
+- `legal::trial` compares the trial's copy with its source whenever no die rolled and the path
+  kept. That is every refused trial.
+- A new `Board::same_words` compares the board's arrays word by word, unused entries
+  included. Equal words imply that every reader answers the same, so the per-slot and
+  per-square readers run only when some word differs.
+- The players are still compared (skipped when they share the table).
+- Debug builds assert that the word answer equals the readers' answer (all ffb-fast tests in
+  debug pass with it).
+- `legal.rs` is unchanged: this goes further than skipping the compare and needs no proof
+  from the machine.
+
+Self-play (lineman 1-20, reps 20, `--kinds 1`, back to back, N then O, ns):
+
+| kind | cmp | trial | legal_hot | change in legal_hot |
+|---|---|---|---|---|
+| TOTAL | 486 → 267 | 584 → 537 | 6,086 → 5,511 | −9.4 % |
+| BlockRoll | 485 → 275 | 240 → 222 | 3,159 → 2,666 | −16 % |
+| InitBlocking | 566 → 320 | 856 → 695 | 31,717 → 27,100 | −15 % |
+| InitSelecting (declared) | 486 → 265 | 1,914 → 1,667 | 27,548 → 23,021 | −16 % |
+| Pushback | 485 → 252 | 285 → 262 | 12,683 → 11,429 | −10 % |
+
+The whole decision (start + legal + pick + apply) went from 9,983 to 9,806 ns.
+
+Kept.
+
+### Parity of the kept state (exe P)
+
+- Tests:
+  - ffb-fast: 1,503 passed and 6 ignored, plus 3 source checks, in release and in debug;
+  - ffb-fast-bridge: 102 passed, 6 ignored, plus 2;
+  - ffb-fast-start: 7;
+  - ffb-fast-io: 2.
+- The bridge's random codec test had to change. With fewer random draws per used set it met
+  a Furious Outburst marker (dodge 255) next to an entry on one of its derived squares. A
+  real position never holds that (`insert_derived` removes such entries). After the codec's
+  coordinate sort, the expansion kept the other copy. The random dodge now stays below the
+  marker (test only; the conversion files are hashed without their tests).
+- `--verify-fastpath`, 0 mismatches:
+  - lineman (18,885 decisions, fast path 87.5 %);
+  - nurgle_sk mirror (9,548, 82.6 %);
+  - the star games (108,986, 6.9 %).
+- The ten sets from a private copy of cache2's keys (`D:/ffb_fast/cache_p3`, so the
+  reconversions are not written into cache2), with `--ledger` (output
+  `D:/ffb_fast/runs_start/p3_<set>`). Every set: 0 differences, 0 panics, 0 OUTs, every game
+  reconverted, 0 recorded:
+
+| Set | Games | Decisions | Slow key | Wall (reconverting) |
+|---|---|---|---|---|
+| full | 13,612 | 10,310,090 | afd7d2349f4804c7 | 2,078.3 s |
+| bias | 492 | 339,903 | 272028726c010ea3 | 60.9 s |
+| skill_dir | 862 | 655,604 | 4853473c7b1ad82f | 78.5 s |
+| options | 1,000 | 762,361 | afd7d2349f4804c7 | 116.2 s |
+| star | 6,560 | 4,994,937 | 4853473c7b1ad82f | 1,197.8 s |
+| inducement | 200 | 149,218 | 62a655452a506c17 | 39.5 s |
+| inducement_same | 20 | 14,177 | bc19aeec3e03148e | 4.1 s |
+| forced | 720 | 497,443 | b3585cd9e60bf3b6 | 107.2 s |
+| forced2 | 760 | 534,282 | 62a655452a506c17 | 117.6 s |
+| options2 | 280 | 228,187 | 62a655452a506c17 | 50.9 s |
+
+- The conversion key is now `2a7ecf0131a1b9ef` (was `955629022686dde5`). It changed through
+  `state.rs`, `board.rs` (the new reader), `codec.rs` and `convert.rs`. The slow keys did not
+  change.
+  - A run's slow key also hashes its `FFB_*` variables. `fast-bench` sets `FFB_TEAMS_DIR` and
+    `FFB_STARS_DIR` itself, so a run that sets them by hand gets a new key and records again.
+- `--legal-oracle` on skill_dir (from cache_p3): 655,160 checks, 655,153 equal, 0 missing,
+  7 extra unported (as L and m31).
+- Scope engine self-play (`k1_scope.txt`, 200 games): 44,111 decisions, 0 differences.
+- Engine self-play (`f1_matchups18`, 720 games, `--legal-engine-selfplay --no-cache`):
+  157,796 decisions, 0 differences, 0 panics.
+
+### What is left in `legal()` (from routes.rs, moves.rs, fastpath.rs)
+
+From the O run, `legal_hot` per decision:
+- **InitMoving: 19.4 µs.**
+  - The route search takes 3.4 µs (169 cells, 7.5 layers).
+  - The first-step trials take 4.2 × 1.5 µs.
+  - Most of the rest is writing and filtering the 234 codes (`filter_from`), including the
+    move squares (`move_sq_ns` 83).
+- **InitBlocking: 27 µs; InitSelecting declared: 23 µs.** Both are mostly trials (23 and 66,
+  at 0.7-1.7 µs).
+- **ApplyKickoffResult: 150 µs**, 216 trials. It is 0.4 % of decisions but 10 % of `legal()`
+  time.
+
+The Position copy in each `moves` call (legal.rs, not edited, for the legal lane). The current
+code is:
+
+```rust
+        if regular && !check {
+            let mut squares = *pos;                                   // 3,496 B copy
+            if crate::moves::update_move_squares(&mut squares, false).is_ok() {
+                for (d, (dx, dy)) in routes::DIRS.into_iter().enumerate() {
+                    let t = from.add(dx, dy);
+                    ok[d] = squares.move_squares.as_slice().iter().any(|m| m.c == t);
+                }
+```
+
+The proposed hunk:
+
+```rust
+        if regular && !check {
+            let mut squares = crate::state::MoveSquares::EMPTY;
+            if crate::moves::move_squares_into(pos, false, &mut squares).is_ok() {
+                for (d, (dx, dy)) in routes::DIRS.into_iter().enumerate() {
+                    let t = from.add(dx, dy);
+                    ok[d] = squares.as_slice().iter().any(|m| m.c == t);
+                }
+```
+
+The jumping branch above it needs the same change (`let mut squares = *pos;` before
+`update_move_squares(&mut squares, true)`). Making it work:
+- `move_squares_into` would be `moves::move_squares_update` with the result written into a
+  separate `MoveSquares` (`&Position` in, no Position written).
+- `update_move_squares` would then be that call plus the store into `pos.move_squares`.
+- The FO marker insert (`insert_derived`) reads the held squares, so the new function takes
+  the held list as input.
+- `moves.rs` is the fast lane's, `legal.rs` the legal lane's.
+
+Expected gain: about 40-45 ns per mover list (the copy). That is under 0.3 % of an InitMoving
+list, so it is low priority. The trial count is where the time is.
+
+### Not done in round 3
+
+- Item 4 (target-cpu), one first pair only. Build:
+  - `RUSTFLAGS=-Ctarget-cpu=x86-64-v3`, into `D:/ffb_fast/target_start_cpu`, saved as
+    `p3_bench_P_v3.exe`;
+  - no cache use, and no parity run on that build.
+
+  Lineman self-play (reps 20, `--kinds 1`), back to back with P, TOTAL row:
+
+  | column | P | v3 | change |
+  |---|---|---|---|
+  | `legal_hot` | 5,156 | 4,965 | −3.7 % |
+  | route search | 6,609 | 6,102 | −8 % |
+  | `move_sq` | 55 | 36 | |
+  | hash | 226 | 212 | |
+  | copy | 131 | 103 | |
+  | apply_hot | 356 | 346 | |
+
+  The wall ns/decision of the same runs moved the other way (8,959 against 9,575; one run
+  each, noisy). The FMA/float check (the oracle and live `--legal` runs on the v3 build) is
+  not done. Needed: more pairs, `--speed`, and a parity run with its own cache.
+- Item 5 (PGO) and item 6 (scaling 1/2/4/8): no time left after the parity runs. The plan and the install step are as in round 2. For shipping target-cpu, the
+  smallest change is to leave `-Ctarget-cpu` out of the slow key in build.rs: the engine's
+  results do not depend on it, and LLVM forms no FMA without fast-math flags.

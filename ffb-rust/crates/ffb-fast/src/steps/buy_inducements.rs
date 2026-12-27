@@ -500,7 +500,7 @@ fn remove_player(pos: &mut Position, table: &mut crate::players::Table, raise: &
     if s >= end || pos.g.overlay.any() || (pos.acting.slot != NO_SLOT && (pos.acting.slot as usize) >= s && (pos.acting.slot as usize) < end) {
         return None;
     }
-    if pos.used[s..end].iter().any(|u| *u != crate::state::SkillSet::EMPTY) {
+    if pos.used[s..end].iter().any(|u| *u != crate::state::UsedSet::EMPTY) {
         return None;
     }
     // The match's last player that raises infected players (its raise candidates would go).
