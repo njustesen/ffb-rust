@@ -86,7 +86,7 @@ use crate::pstate::MOVING;
 use crate::rules::{act, Action};
 use crate::moves::{has_move_left, is_next_move_going_for_it, is_next_move_possible};
 use crate::reroll::mark_skill_used;
-use crate::select::change_player_action;
+use crate::select::change_player_action_held;
 use crate::props::prop;
 use crate::pstate::{PState, BLOCKED, STANDING};
 use crate::rules::Ctx;
@@ -325,7 +325,13 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, pile_target: Slot)
     if regular_block && defender != NO_SLOT && pos.has_unused_prop(defender, prop::IGNORES_DEFENDER_STUMBLES_RESULT_FOR_FIRST_BLOCK) {
         match crate::reroll::only_skill_with(pos, defender, prop::IGNORES_DEFENDER_STUMBLES_RESULT_FOR_FIRST_BLOCK) {
             Some(Some(s)) if !pos.used[defender as usize].has(s) => stumbles_skill = Some(s),
-            _ => return Flow::Unported,
+            // (m37 r5, class a) `has_unused_prop` found the one skill unused (bb2025 grants the
+            // property for no time; two such skills are `only_skill_with`'s assertion).
+            _ => {
+                #[cfg(not(test))]
+                debug_assert!(false, "EndBlocking: the Watch Out! skill undecided");
+                return Flow::Unported;
+            }
         }
     }
     // Every refusal of `rest` comes before it changes anything; this mark is made where the
@@ -384,18 +390,11 @@ fn rest<D: Dice>(
     // are not held.
     if pos.acting.flag(ap::SUFFERING_BLOOD_LUST) && bloodlust_action(e) != 0 {
         let action = PlayerAction::from_u8((bloodlust_action(e) - 1) as u8);
-        let before = (pos.board.state(defender), pos.g.defender);
         if e.p[OLD_DEFENDER_STATE] != 0 && defender != NO_SLOT {
             pos.board.set_state(defender, crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]));
         }
         pos.g.defender = NO_SLOT;
-        if change_player_action(pos, attacker, action, false).is_err() {
-            if let Some(s) = before.0 {
-                pos.board.set_state(defender, s);
-            }
-            pos.g.defender = before.1;
-            return Flow::Unported;
-        }
+        change_player_action_held(pos, attacker, action, false);
         seqs::move_(
             fx,
             &seqs::MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: crate::geom::Coord::NONE, bloodlust_action: None },
@@ -564,9 +563,7 @@ fn rest<D: Dice>(
         // Used: the action PUTRID_REGURGITATION_BLOCK, no target selection, and a Block sequence
         // that publishes its defender (the game's defender stays).
         let jumping = pos.acting.flag(ap::JUMPING);
-        if change_player_action(pos, attacker, PlayerAction::PutridRegurgitationBlock, jumping).is_err() {
-            return Flow::Unported;
-        }
+        change_player_action_held(pos, attacker, PlayerAction::PutridRegurgitationBlock, jumping);
         pos.target = None;
         seqs::block_publishing_defender(fx, 0);
         return Flow::Next;
@@ -596,9 +593,7 @@ fn rest<D: Dice>(
         // Used: the action is FOUL and the Pile Driver sequence fouls the target. (The fouls
         // count of the player's result and the dice decorations are not held.)
         let jumping = pos.acting.flag(ap::JUMPING);
-        if change_player_action(pos, attacker, PlayerAction::Foul, jumping).is_err() {
-            return Flow::Unported;
-        }
+        change_player_action_held(pos, attacker, PlayerAction::Foul, jumping);
         seqs::pile_driver(fx, pile_target);
         return Flow::Next;
     }
@@ -622,9 +617,7 @@ fn rest<D: Dice>(
         } else {
             PlayerAction::BlitzMove
         };
-        if change_player_action(pos, attacker, next, jumping).is_err() {
-            return Flow::Unported;
-        }
+        change_player_action_held(pos, attacker, next, jumping);
         if flashes_blade {
             let _ = crate::moves::update_move_squares(pos, jumping);
         }
@@ -669,13 +662,9 @@ fn rest<D: Dice>(
         && (blitz_with_move_left || pos.acting.action == Some(PlayerAction::Chainsaw) || (is_blitz && rooted))
         && other_blockable_opponent(pos, attacker, defender)
     {
-        let last = pos.g.last_defender;
         pos.g.defender = NO_SLOT;
         pos.g.last_defender = defender;
-        if change_player_action(pos, attacker, PlayerAction::MaximumCarnage, false).is_err() {
-            (pos.g.defender, pos.g.last_defender) = (defender, last);
-            return Flow::Unported;
-        }
+        change_player_action_held(pos, attacker, PlayerAction::MaximumCarnage, false);
         if is_blitz {
             seqs::blitz_block(fx, &seqs::BlitzBlockParams { block_defender: NO_SLOT, publish_defender: true });
         } else {

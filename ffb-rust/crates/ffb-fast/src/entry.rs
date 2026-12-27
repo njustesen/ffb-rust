@@ -19,7 +19,9 @@
 //! - `ignoreFirstArmourBreak`, `preventArmourModifications`,
 //!   `preventDamagingInjuryModifications` (bb2016 cards; no bb2025 skill, roster, star or prayer);
 //! - a conceded or admin-mode game (`Scalars::end_unheld`): the fast core has no concede
-//!   command, so only a position entered from the engine can hold one.
+//!   command, so only a position entered from the engine can hold one;
+//! - a CHAINSAW_TURNOVER option value the chainsaw steps do not name, and
+//!   `grantsSppFromSpecialActionsCas` as a temporary property (no bb2025 source grants it).
 
 use crate::board::SLOTS;
 use crate::enums::SkillId;
@@ -34,6 +36,9 @@ pub fn class_c(pos: &Position) -> Option<&'static str> {
     }
     if pos.g.end_unheld {
         return Some("a conceded or admin-mode game");
+    }
+    if pos.g.chainsaw_turnover == crate::state::chainsaw_turnover::OTHER {
+        return Some("a CHAINSAW_TURNOVER option value the steps do not name");
     }
     let mut s = 0;
     while s < SLOTS {
@@ -90,6 +95,9 @@ fn player_gate(p: &PlayerData) -> Option<&'static str> {
     {
         return Some("a bb2016 card property (Lucky Charm and the like)");
     }
+    if p.temp_props().has(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS) {
+        return Some("grantsSppFromSpecialActionsCas as a temporary property");
+    }
     None
 }
 
@@ -100,10 +108,16 @@ fn player_gate(p: &PlayerData) -> Option<&'static str> {
 pub fn strip_unfielded(pos: &mut Position) {
     pos.g.swoop_distance = pos.g.swoop_distance.max(0);
     pos.g.end_unheld = false;
+    if pos.g.chainsaw_turnover == crate::state::chainsaw_turnover::OTHER {
+        pos.g.chainsaw_turnover = crate::state::chainsaw_turnover::KICKBACK;
+    }
     let mut s = 0;
     while s < SLOTS {
         if player_gate(&pos.players[s]).is_some() {
             pos.players[s].set_skills(crate::state::SkillSet::EMPTY);
+        }
+        if player_gate(&pos.players[s]).is_some() {
+            pos.players[s].set_temp_props(crate::props::PropSet::EMPTY);
         }
         s += 1;
     }

@@ -265,9 +265,8 @@ fn play<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, c: DropCtx) -> Fl
     fx.publish(ParamKey::InjuryResult, result.pack());
     let pos = &mut ctx.pos;
     let jumping = pos.acting.flag(ap::JUMPING);
-    if update_move_squares(pos, jumping).is_err() {
-        return Flow::Unported;
-    }
+    // (m37) `update_move_squares` refuses nothing.
+    let _ = update_move_squares(pos, jumping);
     // The context's label (the one its kind names).
     match context_label(c.injury.kind, c.injury.mode) {
         Some(label) => Flow::Goto(label),

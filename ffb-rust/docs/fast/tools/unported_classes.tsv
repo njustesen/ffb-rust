@@ -101,7 +101,7 @@ src/steps/catch_scatter_throw_in.rs	start	the mode {m} on bb2025	a	m37 r5: the d
 src/steps/catch_scatter_throw_in.rs	player_choice	_ => return Flow::Unported,	d	m37 r5: a command other than SELECT_PLAYER / SELECT_NONE while the catch choice is open (the legal list offers only those)
 src/steps/catch_scatter_throw_in.rs	set_param	!c.is_on_pitch()	a	THROW_IN_COORDINATE is published by the fast core only, a square on the pitch
 # m37 r4 closed (a), debug assert in the source: catch_scatter_throw_in.rs set_param USING_MODIFYING_SKILL false (no bb2025 step publishes false)
-src/steps/end_blocking.rs	run	_ => return Flow::Unported,	c	two skills with IGNORES_DEFENDER_STUMBLES_RESULT_FOR_FIRST_BLOCK on one player (no bb2025 roster), or one used on the player's own set while unused for the property
+src/steps/end_blocking.rs	run	the Watch Out! skill undecided	a	m37 r5, debug assert: has_unused_prop found the one skill unused (bb2025 grants the property for no time; two such skills are only_skill_with's assertion)
 src/steps/end_blocking.rs	set_param	_ => return Recv::Unknown,	a	OLD_DEFENDER_STATE is published by the fast core only, a held state
 src/steps/end_blocking.rs	set_param	Injury::unpack	a	INJURY_RESULT is published by the fast core only, a packed injury
 src/steps/end_blocking.rs	set_param	if !in_set	b	m37 r5: the knocked-down players are a set without a count limit (the engine's list order and repeats change nothing: only its emptiness and the Pile Driver choice's players are read): a bit for each team slot below 20 and two entries for higher team slots (Riotous Rookies, stars after a full roster); refused only for a third knocked-down player in team slot 20 or up in one block (50 payload bits: the whole 64-slot mask does not fit without growing the entry)
@@ -155,7 +155,7 @@ src/steps/go_for_it.rs	rush	reroll::skill_roll_successful(e.p[ROLL] as i32, 2)	a
 src/steps/go_for_it.rs	rush	reroll::use_skill	b	helper: reroll::use_skill undecided (reroll.rs lane)
 src/steps/trap_door.rs	start	let Ok(slot) = player	b	two players on the two trap doors that the entry cannot order. m37 r4: not provably impossible: the doors are 13 squares apart ((6,1), (19,13)), so a Move or Block sequence needs a push chain of 14 players to put entering players on both; ordering them needs the order of the entering players (the entry holds the set and the last one)
 src/steps/trap_door.rs	start	None => return Flow::Unported,	b	helper: reroll::use_team undecided (reroll.rs lane)
-src/steps/trap_door.rs	start	_ => return Flow::Unported,	a	the step sets only the team source
+src/steps/trap_door.rs	start	a re-roll source the step never records	a	the step sets only the team source (debug assert)
 src/steps/trap_door.rs	set_param	p.v >= SLOTS as i32	a	PLAYER_ENTERING_SQUARE is published by the fast core only, a slot
 src/steps/trap_door.rs	triggered	handle_trap_door	b	helper: injury::handle_trap_door undecided (injury.rs lane)
 src/steps/jump_up.rs	start	reroll::action_of(e.p[RR], 0) != action::JUMP_UP	a	the open offer is the step's own JUMP_UP offer
@@ -166,7 +166,7 @@ src/steps/init_moving.rs	execute_step	update_move_squares	b	helper: moves::updat
 src/steps/fall_down.rs	start	ctx.pos.board.coord(slot) == Coord::NONE	a	the falling acting player stands on the pitch
 src/steps/fall_down.rs	start	let Some(injury) = injury	b	helper: injury handle_* undecided (injury.rs lane)
 src/steps/fall_down.rs	set_param	fall::is_known	a	INJURY_TYPE_NAME is published by the fast core only, a known fall
-src/steps/move_.rs	start	once_skills > 1	c	two skills with CAN_MAKE_AN_EXTRA_GFI_ONCE on one player: no bb2025 roster has it
+src/steps/move_.rs	start	if several	a	m37 r5, debug assert: two skills with CAN_MAKE_AN_EXTRA_GFI_ONCE on one player (Burst of Speed's editions only, never both on a player; as only_skill_with)
 src/steps/move_.rs	start	update_move_squares	b	helper: moves::update_move_squares refusals (moves.rs lane)
 src/steps/drop_diving_tackler.rs	start	drop_player(	b	helper: drop_player of a Ball and Chain player (injury.rs lane)
 src/steps/drop_diving_tackler.rs	start	update_move_squares	b	helper: moves::update_move_squares refusals (moves.rs lane)

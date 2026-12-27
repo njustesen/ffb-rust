@@ -221,9 +221,8 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, answered: Opti
                 pos.g.ball = to;
             }
             pos.board.set_coord(attacker, to);
-            if update_move_squares(pos, false).is_err() {
-                return Flow::Unported;
-            }
+            // (m37) `update_move_squares` refuses nothing.
+            let _ = update_move_squares(pos, false);
             fx.publish(ParamKey::PlayerEnteringSquare, attacker as i32);
         }
     } else {

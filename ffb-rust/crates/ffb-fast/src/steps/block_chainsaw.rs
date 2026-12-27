@@ -75,11 +75,12 @@ pub const MINIMUM_ROLL: i32 = 2;
 /// `UtilCards::get_unused_skill_with_property`: the one skill of `slot` with the property, if
 /// it is not in his own used set. `Err`: the engine's pick is not decided here (see
 /// `reroll::only_skill_with`).
-pub fn unused_skill_with(pos: &Position, slot: Slot, property: Prop) -> Result<Option<crate::enums::SkillId>, ()> {
-    match reroll::only_skill_with(pos, slot, property) {
-        None => Err(()),
-        Some(s) => Ok(s.filter(|s| !pos.used[slot as usize].has(*s))),
-    }
+/// (m37, class a: `only_skill_with` is always `Some` since the legal lane's merge; two skills
+/// with one property on a player are its debug assertion.)
+pub fn unused_skill_with(pos: &Position, slot: Slot, property: Prop) -> Option<crate::enums::SkillId> {
+    let found = reroll::only_skill_with(pos, slot, property);
+    debug_assert!(found.is_some(), "only_skill_with undecided");
+    found.flatten().filter(|s| !pos.used[slot as usize].has(*s))
 }
 
 /// `start` (`execute_step`).
@@ -106,14 +107,15 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     );
     // (Class c) An option value the steps do not name; the "for SPP" type through a temporary
     // property (`UtilCards::has_skill_with_property` reads skills only; no bb2025 source grants
-    // it for a time).
-    if turnover == chainsaw_turnover::OTHER || ctx.pos.players[slot as usize].temp_props().has(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS) {
+    // it for a time). Both are gates of `entry::class_c`.
+    let unheld = turnover == chainsaw_turnover::OTHER || ctx.pos.players[slot as usize].temp_props().has(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS);
+    if unheld {
+        debug_assert!(false, "the chainsaw turnover option or a temporary SPP grant, refused at entry (entry::class_c)");
         return Flow::Unported;
     }
-    let Ok(chainsaw) = unused_skill_with(&ctx.pos, slot, prop::BLOCKS_LIKE_CHAINSAW) else { return Flow::Unported };
+    let chainsaw = unused_skill_with(&ctx.pos, slot, prop::BLOCKS_LIKE_CHAINSAW);
     let second = if ctx.pos.acting.action == Some(PlayerAction::MaximumCarnage) {
-        let Ok(s) = unused_skill_with(&ctx.pos, slot, prop::CAN_PERFORM_SECOND_CHAINSAW_ATTACK) else { return Flow::Unported };
-        s
+        unused_skill_with(&ctx.pos, slot, prop::CAN_PERFORM_SECOND_CHAINSAW_ATTACK)
     } else {
         None
     };
@@ -510,8 +512,9 @@ mod tests {
         assert!(c.pos.g.modified.iter().all(|w| *w == 0));
     }
 
-    /// The refusals: an unnamed option (no die). (m37 r5, class a) Other labels, which no
-    /// sequence gives, are a debug assertion (off in the unit tests): the attack goes on.
+    /// The refusals: an unnamed option (no die), refused at entry (`entry::class_c`) and
+    /// asserted here. (m37 r5, class a) Other labels, which no sequence gives, are a debug
+    /// assertion (off in the unit tests): the attack goes on.
     #[test]
     fn the_attacks_not_held_are_unported() {
         let mut c = ctx(true);
@@ -520,6 +523,7 @@ mod tests {
         assert_ne!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Unported);
         let mut c = ctx(true);
         c.pos.g.chainsaw_turnover = chainsaw_turnover::OTHER;
-        assert_eq!(run(&mut c, &mut step(true)), Flow::Unported);
+        assert!(crate::entry::class_c(&c.pos).is_some());
+        crate::entry::assert_refused_at_entry(Flow::Unported, || start(&mut c, &mut step(true), &mut Box::new(Fx::new())));
     }
 }

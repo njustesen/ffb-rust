@@ -183,9 +183,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             let slot = pos.acting.slot;
             if slot != NO_SLOT {
                 if let Some(action) = pos.acting.action {
-                    if crate::select::change_player_action(pos, slot, action, true).is_err() {
-                        return Flow::Unported;
-                    }
+                    crate::select::change_player_action_held(pos, slot, action, true);
                 }
             }
             execute_step(ctx, e, fx, None)
@@ -301,9 +299,8 @@ fn execute_step<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, taken: Op
             return Flow::Unported;
         }
         let jumping = pos.acting.flag(ap::JUMPING);
-        if update_move_squares(pos, jumping).is_err() {
-            return Flow::Unported;
-        }
+        // (m37) `update_move_squares` refuses nothing.
+        let _ = update_move_squares(pos, jumping);
         let Some(square) = pos.move_squares.get(coordinate_to) else {
             ctx.path = Path::EMPTY;
             fx.publish(ParamKey::MoveStack, 0);

@@ -169,9 +169,8 @@ fn hook<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, mut held: bool) -
         pos.acting.set_flag(ap::DODGING, false);
         set_jumping(pos, false);
         pos.acting.set_flag(ap::HELD_IN_PLACE, true);
-        if update_move_squares(pos, false).is_err() {
-            return Flow::Unported;
-        }
+        // (m37) `update_move_squares` refuses nothing.
+        let _ = update_move_squares(pos, false);
         if e.p[FROM] != 0 && mover != NO_SLOT {
             let from = crate::steps::word_sq(e.p[FROM]);
             let has_ball = has_ball(pos, mover);

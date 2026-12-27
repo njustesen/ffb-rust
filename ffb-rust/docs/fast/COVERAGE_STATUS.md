@@ -335,6 +335,25 @@ Plan for the rest of m37:
   `m37s_r5` (Pogo v Prehensile Tail, Pile Driver; seeds 78481-78560) 160 games, 0 differences,
   0 OUTs, 0 panics (no debug assertion fired). `m37s_r5` recorded into `D:/ffb_fast/cache_m37s`
   (fast build, key 7a72d55535d52f9f): 160 games, 0 differences, 0 OUTs.
+- **After merging origin/fast-core-legal (fbeb437f9; item 3 of round 4)**: the helper arms the
+  merge made dead are gone from the block and move steps: `change_player_action` refusals
+  (EndBlocking ×5, EndMoving, InitBlocking, InitMoving → `change_player_action_held`),
+  `update_move_squares` refusals (EndMoving, InitMoving, DropDivingTackler, Followup,
+  HandleDropPlayerContext, Jump, Move, Tentacles), SteadyFooting's `use_team` (`use_team_held`),
+  `unused_skill_with`'s undecided arm (BlockChainsaw ×2, InitBlocking: `only_skill_with` is always
+  `Some`) and the Jump's several-cancel refusal. Class c through `entry::class_c`: Consummate
+  Professional at Jump, JumpUp, PickUp ×2 and CatchScatterThrowIn ×2, Two for One at the
+  Apothecary ×3, and two new gates for BlockChainsaw (a CHAINSAW_TURNOVER value the steps do not
+  name; `grantsSppFromSpecialActionsCas` as a temporary property). EndBlocking's Watch Out! pick
+  and Move's two once-per-game rush skills became class a. Counts: block family 79 sites, b 31;
+  move family 90 sites, b 40; unclassified 0. Table 771 sites, early stop 41 kinds. Step kinds of
+  the two families with no (b) site left: Move, InitMoving, InitBlocking, EndMoving, Followup,
+  HandleDropPlayerContext, SteadyFooting, Shadowing, PlaceBall, DivingTackle, BlockChoice,
+  BlockDodge, BlockStatistics, BothDown, Juggernaut. Gate: the four fast crates green (lib 1543,
+  bridge 110 + 7 ignored); cache-only skill_dir 862 / forced2 760 / forced3 460, 0 differences,
+  0 OUTs, 100 % hits; verify-fastpath 0 mismatches; debug self-play k1_scope 200 and
+  f1_matchups18 720, 0 differences; debug live m37s_r5 160 and m37s_blockgate 240 games,
+  0 differences, 0 OUTs, 0 panics.
 
 ## 12-27 The certification build (m36)
 

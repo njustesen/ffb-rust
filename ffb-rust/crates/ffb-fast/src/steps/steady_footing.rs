@@ -195,10 +195,9 @@ fn roll<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: Slot) -> Op
         if e.p[ANSWER] & RR_SOURCE == 0 {
             return None;
         }
-        match reroll::use_team(&mut ctx.pos, &mut ctx.dice, slot) {
-            None => return Some(Flow::Unported),
-            Some(false) => return None,
-            Some(true) => {}
+        // (m37) `use_team` is total.
+        if !reroll::use_team_held(&mut ctx.pos, &mut ctx.dice, slot) {
+            return None;
         }
     }
     let die = ctx.dice.d6(RollKind::Other);

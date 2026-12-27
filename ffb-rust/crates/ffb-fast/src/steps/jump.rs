@@ -377,12 +377,7 @@ fn leap<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool) -> Fl
         };
         // `find_declared` cancels Prehensile Tail by the skill only when selected
         // (`minimum_with`); several skills that cancel it (no bb2025 player: Pogo alone has the
-        // property) are not decided here.
-        let several_cancel = pos.players[slot as usize].has_prop(prop::CANCELS_MAKES_JUMPING_HARDER)
-            && reroll::only_skill_with(pos, slot, prop::CANCELS_MAKES_JUMPING_HARDER).is_none();
-        if several_cancel {
-            return Flow::Unported;
-        }
+        // property) are `only_skill_with`'s debug assertion (m37, class a).
         selected = match selected_bits(e, &free) {
             Some(s) => s,
             None => return Flow::Unported,
@@ -414,6 +409,7 @@ fn leap<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool) -> Fl
     // option of the after-roll modifier-ignoring skill (Swift as the Breeze).
     let p = &pos.players[slot as usize];
     if p.has_skill(SkillId::ConsummateProfessional) {
+        debug_assert!(false, "Consummate Professional is refused at entry (entry::class_c)");
         return Flow::Unported;
     }
     match ignore_after_roll_option(pos, e, ignore, minimum) {
@@ -514,9 +510,8 @@ fn handle_failure(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
             }
             pos.board.set_coord(slot, start);
         }
-        if update_move_squares(pos, false).is_err() {
-            return Flow::Unported;
-        }
+        // (m37) `update_move_squares` refuses nothing.
+        let _ = update_move_squares(pos, false);
         Coord::NONE
     };
     fx.publish(ParamKey::CoordinateFrom, from.pack() as i32);

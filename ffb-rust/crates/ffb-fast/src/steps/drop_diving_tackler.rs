@@ -53,9 +53,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
         let pos = &mut ctx.pos;
         let jumping = pos.acting.flag(ap::JUMPING);
-        if update_move_squares(pos, jumping).is_err() {
-            return Flow::Unported;
-        }
+        // (m37) `update_move_squares` refuses nothing.
+        let _ = update_move_squares(pos, jumping);
     }
     // The engine publishes the id, or the empty id for no defender.
     fx.publish(ParamKey::PlayerId, if defender == NO_SLOT { NO_PLAYER as i32 } else { defender as i32 });

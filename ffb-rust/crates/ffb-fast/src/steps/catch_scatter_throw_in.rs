@@ -505,6 +505,7 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
         // `abstract_step_with_re_roll::skill_reroll_source` by edition: its catcher is any
         // catcher without Catch, 12-26.)
         if p.has_skill(SkillId::ConsummateProfessional) {
+            debug_assert!(false, "Consummate Professional is refused at entry (entry::class_c)");
             return Caught::Unported;
         }
         if p.has_skill(SkillId::Catch) {
@@ -971,6 +972,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             let pos = &ctx.pos;
             let p = &pos.players[catcher as usize];
             if p.has_skill(SkillId::ConsummateProfessional) {
+                debug_assert!(false, "Consummate Professional is refused at entry (entry::class_c)");
                 return Flow::Unported;
             }
             if p.has_skill(SkillId::Catch) {
@@ -1574,9 +1576,9 @@ pub(crate) mod tests {
         let mut skills = crate::state::SkillSet::EMPTY;
         skills.insert(SkillId::ConsummateProfessional);
         r.c.pos.players[HOME as usize].set_skills(skills);
-        let (halt, at) = drive(&mut r, step(mode::CATCH_HAND_OFF));
-        assert_eq!(halt, Halt::Unported(StepId::CatchScatterThrowIn));
-        assert_eq!((at.p[ROLL], r.c.dice.calls), (1, 1));
+        // (m37) Refused at entry (`entry::class_c`), asserted at the site.
+        assert!(crate::entry::class_c(&r.c.pos).is_some());
+        crate::entry::assert_refused_at_entry(Halt::Unported(StepId::CatchScatterThrowIn), || drive(&mut r, step(mode::CATCH_HAND_OFF)).0);
         // A catcher who cannot catch: the ball bounces without a catch roll.
         let mut r = catch_rig(seed, HOME);
         grant(&mut r.c.pos, HOME, prop::PREVENT_CATCH);

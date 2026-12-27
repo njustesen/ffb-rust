@@ -21,7 +21,6 @@
 //! path and a move start off the pitch cannot come either (m37 r5, class a, a debug assertion in
 //! `execute_step`).
 
-use crate::acting::Unported;
 use crate::board::{is_home_slot, NO_SLOT};
 use crate::dice::Dice;
 use crate::enums::{ParamKey, PlayerAction};
@@ -122,9 +121,7 @@ fn dispatch<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let slot = pos.acting.slot;
     if slot != NO_SLOT {
         let jumping = pos.acting.flag(ap::JUMPING);
-        if crate::select::change_player_action(pos, slot, action, jumping).is_err() {
-            return Flow::Unported;
-        }
+        crate::select::change_player_action_held(pos, slot, action, jumping);
     }
     // The block defender the step holds, else the game's.
     let held = block_defender_of(e);
@@ -407,9 +404,8 @@ fn execute_step<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     };
     if can_make_next_move {
         let jumping = pos.acting.flag(ap::JUMPING);
-        if let Err(Unported(_)) = update_move_squares(pos, jumping) {
-            return Flow::Unported;
-        }
+        // (m37) `update_move_squares` refuses nothing.
+        let _ = update_move_squares(pos, jumping);
         if blitz_move {
             // `update_dice_decorations` is display.
             seqs::blitz_move(fx, &BlitzMoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE });
