@@ -347,7 +347,8 @@ fn why(ctx: &Ctx<SeededDice>, buf: &LegalBuf, a: &Action) -> String {
         let skills: Vec<_> = ffb_fast::enums::SkillId::ALL.iter().filter(|&&k| p.has_skill(k)).collect();
         let _ = write!(
             s,
-            "acting {slot} at {:?} ma {} move {} flags {:#x} skills {skills:?} ball {:?} in_play {} moving {} turn_mode {:?}",
+            "acting {slot} action {:?} at {:?} ma {} move {} flags {:#x} skills {skills:?} ball {:?} in_play {} moving {} turn_mode {:?}",
+            pos.acting.action,
             pos.board.coord(slot),
             pos.ma(slot),
             pos.acting.current_move,

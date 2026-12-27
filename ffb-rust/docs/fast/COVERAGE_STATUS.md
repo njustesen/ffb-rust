@@ -6,6 +6,17 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-27 Legal lane round q1 (branch fast-core-legal)
+
+The m31 misses, the off-dialog rows and the engine self-play stalls, in `legal.rs` only (no step
+file changed). Details, numbers and what is left: `LEGAL_ACTIONS.md`, "Round q1". In short: 0
+differences and 0 refused codes on every run; misses 0 on skill_dir / forced / forced2 /
+k1_scope / star slice with `--legal`, 5 on skill_dir under the dialog rule (the scripted
+agent's gaze at a kick-off return, which no client sends); player sets past slot 20 encoded
+(DwarfenWisdom 640/640); class B in self-play set c 8 → 3, all of them the intercepted bomb's
+turn mode (suspected engine defect). The list costs no more than before (28,631 vs 30,832
+ns/decision on k1_scope self-play).
+
 ## 12-27 The third lane merge and the dialog rule on m30 (m31)
 
 Merged on top of m30 (`70585751c`):
