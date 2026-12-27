@@ -1006,17 +1006,23 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
             }
             continue;
         }
-        if let FieldKind::TeamSet(home) = f.kind {
+        if let FieldKind::TeamSet(argued) = f.kind {
             if !v.is_null() {
-                let mut bits = 0u32;
+                use ffb_fast::steps::end_turn;
+                let mut bits = [0u32; 2];
                 for id in v.as_array().ok_or_else(bad)? {
                     let s = map.slot(id.as_str().ok_or_else(bad)?).ok_or_else(bad)?;
-                    if ffb_fast::board::is_home_slot(s) == home {
-                        bits |= 1 << (s as usize % ffb_fast::board::TEAM_SLOTS);
-                    }
+                    bits[!ffb_fast::board::is_home_slot(s) as usize] |= 1 << (s as usize % ffb_fast::board::TEAM_SLOTS);
                 }
-                // More players than the one word of the team holds.
-                e.p[f.at] = ffb_fast::steps::end_turn::set_word(bits).ok_or_else(bad)?;
+                // A player in team slot 17 or up.
+                if !end_turn::set_fits(bits) {
+                    return Err(bad());
+                }
+                if argued {
+                    end_turn::put_argued(&mut e, bits);
+                } else {
+                    end_turn::put_failed(&mut e, bits);
+                }
             }
             continue;
         }
@@ -1797,6 +1803,23 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         // is read by nothing (`execute_step` publishes no target for SECURE_THE_BALL).
         EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::SecureTheBall, block_defender_id: _ } => {
             Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, ffb_fast::enums::PlayerAction::SecureTheBall as i16))
+        }
+        // STAND_UP, STAND_UP_BLITZ (the GUI's declarations for a prone player) and KICK_EM_BLITZ
+        // (the GUI's Kick 'em blitz): the general arm. Each is its own dispatch (KICK_EM_BLITZ
+        // forced, `forceDispatch`), and a folded target is read by nothing: `execute_step`
+        // publishes a target for none of the three, and the blitz's folded channel is taken
+        // for a BLITZ dispatch only.
+        EngineAction::ActivatePlayer {
+            player_id,
+            player_action: choice @ (PlayerActionChoice::StandUp | PlayerActionChoice::StandUpBlitz | PlayerActionChoice::KickEmBlitz),
+            block_defender_id: _,
+        } => {
+            let declared = match choice {
+                PlayerActionChoice::StandUp => ffb_fast::enums::PlayerAction::StandUp,
+                PlayerActionChoice::StandUpBlitz => ffb_fast::enums::PlayerAction::StandUpBlitz,
+                _ => ffb_fast::enums::PlayerAction::KickEmBlitz,
+            };
+            Some(Action::new(act::ACTIVATE, map.slot(player_id)? as i16, declared as i16))
         }
         // Wisdom of the White Dwarf, Raiding Party and the Zoat's gaze: the MOVE declaration and
         // the skill's dispatch. The engine's arms return before a folded target is read.

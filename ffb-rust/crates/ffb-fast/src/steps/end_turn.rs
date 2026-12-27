@@ -95,8 +95,9 @@
 //! of the Show at a drive end whose secret-weapon gates wait (the second pass does not know the
 //! team whose turn ended; the prompt and its answer are ported, 12-26); a zapped player at a drive end whose original the table does not
 //! hold (`unzap_is_held`; the held ones are put back by `unzap_players`, 12-26); an end of the game in a
-//! conceded game or in admin mode; a player set of the payload with more than
-//! [`SET_LEN`] players of a team, or a player of the other team named in an answer; the argue roll while `Scalars::argue_unheld`;
+//! conceded game or in admin mode; an argued player or a failed bribe in team slot 17 or up
+//! (a team of more than 17 players; a bb2025 team has at most 16), or a player of the other
+//! team named in an answer; the argue roll while `Scalars::argue_unheld`;
 //! the bribe question while `TurnData::bribes_used` is -1; a command that is not the answer to
 //! the open gate; a captured turn number above 63.
 //!
@@ -106,10 +107,13 @@
 //! - [`W1`]: `nextSequencePushed`, `removeUsedSecretWeapons`, `newHalf`, `endGame`,
 //!   `withinSecretWeaponHandling`, and the values of the six optional booleans; whether each of
 //!   those six holds a value is its bit of `Entry::phase` (`PH_*`).
-//! - [`ARGUED`], [`ARGUED`] + 1: `playerIdsArgued` of the home and of the away team, up to
-//!   [`SET_LEN`] players a word ([`set_word`]: team slot + 1 in five bits each, ascending);
-//!   [`FAILED`], [`FAILED`] + 1: `playerIdsFailedBribe` likewise. (Payload word change of
-//!   12-25: the words were a bit a team slot, which did not reach the star players.)
+//! - `playerIdsArgued` and `playerIdsFailedBribe` (sets: the engine keeps `HashSet`s and asks
+//!   only whether they hold a player): a bit a team slot, team slots 0 to 16 of each team, in
+//!   one 70-bit field over words 2 to 5 and the top bits of [`W1`] and [`W0`] ([`sets_of`],
+//!   [`argued_of`], [`failed_of`]). The failed set can hold players of both teams: the engine
+//!   empties it when a team's bribe question closes with an answer, not when it closes because
+//!   the team has no bribe left. (Payload change of 12-27: the two sets were three players a
+//!   team each, a word a team and set.)
 //! Not held: `playerIdsNaturalOnes` (always empty on the newest revision: a natural 1 bans the
 //! coach, so it is re-rolled at once or not at all).
 
@@ -132,10 +136,23 @@ use crate::geom::Coord;
 pub const W0: usize = 0;
 /// The `B_*` bits.
 pub const W1: usize = 1;
-/// `playerIdsArgued`: home in this word, away in the next.
+/// The two player sets, `playerIdsArgued` and `playerIdsFailedBribe`, share one 70-bit field
+/// ([`sets_of`]): words 2 to 5 (bits 0 to 63), the top five bits of [`W1`] from
+/// [`W1_SETS_SHIFT`] (64 to 68) and the top bit of [`W0`] (69). Each set is a bit a team slot
+/// of each team, [`TEAM_BITS`] a team: the argued players home at bit 0, away at 17; the
+/// failed bribes home at [`FAILED_SHIFT`], away 17 above. (A bb2025 team has at most 16
+/// players; the engine keeps both sets as `HashSet`s and only asks whether they hold a player.)
 pub const ARGUED: usize = 2;
-/// `playerIdsFailedBribe`: home in this word, away in the next.
-pub const FAILED: usize = 4;
+/// The second word of the sets (the field list names the first two).
+pub const FAILED: usize = 3;
+/// The team slots a set holds of each team (slot 17 and up: not held).
+pub const TEAM_BITS: u32 = 17;
+/// Where the failed bribes start in the field.
+pub const FAILED_SHIFT: u32 = 2 * TEAM_BITS;
+/// The five bits of the sets in [`W1`] (above `B_STAR`).
+pub const W1_SETS_SHIFT: u8 = 11;
+/// The bit of the sets in [`W0`] (above the scorer).
+pub const W0_SETS_SHIFT: u8 = 15;
 
 const HALF_BITS: u8 = 2;
 const TURN_SHIFT: u8 = 2;
@@ -165,43 +182,66 @@ pub const PH_STAR: u8 = 1 << 5;
 /// The `Entry::phase` bits the engine step's JSON carries (the bridge compares them).
 pub const PH_LOADED: u8 = PH_TOUCHDOWN | PH_ARGUE_HOME | PH_ARGUE_AWAY | PH_BRIBES_HOME | PH_BRIBES_AWAY | PH_STAR;
 
-/// The players a player set of the payload holds (a word a team): each as its team slot + 1
-/// in five bits, in ascending order, 0 for an empty place. (A team's set names only players
-/// with a secret weapon, which are few; a bit a team slot would not reach the star players,
-/// who are added after the roster.)
-pub const SET_LEN: usize = 3;
-
-/// The team slots (a bit each) of a payload player set.
-pub const fn set_bits(w: i16) -> u32 {
-    let w = w as u16;
-    let mut bits = 0u32;
-    let mut i = 0;
-    while i < SET_LEN {
-        let v = (w >> (5 * i)) & 31;
-        if v != 0 {
-            bits |= 1 << (v - 1);
-        }
-        i += 1;
-    }
-    bits
+/// The 70-bit field of the two player sets (see [`ARGUED`]).
+pub const fn sets_of(e: &Entry) -> u128 {
+    e.p[2] as u16 as u128
+        | (e.p[3] as u16 as u128) << 16
+        | (e.p[4] as u16 as u128) << 32
+        | (e.p[5] as u16 as u128) << 48
+        | ((e.p[W1] as u16 >> W1_SETS_SHIFT) as u128 & 0x1f) << 64
+        | ((e.p[W0] as u16 >> W0_SETS_SHIFT) as u128 & 1) << 69
 }
 
-/// The payload word of a set of team slots (a bit each); `None` when it has more than
-/// [`SET_LEN`] players or one in team slot 31.
-pub const fn set_word(bits: u32) -> Option<i16> {
-    if bits.count_ones() as usize > SET_LEN || bits >> 31 != 0 {
-        return None;
-    }
-    let mut w = 0u16;
-    let mut left = bits;
-    let mut i = 0;
-    while left != 0 {
-        let s = left.trailing_zeros() as u16;
-        left &= left - 1;
-        w |= (s + 1) << (5 * i);
-        i += 1;
-    }
-    Some(w as i16)
+/// Writes the 70-bit field of the two player sets; the other bits of [`W0`] and [`W1`] stay.
+fn put_sets(e: &mut Entry, v: u128) {
+    e.p[2] = v as u16 as i16;
+    e.p[3] = (v >> 16) as u16 as i16;
+    e.p[4] = (v >> 32) as u16 as i16;
+    e.p[5] = (v >> 48) as u16 as i16;
+    let w1 = e.p[W1] as u16 & !(0x1f << W1_SETS_SHIFT) | ((v >> 64 & 0x1f) as u16) << W1_SETS_SHIFT;
+    e.p[W1] = w1 as i16;
+    let w0 = e.p[W0] as u16 & !(1 << W0_SETS_SHIFT) | ((v >> 69 & 1) as u16) << W0_SETS_SHIFT;
+    e.p[W0] = w0 as i16;
+}
+
+const TEAM_MASK: u128 = (1 << TEAM_BITS) - 1;
+
+/// One set of the field, at `shift` (a bit a team slot; home, away).
+const fn set_at(e: &Entry, shift: u32) -> [u32; 2] {
+    let v = sets_of(e) >> shift;
+    [(v & TEAM_MASK) as u32, (v >> TEAM_BITS & TEAM_MASK) as u32]
+}
+
+fn put_set_at(e: &mut Entry, shift: u32, set: [u32; 2]) {
+    debug_assert!(set_fits(set));
+    let bits = (set[0] as u128 | (set[1] as u128) << TEAM_BITS) << shift;
+    let v = sets_of(e) & !((TEAM_MASK | TEAM_MASK << TEAM_BITS) << shift) | bits;
+    put_sets(e, v);
+}
+
+/// Whether the payload holds this player set (none in team slot 17 or up).
+pub const fn set_fits(set: [u32; 2]) -> bool {
+    set[0] >> TEAM_BITS == 0 && set[1] >> TEAM_BITS == 0
+}
+
+/// The argued players of the payload (a bit a team slot; home, away).
+pub const fn argued_of(e: &Entry) -> [u32; 2] {
+    set_at(e, 0)
+}
+
+/// Writes the argued players ([`argued_of`]). They must fit ([`set_fits`]).
+pub fn put_argued(e: &mut Entry, argued: [u32; 2]) {
+    put_set_at(e, 0, argued);
+}
+
+/// The failed bribes of the payload (a bit a team slot; home, away).
+pub const fn failed_of(e: &Entry) -> [u32; 2] {
+    set_at(e, FAILED_SHIFT)
+}
+
+/// Writes the failed bribes ([`failed_of`]). They must fit ([`set_fits`]).
+pub fn put_failed(e: &mut Entry, failed: [u32; 2]) {
+    put_set_at(e, FAILED_SHIFT, failed);
 }
 
 pub const FIELDS: &[Field] = &[
@@ -219,10 +259,9 @@ pub const FIELDS: &[Field] = &[
     Field::bit("bribesChoiceHome", W1, B_BRIBES_HOME).written(PH_BRIBES_HOME),
     Field::bit("bribesChoiceAway", W1, B_BRIBES_AWAY).written(PH_BRIBES_AWAY),
     Field::bit("useStarOfTheShow", W1, B_STAR).written(PH_STAR),
+    // (After the bribe questions: the failed bribes' team is read from their `Entry::phase`.)
     Field::new("playerIdsArgued", ARGUED, FieldKind::TeamSet(true), 0),
-    Field::new("playerIdsArgued", ARGUED + 1, FieldKind::TeamSet(false), 0),
-    Field::new("playerIdsFailedBribe", FAILED, FieldKind::TeamSet(true), 0),
-    Field::new("playerIdsFailedBribe", FAILED + 1, FieldKind::TeamSet(false), 0),
+    Field::new("playerIdsFailedBribe", FAILED, FieldKind::TeamSet(false), 0),
 ];
 pub const UNSET: &[&str] = &["playerIdsNaturalOnes"];
 
@@ -266,8 +305,8 @@ pub fn state_of(e: &Entry) -> State {
         argue: [opt(B_ARGUE_HOME, PH_ARGUE_HOME), opt(B_ARGUE_AWAY, PH_ARGUE_AWAY)],
         bribes: [opt(B_BRIBES_HOME, PH_BRIBES_HOME), opt(B_BRIBES_AWAY, PH_BRIBES_AWAY)],
         star: opt(B_STAR, PH_STAR),
-        argued: [set_bits(e.p[ARGUED]), set_bits(e.p[ARGUED + 1])],
-        failed: [set_bits(e.p[FAILED]), set_bits(e.p[FAILED + 1])],
+        argued: argued_of(e),
+        failed: failed_of(e),
     }
 }
 
@@ -276,8 +315,9 @@ pub fn store(e: &mut Entry, s: &State) -> bool {
     if !(0..1 << HALF_BITS).contains(&s.half) || !(0..1 << TURN_BITS).contains(&s.turn_nr) {
         return false;
     }
-    let sets = [set_word(s.argued[0]), set_word(s.argued[1]), set_word(s.failed[0]), set_word(s.failed[1])];
-    let [Some(a0), Some(a1), Some(f0), Some(f1)] = sets else { return false };
+    if !set_fits(s.argued) || !set_fits(s.failed) {
+        return false;
+    }
     let scorer = if s.scorer == NO_SLOT { 0 } else { s.scorer as u16 + 1 };
     e.p[W0] = (s.half as u16 | (s.turn_nr as u16) << TURN_SHIFT | scorer << SCORER_SHIFT) as i16;
     let mut w1 = 0u16;
@@ -306,10 +346,9 @@ pub fn store(e: &mut Entry, s: &State) -> bool {
     }
     e.p[W1] = w1 as i16;
     e.phase = phase;
-    e.p[ARGUED] = a0;
-    e.p[ARGUED + 1] = a1;
-    e.p[FAILED] = f0;
-    e.p[FAILED + 1] = f1;
+    put_sets(e, 0);
+    put_argued(e, s.argued);
+    put_failed(e, s.failed);
     true
 }
 
@@ -2282,7 +2321,7 @@ mod tests {
             bribes: [Some(false), None],
             star: Some(false),
             argued: [1 << 15 | 1, 2],
-            failed: [4, 1 << 15],
+            failed: [0, 1 << 15 | 1 << 16],
         };
         let mut e = Entry::new(StepId::EndTurn);
         assert!(store(&mut e, &s));
@@ -2290,15 +2329,46 @@ mod tests {
         // A value the words cannot hold is not written.
         assert!(!store(&mut e, &State { turn_nr: 64, ..s }));
         assert_eq!(state_of(&e), s);
-        // Players of the sets: star players (team slot 16 and up) and three a set fit; a
-        // fourth, or team slot 31, does not.
-        let star = State { argued: [1 << 17 | 1 << 20 | 1 << 30, 1 << 16], ..s };
-        assert!(store(&mut e, &star));
-        assert_eq!(state_of(&e), star);
-        assert!(!store(&mut e, &State { failed: [0b1111, 0], ..s }));
-        assert!(!store(&mut e, &State { failed: [0, 1 << 31], ..s }));
-        assert_eq!(state_of(&e), star);
-        assert_eq!((set_word(0), set_bits(0)), (Some(0), 0));
+        // Both sets: any number of players of both teams in team slots 0 to 16 (all 68 bits,
+        // with every other field at its highest value); slot 17 does not fit.
+        let full = (1u32 << TEAM_BITS) - 1;
+        let all = State { failed: [full, full], argued: [full, full], scorer: 126, turn_nr: 63, half: 3, star: Some(true), ..s };
+        assert!(store(&mut e, &all));
+        assert_eq!(state_of(&e), all);
+        let cases = [[full, 0], [0, full], [1, 0], [0, 1], [1 << 16, 0], [0, 1 << 16], [0b1010_1100_0011, 1 << 14 | 1 << 5 | 1]];
+        for (i, argued) in cases.into_iter().enumerate() {
+            for (j, failed) in cases.into_iter().enumerate() {
+                let one = State { argued, failed, ..s };
+                assert!(store(&mut e, &one), "{i} {j}");
+                assert_eq!(state_of(&e), one, "{i} {j}");
+            }
+        }
+        for bad in [[1 << 17, 0], [0, 1 << 17], [0, 1 << 31]] {
+            assert!(!store(&mut e, &State { argued: bad, ..s }));
+            assert!(!store(&mut e, &State { failed: bad, ..s }));
+        }
+        assert_eq!(state_of(&e), State { argued: cases[6], failed: cases[6], ..s });
+    }
+
+    /// The two sets do not touch the other fields of [`W0`] and [`W1`], those do not touch
+    /// them, and one set does not touch the other.
+    #[test]
+    fn the_sets_share_the_words() {
+        let mut e = Entry::new(StepId::EndTurn);
+        e.p[W0] = 0x7fff;
+        e.p[W1] = (1 << W1_SETS_SHIFT) - 1;
+        let full = (1u32 << TEAM_BITS) - 1;
+        put_failed(&mut e, [full, full]);
+        assert_eq!(e.p[W0], 0x7fff);
+        assert_eq!(e.p[W1], ((1 << W1_SETS_SHIFT) - 1) | 0xf << W1_SETS_SHIFT);
+        assert_eq!((failed_of(&e), argued_of(&e)), ([full, full], [0, 0]));
+        put_argued(&mut e, [full, 1]);
+        assert_eq!((failed_of(&e), argued_of(&e)), ([full, full], [full, 1]));
+        put_failed(&mut e, [0, 0]);
+        assert_eq!((failed_of(&e), argued_of(&e)), ([0, 0], [full, 1]));
+        put_argued(&mut e, [0, 0]);
+        assert_eq!((e.p[W0], e.p[W1]), (0x7fff, (1 << W1_SETS_SHIFT) - 1));
+        assert_eq!(&e.p[2..], &[0; 4]);
     }
 
     /// step_end_turn.rs `the_kickoff_is_pushed_once_before_the_argue_the_call_dialogs`,

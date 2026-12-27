@@ -155,6 +155,52 @@ Plan for the rest of m37:
   `bloodlust_move_restores_the_move_squares`); m37s_bloodlust from cache_m37s 16 → 0 OUTs,
   0 differences. After merging origin/fast-core-start the table is 855 sites, early stop 29.
 
+### Lane S, round 3 (the block and move families classified; branch fast-core-start)
+
+- **The stand-up and Kick 'em declarations at InitSelecting**: `ActivatePlayer` with StandUp,
+  StandUpBlitz or KickEmBlitz converts to `act::ACTIVATE` in the bridge (`runner.rs action_of`,
+  `legal_bridge.rs` candidates); `init_selecting::activate` dispatches them alone (unit test
+  `the_stand_up_and_kick_em_declarations_dispatch_themselves`). convert.rs is not changed.
+- **KICK_EM_BLITZ at InitMoving**: the self-block check before the Blood Lust take, a BLITZ_MOVE
+  path arm, and the block of a blitzing player (DispatchPlayerAction, UsingChainsaw false,
+  BlockDefenderId, then the goto; tests `a_block_of_a_blitzing_player_is_dispatched`,
+  `a_blitz_move_takes_its_path`). m37s_blockgate live (240 games): 0 differences, 0 OUTs.
+- **More than three argued / failed-bribe players** (EndTurn): the two sets are a 17-bit mask a
+  team, both teams, both sets: 68 bits in p[2..6] plus W1 bits 11-15 and W0 bit 15 (the
+  Position does not grow). The failed-bribe set can hold both teams: it is cleared only when a
+  team's bribe question closes with an answer, so an away player stays in it while home is asked
+  (the first argue run's 4 OUTs). A player in team slot 17 or up refuses the step (class c: a
+  team of more than 17). Tests `the_state_round_trips_through_the_payload` (every bit, slots 17
+  and 31 refused), `the_sets_share_the_words`. Reached by `m37s_argue` (goblinsw with the argue
+  option against human and dwarf, seeds 78391-78480): without `--coverage-bias` 180 games,
+  0 differences, 0 OUTs, argued sets up to 7 a team (247 gates over 3); with it 0 differences,
+  4 OUTs, all at Prayer (not this family), a failed set of one away player stored.
+- **SteadyFooting**: no player falls to the failure (the engine's `player_id None`); the
+  property without the skill cannot happen (only Steady Footing has it); the special-effect label
+  keeps the turnover (only the SpecialEffect generator uses it, with RevertEndTurn false).
+- **Apothecary**: the waiting statuses at execute and a type 0 are `debug_assert!`s.
+- **GoForIt: a jumping BLITZ** past MA + 1 counts the square at each of its two rolls (the
+  repeat clears the re-rolled action, as in the engine); the refusal is gone (test in
+  `the_block_of_a_blitz_counts_a_square_and_uses_the_blitz`).
+- **Probes after merging origin/fast-core-legal** (595912c83, merge 37a9058d8; 480 vampire games,
+  0 differences, 0 OUTs): EndFeeding's pass-continuation branch is entered (68,934 times with
+  the thrower not passing, 627 passing) but the continuation itself never; EndPassing's not-fed
+  Blood Lust branch is reached 17 times.
+- **The f1 self-play stop** ("unported HandleDropPlayerContext", 1 of 720 debug games) does not
+  come back: f1_matchups18 debug engine self-play 720 games, 0 differences, 0 STOPS, 0 OUTs.
+- **Classes**: every post-die site of the block family (18 kinds: 109 sites, 56 own, 53 helper)
+  and of the move family (19 kinds: 122 sites, 76 own, 46 helper) now has a class; none is
+  unclassified (59 and 73 before). Left (b): block 55, move 66, most of them helper answers
+  owned by the reroll / injury / select / moves lanes (`use_skill`, `use_source`, `handle_*`,
+  `change_player_action`, `update_move_squares`, `drop_player` of a Ball and Chain player). Neither
+  family is free of post-die sites outside (c) / (d) yet. Table: 850 sites, early stop 29 kinds.
+- Gate: tests of ffb-fast (1,536 passed, 6 ignored), ffb-fast-bridge, ffb-fast-io and
+  ffb-fast-start green; skill_dir, forced2, forced3 from cache2 with `--cache-only` 0 differences,
+  0 OUTs, 100 % hits; engine self-play k1_scope (200) and f1_matchups18 (720) 0 differences,
+  0 STOPS; `--verify-fastpath` lineman 0 mismatches. `m37s_argue` recorded into
+  `D:/ffb_fast/cache_m37s` (fast build, `--inducement-cash 2000000`, key 68e88fcdec740811):
+  180 games, 0 differences, 0 OUTs, 1 known Juggernaut agent-loop STOP.
+
 ## 12-27 The certification build (m36)
 
 The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit

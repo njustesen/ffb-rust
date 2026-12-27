@@ -3,8 +3,9 @@
 //! Ported: `start` / `execute_step` in full (end of turn, end of the action, the gaze victim,
 //! the pop of the first path square with the move-square check and the per-action turn flags,
 //! the emptied path, the wait), and the commands `Action::Move`, `Action::EndPlayerAction`,
-//! `Action::EndTurn`, the throw and hand-over of a MOVE form and `Action::Foul` (12-25). Every
-//! other command reports itself unported.
+//! `Action::EndTurn`, the throw and hand-over of a MOVE form and `Action::Foul` (12-25),
+//! `Action::BlitzMove` and `Action::Block` (12-27: the blitz and the Kick 'em blitz of the
+//! Move sequence). Every other command reports itself unported.
 //!
 //! Payload: the label to go to at the end, whether the step holds a move stack (the squares
 //! are `Ctx::path`), the gaze victim ([`NO_PLAYER`] = none; the Move sequence always gives it),
@@ -52,6 +53,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 
 /// `handle_command`.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    // `BlockCommandValidator::refuses`: a block that names the acting player is not handled
+    // (before the Blood Lust discard is taken).
+    if a.kind == act::BLOCK && ctx.pos.acting.slot != NO_SLOT && a.a == ctx.pos.acting.slot as i16 {
+        return Flow::Continue;
+    }
     // `std::mem::take(&mut blood_lust_discards_move_stack)`: whatever the command is.
     let blood_lust_discards_stack = ctx.pos.acting.flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK);
     ctx.pos.acting.set_flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK, false);
@@ -92,8 +98,52 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             }
             flow
         }
+        // CLIENT_BLITZ_MOVE (12-27): the move stack taken while none is held, then
+        // `execute_step` and the move start. (No Blood Lust discard and no pinned check: those
+        // belong to CLIENT_MOVE.)
+        act::BLITZ_MOVE if !a.path.is_empty() => {
+            let pos = &mut ctx.pos;
+            let slot = pos.acting.slot;
+            let move_start = if slot == NO_SLOT { Coord::NONE } else { pos.board.coord(slot) };
+            let taken = if e.p[MOVE_STACK] == 0 {
+                match trim_unsafe_move_stack(pos, move_start, &a.path, pos.acting.flag(ap::JUMPING)) {
+                    Ok(p) => Some(p),
+                    Err(Unported(_)) => return Flow::Unported,
+                }
+            } else {
+                None
+            };
+            let flow = execute_step(ctx, e, fx, taken);
+            if flow == Flow::Unported {
+                return flow;
+            }
+            if move_start.is_some() {
+                fx.publish(ParamKey::MoveStart, move_start.pack() as i32);
+            }
+            flow
+        }
+        // CLIENT_BLOCK (12-27): a blitzing player that has not blocked (a Putrid Regurgitation
+        // blitz always) dispatches BLITZ, KICK_EM_BLITZ for a Kick 'em blitz, with the
+        // defender; otherwise `execute_step`.
+        act::BLOCK => {
+            let pos = &ctx.pos;
+            let action = pos.acting.action;
+            let putrid = action == Some(PlayerAction::PutridRegurgitationBlitz);
+            let blitzing = matches!(action, Some(PlayerAction::BlitzMove) | Some(PlayerAction::KickEmBlitz)) || putrid;
+            if blitzing && (!pos.acting.flag(ap::HAS_BLOCKED) || putrid) {
+                if a.a < 0 || a.a >= crate::board::SLOTS as i16 {
+                    return Flow::Unported;
+                }
+                let dispatch = if action == Some(PlayerAction::KickEmBlitz) { PlayerAction::KickEmBlitz } else { PlayerAction::Blitz };
+                fx.publish(ParamKey::DispatchPlayerAction, dispatch as i32);
+                fx.publish(ParamKey::UsingChainsaw, 0);
+                fx.publish(ParamKey::BlockDefenderId, a.a as i32);
+                return Flow::Goto(Label::from_u8(e.p[GOTO_ON_END] as u8));
+            }
+            execute_step(ctx, e, fx, None)
+        }
         // An empty path falls through to `execute_step`.
-        act::MOVE => execute_step(ctx, e, fx, None),
+        act::MOVE | act::BLITZ_MOVE => execute_step(ctx, e, fx, None),
         act::END_PLAYER_ACTION => {
             let pos = &mut ctx.pos;
             let took_square = pos.acting.flag(ap::TOOK_SQUARE);
@@ -818,6 +868,63 @@ mod tests {
             command(&mut ctx, &mut entry(), &a, &mut fx);
             assert!(!published(&fx).iter().any(|(k, _)| *k == ParamKey::DispatchPlayerAction));
         }
+    }
+
+    /// The `Action::Block` arm: a BLITZ_MOVE or KICK_EM_BLITZ player that has not blocked
+    /// dispatches BLITZ or KICK_EM_BLITZ with USING_CHAINSAW false and the defender; a Putrid
+    /// Regurgitation blitz dispatches BLITZ after a block too; any other player runs
+    /// `execute_step` (no dispatch). A block naming the acting player is refused (the step
+    /// waits, the Blood Lust discard stays owed).
+    #[test]
+    fn a_block_of_a_blitzing_player_is_dispatched() {
+        let a = Action::new(act::BLOCK, 4, 0);
+        for (action, blocked, dispatch) in [
+            (PlayerAction::BlitzMove, false, Some(PlayerAction::Blitz)),
+            (PlayerAction::KickEmBlitz, false, Some(PlayerAction::KickEmBlitz)),
+            (PlayerAction::PutridRegurgitationBlitz, true, Some(PlayerAction::Blitz)),
+            (PlayerAction::BlitzMove, true, None),
+            (PlayerAction::KickEmBlitz, true, None),
+            (PlayerAction::Move, false, None),
+        ] {
+            let mut ctx = mover(action);
+            ctx.pos.acting.set_flag(ap::HAS_BLOCKED, blocked);
+            let mut fx = Box::new(Fx::new());
+            let flow = command(&mut ctx, &mut entry(), &a, &mut fx);
+            match dispatch {
+                Some(d) => {
+                    assert_eq!(flow, Flow::Goto(Label::END_MOVING), "{action:?}");
+                    assert_eq!(
+                        published(&fx),
+                        vec![(ParamKey::DispatchPlayerAction, d as i32), (ParamKey::UsingChainsaw, 0), (ParamKey::BlockDefenderId, 4)],
+                        "{action:?}"
+                    );
+                }
+                None => assert!(!published(&fx).iter().any(|(k, _)| *k == ParamKey::DispatchPlayerAction), "{action:?}"),
+            }
+        }
+        let mut ctx = mover(PlayerAction::KickEmBlitz);
+        ctx.pos.acting.set_flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK, true);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut ctx, &mut entry(), &Action::new(act::BLOCK, P as i16, 0), &mut fx), Flow::Continue);
+        assert!(published(&fx).is_empty());
+        assert!(ctx.pos.acting.flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK));
+    }
+
+    /// The `Action::BlitzMove` arm: the path is taken like a move's (the first square popped,
+    /// the move start published), with no pinned check; an empty path runs `execute_step`.
+    #[test]
+    fn a_blitz_move_takes_its_path() {
+        let mut ctx = mover(PlayerAction::KickEmBlitz);
+        let from = ctx.pos.board.coord(P);
+        let to = from.add(1, 0);
+        let mut a = Action::new(act::BLITZ_MOVE, 0, 0);
+        a.path = Path::from_slice(&[to]).unwrap();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut ctx, &mut entry(), &a, &mut fx), Flow::Next);
+        let p = published(&fx);
+        assert!(p.contains(&(ParamKey::CoordinateTo, to.pack() as i32)), "{p:?}");
+        assert_eq!(p.last(), Some(&(ParamKey::MoveStart, from.pack() as i32)));
+        assert!(ctx.pos.active_turn().flag(td::BLITZ_USED));
     }
 
     /// `set_parameter`: the six keys, nothing consumed; a real re-roll setting cannot be held.

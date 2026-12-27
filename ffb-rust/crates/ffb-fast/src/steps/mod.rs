@@ -289,10 +289,10 @@ pub enum FieldKind {
     /// A list of player ids of one team → a bit a player (slot % TEAM_SLOTS), the low 16 bits
     /// in this word and the high 16 in the next; `null` or `[]` → 0.
     PlayerSet,
-    /// A list of player ids of both teams → the players of the home (`true`) or of the away
-    /// team among them, in this one word as `end_turn::set_word` packs them (up to three, each
-    /// as its team slot + 1 in five bits); `null` or `[]` → 0. More players of that team, or
-    /// one in team slot 31, refuse the step.
+    /// StepEndTurn's player sets, a list of player ids of both teams (`null` or `[]`: none).
+    /// `true`, the argued players, written by `end_turn::put_argued`; `false`, the failed
+    /// bribes, written by `end_turn::put_failed`: a bit a team slot of each team (a player in
+    /// team slot 17 or up refuses the step).
     TeamSet(bool),
     /// A `FieldCoordinateBounds` object → `kickoff::BOUNDS_HALF_HOME` / `BOUNDS_HALF_AWAY`;
     /// `null` or absent → 0. Other bounds refuse the step.

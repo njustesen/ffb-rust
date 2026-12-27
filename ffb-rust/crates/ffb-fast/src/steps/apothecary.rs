@@ -406,8 +406,9 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let defender = injury.defender;
     let home = is_home_slot(defender);
     // Reached only from an entry loaded at the inducement offer (or the pastries' offer) and
-    // started.
+    // started: a waiting entry gets its answer (`command`), never a start.
     if matches!(e.p[STATE] & ST_STATUS, status::WAIT_FOR_IGOR_USE | status::WAIT_FOR_PASTRIES_USE) {
+        debug_assert!(false, "a waiting Apothecary entry started");
         return Flow::Unported;
     }
     // The pre-regeneration block, for the kinds that can use the apothecary (all but the eaten
@@ -478,12 +479,15 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         share(e, fx);
         return Flow::Continue;
     } else if held == status::WAIT_FOR_APOTHECARY_USE {
-        // Reached only from an entry loaded in this state and started: the prompt stays.
+        // Reached only from an entry loaded in this state and started (see above).
+        debug_assert!(false, "a waiting Apothecary entry started");
         return Flow::Unported;
     } else if held == status::USE_APOTHECARY {
         // `roll_apothecary`. `use_apo`: a Plague Doctor also spends his inducement.
         let ty = (e.p[STATE] & ST_TYPE) >> ST_TYPE_SHIFT;
+        // `command` sets the type with USE_APOTHECARY (the named one, else `first_type`).
         if ty == 0 {
+            debug_assert!(false, "USE_APOTHECARY without a type");
             return Flow::Unported;
         }
         let t = &mut ctx.pos.turn[!home as usize];

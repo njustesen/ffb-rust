@@ -30,9 +30,11 @@
 //! (`update_player_and_ball_position`) with the ball he holds; COORDINATE_FROM none after
 //! END_TURN.
 //!
-//! Unported: a jumping BLITZ (the second roll would repeat the step), an offer `reroll::offer`
-//! does not decide, a failed rush of no acting player, and a step whose `ball_and_chain_gfi` is
-//! not known while it matters (see below).
+//! A jumping BLITZ (12-27): the second roll repeats the step with the re-rolled action
+//! cleared, so it counts the square again, as the engine does.
+//!
+//! Unported: an offer `reroll::offer` does not decide, a failed rush of no acting player, and a
+//! step whose `ball_and_chain_gfi` is not known while it matters (see below).
 //!
 //! Payload: the failure label, second go for it, the move start (0 = none), the roll, the
 //! re-roll state ([`RR`]), the skill's answer ([`USING`]).
@@ -96,9 +98,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let re_rolled = reroll::action_of(e.p[RR], 0);
     if pos.acting.action == Some(PlayerAction::Blitz) && re_rolled == action::NONE {
-        // Which of the two steps this is decides whether it counts the square; the second
-        // roll of a jump would count it again.
-        if !known || pos.acting.flag(ap::JUMPING) {
+        // Which of the two steps this is decides whether it counts the square. (The second
+        // roll of a jump counts it again, as in the engine: its repeat clears the re-rolled
+        // action.)
+        if !known {
             return Flow::Unported;
         }
         pos.set_blitz_used(true);
@@ -799,13 +802,22 @@ mod tests {
         c2.pos.acting = c.pos.acting;
         assert_eq!(run(&mut c2, &mut first()), Flow::Next);
         assert_eq!((c2.pos.acting.current_move, c2.dice.main_calls()), (7, 1));
-        // A loaded entry or a jumping blitzer: unported before anything changes.
+        // A loaded entry: unported before anything changes.
         let mut c = ctx(&[]);
         c.pos.acting.action = Some(PlayerAction::Blitz);
         assert_eq!(run(&mut c, &mut Entry::new(StepId::GoForIt)), Flow::Unported);
-        c.pos.acting.set_flag(ap::JUMPING, true);
-        assert_eq!(run(&mut c, &mut first()), Flow::Unported);
         assert_eq!(c.pos.acting.current_move, 0);
+        // A jumping blitzer past MA + 1: the square is counted at each of the two rolls (the
+        // repeat clears the re-rolled action), as in the engine.
+        let mut c = ctx(&[4, 5]);
+        c.pos.acting.action = Some(PlayerAction::Blitz);
+        c.pos.acting.set_flag(ap::JUMPING, true);
+        c.pos.acting.current_move = 7;
+        let mut e = first();
+        assert_eq!(run(&mut c, &mut e), Flow::Repeat);
+        assert_eq!(c.pos.acting.current_move, 8);
+        assert_eq!(run(&mut c, &mut e), Flow::Next);
+        assert_eq!((c.pos.acting.current_move, c.dice.main_calls()), (9, 2));
     }
 
     /// `set_parameter(MOVE_START)`: every square is held, square (0, 0) too (`sq_word`), and
