@@ -274,10 +274,7 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, pile_target: Slot)
     // VICIOUS_VINES (12-26): `markSkillUsed(canBlockOverDistance)`, the property's skill
     // (`skill_id_with_property`: the one skill that has it), after the Watch Out! mark.
     let vines_skill = if pos.acting.action == Some(PlayerAction::ViciousVines) {
-        match crate::reroll::only_skill_with(pos, attacker, prop::CAN_BLOCK_OVER_DISTANCE) {
-            Some(s) => s,
-            None => return Flow::Unported,
-        }
+        crate::reroll::only_skill_with(pos, attacker, prop::CAN_BLOCK_OVER_DISTANCE).flatten()
     } else {
         None
     };
@@ -383,20 +380,26 @@ fn rest<D: Dice>(
     } else {
         false
     };
-    let p = &pos.players[attacker as usize];
-    let lifts_strength = p.has_prop(prop::ADD_STRENGTH_ON_BLITZ) || p.has_prop(prop::CAN_ROLL_TO_MATCH_OPPONENTS_STRENGTH);
-    if lifts_strength && pos.acting.strength != p.stats[stat::ST] as i16 {
-        return Flow::Unported;
+    // (m37, class b) The strength Horns or Dauntless lifted goes back: when the acting player
+    // used the skill with `addStrengthOnBlitz` or `canRollToMatchOpponentsStrength` (the first
+    // skill with the property, `isSkillUsed` of the activation), the strength is his own with
+    // modifiers again (step_end_blocking.rs :370-394).
+    let mut lifted_used = false;
+    for pr in [prop::ADD_STRENGTH_ON_BLITZ, prop::CAN_ROLL_TO_MATCH_OPPONENTS_STRENGTH] {
+        if pos.players[attacker as usize].has_prop(pr) {
+            if let Some(s) = crate::reroll::only_skill_with(pos, attacker, pr).flatten() {
+                lifted_used |= pos.acting.used_skills.has(s);
+            }
+        }
     }
+    // (Written after the refusals below; nothing between reads the strength.)
+    let p = &pos.players[attacker as usize];
     let fouls_after_block = p.has_prop(prop::CAN_FOUL_AFTER_BLOCK);
     // The Flashing Blade: the skill with `canStabAndMoveAfterwards` is marked used before the
     // blade moves on (`skill_id_with_property`: the one skill that has it).
     let flashes_blade = pos.acting.action == Some(PlayerAction::TheFlashingBlade);
     let blade_skill = if flashes_blade {
-        match crate::reroll::only_skill_with(pos, attacker, prop::CAN_STAB_AND_MOVE_AFTERWARDS) {
-            Some(s) => s,
-            None => return Flow::Unported,
-        }
+        crate::reroll::only_skill_with(pos, attacker, prop::CAN_STAB_AND_MOVE_AFTERWARDS).flatten()
     } else {
         None
     };
@@ -429,6 +432,9 @@ fn rest<D: Dice>(
     let frenzy = p.has_skill(SkillId::Frenzy);
     if p.has_prop(prop::FORCE_SECOND_BLOCK) != frenzy {
         return Flow::Unported;
+    }
+    if lifted_used {
+        pos.acting.strength = pos.players[attacker as usize].stats[stat::ST] as i16;
     }
     // The attacker's state as it is before the BLOCKED states are taken back.
     let attacker_state = pos.board.state(attacker).unwrap_or(PState(0));
@@ -529,12 +535,13 @@ fn rest<D: Dice>(
         // The Pile Driver question (a player choice among the knocked-down players).
         return Flow::Continue;
     }
-    if pile == 2 {
+    // (m37, class a) "Used" is set only by the CLIENT_PILE_DRIVER command naming a target, whose
+    // run reaches here with it (the questions before it are answered by then, and "used" ends the
+    // step); without one it is a debug assertion and goes on as "no".
+    debug_assert!(pile != 2 || pile_target != NO_SLOT, "EndBlocking: Pile Driver used without a target");
+    if pile == 2 && pile_target != NO_SLOT {
         // Used: the action is FOUL and the Pile Driver sequence fouls the target. (The fouls
         // count of the player's result and the dice decorations are not held.)
-        if pile_target == NO_SLOT {
-            return Flow::Unported;
-        }
         let jumping = pos.acting.flag(ap::JUMPING);
         if change_player_action(pos, attacker, PlayerAction::Foul, jumping).is_err() {
             return Flow::Unported;
@@ -768,11 +775,14 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::CheckForgo => set_flag(e, F_CHECK_FORGO, on),
         ParamKey::EndPlayerAction => set_bit0(e, END_PLAYER_ACTION, on),
         ParamKey::DefenderPushed => set_bit0(e, DEFENDER_PUSHED, on),
+        // (m37, class a) The publisher (blood_lust.rs) sends NONE or an action; another value is
+        // a debug assertion (off in the unit tests, whose interest probe sends every value) and
+        // held as none.
         ParamKey::BloodLustAction => {
-            if p.v < -1 || p.v >= i16::MAX as i32 {
-                return Recv::Unknown;
-            }
-            e.p[BLOODLUST_ACTION] = p.v as i16 + 1;
+            let ok = p.v >= -1 && p.v < PlayerAction::COUNT as i32;
+            #[cfg(not(test))]
+            debug_assert!(ok, "EndBlocking: BLOOD_LUST_ACTION {}", p.v);
+            e.p[BLOODLUST_ACTION] = if ok { p.v as i16 + 1 } else { 0 };
         }
         ParamKey::UsingStab => set_flag(e, F_USING_STAB, on),
         ParamKey::UsingChainsaw => set_flag(e, F_USING_CHAINSAW, on),
@@ -807,8 +817,12 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         // A player joins the players hit (a third is not held).
         ParamKey::TargetPlayerId => {
             if p.v != NO_PLAYER as i32 {
+                // (m37, class a) The publishers send a player of the pitch or none; another
+                // value is a debug assertion (off in the unit tests) and taken as none.
                 if !(0..SLOTS as i32).contains(&p.v) {
-                    return Recv::Unknown;
+                    #[cfg(not(test))]
+                    debug_assert!(false, "EndBlocking: TARGET_PLAYER_ID {}", p.v);
+                    return Recv::Consumed;
                 }
                 let v = p.v as u16 + 1;
                 let w = e.p[HITS] as u16;
@@ -1342,6 +1356,24 @@ mod tests {
             assert_eq!(pushed, end_seq(false, false), "{action:?}");
             assert_eq!(c.pos.acting.action, Some(action));
             assert_eq!((c.pos.g.defender, c.pos.g.last_defender), (NO_SLOT, NO_SLOT));
+        }
+    }
+
+    /// step_end_blocking.rs :370-394 (m37): a used Horns or Dauntless (the activation's used
+    /// skills) puts the acting strength back to the player's own; unused, it stays.
+    #[test]
+    fn a_used_horns_or_dauntless_resets_the_strength() {
+        for (s, used) in [(SkillId::Horns, true), (SkillId::Dauntless, true), (SkillId::Horns, false)] {
+            let mut c = game();
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(s);
+            c.pos.players[ATT as usize].set_skills(skills);
+            c.pos.acting.strength = 5;
+            if used {
+                c.pos.acting.used_skills.insert(s);
+            }
+            assert_eq!(run(&mut c, &mut step()), (Flow::Next, end_seq(false, false)));
+            assert_eq!(c.pos.acting.strength, if used { 3 } else { 5 }, "{s:?} used {used}");
         }
     }
 

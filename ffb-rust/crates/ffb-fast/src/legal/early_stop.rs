@@ -33,6 +33,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::PlaceCarriedPlayer
         | StepId::ReallyStupid
         | StepId::ResetFumblerooskie
+        | StepId::ResetToMove
         | StepId::SetDefender
         | StepId::ThrowTeamMate
         | StepId::Touchback

@@ -8,8 +8,9 @@
 //! move after a quick bomb is recorded; a bomb turn pushes the Bomb sequence (the interceptor
 //! who caught the bomb as its catcher) and passes BOMB_OUT_OF_BOUNDS on.
 //!
-//! Unported, each at its branch: blood lust with a blood-lust action; the animosity re-try (a
-//! new Pass sequence for the same player). A ball snatcher (a player id, not "") makes the
+//! Blood lust with a blood-lust action undoes the pass and hands the player that action (a new
+//! Move sequence). Unported at its branch: the animosity re-try (a new Pass sequence for the
+//! same player). A ball snatcher (a player id, not "") makes the
 //! stored catcher, not the player under the ball, decide the thrower's turnover. A
 //! successful interception puts the ball on the interceptor and stops it (the statistic is not
 //! held).
@@ -107,7 +108,20 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let blood_lust = pos.acting.flag(ap::SUFFERING_BLOOD_LUST);
     if blood_lust && e.p[BLOODLUST_ACTION] != 0 {
-        return Flow::Unported;
+        // step_end_passing.rs :196-210 (Java :164-170): the pass is undone (`has_passed` false,
+        // no pass coordinate), `change_player_action(acting, bloodlust_action, false)` (with
+        // the move squares), and the Move sequence with its defaults.
+        pos.acting.set_flag(ap::HAS_PASSED, false);
+        pos.g.pass_coordinate = Coord::NONE;
+        let slot = pos.acting.slot;
+        if slot != NO_SLOT {
+            let to = PlayerAction::from_u8((e.p[BLOODLUST_ACTION] - 1) as u8);
+            if crate::select::change_player_action(pos, slot, to, false).is_err() {
+                return Flow::Unported;
+            }
+        }
+        seqs::move_(fx, &seqs::MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE, bloodlust_action: None });
+        return Flow::Next;
     }
     let thrower = pos.g.thrower;
     let pass_fumble = flag(e, F_PASS_FUMBLE);
@@ -456,6 +470,29 @@ mod tests {
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
         assert!(c.pos.acting.flag(ap::HAS_PASSED));
         assert!(same_pushes(&fx, &ended(true, false)));
+    }
+
+    /// engine: step_end_passing.rs::bloodlust_action_pushes_move_sequence_and_resets_has_passed
+    /// and ::bloodlust_move_restores_the_move_squares (Java :164-170): a thrower suffering Blood
+    /// Lust with a blood-lust action loses the pass (`has_passed` false, no pass coordinate),
+    /// takes that action through `change_player_action` (the move squares back) and the Move
+    /// sequence follows; no die.
+    #[test]
+    fn a_blood_lust_action_undoes_the_pass_and_moves_on() {
+        let mut c = game(PlayerAction::PassMove);
+        c.pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, true);
+        c.pos.move_squares.clear();
+        let mut e = step(&[(ParamKey::CatcherId, MATE as i32), (ParamKey::BloodLustAction, PlayerAction::Move as i32)]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert!(!c.pos.acting.flag(ap::HAS_PASSED));
+        assert_eq!(c.pos.g.pass_coordinate, Coord::NONE);
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::Move));
+        assert!(c.pos.move_squares.get(Coord::new(10, 8)).is_some(), "change_player_action refreshes the move squares");
+        let mut moved = Box::new(Fx::new());
+        seqs::move_(&mut moved, &seqs::MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE, bloodlust_action: None });
+        assert!(same_pushes(&fx, &moved));
+        assert_eq!(c.dice.calls, 0);
     }
 
     /// The Bomb sequence as pushed with these parameters.

@@ -487,15 +487,16 @@ pub(crate) fn refresh_players_for_turn_start(pos: &mut Position) -> Result<(), U
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
     // The machine starts a step once; a step that ran before waits and gets `command`.
+    // (m37, class a) The sequences build the step with an empty payload, `set_param` stores
+    // nothing, and the bridge loads a step only while it waits (it gets `command`): the entry
+    // is empty here. The store cannot fail (no argued or failed player yet, the half at most
+    // 3, the turn under 64): debug assertions.
+    debug_assert!(e.p == [0; crate::stack::PAYLOAD] && e.phase & PH_LOADED == 0, "EndTurn started twice");
     let mut s = state_of(e);
-    if e.p != [0; crate::stack::PAYLOAD] || e.phase & PH_LOADED != 0 {
-        return Flow::Unported;
-    }
     s.turn_nr = pos.turn[!pos.g.home_playing as usize].turn_nr;
     s.half = pos.g.half as i16;
-    if !store(e, &s) {
-        return Flow::Unported;
-    }
+    let stored = store(e, &s);
+    debug_assert!(stored, "EndTurn: half {} turn {}", s.half, s.turn_nr);
     if matches!(
         pos.g.turn_mode,
         TurnMode::Blitz
@@ -513,7 +514,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // Star of the Show: the skill-use prompt (the touchdown kept, the step waits; 12-26).
     if touchdown && pos.has_unused_prop(scorer, prop::CAN_GRANT_RE_ROLL_AFTER_TOUCHDOWN) {
         s.touchdown = Some(true);
-        return if store(e, &s) { Flow::Continue } else { Flow::Unported };
+        let stored = store(e, &s);
+        debug_assert!(stored, "EndTurn: the touchdown store");
+        return Flow::Continue;
     }
     rest(ctx, e, fx, s, touchdown, scorer)
 }
@@ -2218,10 +2221,16 @@ mod tests {
         place(&mut c.pos, 40, 5, 5, STANDING);
         assert_eq!(run(&mut c).0, Flow::Next);
         assert_eq!(c.pos.board.state(40).unwrap().0, STANDING | BIT_ACTIVE);
-        // A step that ran before.
+    }
+
+    /// (m37, class a) A step that ran before is never started again: a debug assertion.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "EndTurn started twice")]
+    fn a_step_started_twice_is_a_debug_assertion() {
         let mut c = ctx();
         let mut e = Entry::new(StepId::EndTurn).with(W0, 1);
-        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        start(&mut c, &mut e, &mut Fx::new());
     }
 
     fn weapon(penalty: i8, extra: &[SkillId]) -> PlayerData {

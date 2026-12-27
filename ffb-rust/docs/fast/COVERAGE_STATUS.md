@@ -146,6 +146,14 @@ Plan for the rest of m37:
   a bare accept is "TRR" (`handle_command_1121`); a named source is the one named. Ported
   (`catch_ball` waits, `command` takes `src::TEAM` for that dialog), unit test
   `a_failed_catch_with_the_catch_skill_re_rolls`; m37h_rerolls from cache_m37h 0 OUTs.
+- **EndPassing: Blood Lust with a blood-lust action** (lane S's m37s_bloodlust, 16 OUTs at
+  EndPassing; recorded with `--coverage-bias 1` only, key 7a72d555): step_end_passing.rs
+  :196-210 (Java :164-170) undoes the pass (`has_passed` false, no pass coordinate), calls
+  `change_player_action(acting, bloodlust_action, false)` (move squares) and pushes the Move
+  sequence with its defaults. Ported, unit test `a_blood_lust_action_undoes_the_pass_and_moves_on`
+  (the engine's `bloodlust_action_pushes_move_sequence_and_resets_has_passed` and
+  `bloodlust_move_restores_the_move_squares`); m37s_bloodlust from cache_m37s 16 → 0 OUTs,
+  0 differences. After merging origin/fast-core-start the table is 855 sites, early stop 29.
 
 ## 12-27 The certification build (m36)
 

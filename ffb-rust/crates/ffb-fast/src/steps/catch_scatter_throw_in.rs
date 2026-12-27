@@ -542,10 +542,15 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
             // `re_roll_offer`: the team re-roll and the mascot (a catcher of the other team has
             // neither, and no Pro either), then Pro alone (`pro_offer`).
             let asked = match reroll::team_offer_any(pos, catcher) {
-                Offer::Unknown => return Caught::Unported,
+                // (Not produced since m37.)
+                Offer::Unknown => {
+                    debug_assert!(false, "team_offer_any: Unknown");
+                    false
+                }
                 Offer::Asked => true,
+                // (`pro_available` is always `Some` since m37.)
                 Offer::None => match reroll::pro_available(pos, catcher) {
-                    None => return Caught::Unported,
+                    None => false,
                     Some(pro) => pro,
                 },
             };
