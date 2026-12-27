@@ -108,7 +108,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // The re-roll answer first (the skill marks below do not change what it reads), so that an
     // undecided source changes nothing.
     let re_rolled = match reroll::answered(&mut ctx.pos, &mut ctx.dice, e.p[RR], 0, action::CHAINSAW) {
-        Answered::Unknown => return Flow::Unported,
+        // (Not produced since m37.)
+        Answered::Unknown => {
+            debug_assert!(false, "reroll::answered: Unknown");
+            None
+        }
         Answered::Failed => None,
         Answered::ReRoll => Some(true),
         Answered::First => Some(false),
@@ -143,7 +147,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
         if !re_rolled {
             match reroll::ask(&ctx.pos, &mut e.p[RR], 0, action::CHAINSAW) {
-                Offer::Unknown => return Flow::Unported,
+                // (Not produced since m37.)
+                Offer::Unknown => debug_assert!(false, "reroll::ask: Unknown"),
                 Offer::Asked => return Flow::Continue,
                 Offer::None => {}
             }

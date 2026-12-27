@@ -179,7 +179,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                     kind::CHAINSAW | kind::CHAINSAW_KICKBACK => itype::CHAINSAW,
                     _ => return Flow::Unported,
                 };
-                let Some(Some(skill)) = unused_modification(&ctx.pos, asked, t) else { return Flow::Unported };
+                // (`unused_modification` is always `Some` since m37; no skill: not this branch.)
+                let Some(skill) = unused_modification(&ctx.pos, asked, t).flatten() else { return Flow::Unported };
                 let w = alt.pack();
                 e.p[ALT_LOW] = w as u16 as i16;
                 // A foul's doubles (`foul::pack_foul_alternate`) above the result.

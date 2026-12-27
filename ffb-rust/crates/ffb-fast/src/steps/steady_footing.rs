@@ -212,7 +212,11 @@ fn roll<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: Slot) -> Op
             e.p[ANSWER] |= RR_ACTION | RR_SOURCE;
             Some(Flow::Continue)
         }
-        Offer::Unknown => Some(Flow::Unported),
+        // (Not produced since m37.)
+        Offer::Unknown => {
+            debug_assert!(false, "reroll offer: Unknown");
+            None
+        }
         Offer::None => None,
     }
 }

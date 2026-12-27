@@ -274,10 +274,7 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, pile_target: Slot)
     // VICIOUS_VINES (12-26): `markSkillUsed(canBlockOverDistance)`, the property's skill
     // (`skill_id_with_property`: the one skill that has it), after the Watch Out! mark.
     let vines_skill = if pos.acting.action == Some(PlayerAction::ViciousVines) {
-        match crate::reroll::only_skill_with(pos, attacker, prop::CAN_BLOCK_OVER_DISTANCE) {
-            Some(s) => s,
-            None => return Flow::Unported,
-        }
+        crate::reroll::only_skill_with(pos, attacker, prop::CAN_BLOCK_OVER_DISTANCE).flatten()
     } else {
         None
     };
@@ -390,10 +387,8 @@ fn rest<D: Dice>(
     let mut lifted_used = false;
     for pr in [prop::ADD_STRENGTH_ON_BLITZ, prop::CAN_ROLL_TO_MATCH_OPPONENTS_STRENGTH] {
         if pos.players[attacker as usize].has_prop(pr) {
-            match crate::reroll::only_skill_with(pos, attacker, pr) {
-                Some(Some(s)) => lifted_used |= pos.acting.used_skills.has(s),
-                Some(None) => {}
-                None => return Flow::Unported,
+            if let Some(s) = crate::reroll::only_skill_with(pos, attacker, pr).flatten() {
+                lifted_used |= pos.acting.used_skills.has(s);
             }
         }
     }
@@ -404,10 +399,7 @@ fn rest<D: Dice>(
     // blade moves on (`skill_id_with_property`: the one skill that has it).
     let flashes_blade = pos.acting.action == Some(PlayerAction::TheFlashingBlade);
     let blade_skill = if flashes_blade {
-        match crate::reroll::only_skill_with(pos, attacker, prop::CAN_STAB_AND_MOVE_AFTERWARDS) {
-            Some(s) => s,
-            None => return Flow::Unported,
-        }
+        crate::reroll::only_skill_with(pos, attacker, prop::CAN_STAB_AND_MOVE_AFTERWARDS).flatten()
     } else {
         None
     };

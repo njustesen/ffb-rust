@@ -440,7 +440,7 @@ pub fn wait_half(pos: &Position, e: &Entry) -> Option<Half> {
     }
     if reroll::action_of(w, RR_SHIFT) != action::BLOCK {
         let slot = pos.acting.slot;
-        if slot != NO_SLOT && (slot as usize) < SLOTS && reroll::team_available(pos, slot)? {
+        if slot != NO_SLOT && (slot as usize) < SLOTS && reroll::team_available(pos, slot).unwrap_or(false) {
             return Some(Half::Team);
         }
     }
@@ -520,7 +520,7 @@ pub fn skill_half(pos: &Position, e: &Entry) -> Option<bool> {
         return Some(true);
     }
     if p.has_prop(prop::CAN_REROLL_SINGLE_BOTH_DOWN) {
-        let brawler = reroll::only_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_BOTH_DOWN)?;
+        let brawler = reroll::only_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_BOTH_DOWN).flatten();
         let allowed = !blitzing && (pos.g.options & opt::ALLOW_BRAWLER_ON_BOTH_BLOCKS != 0 || brawler.is_some_and(unused));
         if allowed && both_down && unused(SkillId::Brawler) {
             return Some(true);
@@ -604,12 +604,13 @@ pub fn attacker_re_rolls(pos: &Position, e: &Entry) -> Option<bool> {
     match reroll::team_offer_any(pos, slot) {
         reroll::Offer::Asked => return Some(true),
         reroll::Offer::None => {}
-        reroll::Offer::Unknown => return None,
+        // (Not produced since m37.)
+        reroll::Offer::Unknown => debug_assert!(false, "team_offer_any: Unknown"),
     }
     // `evaluateBrawlerAvailability`: the skill with `canRerollSingleBothDown`, outside a blitz,
     // with the option or unused, a Both Down among the dice, and Brawler unused (its source).
     if p.has_prop(prop::CAN_REROLL_SINGLE_BOTH_DOWN) {
-        let brawler = reroll::only_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_BOTH_DOWN)?;
+        let brawler = reroll::only_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_BOTH_DOWN).flatten();
         let allowed = !blitzing && (pos.g.options & opt::ALLOW_BRAWLER_ON_BOTH_BLOCKS != 0 || brawler.is_some_and(unused));
         if allowed && both_down && unused(SkillId::Brawler) {
             return Some(true);
@@ -706,9 +707,7 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
                     };
                 };
                 // The skill the arm marks, looked up before anything changes.
-                let Some(marked) = reroll::only_skill_with(pos, slot, prop::CAN_RE_ROLL_ANY_NUMBER_OF_BLOCK_DICE) else {
-                    return Flow::Unported;
-                };
+                let marked = reroll::only_skill_with(pos, slot, prop::CAN_RE_ROLL_ANY_NUMBER_OF_BLOCK_DICE).flatten();
                 match reroll::use_skill(pos, &mut ctx.dice, slot, SkillId::SavageBlow) {
                     None => return Flow::Unported,
                     Some(false) => return Flow::Continue,
@@ -743,19 +742,15 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
                 }
                 return Flow::Continue;
             }
-            src::TEAM => match reroll::use_team(pos, &mut ctx.dice, slot) {
-                Some(consumed) => consumed,
-                None => return Flow::Unported,
-            },
+            // (`use_team` is always `Some` since m37.)
+            src::TEAM => reroll::use_team(pos, &mut ctx.dice, slot).unwrap_or(false),
             src::BRAWLER => {
                 if slot == NO_SLOT {
                     debug_assert!(false, "BlockRoll re-roll without an acting player or dice");
                     return Flow::Continue;
                 }
                 // The skill the Brawler arm marks, looked up before anything changes.
-                let Some(marked) = reroll::only_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_BOTH_DOWN) else {
-                    return Flow::Unported;
-                };
+                let marked = reroll::only_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_BOTH_DOWN).flatten();
                 match reroll::use_skill(pos, &mut ctx.dice, slot, SkillId::Brawler) {
                     None => return Flow::Unported,
                     Some(false) => return Flow::Continue,
@@ -789,9 +784,7 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
                     debug_assert!(false, "BlockRoll re-roll without an acting player or dice");
                     return Flow::Continue;
                 }
-                let Some(marked) = reroll::only_skill_with(pos, slot, prop::CAN_REROLL_ONCE_PER_TURN) else {
-                    return Flow::Unported;
-                };
+                let marked = reroll::only_skill_with(pos, slot, prop::CAN_REROLL_ONCE_PER_TURN).flatten();
                 match reroll::use_pro(pos, &mut ctx.dice, slot) {
                     None => return Flow::Unported,
                     Some(false) => return Flow::Continue,
