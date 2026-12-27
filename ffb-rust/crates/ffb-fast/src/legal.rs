@@ -38,6 +38,7 @@ use crate::props::prop;
 use crate::rules::{act, Action, Bb25, Ctx};
 use crate::state::{Position, SkillSet};
 
+pub mod odds;
 pub mod prompt;
 pub mod routes;
 pub mod selfplay;
@@ -166,15 +167,79 @@ const fn slot_form(kind: u8, slot: u32, sq: u32, arg: u32) -> Code {
 const fn small_form(kind: u8, a: u32, b: u32) -> Code {
     (kind as u32) << 24 | (a & 0xfff) << 12 | (b & 0xfff)
 }
-/// Players a list code can name: the first [`PLAYER_BITS`] slots of a team.
+/// The bits of a player-set code's mask: the low form names the first [`PLAYER_BITS`] slots of
+/// a team.
 pub const PLAYER_BITS: usize = 20;
 /// A list of players of team `team` (0 home, 1 away) as a bit set over the team's first
-/// [`PLAYER_BITS`] slots, with `b` in three bits. The empty list has no team (team bit 0), so
-/// that it has one code.
+/// [`PLAYER_BITS`] slots, with `b` (0 or 1) in bit 20. The empty list has no team (team bit 0),
+/// so that it has one code. Bits 21 and 22 are 0 in this form: they mark the two forms of a set
+/// that names a slot past the first [`PLAYER_BITS`] ([`players_code`]).
 #[inline]
 const fn players_form(kind: u8, team: u32, b: u32, mask: u32) -> Code {
     let team = if mask & 0xfffff == 0 { 0 } else { team & 1 };
-    (kind as u32) << 24 | team << 23 | (b & 7) << 20 | (mask & 0xfffff)
+    (kind as u32) << 24 | team << 23 | (b & 1) << 20 | (mask & 0xfffff)
+}
+
+/// Player-set code, bit 21: the mask names slots [`HIGH_BASE`]..[`TEAM_SLOTS`] (bit i = slot
+/// `HIGH_BASE + i`).
+pub const PLAYERS_HIGH: u32 = 1 << 21;
+/// Player-set code, bit 22: one to four team slots of 5 bits each (bits 0-4, 5-9, 10-14,
+/// 15-19), increasing, the last one repeated in the unused fields.
+pub const PLAYERS_SPARSE: u32 = 1 << 22;
+/// The first slot of the [`PLAYERS_HIGH`] form's mask.
+pub const HIGH_BASE: usize = TEAM_SLOTS - PLAYER_BITS;
+
+/// The code of the set `mask` (a bit a team slot, all [`TEAM_SLOTS`]) of team `team`, `b` 0 or 1.
+/// A set within the first [`PLAYER_BITS`] slots keeps the low form ([`players_form`], the only
+/// form before 12-27, so every code of such a set is unchanged); else the [`PLAYERS_HIGH`] form
+/// when the set lies within slots [`HIGH_BASE`].., else the [`PLAYERS_SPARSE`] form when it has
+/// at most four players. `None` for a set of five or more players that spans slots below
+/// [`HIGH_BASE`] and at or past [`PLAYER_BITS`] (no list met one: `Unsupported`, never cut).
+#[inline]
+pub const fn players_code(kind: u8, team: u32, b: u32, mask: u32) -> Option<Code> {
+    if mask >> PLAYER_BITS == 0 {
+        return Some(players_form(kind, team, b, mask));
+    }
+    let head = (kind as u32) << 24 | (team & 1) << 23 | (b & 1) << 20;
+    if mask & ((1 << HIGH_BASE) - 1) == 0 {
+        return Some(head | PLAYERS_HIGH | mask >> HIGH_BASE);
+    }
+    if mask.count_ones() > 4 {
+        return None;
+    }
+    let mut fields = 0u32;
+    let mut rest = mask;
+    let mut last = 0u32;
+    let mut j = 0;
+    while j < 4 {
+        if rest != 0 {
+            last = rest.trailing_zeros();
+            rest &= rest - 1;
+        }
+        fields |= last << (5 * j);
+        j += 1;
+    }
+    Some(head | PLAYERS_SPARSE | fields)
+}
+
+/// The team (0 home, 1 away) and the set (a bit a team slot) of a player-set code, any form.
+#[inline]
+pub const fn players_of(c: Code) -> (u32, u32) {
+    let team = (c >> 23) & 1;
+    let mask = if c & PLAYERS_SPARSE != 0 {
+        let mut m = 0u32;
+        let mut j = 0;
+        while j < 4 {
+            m |= 1 << ((c >> (5 * j)) & 0x1f);
+            j += 1;
+        }
+        m
+    } else if c & PLAYERS_HIGH != 0 {
+        (c & 0xfffff) << HIGH_BASE
+    } else {
+        c & 0xfffff
+    };
+    (team, mask)
 }
 
 /// The form of a kind's code.
@@ -309,7 +374,7 @@ pub fn encode(a: &Action) -> Option<Code> {
         // A list of players of one team (the slots in the path's x, `pick_me_up::selection`),
         // held as a set: the order of the list is not kept (the code decodes in slot order).
         Form::Players => {
-            if a.a != 0 || !(0..8).contains(&a.b) {
+            if a.a != 0 || !(0..2).contains(&a.b) {
                 return None;
             }
             let mut mask = 0u32;
@@ -317,13 +382,13 @@ pub fn encode(a: &Action) -> Option<Code> {
             for (k, c) in a.path.as_slice().iter().enumerate() {
                 let s = player6(c.x as i16)? as usize;
                 let (t, i) = ((s / TEAM_SLOTS) as u32, s % TEAM_SLOTS);
-                if i >= PLAYER_BITS || k > 0 && t != team || mask & 1 << i != 0 {
+                if k > 0 && t != team || mask & 1 << i != 0 {
                     return None;
                 }
                 team = t;
                 mask |= 1 << i;
             }
-            players_form(a.kind, team, a.b as u32, mask)
+            players_code(a.kind, team, a.b as u32, mask)?
         }
         Form::SquareA => {
             if !(0..512).contains(&a.b) {
@@ -386,12 +451,13 @@ pub fn decode(c: Code, buf: &LegalBuf) -> Action {
         }
         Form::Small => Action::new(kind, ((c >> 12) & 0xfff) as i16, (c & 0xfff) as i16),
         Form::Players => {
-            let mut a = Action::new(kind, 0, ((c >> 20) & 7) as i16);
-            let base = ((c >> 23) & 1) as usize * TEAM_SLOTS;
-            let mut slots = [NO_SLOT; PLAYER_BITS];
+            let mut a = Action::new(kind, 0, ((c >> 20) & 1) as i16);
+            let (team, mask) = players_of(c);
+            let base = team as usize * TEAM_SLOTS;
+            let mut slots = [NO_SLOT; TEAM_SLOTS];
             let mut n = 0;
-            for i in 0..PLAYER_BITS {
-                if c & 1 << i != 0 {
+            for i in 0..TEAM_SLOTS {
+                if mask & 1 << i != 0 {
                     slots[n] = (base + i) as Slot;
                     n += 1;
                 }
@@ -445,6 +511,16 @@ fn trial_and<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, a: Action, s: &
     }
 }
 
+/// What [`Lister::put_subsets`] did.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Subsets {
+    Listed,
+    /// More subsets than the buffer has room for.
+    Full,
+    /// A subset without a code ([`players_code`]).
+    Unencodable,
+}
+
 /// The list being made: the buffer, the machine and the scratch.
 struct Lister<'a, D: Dice + Clone> {
     m: &'a Machine<Action>,
@@ -472,22 +548,27 @@ impl<D: Dice + Clone> Lister<'_, D> {
         }
     }
 
-    /// Lists the player-list answers of `kind` naming a subset of `eligible` (bits over team
-    /// `team`'s first [`PLAYER_BITS`] slots): every subset, or those of `size` players. False
-    /// when the subsets do not fit in the buffer (nothing is listed then).
-    fn put_subsets(&mut self, kind: u8, team: u32, b: u32, eligible: u32, size: Option<u32>) -> bool {
+    /// Lists the player-list answers of `kind` naming a subset of `eligible` (a bit a slot of
+    /// team `team`, all [`TEAM_SLOTS`]): every subset, or those of `size` players.
+    /// [`Subsets::Full`] when the subsets do not fit in the buffer, [`Subsets::Unencodable`]
+    /// when one of them has no code ([`players_code`]); nothing is listed then.
+    fn put_subsets(&mut self, kind: u8, team: u32, b: u32, eligible: u32, size: Option<u32>) -> Subsets {
         let n = eligible.count_ones();
         let count: u64 = match size {
             None => 1u64 << n,
             Some(k) => binomial(n as u64, k as u64),
         };
         if count > (CAP - self.buf.n) as u64 {
-            return false;
+            return Subsets::Full;
         }
+        // The low form holds every subset of the first PLAYER_BITS slots (the common case: one
+        // test a code); past them a subset may have no code.
+        let low = eligible >> PLAYER_BITS == 0;
+        let first = self.buf.n;
         // The eligible bits in order; subsets over their positions.
-        let mut bits = [0u32; PLAYER_BITS];
+        let mut bits = [0u32; TEAM_SLOTS];
         let mut m = 0;
-        for i in 0..PLAYER_BITS {
+        for i in 0..TEAM_SLOTS {
             if eligible & 1 << i != 0 {
                 bits[m] = 1 << i;
                 m += 1;
@@ -496,7 +577,7 @@ impl<D: Dice + Clone> Lister<'_, D> {
         // The mask of a combination over the positions, a byte of the combination at a time:
         // `table[k][b]` holds the bits of positions 8k..8k+7 that `b` selects.
         // (Built for the long lists only; a short one reads the unused zero rows.)
-        let mut table = [[0u32; 256]; 3];
+        let mut table = [[0u32; 256]; 4];
         for (k, t) in table.iter_mut().enumerate() {
             if 8 * k >= m || count <= 32 {
                 break;
@@ -509,7 +590,10 @@ impl<D: Dice + Clone> Lister<'_, D> {
         }
         let spread = |comb: u32| {
             if count > 32 {
-                return table[0][(comb & 0xff) as usize] | table[1][(comb >> 8 & 0xff) as usize] | table[2][(comb >> 16 & 0xff) as usize];
+                return table[0][(comb & 0xff) as usize]
+                    | table[1][(comb >> 8 & 0xff) as usize]
+                    | table[2][(comb >> 16 & 0xff) as usize]
+                    | table[3][(comb >> 24) as usize];
             }
             let mut mask = 0;
             for (j, bit) in bits.iter().enumerate().take(m) {
@@ -519,25 +603,42 @@ impl<D: Dice + Clone> Lister<'_, D> {
             }
             mask
         };
-        match size {
-            None => {
-                for comb in 0..(1u32 << n) {
-                    self.put(players_form(kind, team, b, spread(comb)));
+        let mut ok = true;
+        let mut put = |l: &mut Self, mask: u32| {
+            if low {
+                l.put(players_form(kind, team, b, mask));
+            } else {
+                match players_code(kind, team, b, mask) {
+                    Some(c) => l.put(c),
+                    None => ok = false,
                 }
             }
-            Some(0) => self.put(players_form(kind, team, b, 0)),
+        };
+        match size {
+            None => {
+                // (n <= 14 here: 2^n fits in CAP.)
+                for comb in 0..(1u32 << n) {
+                    put(self, spread(comb));
+                }
+            }
+            Some(0) => put(self, 0),
             Some(k) => {
                 // Gosper: the k-bit combinations over n positions in increasing order.
-                let mut comb: u32 = (1 << k) - 1;
-                while comb < 1 << n {
-                    self.put(players_form(kind, team, b, spread(comb)));
+                let end = 1u64 << n;
+                let mut comb: u64 = (1 << k) - 1;
+                while comb < end {
+                    put(self, spread(comb as u32));
                     let c = comb & comb.wrapping_neg();
                     let r = comb + c;
                     comb = (((r ^ comb) >> 2) / c) | r;
                 }
             }
         }
-        true
+        if !ok {
+            self.buf.n = first;
+            return Subsets::Unencodable;
+        }
+        Subsets::Listed
     }
 
     /// PLACE_PLAYER of `slot` to each of `squares` (the square fields, [`free_half_squares`]),
@@ -735,9 +836,17 @@ impl<D: Dice + Clone> Lister<'_, D> {
         for n in [named::TEAM_RE_ROLL, named::DRIVE_BONUS, named::TEAM_MASCOT, named::PRO_ALONE, named::COMPOSED | named::PRO | named::PART_TEAM] {
             self.try_kind(act::USE_RE_ROLL, n as i16, 0);
         }
-        // The skill sources of the players the step can be about.
+        // The skill sources of the players the step can be about; at a catch also the catcher
+        // (his single-die skill, Halfling Luck: star slice, 7 misses at 12-27).
         let mut seen = SkillSet([0; 4]);
-        for slot in self.about() {
+        let [a, d, t] = self.about();
+        let catcher = match self.m.current() {
+            Some(e) if self.step == StepId::CatchScatterThrowIn && e.p[crate::steps::catch_scatter_throw_in::CATCHER] > 0 => {
+                (e.p[crate::steps::catch_scatter_throw_in::CATCHER] - 1) as Slot
+            }
+            _ => NO_SLOT,
+        };
+        for slot in [a, d, t, catcher] {
             if slot == NO_SLOT || slot as usize >= SLOTS {
                 continue;
             }
@@ -759,6 +868,21 @@ impl<D: Dice + Clone> Lister<'_, D> {
                 self.try_kind(act::USE_SKILL, 0, s as i16);
                 self.try_kind(act::USE_SKILL, 1, s as i16);
             }
+        }
+        // A `canDropBall` skill of another name (Fumblerooski): the client's command names
+        // Fumblerooskie, under the condition of `skill_uses_direct` (the acting player's
+        // moving action at StepInitSelecting / StepInitMoving, the ball not dropped yet).
+        let ctx = self.ctx;
+        let pos = &ctx.pos;
+        let slot = pos.acting.slot;
+        if matches!(self.step, StepId::InitSelecting | StepId::InitMoving)
+            && !seen.has(SkillId::Fumblerooskie)
+            && slot != NO_SLOT
+            && (slot as usize) < SLOTS
+            && pos.players[slot as usize].has_prop(prop::CAN_DROP_BALL)
+            && fumblerooskie_drops(pos)
+        {
+            self.try_kind(act::USE_SKILL, 1, SkillId::Fumblerooskie as i16);
         }
     }
 
@@ -1014,6 +1138,7 @@ impl<D: Dice + Clone> Lister<'_, D> {
         // The players on the pitch (the target loops below walk these bits only; the
         // predicates they call are the same).
         let on = on_pitch_mask(pos);
+        let move_only = move_only_turn(pos);
         for slot in 0..SLOTS as u8 {
             if !pos.is_active_team(slot)
                 || !on_pitch(pos, slot)
@@ -1053,7 +1178,7 @@ impl<D: Dice + Clone> Lister<'_, D> {
             let home_bits = (1u64 << TEAM_SLOTS) - 1;
             let mates = others & if is_home_slot(slot) { home_bits } else { !home_bits };
             for &a in DECLARABLE {
-                if !crate::limits::allows(pos, slot, Some(a)) {
+                if !crate::limits::allows(pos, slot, Some(a)) || (move_only && a != PlayerAction::Move) {
                     continue;
                 }
                 // Re-declaring a declared MOVE changes nothing (but a declared jump, which it
@@ -1166,6 +1291,9 @@ impl<D: Dice + Clone> Lister<'_, D> {
                     self.put_kind(act::ACTIVATE, slot as i16, a as i16);
                 }
             }
+            if move_only {
+                continue;
+            }
             if crate::limits::allows(pos, slot, Some(PlayerAction::Block)) {
                 // The block without a defender: no stand-up (STANDING_UP is cleared).
                 if declared || pass_state || staller || target_near() {
@@ -1210,8 +1338,17 @@ impl<D: Dice + Clone> Lister<'_, D> {
         let slot = pos.acting.slot;
         let p = &pos.players[slot as usize];
         let rage = p.has_prop(prop::REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION);
+        // The dialog rule (12-27): a declared multiple blocker waits in the client's
+        // SYNCHRONOUS_MULTI_BLOCK state (`SynchronousMultiBlockLogicModule`), which sends the
+        // block targets, the deselect, the end of the turn and the acting player's own skill
+        // declarations; no move (its MOVE answer sends nothing) and no other player.
+        if pos.acting.action == Some(PlayerAction::MultipleBlock) {
+            self.multi_block_wait(rage);
+            return;
+        }
         self.moves(act::MOVE, true);
         self.moves(act::BLITZ_MOVE, true);
+        self.parked_passes();
         let selectable = pos.is_active_team(slot)
             && pos.board.state(slot).is_some_and(|s| s.is_active())
             && !crate::init_selecting::interrupted_by_dump_off(pos, slot);
@@ -1222,7 +1359,7 @@ impl<D: Dice + Clone> Lister<'_, D> {
         {
             self.put_kind(act::DECLARE_JUMP, 0, 0);
         }
-        if !rage {
+        if !rage && !bomb_turn(pos) {
             if deselect_ported(pos) {
                 self.put_kind(act::END_PLAYER_ACTION, 0, 0);
             }
@@ -1231,6 +1368,108 @@ impl<D: Dice + Clone> Lister<'_, D> {
         self.skill_uses_direct();
         self.multi_blocks();
         self.activations_direct();
+    }
+
+    /// StepInitSelecting with a declared thrower who has not thrown (the client's PASS state,
+    /// `PassLogicModule`; the step's CLIENT_PASS arm): a PASS or HAIL_MARY_PASS player who holds
+    /// the ball (a Hail Mary passer also without it) sends a pass to any square he clicks; a
+    /// PASS_MOVE player who holds the ball and has not passed, to a team-mate with tackle zones
+    /// he clicks (`canPlayerGetPass`; the animosity condition is not read: wider there). The
+    /// step takes the pass when the turn's limits allow the throw (else it waits on: not
+    /// listed). Put in the direct arm, tried in the oracle. (12-27: the parked Treacherous
+    /// thrower of the forced set.)
+    fn parked_passes(&mut self) {
+        use crate::state::ap;
+        let ctx = self.ctx;
+        let pos = &ctx.pos;
+        let slot = pos.acting.slot;
+        if slot == NO_SLOT || slot as usize >= SLOTS {
+            return;
+        }
+        let action = pos.acting.action;
+        // A bomb (the client's BOMB state, `BombLogicModule.fieldInteraction`): a Hail Mary bomb
+        // to any square, a bomb to a square in range. Tried (rare; the bomb flow has its own
+        // waits).
+        if matches!(action, Some(PlayerAction::ThrowBomb | PlayerAction::HailMaryBomb)) {
+            if !crate::limits::allows(pos, slot, action) {
+                return;
+            }
+            let from = pos.board.coord(slot);
+            for i in 0..SQUARES {
+                let c = Coord::from_index(i);
+                if action == Some(PlayerAction::HailMaryBomb) || crate::passing::pass_distance(pos, from, c).is_some() {
+                    self.try_kind(act::PASS, c.pack(), 0);
+                }
+            }
+            return;
+        }
+        let hmp = action == Some(PlayerAction::HailMaryPass);
+        let ball = crate::select::has_ball(pos, slot);
+        let pass_action = if hmp { PlayerAction::HailMaryPass } else { PlayerAction::Pass };
+        let any_square = hmp || (ball && action == Some(PlayerAction::Pass));
+        let to_mates = !any_square && ball && action == Some(PlayerAction::PassMove) && !pos.acting.flag(ap::HAS_PASSED);
+        if !(any_square || to_mates) || !crate::limits::allows(pos, slot, Some(pass_action)) {
+            return;
+        }
+        if any_square {
+            for i in 0..SQUARES {
+                let c = Coord::from_index(i).pack();
+                if self.direct {
+                    self.put_kind(act::PASS, c, 0);
+                } else {
+                    self.try_kind(act::PASS, c, 0);
+                }
+            }
+        } else {
+            for t in 0..SLOTS as u8 {
+                if t != slot && is_home_slot(t) == is_home_slot(slot) && on_pitch(pos, t) && pos.board.state(t).is_some_and(|s| s.has_tacklezones()) {
+                    let c = pos.board.coord(t).pack();
+                    if self.direct {
+                        self.put_kind(act::PASS, c, 0);
+                    } else {
+                        self.try_kind(act::PASS, c, 0);
+                    }
+                }
+            }
+        }
+    }
+
+    /// StepInitSelecting with a declared multiple blocker (the client's SYNCHRONOUS_MULTI_BLOCK
+    /// state): the target pairs, the deselect, the end of the turn (unless a rage roll comes
+    /// first) and his own skill declarations the state offers. The ends are put in the direct
+    /// arm and tried in the oracle (the same codes).
+    fn multi_block_wait(&mut self, rage: bool) {
+        let ctx = self.ctx;
+        let pos = &ctx.pos;
+        let slot = pos.acting.slot;
+        let p = &pos.players[slot as usize];
+        if !rage {
+            if self.direct {
+                if deselect_ported(pos) {
+                    self.put_kind(act::END_PLAYER_ACTION, 0, 0);
+                }
+                self.put_kind(act::END_TURN, 0, 0);
+            } else {
+                self.try_kind(act::END_PLAYER_ACTION, 0, 0);
+                self.try_kind(act::END_TURN, 0, 0);
+            }
+        }
+        self.multi_blocks();
+        for a in [
+            PlayerAction::Treacherous,
+            PlayerAction::WisdomOfTheWhiteDwarf,
+            PlayerAction::RaidingParty,
+            PlayerAction::LookIntoMyEyes,
+            PlayerAction::BalefulHex,
+            PlayerAction::BlackInk,
+            PlayerAction::AutoGazeZoat,
+        ] {
+            if let Some(s) = skill_action_skill(a) {
+                if has_action_skill(p, a, s) && crate::limits::allows(pos, slot, Some(a)) {
+                    self.try_kind(act::ACTIVATE, slot as i16, a as i16);
+                }
+            }
+        }
     }
 
     /// The targets of a declared multiple block (`act::MULTI_BLOCK`, StepInitSelecting): one or
@@ -1273,15 +1512,20 @@ impl<D: Dice + Clone> Lister<'_, D> {
         let pos = &ctx.pos;
         let slot = pos.acting.slot;
         let mut seen = SkillSet([0; 4]);
+        // The client's Fumblerooskie (`isFumblerooskieAvailable`: a skill with `canDropBall`,
+        // the bb2025 roster skill Fumblerooski among them) sends CLIENT_USE_FUMBLEROOSKIE, the
+        // command `UseSkill { Fumblerooskie, true }` whatever the skill (12-27: the 32 misses of
+        // the full matrix were players with Fumblerooski).
+        if slot != NO_SLOT && (slot as usize) < SLOTS && pos.players[slot as usize].has_prop(prop::CAN_DROP_BALL) && fumblerooskie_drops(pos) {
+            self.put_kind(act::USE_SKILL, 1, SkillId::Fumblerooskie as i16);
+        }
         for who in self.about() {
             if who == NO_SLOT || who as usize >= SLOTS {
                 continue;
             }
             for s in new_skills(&mut seen, pos.players[who as usize].skills()) {
-                if s == SkillId::Fumblerooskie {
-                    if fumblerooskie_drops(pos) {
-                        self.put_kind(act::USE_SKILL, 1, s as i16);
-                    }
+                if crate::props::skill_props(s).has(prop::CAN_DROP_BALL) {
+                    // (Listed above, once.)
                 } else if self.step == StepId::InitSelecting
                     && crate::props::skill_props(s).has(prop::CAN_IGNORE_JUMP_MODIFIERS)
                     && slot != NO_SLOT
@@ -1296,12 +1540,13 @@ impl<D: Dice + Clone> Lister<'_, D> {
     /// The trial form of [`Lister::activations`].
     fn activations_trial(&mut self) {
         let pos = self.ctx.pos;
+        let move_only = move_only_turn(&pos);
         for slot in 0..SLOTS as u8 {
             if !pos.is_active_team(slot) || !on_pitch(&pos, slot) || !pos.board.state(slot).is_some_and(|s| s.is_active()) {
                 continue;
             }
             for &a in DECLARABLE {
-                if !crate::limits::allows(&pos, slot, Some(a)) {
+                if !crate::limits::allows(&pos, slot, Some(a)) || (move_only && a != PlayerAction::Move) {
                     continue;
                 }
                 if skill_action_skill(a).is_some_and(|s| !has_action_skill(&pos.players[slot as usize], a, s)) {
@@ -1316,6 +1561,9 @@ impl<D: Dice + Clone> Lister<'_, D> {
                         }
                     }
                 }
+            }
+            if move_only {
+                continue;
             }
             if crate::limits::allows(&pos, slot, Some(PlayerAction::Block)) {
                 self.try_kind(act::ACTIVATE_BLOCK, slot as i16, crate::steps::NO_PLAYER);
@@ -1333,6 +1581,42 @@ impl<D: Dice + Clone> Lister<'_, D> {
             }
         }
     }
+}
+
+/// The dialog rule (12-27): in a kick-off return and a pass block the client's state
+/// (`KickoffReturnLogicModule`, `PassBlockLogicModule`) offers a player the MOVE declaration
+/// only (and END_MOVE); no blitz, block, pass or skill declaration. The engine takes the others
+/// (engine self-play set c: a blitz declared in either turn, then END_TURN at
+/// SelectBlitzTarget, stalled both engines, 5 of 8 class B).
+#[inline]
+fn move_only_turn(pos: &Position) -> bool {
+    matches!(pos.g.turn_mode, crate::enums::TurnMode::KickoffReturn | crate::enums::TurnMode::PassBlock)
+}
+
+/// `HandOverLogicModule.canPlayerGetHandOver` for a HAND_OVER_MOVE player at StepInitMoving:
+/// the ball in his hands, a team-mate next to him with tackle zones (the HAND_OVER form, which
+/// may name an opponent, is played at StepInitSelecting's dispatch, not here). The step itself
+/// takes any slot (full matrix: one Blood Lust vampire's hand-off ten squares away, an agent
+/// command no client sends).
+fn hand_off_target(pos: &Position, acting: Slot, slot: Slot) -> bool {
+    slot != acting
+        && on_pitch(pos, slot)
+        && is_home_slot(slot) == is_home_slot(acting)
+        && crate::select::has_ball(pos, acting)
+        && pos.board.coord(slot).is_adjacent(pos.board.coord(acting))
+        && pos.board.state(slot).is_some_and(|s| s.has_tacklezones())
+}
+
+/// The dialog rule (12-27): in a bomb turn (a caught bomb that must be thrown on) the client's
+/// BOMB state (`BombLogicModule`) has no END_MOVE (`TurnMode.allowEndPlayerAction` and
+/// `isEndTurnActionAvailable`: not in a bomb turn) and its `endTurn` sends nothing, so the bomb
+/// catcher is offered neither the deselect nor the end of the turn, at StepInitSelecting nor at
+/// StepInitPassing. The engine takes both, as Java does, and keeps the BOMB_* turn mode for the
+/// rest of the turn (COVERAGE_STATUS, suspected engine defects).
+#[inline]
+fn bomb_turn(pos: &Position) -> bool {
+    use crate::enums::TurnMode as T;
+    matches!(pos.g.turn_mode, T::BombHome | T::BombAway | T::BombHomeBlitz | T::BombAwayBlitz)
 }
 
 /// The declarations [`legal`] tries for a player (ACTIVATE): those the agents' commands name.
@@ -1617,20 +1901,79 @@ fn new_skills(seen: &mut SkillSet, skills: &SkillSet) -> SkillBits {
 
 /// The players the blitz target dialog lets the client name (`SelectBlitzTargetLogicModule`):
 /// the acting player (ends the move) and the opposing players on the pitch who can be blocked
-/// (`BlockLogicExtension.isValidBlitzTarget`). The client's further condition, a path to the
-/// target, is not checked (an unreachable target makes the blitz end without a block).
+/// (`BlockLogicExtension.isValidBlitzTarget`) and can be reached (`canBeBlitzed`: next to the
+/// blitzer, or a free square next to the target within reach, [`blitz_reach`]).
 fn blitz_targets(pos: &Position) -> u64 {
     let slot = pos.acting.slot;
     if slot == NO_SLOT || slot as usize >= SLOTS {
         return 0;
     }
     let mut mask = 1u64 << slot;
+    let from = pos.board.coord(slot);
+    let mut reach: Option<crate::board::Columns> = None;
     for t in 0..SLOTS as u8 {
         if is_home_slot(t) != is_home_slot(slot) && on_pitch(pos, t) && pos.board.state(t).is_some_and(|s| s.can_be_blocked()) {
-            mask |= 1 << t;
+            let at = pos.board.coord(t);
+            let ok = from.is_adjacent(at) || {
+                let r = reach.get_or_insert_with(|| blitz_reach(pos, slot, from));
+                next_to_set(r, at)
+            };
+            if ok {
+                mask |= 1 << t;
+            }
         }
     }
     mask
+}
+
+/// `PathFinderWithMultiJump.getPathToBlitzTarget` without the jumps: the free pitch squares
+/// the blitzer reaches over free squares (any square next to the last, tackle zones ignored as
+/// in the client's theoretical range) in at most MA - moved + 1 steps (+2 with Sprint's
+/// `canMakeAnExtraGfi`: the rushes less the square the block itself costs), his own square
+/// included. A target reachable only by a jump is left out (narrower than the client there).
+/// A flood fill over the column bit sets: about 26 words a step.
+fn blitz_reach(pos: &Position, slot: Slot, from: Coord) -> crate::board::Columns {
+    use crate::board::{COLS, ROWS_MASK};
+    let p = &pos.players[slot as usize];
+    let steps = pos.ma(slot) as i32 - pos.acting.current_move as i32 + if p.has_prop(prop::CAN_MAKE_AN_EXTRA_GFI) { 2 } else { 1 };
+    let occ = pos.board.occupied_squares();
+    let mut reach = [0u16; COLS];
+    if !from.is_on_pitch() {
+        return reach;
+    }
+    reach[from.x as usize] = 1 << from.y;
+    for _ in 0..steps.max(0) {
+        let mut next = reach;
+        let mut grew = false;
+        for x in 0..COLS {
+            let mut g = reach[x];
+            if x > 0 {
+                g |= reach[x - 1];
+            }
+            if x + 1 < COLS {
+                g |= reach[x + 1];
+            }
+            g |= g << 1 | g >> 1;
+            let add = g & !occ[x] & ROWS_MASK & !reach[x];
+            if add != 0 {
+                next[x] |= add;
+                grew = true;
+            }
+        }
+        reach = next;
+        if !grew {
+            break;
+        }
+    }
+    reach
+}
+
+/// Whether a square of `set` lies next to the pitch square `c`.
+#[inline]
+fn next_to_set(set: &crate::board::Columns, c: Coord) -> bool {
+    let rows = (0x7u32 << c.y as u32 >> 1) as u16 & crate::board::ROWS_MASK;
+    let x = c.x as usize;
+    (x > 0 && set[x - 1] & rows != 0) || set[x] & rows & !(1 << c.y) != 0 || (x + 1 < set.len() && set[x + 1] & rows != 0)
 }
 
 /// The players StepMoveDodge's Arm Bar choice lists (`fail_dodge`): the opponents of the dodger
@@ -1697,10 +2040,17 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 }
             } else if direct && ctx.pos.target.is_none() {
                 l.declared_direct();
+            } else if ctx.pos.target.is_none() && ctx.pos.acting.action == Some(PlayerAction::MultipleBlock) {
+                // (The oracle: the same dialog, every code tried.)
+                let rage = ctx.pos.players[acting as usize].has_prop(prop::REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION);
+                l.multi_block_wait(rage);
             } else {
                 // A declared player waits for his path, a block target or the end.
                 l.moves(act::MOVE, true);
                 l.moves(act::BLITZ_MOVE, true);
+                if ctx.pos.target.is_none() {
+                    l.parked_passes();
+                }
                 for slot in 0..SLOTS as u8 {
                     if on_pitch(&ctx.pos, slot) && is_home_slot(slot) != is_home_slot(acting) {
                         l.try_kind(act::BLOCK, slot as i16, 0);
@@ -1709,7 +2059,9 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 l.players(act::SELECT_PLAYER);
                 l.try_kind(act::SELECT_NONE, 0, 0);
                 l.try_kind(act::DECLARE_JUMP, 0, 0);
-                l.ends();
+                if !bomb_turn(&ctx.pos) {
+                    l.ends();
+                }
                 l.skill_uses();
                 l.multi_blocks();
                 l.activations();
@@ -1733,7 +2085,7 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             }
             if acting != NO_SLOT && ctx.pos.acting.action == Some(PlayerAction::HandOverMove) {
                 for slot in 0..SLOTS as u8 {
-                    if slot != acting && on_pitch(&ctx.pos, slot) && ctx.pos.board.coord(slot).is_adjacent(acting_at) {
+                    if hand_off_target(&ctx.pos, acting, slot) {
                         l.put_kind(act::HAND_OFF, slot as i16, 0);
                     }
                 }
@@ -1758,7 +2110,7 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             }
             if ctx.pos.acting.action == Some(PlayerAction::HandOverMove) && acting != NO_SLOT {
                 for slot in 0..SLOTS as u8 {
-                    if slot != acting && on_pitch(&ctx.pos, slot) && ctx.pos.board.coord(slot).is_adjacent(acting_at) {
+                    if hand_off_target(&ctx.pos, acting, slot) {
                         l.try_kind(act::HAND_OFF, slot as i16, 0);
                     }
                 }
@@ -2047,15 +2399,18 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 l.try_kind(act::USE_INDUCEMENT, ty::NONE, 0);
                 l.try_kind(act::USE_INDUCEMENT, ty::DWARFEN_WISDOM, 0);
             } else {
+                // (At most three players: every set has a code, the slots past the 20th in the
+                // high or sparse form, `players_code`.)
                 let elig = dw::eligible(e);
-                if elig >> PLAYER_BITS != 0 {
-                    return Status::Unsupported(step);
-                }
                 let k = (dw::allowed(e).max(0) as u32).min(elig.count_ones());
                 for size in 1..=k {
-                    if !l.put_subsets(act::DWARFEN_WISDOM_CHOICE, !home as u32, 0, elig, Some(size)) {
-                        l.overflow = true;
-                        break;
+                    match l.put_subsets(act::DWARFEN_WISDOM_CHOICE, !home as u32, 0, elig, Some(size)) {
+                        Subsets::Listed => {}
+                        Subsets::Full => {
+                            l.overflow = true;
+                            break;
+                        }
+                        Subsets::Unencodable => return Status::Unsupported(step),
                     }
                 }
             }
@@ -2084,8 +2439,13 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             // The ends: with a thrower set they end the throw (an action the step plays); without
             // one they only set their flag in the payload and the step waits on (taken while
             // the flag is not set yet: the payload changes; a second time changes nothing).
+            // In a bomb turn the client's BOMB state sends neither (`TurnMode.allowEndPlayerAction`
+            // is false, `BombLogicModule` has no end turn): an END_PLAYER_ACTION of the bomb
+            // catcher there takes the bomb sequence's end without StepEndBomb (Java
+            // StepEndPassing), and the turn mode stays BOMB_* for the rest of the turn.
             use crate::steps::init_passing::{FLAGS, F_END_PLAYER_ACTION, F_END_TURN, TARGET};
-            if e.p[TARGET] != 0 {
+            if bomb_turn(pos) {
+            } else if e.p[TARGET] != 0 {
                 l.ends();
             } else {
                 let ready = pos.g.thrower != NO_SLOT && pos.g.thrower_action.is_some();
@@ -2109,7 +2469,9 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         }
         StepId::InitPassing => {
             l.squares(act::PASS);
-            l.ends();
+            if !bomb_turn(&ctx.pos) {
+                l.ends();
+            }
         }
         StepId::Apothecary => {
             // `apothecary::command` plays USE_APOTHECARY and KEYWORD_SELECTION for the injured
@@ -2230,9 +2592,18 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             l.try_kind(act::SELECT_NONE, 0, 0);
         }
         StepId::Swoop => {
-            l.squares(act::SWOOP);
-            l.skill_uses_all();
-            l.rerolls();
+            // The dialog rule (12-27): while the direction re-roll is offered (the team re-roll
+            // asked, not answered yet) the engine's dialog is the re-roll dialog alone; the
+            // step would also take a new swoop square there (skill_dir: 2 decisions, 780
+            // off-dialog codes).
+            use crate::steps::swoop::{FLAGS, F_RE_ROLLED, F_SOURCE_TEAM};
+            if e.p[FLAGS] & (F_SOURCE_TEAM | F_RE_ROLLED) == F_SOURCE_TEAM {
+                l.rerolls();
+            } else {
+                l.squares(act::SWOOP);
+                l.skill_uses_all();
+                l.rerolls();
+            }
         }
         StepId::PlaceBall => {
             // The dialog rule: the Safe Pair of Hands question (ASK) is a skill dialog, the
@@ -2327,27 +2698,23 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             let home = e.p[mvp::HOME_CHOICES] < e.p[mvp::HOME_MVPS];
             let t = !home as usize;
             let mut eligible = 0u32;
-            let mut fits = true;
-            for i in 0..pos.g.team_players[t] as usize {
+            for i in 0..(pos.g.team_players[t] as usize).min(TEAM_SLOTS) {
                 let dead = pos.board.state((t * TEAM_SLOTS + i) as Slot).is_some_and(|s| matches!(s.base(), crate::pstate::RIP | crate::pstate::MISSING));
                 if pos.g.mvp_ineligible[t] & (1 << i) == 0 && !dead {
-                    if i >= PLAYER_BITS {
-                        fits = false;
-                    } else {
-                        eligible |= 1 << i;
-                    }
+                    eligible |= 1 << i;
                 }
             }
             // The dialog asks for k = min(mvpNominations, eligible) players; the step takes any
             // non-empty list (the agents name one): every set of 1 to k players.
             let k = (pos.g.mvp_nominations.max(0) as u32).min(eligible.count_ones());
-            if !fits {
-                return Status::Unsupported(step);
-            }
             for size in 1..=k {
-                if !l.put_subsets(act::MVP_NOMINATION, t as u32, 0, eligible, Some(size)) {
-                    l.overflow = true;
-                    break;
+                match l.put_subsets(act::MVP_NOMINATION, t as u32, 0, eligible, Some(size)) {
+                    Subsets::Listed => {}
+                    Subsets::Full => {
+                        l.overflow = true;
+                        break;
+                    }
+                    Subsets::Unencodable => return Status::Unsupported(step),
                 }
             }
         }
@@ -2356,12 +2723,11 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             // playing), the empty set included.
             use crate::steps::pick_me_up::PLAYERS;
             let left = e.p[PLAYERS] as u16 as u32 | (e.p[PLAYERS + 1] as u16 as u32) << 16;
-            if left >> PLAYER_BITS != 0 {
-                return Status::Unsupported(step);
-            }
             let team = ctx.pos.g.home_playing as u32;
-            if !l.put_subsets(act::PICK_ME_UP, team, 0, left, None) {
-                l.overflow = true;
+            match l.put_subsets(act::PICK_ME_UP, team, 0, left, None) {
+                Subsets::Listed => {}
+                Subsets::Full => l.overflow = true,
+                Subsets::Unencodable => return Status::Unsupported(step),
             }
         }
         // The Tentacles player's re-roll offer after a failed roll (`tentacles::offer_waiting`):
@@ -2522,7 +2888,7 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             }
             for team in 0..2u32 {
                 let mut weapons = 0u32;
-                for i in 0..PLAYER_BITS {
+                for i in 0..TEAM_SLOTS {
                     let slot = (team as usize * TEAM_SLOTS + i) as Slot;
                     if ctx.pos.board.state(slot).is_some() && ctx.pos.players[slot as usize].has_prop(prop::GETS_SENT_OFF_AT_END_OF_DRIVE) {
                         weapons |= 1 << i;
@@ -2531,8 +2897,10 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 if weapons.count_ones() <= 8 {
                     for kind in [act::ARGUE_PLAYERS, act::BRIBE_PLAYERS] {
                         let first = l.buf.n;
-                        if l.put_subsets(kind, team, 0, weapons, None) {
-                            l.filter_from(first);
+                        match l.put_subsets(kind, team, 0, weapons, None) {
+                            Subsets::Listed => l.filter_from(first),
+                            Subsets::Full => {}
+                            Subsets::Unencodable => return Status::Unsupported(step),
                         }
                     }
                 }
@@ -2553,13 +2921,10 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                     l.try_kind(act::SELECT_PLAYER, (base + i) as i16, 0);
                 }
             }
-            // The player sets of a Charge or Solid Defence choice: a player past the code's bits
-            // is not encodable (unsupported); more than 10 eligible players would pass the
-            // trials' budget (overflow; inducement probe, rosters bought past 16 players).
-            // Never a cut list.
-            if elig >> PLAYER_BITS != 0 {
-                return Status::Unsupported(step);
-            }
+            // The player sets of a Charge or Solid Defence choice: a set without a code (five or
+            // more players across slot 12 and slot 20, `players_code`) makes the list
+            // unsupported; more than 10 eligible players would pass the trials' budget
+            // (overflow; inducement probe, rosters bought past 16 players). Never a cut list.
             // The mode (`b`) must be the result's (0 Solid Defence, 1 Charge) before the choice;
             // in the Solid Defence turn mode the command reads no mode. A Solid Defence choice
             // names at most `allowed` players (more is unported): only those sets are tried.
@@ -2587,7 +2952,11 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                         let first = l.buf.n;
                         let mut fit = true;
                         for k in 0..=max {
-                            fit &= l.put_subsets(act::KICKOFF_CHOICE, team, b, elig, Some(k));
+                            match l.put_subsets(act::KICKOFF_CHOICE, team, b, elig, Some(k)) {
+                                Subsets::Listed => {}
+                                Subsets::Full => fit = false,
+                                Subsets::Unencodable => return Status::Unsupported(step),
+                            }
                         }
                         if fit {
                             l.filter_from(first);
@@ -2694,14 +3063,27 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 l.try_kind(act::USE_INDUCEMENT, t, 0);
             }
         }
-        // The Weather Mage: a weather (the step takes any; the rolled options are not kept in
-        // the fast state, so every weather is listed) or the acknowledgement.
-        StepId::WeatherMage => {
-            l.try_kind(act::ACKNOWLEDGE, 0, 0);
-            for w in 0..crate::enums::Weather::COUNT as i16 {
-                l.try_kind(act::SELECT_WEATHER, w, 0);
+        // StepWeatherMage (the dialog rule, 12-27): one option is the information dialog (the
+        // acknowledgement); more, the weather dialog with the weathers of the sum and its ±2
+        // neighbours. With the sum not known (a stack converted from the engine) every answer.
+        StepId::WeatherMage => match crate::steps::weather_mage::offered(e) {
+            Some((_, 1)) => {
+                l.try_kind(act::ACKNOWLEDGE, 0, 0);
             }
-        }
+            Some((set, _)) => {
+                for w in 0..crate::enums::Weather::COUNT as i16 {
+                    if set & 1 << w != 0 {
+                        l.try_kind(act::SELECT_WEATHER, w, 0);
+                    }
+                }
+            }
+            None => {
+                l.try_kind(act::ACKNOWLEDGE, 0, 0);
+                for w in 0..crate::enums::Weather::COUNT as i16 {
+                    l.try_kind(act::SELECT_WEATHER, w, 0);
+                }
+            }
+        },
         // The wizard: a spell on a square (the home team's frame), or the acknowledgement.
         StepId::Wizard => {
             l.try_kind(act::ACKNOWLEDGE, 0, 0);
@@ -2883,8 +3265,25 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         // as the use of the recorded source (`_ => execute_step`), so the ends, a player or a
         // skill answer were duplicates of the re-roll no dialog sends. StepGoForIt's dialog
         // lists the skill that ignores the rush modifiers too (USE_SKILL of that skill).
-        StepId::GoForIt | StepId::BreatheFire | StepId::HypnoticGaze | StepId::PuntDirection | StepId::PuntDistance | StepId::Dauntless => {
-            l.rerolls();
+        // BlockChainsaw (12-27, the merged engine's chainsaw re-roll offer): the re-roll dialog
+        // only; the step re-runs on any command, so the catch-all listed ends, players and
+        // skill uses there (star slice: 3 decisions).
+        StepId::GoForIt
+        | StepId::BreatheFire
+        | StepId::HypnoticGaze
+        | StepId::PuntDirection
+        | StepId::PuntDistance
+        | StepId::Dauntless
+        | StepId::BlockChainsaw => {
+            // StepDauntless waiting for the Indomitable question (status WAITING): the skill-use
+            // dialog (star slice: 19 misses at 12-27); else the re-roll dialog.
+            use crate::steps::dauntless::{STATE, STATUS_MASK, WAITING};
+            if e.step == StepId::Dauntless && e.p[STATE] & STATUS_MASK == WAITING {
+                l.try_kind(act::USE_SKILL, 0, SkillId::Indomitable as i16);
+                l.try_kind(act::USE_SKILL, 1, SkillId::Indomitable as i16);
+            } else {
+                l.rerolls();
+            }
             if e.step == StepId::GoForIt && acting != NO_SLOT && (acting as usize) < SLOTS {
                 for s in SkillBits(*ctx.pos.players[acting as usize].skills(), 0) {
                     if crate::props::skill_props(s).has(prop::CAN_CHOOSE_TO_IGNORE_RUSH_MODIFIER_AFTER_ROLL) {
@@ -3860,7 +4259,9 @@ mod tests {
         use crate::steps::init_inducement::ty;
         use crate::steps::kickoff::dwarfen_wisdom as dw;
         let mut pos = Position::blank();
-        for (s, y) in [(0u8, 5i8), (1, 7), (2, 9)] {
+        // (Slots 25 and 30: past the low form's 20 bits, so the sets take the sparse and high
+        // forms; 38 of 640 lists were unsupported before 12-27.)
+        for (s, y) in [(0u8, 5i8), (25, 7), (30, 9)] {
             pos.board.set_coord(s, Coord::new(12, y));
             pos.board.set_state(s, PState(STANDING | BIT_ACTIVE));
         }
@@ -4216,6 +4617,135 @@ mod tests {
         assert_eq!(to(1, 7), 0, "nine: out of reach");
     }
 
+    /// A mover holding the ball with the bb2025 skill Fumblerooski (`canDropBall`): the list holds
+    /// the client's command, `UseSkill { Fumblerooskie, true }`, which drops the ball; the trial
+    /// oracle agrees. (12-27: the 32 Fumblerooskie misses of the full matrix.)
+    #[test]
+    fn a_fumblerooski_carrier_lists_the_fumblerooskie_command() {
+        let mut pos = two_players();
+        let mut skills = SkillSet([0; 4]);
+        skills.insert(SkillId::Fumblerooski);
+        pos.players[0].set_skills(skills);
+        pos.acting.slot = 0;
+        pos.acting.action = Some(PlayerAction::Move);
+        pos.g.ball = Coord::new(10, 7);
+        pos.g.ball_in_play = true;
+        let drop = Action::new(act::USE_SKILL, 1, SkillId::Fumblerooskie as i16);
+        for step in [StepId::InitMoving, StepId::InitSelecting] {
+            let (m, ctx) = at(step, pos);
+            let list = checked(&m, &ctx, true);
+            assert_eq!(list.iter().filter(|a| **a == drop).count(), 1, "{step:?}");
+            assert_eq!(oracle_list(&m, &ctx).iter().filter(|a| **a == drop).count(), 1, "{step:?}");
+        }
+        // Without the ball: not listed.
+        pos.g.ball = Coord::new(3, 3);
+        let (m, ctx) = at(StepId::InitMoving, pos);
+        assert!(!checked(&m, &ctx, true).contains(&drop));
+        assert!(!oracle_list(&m, &ctx).contains(&drop));
+    }
+
+    /// A kick-off return and a pass block: the selection lists the MOVE declarations only (the
+    /// client's KICKOFF_RETURN and PASS_BLOCK states), in the direct list and the oracle alike;
+    /// a bomb turn lists no end for a declared bomb catcher (the BOMB state).
+    #[test]
+    fn a_kick_off_return_and_a_pass_block_declare_moves_only() {
+        let mut pos = two_players();
+        for mode in [crate::enums::TurnMode::KickoffReturn, crate::enums::TurnMode::PassBlock] {
+            pos.g.turn_mode = mode;
+            let (m, ctx) = at(StepId::InitSelecting, pos);
+            for list in [listed(&m, &ctx), oracle_list(&m, &ctx)] {
+                let acts: Vec<_> = list.iter().filter(|a| matches!(a.kind, act::ACTIVATE | act::ACTIVATE_BLOCK | act::ACTIVATE_WITH_TARGET | act::ACTIVATE_SKILL_MOVE)).collect();
+                assert!(!acts.is_empty(), "{mode:?}");
+                assert!(acts.iter().all(|a| a.kind == act::ACTIVATE && a.b == PlayerAction::Move as i16), "{mode:?} {acts:?}");
+            }
+        }
+        pos.g.turn_mode = crate::enums::TurnMode::BombHome;
+        pos.acting.slot = 0;
+        pos.acting.action = Some(PlayerAction::ThrowBomb);
+        let (m, ctx) = at(StepId::InitSelecting, pos);
+        for list in [listed(&m, &ctx), oracle_list(&m, &ctx)] {
+            assert!(list.iter().all(|a| !matches!(a.kind, act::END_TURN | act::END_PLAYER_ACTION)), "{list:?}");
+        }
+    }
+
+    /// A declared PASS player holding the ball at StepInitSelecting (the client's PASS state):
+    /// a pass to every square (each taken by the step's CLIENT_PASS arm); a PASS_MOVE player, to
+    /// his team-mates with tackle zones only; the oracle agrees on the passes.
+    #[test]
+    fn a_parked_thrower_lists_his_passes() {
+        use crate::props::PropSet;
+        use crate::pstate::{PState, BIT_ACTIVE, STANDING};
+        let mut pos = two_players();
+        pos.board.set_coord(1, Coord::new(5, 5));
+        pos.board.set_state(1, PState(STANDING | BIT_ACTIVE));
+        pos.players[1] = crate::state::PlayerData::new([6, 3, 3, 4, 9], SkillSet([0; 4]), PropSet::EMPTY);
+        pos.acting.slot = 0;
+        pos.acting.action = Some(PlayerAction::Pass);
+        pos.g.ball = Coord::new(10, 7);
+        pos.g.ball_in_play = true;
+        let passes = |list: &[Action]| list.iter().filter(|a| a.kind == act::PASS).count();
+        let (m, ctx) = at(StepId::InitSelecting, pos);
+        assert_eq!(passes(&checked(&m, &ctx, true)), SQUARES);
+        assert_eq!(passes(&oracle_list(&m, &ctx)), SQUARES);
+        pos.acting.action = Some(PlayerAction::PassMove);
+        let (m, ctx) = at(StepId::InitSelecting, pos);
+        let list = checked(&m, &ctx, true);
+        assert_eq!(passes(&list), 1, "{list:?}");
+        assert!(list.contains(&Action::new(act::PASS, Coord::new(5, 5).pack(), 0)));
+        // Without the ball: none.
+        pos.acting.action = Some(PlayerAction::Pass);
+        pos.g.ball = Coord::new(3, 3);
+        let (m, ctx) = at(StepId::InitSelecting, pos);
+        assert_eq!(passes(&checked(&m, &ctx, true)), 0);
+    }
+
+    /// A declared multiple blocker (the client's SYNCHRONOUS_MULTI_BLOCK state): the target
+    /// pairs, the deselect and the end of the turn; no route and no other player's
+    /// declaration. The oracle agrees.
+    #[test]
+    fn a_declared_multiple_blocker_lists_his_targets_and_the_ends_only() {
+        use crate::props::PropSet;
+        use crate::pstate::{PState, BIT_ACTIVE, STANDING};
+        let mut pos = two_players();
+        let mut skills = SkillSet([0; 4]);
+        skills.insert(SkillId::MultipleBlock);
+        pos.players[0].set_skills(skills);
+        pos.board.set_coord(32, Coord::new(11, 7));
+        pos.board.set_coord(33, Coord::new(11, 8));
+        pos.board.set_state(33, PState(STANDING | BIT_ACTIVE));
+        pos.players[33] = crate::state::PlayerData::new([6, 3, 3, 4, 9], SkillSet([0; 4]), PropSet::EMPTY);
+        pos.board.set_coord(1, Coord::new(5, 5));
+        pos.board.set_state(1, PState(STANDING | BIT_ACTIVE));
+        pos.players[1] = crate::state::PlayerData::new([6, 3, 3, 4, 9], SkillSet([0; 4]), PropSet::EMPTY);
+        pos.acting.slot = 0;
+        pos.acting.action = Some(PlayerAction::MultipleBlock);
+        let (m, ctx) = at(StepId::InitSelecting, pos);
+        let list = checked(&m, &ctx, false);
+        assert!(list.iter().any(|a| a.kind == act::MULTI_BLOCK), "{list:?}");
+        assert!(list.contains(&Action::new(act::END_TURN, 0, 0)));
+        assert!(list.iter().all(|a| matches!(a.kind, act::MULTI_BLOCK | act::END_TURN | act::END_PLAYER_ACTION | act::ACTIVATE)), "{list:?}");
+        assert!(list.iter().all(|a| a.kind != act::ACTIVATE || a.a == 0), "{list:?}");
+    }
+
+    /// The blitz target dialog: the blitzer himself, an opponent next to him, an opponent with a
+    /// free square next to it within MA + 1; not one beyond (`canBeBlitzed`).
+    #[test]
+    fn a_blitz_target_must_be_in_reach() {
+        let mut pos = two_players();
+        pos.acting.slot = 0;
+        pos.acting.action = Some(PlayerAction::Blitz);
+        // Slot 32 at (14, 7), four squares off: in reach (MA 6 + 1).
+        assert_eq!(blitz_targets(&pos), 1 | 1 << 32);
+        pos.board.set_coord(32, Coord::new(11, 7));
+        assert_eq!(blitz_targets(&pos), 1 | 1 << 32, "next to him");
+        // Nine squares off with MA 6: the nearest free square next to it is eight away.
+        pos.board.set_coord(32, Coord::new(19, 7));
+        assert_eq!(blitz_targets(&pos), 1);
+        pos.acting.current_move = 0;
+        pos.board.set_coord(32, Coord::new(18, 7));
+        assert_eq!(blitz_targets(&pos), 1 | 1 << 32, "seven squares to the square next to it");
+    }
+
     /// StepInitPassing of a PASS: every square in range of the thrower and the two ends.
     #[test]
     fn a_pass_lists_the_squares_in_range() {
@@ -4343,11 +4873,50 @@ mod tests {
         let d = decode(c, &buf);
         let slots: Vec<i8> = d.path.as_slice().iter().map(|c| c.x).collect();
         assert_eq!(slots, vec![33, 36, 39]);
-        // Two teams in one list, or a slot past the code's bits: not encodable.
+        // Two teams in one list: not encodable.
         a.path = crate::steps::pick_me_up::selection(&[1, 33]).unwrap();
         assert_eq!(encode(&a), None);
-        a.path = crate::steps::pick_me_up::selection(&[(PLAYER_BITS + 1) as u8]).unwrap();
-        assert_eq!(encode(&a), None);
+    }
+
+    /// The forms of a set that names a slot past the 20th (12-27): the high form (all in slots
+    /// 12..32), the sparse form (up to four players anywhere), none past that. A set of the
+    /// first 20 slots keeps its old code (the low form, bits 21 and 22 clear).
+    #[test]
+    fn a_player_set_past_the_twentieth_slot_has_a_high_or_sparse_code() {
+        let buf = LegalBuf::new();
+        let round = |slots: &[u8], b: i16| -> Option<(Code, Vec<i8>, i16)> {
+            let mut a = Action::new(act::KICKOFF_CHOICE, 0, b);
+            a.path = crate::steps::pick_me_up::selection(slots).unwrap();
+            let c = encode(&a)?;
+            let d = decode(c, &buf);
+            assert_eq!(encode(&d), Some(c));
+            Some((c, d.path.as_slice().iter().map(|c| c.x).collect(), d.b))
+        };
+        // Low form: the code of before (team bit, b in bit 20, the mask).
+        let (c, s, b) = round(&[33, 39, 51], 1).unwrap();
+        assert_eq!(c, (act::KICKOFF_CHOICE as u32) << 24 | 1 << 23 | 1 << 20 | 1 << 1 | 1 << 7 | 1 << 19);
+        assert_eq!((s, b), (vec![33, 39, 51], 1));
+        assert_eq!(c & (PLAYERS_HIGH | PLAYERS_SPARSE), 0);
+        // High form: slots 12..32 of a team, any number.
+        let (c, s, _) = round(&[44, 52, 63, 58, 50, 47], 0).unwrap();
+        assert_ne!(c & PLAYERS_HIGH, 0);
+        assert_eq!(s, vec![44, 47, 50, 52, 58, 63]);
+        // Sparse form: up to four players across slot 12 and slot 20.
+        for set in [&[3u8, 25][..], &[0, 31], &[1, 2, 30], &[0, 5, 11, 20], &[20]] {
+            let (c, s, b) = round(set, 1).unwrap();
+            if set.iter().all(|&x| x as usize >= HIGH_BASE) {
+                assert_ne!(c & PLAYERS_HIGH, 0, "{set:?}");
+            } else {
+                assert_ne!(c & PLAYERS_SPARSE, 0, "{set:?}");
+            }
+            let mut want: Vec<i8> = set.iter().map(|&x| x as i8).collect();
+            want.sort();
+            assert_eq!((s, b), (want, 1));
+        }
+        // Five or more players across both ends: no code.
+        assert_eq!(round(&[0, 1, 2, 3, 20], 0), None);
+        // The b field holds 0 and 1 only.
+        assert_eq!(round(&[1], 2), None);
     }
 
     /// The kinds of the 12-26 merge: the foul at StepInitMoving, the inducement answers, the
@@ -4376,14 +4945,29 @@ mod tests {
         assert_eq!(encode(&Action::new(act::WIZARD_SPELL, 1, Coord::NONE.pack())), None);
     }
 
-    /// StepWeatherMage: the acknowledgement and every weather (the rolled options are not
-    /// kept), all accepted.
+    /// StepWeatherMage: with the sum not known the acknowledgement and every weather, all
+    /// accepted; with the sum, the dialog's answers only (the weathers of sum ±2, or the
+    /// acknowledgement of a single option).
     #[test]
     fn a_weather_mage_lists_every_weather_and_the_acknowledgement() {
+        use crate::enums::Weather;
+        use crate::steps::weather_mage::SUM;
         let (m, ctx) = at(StepId::WeatherMage, two_players());
         let list = checked(&m, &ctx, true);
         assert!(list.contains(&Action::new(act::ACKNOWLEDGE, 0, 0)));
-        assert_eq!(list.iter().filter(|a| a.kind == act::SELECT_WEATHER).count(), crate::enums::Weather::COUNT);
+        assert_eq!(list.iter().filter(|a| a.kind == act::SELECT_WEATHER).count(), Weather::COUNT);
+        let mut e = Entry::new(StepId::WeatherMage);
+        e.p[SUM] = 2;
+        let list = checked(&Machine::at_decision(Stack::new(), e), &ctx, true);
+        let want: Vec<Action> = [Weather::Nice, Weather::VerySunny, Weather::SwelteringHeat]
+            .iter()
+            .map(|&w| Action::new(act::SELECT_WEATHER, w as i16, 0))
+            .collect();
+        assert_eq!(list.len(), 3, "{list:?}");
+        assert!(want.iter().all(|a| list.contains(a)), "{list:?}");
+        e.p[SUM] = 7;
+        let list = checked(&Machine::at_decision(Stack::new(), e), &ctx, true);
+        assert_eq!(list, vec![Action::new(act::ACKNOWLEDGE, 0, 0)]);
     }
 
     /// StepInitInducement in a phase: the acknowledgement and the inducement types the step

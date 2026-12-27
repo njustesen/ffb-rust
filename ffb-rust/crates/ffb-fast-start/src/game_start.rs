@@ -837,6 +837,65 @@ mod tests {
         assert_eq!(g.status().decision().map(|d| d.step), Some(ffb_fast::enums::StepId::CoinChoice));
     }
 
+    /// Thread safety (`SEARCH_API.md`, "Guarantees"): `Game` is `Send` and `Sync`; two threads
+    /// start and step two games at once (the shared player-table store, `keep_table`, behind its
+    /// mutex, is reached by both starts and by every table a step derives) and each plays the
+    /// very game it plays alone: the same hashes at every decision, from the legal lists alone
+    /// (the code picked by the decision number, the seed the decision number).
+    #[test]
+    fn two_threads_step_two_games_at_once_as_each_alone() {
+        use ffb_fast::game::{Game, Status};
+        use ffb_fast::legal::{LegalBuf, Scratch, Status as Listed};
+        fn is_send_sync<T: Send + Sync>() {}
+        is_send_sync::<Game>();
+        fn play(seed: u64, matchup: (&str, &str)) -> Vec<u64> {
+            let home = TeamSpec::drafted(matchup.0, "home").unwrap();
+            let away = TeamSpec::drafted(matchup.1, "away").unwrap();
+            let (mut g, _) = start_game(&home, &away, data25::BASELINE_OPTIONS, seed).unwrap();
+            let mut fx = Box::new(Fx::new());
+            let mut buf = Box::new(LegalBuf::new());
+            let mut s = Box::new(Scratch::new());
+            let mut out = Vec::new();
+            for k in 0..1500u64 {
+                if !matches!(g.status(), Status::Decision(_)) {
+                    assert!(k > 100, "{:?} at {k}", g.status());
+                    break;
+                }
+                let st = g.legal(&mut buf, &mut s);
+                // (The purchase has no list: the empty purchase, as `legal::selfplay` plays it.)
+                if st == Listed::Unsupported(ffb_fast::enums::StepId::BuyInducements) {
+                    g.apply_seeded(Action::new(ffb_fast::rules::act::BUY_NOTHING, 0, 0), k, &mut fx);
+                    out.push(g.hash());
+                    continue;
+                }
+                if st != Listed::Listed || buf.n == 0 {
+                    assert!(k > 100, "{st:?} at {k} {:?}", g.status());
+                    break;
+                }
+                let c = buf.as_slice()[(k as usize * 7 + 3) % buf.n];
+                g.apply_code(c, &buf, k, &mut fx);
+                out.push(g.hash());
+            }
+            out
+        }
+        let a = ("human", "orc");
+        let b = ("dwarf", "skaven");
+        let alone = (play(5, a), play(9, b));
+        assert!(alone.0.len() > 100 && alone.1.len() > 100, "{} {}", alone.0.len(), alone.1.len());
+        let ta = std::thread::spawn(move || play(5, a));
+        let tb = std::thread::spawn(move || play(9, b));
+        let together = (ta.join().unwrap(), tb.join().unwrap());
+        assert_eq!(together.0, alone.0);
+        assert_eq!(together.1, alone.1);
+        // A game moved to another thread mid-play goes on as it would have here.
+        let home = TeamSpec::drafted("human", "home").unwrap();
+        let away = TeamSpec::drafted("orc", "away").unwrap();
+        let (g, _) = start_game(&home, &away, data25::BASELINE_OPTIONS, 5).unwrap();
+        let h = g.hash();
+        let moved = std::thread::spawn(move || g.hash()).join().unwrap();
+        assert_eq!(moved, h);
+    }
+
     /// A zap's original player lives in the table the zapped game's position refers to
     /// (`players::Raise::zap_slot`): a fork copies that reference, a sibling fork keeps its own.
     /// Zapping in one fork changes nothing of the other; while zapped the forks hash apart; the

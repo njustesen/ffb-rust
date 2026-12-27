@@ -347,7 +347,8 @@ fn why(ctx: &Ctx<SeededDice>, buf: &LegalBuf, a: &Action) -> String {
         let skills: Vec<_> = ffb_fast::enums::SkillId::ALL.iter().filter(|&&k| p.has_skill(k)).collect();
         let _ = write!(
             s,
-            "acting {slot} at {:?} ma {} move {} flags {:#x} skills {skills:?} ball {:?} in_play {} moving {} turn_mode {:?}",
+            "acting {slot} action {:?} at {:?} ma {} move {} flags {:#x} skills {skills:?} ball {:?} in_play {} moving {} turn_mode {:?}",
+            pos.acting.action,
             pos.board.coord(slot),
             pos.ma(slot),
             pos.acting.current_move,
@@ -357,6 +358,10 @@ fn why(ctx: &Ctx<SeededDice>, buf: &LegalBuf, a: &Action) -> String {
             pos.g.ball_moving,
             pos.g.turn_mode,
         );
+    }
+    if a.kind == act::HAND_OFF && (0..ffb_fast::board::SLOTS as i16).contains(&a.a) {
+        let p = a.a as u8;
+        let _ = write!(s, "; receiver {p} state {:?} at {:?}", pos.board.state(p), pos.board.coord(p));
     }
     if matches!(a.kind, act::ACTIVATE | act::ACTIVATE_WITH_TARGET | act::ACTIVATE_BLOCK | act::ACTIVATE_SKILL_MOVE)
         && (0..ffb_fast::board::SLOTS as i16).contains(&a.a)
