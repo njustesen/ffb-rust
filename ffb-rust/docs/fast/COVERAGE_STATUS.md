@@ -810,6 +810,29 @@ ns/decision on k1_scope self-play).
 
 ### Suspected engine defects
 
+- **Acting strength on a player change (m37 lane S): checked, faithful, no defect.** Java
+  `ActingPlayer.setPlayerId` (ffb-common `model/ActingPlayer.java` :70-103, past the same-id
+  return at :71-73) sets `setStrength(player.getStrengthWithModifiers())` at :100. The Rust
+  model's `ActingPlayer::set_player` (ffb-model `model/acting_player.rs` :170-217) cannot see
+  the stats and leaves `strength`, but its caller `change_acting_player` (ffb-engine
+  `step/util_server_steps.rs` :304-315) copies `strength_with_modifiers()` when the player
+  changed; `clear_player_id` (:222-231) sets 0 as Java's null id does. The fast core does the
+  same (`acting::set_player` keeps it, `acting::change_acting_player` sets it). So a block that
+  skips InitBlocking starts with the new player's own strength in all three, and EndBlocking's
+  Horns / Dauntless reset (step_end_blocking.rs :370-394) is the only other writer.
+
+- **m37 lane S, round 2: what the two unit-test-only ports needed (not defects).** The Blood
+  Lust "change" reaches StepEndSelecting only from the Select sequence's Blood Lust dialog, which
+  a declared STAND_UP / STAND_UP_BLITZ shows (`shows_action_dialog`); a moving action's dialog
+  is the Move sequence's, so `harnessForce=bloodlust` alone never reached it. The `standup`
+  force (a prone Blood Lust player declares the stand-up form) does: 25 dispatches in 30 games
+  (probe), set `D:/ffb_fast/runs_start/matchups/m37s_blockgate.txt`, 0 differences.
+  StepEndFeeding's pass continuation needs END_PLAYER_ACTION false with the thrower acting:
+  only StepEndPassing gives that (a Blood Lust thrower who has not fed, its Blood Lust branch
+  still unported there, the EndPassing OUTs). A failed Take Root on a PASS_MOVE ends with
+  END_PLAYER_ACTION true in both engines (`takerootpass` probe: 65 cancels, 65 EndFeeding with
+  END_PLAYER_ACTION 1, 0 continuations).
+
 - **The bomb turn that never ends (Java defect, reproduced faithfully by the Rust engine).**
   Reproduce: engine self-play (`--legal-engine-selfplay --agent random`), goblin v snotling
   seed 61101 (set a, `f1_matchups18.txt`) with a build before the q1 follow-up (q1_f); also

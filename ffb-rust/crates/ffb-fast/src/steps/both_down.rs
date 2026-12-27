@@ -4,8 +4,9 @@
 //! has tackle zones; then he gets his old state back. The attacker is FALLING unless he
 //! prevents the fall.
 //!
-//! Unported: a defender who keeps his feet while no old state is held (the engine leaves his
-//! state then; the payload reads "none" and state id 0 alike).
+//! A defender who keeps his feet while no old state is held is impossible by construction
+//! (m37: InitBlocking and the multiple block publish it on every path here): a debug
+//! assertion, and his state is left, as the engine does.
 //!
 //! Payload: the old defender state (`PlayerState` id). Nothing is consumed.
 
@@ -37,10 +38,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
                 pos.board.set_state(defender, state.change_base(FALLING));
             }
         } else {
-            if e.p[OLD_DEFENDER_STATE] == 0 {
-                return Flow::Unported;
+            // (Class a, m37) Every path here published the old defender state (InitBlocking,
+            // the multiple block); without one the engine leaves his state.
+            debug_assert!(e.p[OLD_DEFENDER_STATE] != 0, "BothDown without an old defender state");
+            if e.p[OLD_DEFENDER_STATE] != 0 {
+                pos.board.set_state(defender, word_state(e.p[OLD_DEFENDER_STATE]));
             }
-            pos.board.set_state(defender, word_state(e.p[OLD_DEFENDER_STATE]));
         }
     }
     let attacker = pos.acting.slot;
@@ -125,11 +128,18 @@ mod tests {
         assert_eq!(run(&mut c), (FALLING | BIT_ACTIVE, FALLING | BIT_ACTIVE | BIT_CONFUSED));
     }
 
+    /// (m37, class a) No old state with Block: a debug assertion (every path publishes one).
     #[test]
-    fn no_old_state_with_block_is_unported() {
+    #[should_panic(expected = "BothDown without an old defender state")]
+    fn no_old_state_with_block_is_a_debug_assertion() {
         let mut c = game(false, true);
         let mut e = Entry::new(StepId::BothDown);
-        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Unported);
+        let _ = start(&mut c, &mut e, &mut Box::new(Fx::new()));
+    }
+
+    #[test]
+    fn a_number_that_is_no_state_is_unknown() {
+        let mut e = Entry::new(StepId::BothDown);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x80101 }), Recv::Unknown);
     }
 

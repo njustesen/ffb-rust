@@ -19,10 +19,13 @@
 //! Master Assassin (12-26): the armour that held is rolled again into the alternate result,
 //! held the same way (`injury::handle_stab_modified`).
 //!
-//! Unported: the label on success is neither DEFENDER_DROPPED nor NEXT (the context's label is
-//! the one its kind names, `injury::kind::context_label`); a stab `injury::handle_stab_modified`
-//! does not hold; an alternate of an earlier context still held; with NEXT, an attacker with
-//! `grantsSppFromSpecialActionsCas`, Toxin Connoisseur or Master Assassin.
+//! Unported: a stab `injury::handle_stab_modified` does not hold; an alternate of an earlier
+//! context still held; with NEXT, an attacker with `grantsSppFromSpecialActionsCas`, Toxin
+//! Connoisseur or Master Assassin (m37, class c: Swiftvine Glimmershard, the one bb2025 player
+//! with Furious Outburst, has none of them). A label on success other than DEFENDER_DROPPED or
+//! NEXT (the context's label is the one its kind names, `injury::kind::context_label`), and a
+//! furious stab with an alternate result, are impossible by construction (m37): debug
+//! assertions.
 //!
 //! Payload: the label on success, `using_stab` (unset and false are the same word).
 
@@ -56,23 +59,23 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let label = Label::from_u8(e.p[GOTO_ON_SUCCESS] as u8);
     // The FuriousOutburst sequence's stab goes to NEXT (`kind::FO_STAB`, 12-26).
     let furious = label == Label::NEXT;
-    if !furious && Some(label) != kind::context_label(kind::STAB, ApothecaryMode::Defender) {
-        return Flow::Unported;
-    }
+    // (Class a, m37) The three sequences with this step give it DEFENDER_DROPPED (Block,
+    // BlitzBlock) or NEXT (FuriousOutburst).
+    debug_assert!(furious || Some(label) == kind::context_label(kind::STAB, ApothecaryMode::Defender), "Stab with the label {label:?}");
     // FO_STAB stands for the plain stab only, its context taken in the same run: no "for SPP"
     // type, no alternate result (checked before any die).
-    if furious
+    let furious_unfielded = furious
         && (pos.players[slot as usize].has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS)
             || pos.players[slot as usize].has_skill(crate::enums::SkillId::ToxinConnoisseur)
-            || pos.players[slot as usize].has_skill(crate::enums::SkillId::MasterAssassin))
-    {
+            || pos.players[slot as usize].has_skill(crate::enums::SkillId::MasterAssassin));
+    if furious_unfielded {
         return Flow::Unported;
     }
     let Some((mut injury, alternate)) = handle_stab_modified(ctx, slot, defender) else { return Flow::Unported };
     if furious {
-        if alternate.is_some() {
-            return Flow::Unported;
-        }
+        // (Class a, m37) Only Toxin Connoisseur and Master Assassin make an alternate result,
+        // and a furious stab by such an attacker was refused above.
+        debug_assert!(alternate.is_none(), "a furious stab with an alternate result");
         injury.kind = kind::FO_STAB;
     }
     // Toxin Connoisseur's alternate result rides along with the context
@@ -247,10 +250,16 @@ mod tests {
         assert_eq!((flow, rolls), (Flow::Unported, 0));
         // (Two modifications on one player: no bb2025 position or star has them, m37
         // `injury::unused_modification`.)
+    }
+
+    /// (m37, class a) Another label on success: a debug assertion (no sequence builds it).
+    #[test]
+    #[should_panic(expected = "Stab with the label")]
+    fn another_label_is_a_debug_assertion() {
         let mut c = ctx(true);
         let mut e = using();
         set_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: Label::END_BLOCKING as i32 });
-        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Unported);
+        let _ = start(&mut c, &mut e, &mut Box::new(Fx::new()));
     }
 
     /// Master Assassin (`RerollArmourModification`, `master_assassin_modification.rs`): the

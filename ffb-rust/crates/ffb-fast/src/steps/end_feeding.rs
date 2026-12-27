@@ -203,8 +203,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         && pos.g.thrower != NO_SLOT
         && pos.g.thrower == pos.acting.slot;
     if e.p[END_PLAYER_ACTION] == 0 && thrower_passing {
-        // `Pass::build_sequence` with the pass coordinate (m37; step_end_feeding.rs :143-155):
-        // a PASS_MOVE or HAND_OVER_MOVE that Take Root turned into its pass (take_root.rs).
+        // `Pass::build_sequence` with the pass coordinate (m37; step_end_feeding.rs :143-155).
+        // Only StepEndPassing ends an action with END_PLAYER_ACTION false while the thrower
+        // acts: a Blood Lust thrower who has not fed (its branch with a Blood Lust action is
+        // unported there). A Take Root failure that makes a PASS_MOVE its pass ends with
+        // END_PLAYER_ACTION true (EndMoving / EndSelecting): m37 probe, 65 of 65.
         seqs::pass(fx, &seqs::PassParams { target_coordinate: pos.g.pass_coordinate });
         return Flow::Next;
     }

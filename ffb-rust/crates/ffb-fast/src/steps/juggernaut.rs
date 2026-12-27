@@ -67,17 +67,20 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // Not used.
         1 => Flow::Next,
         _ => {
-            // Without the old state or the label the engine step has nothing exact to do
-            // (no sequence builds it so).
-            if e.p[OLD_DEFENDER_STATE] == 0 || e.p[GOTO_ON_SUCCESS] == 0 {
-                return Flow::Unported;
-            }
+            // (Class a, m37) Both sequences with this step (Block, BlitzBlock) give it the
+            // success label PUSHBACK, and InitBlocking published the old defender state on
+            // every path here (its other ends jump to the end label).
+            debug_assert!(e.p[OLD_DEFENDER_STATE] != 0 && e.p[GOTO_ON_SUCCESS] != 0, "Juggernaut without an old state or a label");
             let defender = pos.g.defender;
             if defender != NO_SLOT {
+                // (No old state reads as id 0, the engine's `unwrap_or_default`.)
                 pos.board.set_state(defender, crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]));
             }
             fx.publish(ParamKey::BlockResult, result::PUSHBACK);
             init_pushback(pos, fx);
+            if e.p[GOTO_ON_SUCCESS] == 0 {
+                return Flow::Next;
+            }
             Flow::Goto(Label::from_u8(e.p[GOTO_ON_SUCCESS] as u8))
         }
     }

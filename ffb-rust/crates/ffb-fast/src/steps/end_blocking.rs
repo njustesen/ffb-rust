@@ -20,14 +20,12 @@
 //! the defender back in his old state, no defender, the action changed to the Blood Lust
 //! action and the Move sequence (the dice decorations are not held).
 //!
+//! Every action is ended (m37: the engine has no action gate). THE_FLASHING_BLADE (12-25) marks
+//! its skill used, then moves on as MOVE like a blitzer; VICIOUS_VINES (12-26) marks its
+//! `canBlockOverDistance` skill used first; KICK_EM_BLOCK and KICK_EM_BLITZ (`is_kicking_downed`)
+//! take the BLOCKED states back at the early end; the other actions end as a plain block does.
+//!
 //! Unported:
-//! - any action other than BLOCK, BLITZ, STAB, PROJECTILE_VOMIT, BREATHE_FIRE, CHAINSAW, CHOMP,
-//!   MOVE, SECURE_THE_BALL, MAXIMUM_CARNAGE, THE_FLASHING_BLADE (12-25: its skill marked used,
-//!   then it moves on as MOVE like a blitzer), MULTIPLE_BLOCK, the Putrid Regurgitation ones,
-//!   VICIOUS_VINES (12-26: its `canBlockOverDistance` skill marked used first) and KICK_EM_BLOCK
-//!   (12-26: the early end takes the BLOCKED states back), and the move parts of a Ball & Chain
-//!   player's declared action (HAND_OVER_MOVE, PASS_MOVE, FOUL_MOVE, THROW_TEAM_MATE_MOVE,
-//!   KICK_TEAM_MATE_MOVE, GAZE_MOVE, PUNT_MOVE: 12-27, they end as a plain block);
 //! - (12-26: ALLOW_SECOND_BLOCK_ACTION is held: after the Ball & Chain move, an attacker with
 //!   tackle zones next to a blockable opponent blocks again, see `rest`.) (A stab, a chainsaw,
 //!   a vomit or a fire: no blitz moves on after it; a Frenzy block after a stab is a stab again, after a vomit, a fire or a chomp a plain
@@ -35,7 +33,6 @@
 //!   block, so no Watch Out! is marked, and a blitz moves on after it.)
 //! - a second chainsaw attack granted as a temporary property (the engine reads the player's
 //!   own skills), and a Watch Out! skill that is not the one skill with its property;
-//! - an attacker whose Horns / Dauntless strength would be taken back;
 //! - `canUseVomitAfterBlock` on a skill other than Putrid Regurgitation or as a temporary
 //!   property;
 //!
@@ -237,39 +234,20 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, pile_target: Slot)
     let is_blitz = pos.acting.action == Some(PlayerAction::Blitz);
     // (A MOVE: the block of a Ball & Chain move, and SECURE_THE_BALL that of a Ball & Chain
     // player securing the ball, which ends as a plain block does; CHAINSAW: the chainsaw action.)
-    if !(is_blitz
-        || matches!(
-            pos.acting.action,
-            Some(PlayerAction::Block)
-                | Some(PlayerAction::Stab)
-                | Some(PlayerAction::ProjectileVomit)
-                | Some(PlayerAction::BreatheFire)
-                | Some(PlayerAction::Chainsaw)
-                | Some(PlayerAction::Chomp)
-                | Some(PlayerAction::Move)
-                // The move part of a declared action of a Ball & Chain player, whose collision
-                // is a block (goblin v snotling seed 61085 d179, HAND_OVER_MOVE): only a MOVE
-                // goes on, so these end as a plain block does (the engine's generic end).
-                | Some(PlayerAction::HandOverMove)
-                | Some(PlayerAction::PassMove)
-                | Some(PlayerAction::FoulMove)
-                | Some(PlayerAction::ThrowTeamMateMove)
-                | Some(PlayerAction::KickTeamMateMove)
-                | Some(PlayerAction::GazeMove)
-                | Some(PlayerAction::PuntMove)
-                | Some(PlayerAction::SecureTheBall)
-                | Some(PlayerAction::MaximumCarnage)
-                | Some(PlayerAction::PutridRegurgitationBlock)
-                | Some(PlayerAction::PutridRegurgitationMove)
-                | Some(PlayerAction::PutridRegurgitationBlitz)
-                | Some(PlayerAction::TheFlashingBlade)
-                | Some(PlayerAction::MultipleBlock)
-                | Some(PlayerAction::ViciousVines)
-                | Some(PlayerAction::KickEmBlock)
-        ))
-        || attacker == NO_SLOT
-    {
-        return Flow::Unported;
+    // (m37) The engine has no action gate: every action ends by the same code, whose action
+    // tests are those below (BLITZ moves on, MOVE goes on, THE_FLASHING_BLADE, the chainsaw and
+    // Putrid Regurgitation ones, a kicking-downed action at the early end). Any action is ended
+    // here as it is there (KICK_EM_BLITZ, STAND_UP_BLITZ, FURIOUS_OUTBURST, ... as a plain block).
+    // (Class a) A block has an acting player (InitBlocking, the Ball & Chain move and the
+    // multiple block all run for one): without one a debug assertion, and the action ends.
+    if attacker == NO_SLOT {
+        debug_assert!(false, "EndBlocking without an acting player");
+        pos.g.defender = NO_SLOT;
+        seqs::end_player_action(
+            fx,
+            &seqs::EndPlayerActionParams { feeding_allowed: true, end_player_action: true, end_turn: bit0(e, END_TURN), check_forgo: flag(e, F_CHECK_FORGO) },
+        );
+        return Flow::Next;
     }
     // VICIOUS_VINES (12-26): `markSkillUsed(canBlockOverDistance)`, the property's skill
     // (`skill_id_with_property`: the one skill that has it), after the Watch Out! mark.
@@ -334,7 +312,7 @@ fn rest<D: Dice>(
     if end_turn || bit0(e, END_PLAYER_ACTION) {
         set_bit0(e, END_TURN, end_turn);
         // A Kick 'em action (`is_kicking_downed`, 12-26) takes the BLOCKED states back here.
-        if pos.acting.action == Some(PlayerAction::KickEmBlock) && e.p[OLD_DEFENDER_STATE] != 0 {
+        if matches!(pos.acting.action, Some(PlayerAction::KickEmBlock | PlayerAction::KickEmBlitz)) && e.p[OLD_DEFENDER_STATE] != 0 {
             remove_player_block_states(pos, crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]));
         }
         pos.g.defender = NO_SLOT;
@@ -1557,13 +1535,29 @@ mod tests {
         assert_eq!(run(&mut c, &mut e).0, Flow::Next);
     }
 
+    /// (m37) The engine has no action gate: KICK_EM_BLITZ, STAND_UP_BLITZ, FURIOUS_OUTBURST and
+    /// BLITZ_MOVE end as a plain block (`normal_block_end_pushes_end_player_action`); a
+    /// KICK_EM_BLITZ ending early takes the BLOCKED states back (`is_kicking_downed`).
+    #[test]
+    fn any_action_ends_as_a_plain_block() {
+        for a in [PlayerAction::KickEmBlitz, PlayerAction::StandUpBlitz, PlayerAction::FuriousOutburst, PlayerAction::BlitzMove] {
+            let mut c = game();
+            c.pos.acting.action = Some(a);
+            assert_eq!(run(&mut c, &mut step()), (Flow::Next, end_seq(false, false)), "{a:?}");
+            assert_eq!(c.pos.board.state(DEF), Some(PState(STANDING | BIT_ACTIVE)), "{a:?}");
+        }
+        let mut c = game();
+        c.pos.acting.action = Some(PlayerAction::KickEmBlitz);
+        let mut e = step();
+        assert_eq!(give(&mut e, ParamKey::EndPlayerAction, 1), Recv::Consumed);
+        assert_eq!(run(&mut c, &mut e).0, Flow::Next);
+        assert_eq!(c.pos.board.state(DEF), Some(PState(STANDING | BIT_ACTIVE)));
+    }
+
     #[test]
     fn the_unported_branches_change_nothing() {
         // (Pile Driver is played since 12-26: `pile_driver_fouls_a_knocked_down_player`.)
         let mut cases: Vec<(Ctx<SeededDice>, Entry)> = Vec::new();
-        let mut c = game();
-        c.pos.acting.action = Some(PlayerAction::BlitzMove);
-        cases.push((c, step()));
         // A temporary grant of the second chainsaw attack.
         let mut c = game();
         c.pos.acting.action = Some(PlayerAction::Chainsaw);
