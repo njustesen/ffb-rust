@@ -1155,6 +1155,16 @@ InitSelecting (declared) 124,169 → 115,575 ns. `--speed --verify-fastpath`: 9,
   any block declaration) in a kick-off return or pass block turn. So the 68 forced2 hand-offs,
   the vampire's distant hand-off and the five kick-off-return gazes are off-dialog, and
   `agent_miss` counts list gaps only.
+- **Final numbers.** `--legal` full matrix with q1_h (`q1_legal_full2`): 10,310,090 decisions,
+  0 differences, sound_refused 0, decider 98 (unaddressed 0; MoveDodge Arm Bar 95, Pushback 2,
+  BlockRoll opponent's die 1, the other lanes' bits). 391 misses, all at InitMoving, all
+  HAND_OFF (samples: receivers prone, PState 3 / 259). InitMoving had 1 miss with q1_b and the
+  only list change there since is `hand_off_target`, so all 391 are the agent's hand-offs the
+  client never sends: with q1_i they count as AGENT_OFF_DIALOG, not as misses. `--legal`
+  forced2 with q1_i (`q1_legal_forced2c`): 579,031 decisions, 0 differences, 0 misses, 20
+  AGENT_OFF_DIALOG (InitMoving); the decision count differs from forced2b (534,282, 3
+  threads) because the random agent's games depend on the thread count, so 20 and 68 are not
+  comparable. ffb-fast-bridge tests 101 passed (6 ignored); ffb-fast `legal::` 75 passed.
 
 ## Known gaps
 
