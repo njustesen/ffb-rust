@@ -1085,6 +1085,7 @@ last six codes played, and what the fast core waited for at a "no listed code" e
 | `--legal` skill_dir (q1_a) | 655,604 | 0 | 0 (m31: 1) | 0 | decider 5 (MoveDodge Arm Bar, other lane) |
 | `--legal` forced (q1_a) | 497,443 | 0 | 0 (m31: 1) | 0 | decider 0, block dice 10,535 / 0 |
 | `--legal` forced2 (q1_a) | 534,282 | 0 | 0 (m31: 4) | 0 | DwarfenWisdom 640/640 listed (m31: 38 Unsupported); MVP 0 Unsupported (102) |
+| `--legal` full matrix (q1_b) | 10,310,090 | 0 | 1 (m31: 32) | 0 | the one: HAND_OFF at InitMoving, a Blood Lust vampire's HandOverMove (flags 0xa04, the trial arm), not traced; decider 98 of 10.3 M (unaddressed 0), block dice 206,225 / 0 |
 | `--legal` k1_scope (q1_d) | 308,488 | 0 | 0 | 0 | decider 0 of 308,488, block dice 6,036 / 0 |
 | `--legal-dialog` skill_dir (final) | 655,604 | 0 | 5 (gaze at kick-off return) | 0 | off-dialog rows left: BlockRoll defender's die, MoveDodge, RightStuff USE_SKILL |
 | `--legal-dialog` star slice 300 (final) | 458,802 | 0 | 0 (n2: 1) | 0 | off-dialog rows: BlitzBlockSkill, SelectBlitzTarget, Swoop, Dauntless, BlockChainsaw gone |
