@@ -63,6 +63,9 @@ pub struct Routes {
     /// The cell of a square in the layer being built (stamp `layer_at`).
     building: [u16; SQUARES],
     building_at: [u32; SQUARES],
+    /// The cells of the layer being built, while they are put in square order (a layer holds
+    /// a square once).
+    scratch: [Cell; SQUARES],
     epoch: u32,
     layer_epoch: u32,
     start: Coord,
@@ -90,6 +93,7 @@ impl Routes {
             best_at: [0; SQUARES],
             building: [NONE; SQUARES],
             building_at: [0; SQUARES],
+            scratch: [EMPTY; SQUARES],
             epoch: 0,
             layer_epoch: 0,
             start: Coord::NONE,
@@ -187,7 +191,13 @@ impl Routes {
         self.run(pos, [true; 8], Some(jumps));
     }
 
+    #[inline]
     fn run(&mut self, pos: &Position, first: [bool; 8], jumps: Option<&[(Coord, f64)]>) {
+        self.run_with::<true>(pos, first, jumps);
+    }
+
+    /// The search; `PULL` false pushes every layer (the reference of the pulled layers).
+    fn run_with<const PULL: bool>(&mut self, pos: &Position, first: [bool; 8], jumps: Option<&[(Coord, f64)]>) {
         self.masked = false;
         self.epoch = self.epoch.wrapping_add(1);
         if self.epoch == 0 {
@@ -256,6 +266,14 @@ impl Routes {
         let mut from_lo = 0usize;
         let mut from_hi = 1usize;
         self.layers = 1;
+        // For the pulled layers: the squares of the layer before, the squares with a route of
+        // probability 1, the squares a dodge leaves (an opponent's zone next to them) and of
+        // those the ones next to an opponent who makes dodging harder.
+        let mut prev_cols = [0u16; COLS];
+        prev_cols[start.x as usize] = 1 << start.y;
+        let mut full = prev_cols;
+        let marked_cols = around(&dodge.tz);
+        let harder_cols = around(&dodge.harder);
         for k in 0..max_steps {
             self.layer_epoch = self.layer_epoch.wrapping_add(1);
             if self.layer_epoch == 0 {
@@ -263,7 +281,9 @@ impl Routes {
                 self.layer_epoch = 1;
             }
             let lo = self.n;
-            let rush = current_move + k as i32 + 1 + if k > 0 { jump_cost } else { 0 } > ma;
+            // The squares of the layer, a column word each (the order they are put in).
+            let mut layer_cols = [0u16; COLS];
+            let rush =current_move + k as i32 + 1 + if k > 0 { jump_cost } else { 0 } > ma;
             if let (0, Some(jumps)) = (k, jumps) {
                 for &(c, p) in jumps {
                     if !c.is_on_pitch() || c == start || self.n == CELLS || self.building_at[c.index()] == self.layer_epoch {
@@ -274,11 +294,93 @@ impl Routes {
                     self.cells[self.n] = Cell { prob: p, sq: t as u16, parent: s0 as u16, next: NONE, layer: 1 };
                     self.building[t] = self.n as u16;
                     self.building_at[t] = self.layer_epoch;
+                    layer_cols[c.x as usize] |= 1 << c.y;
                     self.n += 1;
                 }
             }
+            // From the second layer on (with room for a whole layer of cells) the layer is
+            // pulled: every square that can take a cell, in square order, reads its neighbours
+            // of the layer before in the order the push below meets them (the cells of a layer
+            // are in square order, each expanded in `DIRS` order: for one target that is its
+            // neighbours in square order). Each candidate route is judged as the push judges
+            // it, so the cells, their probabilities and parents are the push's, already in
+            // square order. Left out in bulk: squares off the pitch or taken, squares with a
+            // route of probability 1 already (no route beats it), squares next to no cell of
+            // the layer before.
+            let pull = PULL && k > 0 && self.n + SQUARES <= CELLS;
+            if pull {
+                let mut from_cols = prev_cols;
+                if k > 0 && loose_ball.is_on_pitch() {
+                    from_cols[loose_ball.x as usize] &= !(1u16 << loose_ball.y);
+                }
+                let mut cand = [0u16; COLS];
+                for x in 0..COLS {
+                    let l = if x > 0 { from_cols[x - 1] } else { 0 };
+                    let r = if x + 1 < COLS { from_cols[x + 1] } else { 0 };
+                    let c = l | from_cols[x] | r;
+                    cand[x] = (c | c << 1 | c >> 1) & !occ[x] & !full[x] & crate::board::ROWS_MASK;
+                }
+                for x in 0..COLS {
+                    let mut bits = cand[x];
+                    while bits != 0 {
+                        let y = bits.trailing_zeros();
+                        bits &= bits - 1;
+                        let t = x * crate::geom::FIELD_HEIGHT as usize + y as usize;
+                        let to = Coord::new(x as i8, y as i8);
+                        let rows = ((7u32 << y) >> 1) as u16 & crate::board::ROWS_MASK;
+                        // The step's probability from an unmarked square, from a marked one and
+                        // from a marked one next to a harder opponent: the factors in the push's
+                        // order, so the products are the same to the bit.
+                        let mut tail = 1.0f64;
+                        if rush {
+                            tail *= gfi_prob;
+                        }
+                        if t == pick_sq {
+                            tail *= pick_prob;
+                        }
+                        // (The dodge factors are made at the first marked neighbour.)
+                        let mut dodged: Option<[f64; 2]> = None;
+                        let (mut have, mut cp, mut cpar) = (false, 0.0f64, 0usize);
+                        for fx in x.saturating_sub(1)..(x + 2).min(COLS) {
+                            let mut fb = from_cols[fx] & rows;
+                            if fx == x {
+                                fb &= !(1u16 << y);
+                            }
+                            while fb != 0 {
+                                let fy = fb.trailing_zeros();
+                                fb &= fb - 1;
+                                let f = fx * crate::geom::FIELD_HEIGHT as usize + fy as usize;
+                                let step_prob = if !ignores_tz && marked_cols[fx] >> fy & 1 == 1 {
+                                    let d = *dodged.get_or_insert_with(|| {
+                                        let (plain, harder) = dodge.probs(to);
+                                        let pick = t == pick_sq;
+                                        [step_times(plain, rush, gfi_prob, pick, pick_prob), step_times(harder, rush, gfi_prob, pick, pick_prob)]
+                                    });
+                                    d[(harder_cols[fx] >> fy & 1) as usize]
+                                } else {
+                                    tail
+                                };
+                                let pr = self.best[f] * step_prob;
+                                if self.best_at[t] == self.epoch && pr <= self.best[t] + 1e-12 {
+                                    continue;
+                                }
+                                if !have {
+                                    (have, cp, cpar) = (true, pr, f);
+                                } else if pr > cp + 1e-12 {
+                                    (cp, cpar) = (pr, f);
+                                }
+                            }
+                        }
+                        if have {
+                            self.cells[self.n] = Cell { prob: cp, sq: t as u16, parent: cpar as u16, next: NONE, layer: (k + 1) as u8 };
+                            layer_cols[x] |= 1 << y;
+                            self.n += 1;
+                        }
+                    }
+                }
+            }
             for f in from_lo..from_hi {
-                if k == 0 && jumps.is_some() {
+                if pull || (k == 0 && jumps.is_some()) {
                     break;
                 }
                 let (at_sq, prob) = (self.cells[f].sq as usize, self.cells[f].prob);
@@ -327,13 +429,31 @@ impl Routes {
                         self.cells[self.n] = Cell { prob: pr, sq: t as u16, parent: at_sq as u16, next: NONE, layer: (k + 1) as u8 };
                         self.building[t] = self.n as u16;
                         self.building_at[t] = self.layer_epoch;
+                        layer_cols[to.x as usize] |= 1 << to.y;
                         self.n += 1;
                     }
                 }
             }
             let hi = self.n;
-            // (x, y) order for the next expansion (the pitch index is x * 15 + y).
-            self.cells[lo..hi].sort_unstable_by_key(|c| c.sq);
+            // (x, y) order for the next expansion (the pitch index is x * 15 + y): the layer's
+            // squares read column by column, each cell fetched through `building`.
+            if !PULL {
+                // The reference: the push's cells sorted.
+                self.cells[lo..hi].sort_unstable_by_key(|c| c.sq);
+            } else if !pull && hi - lo > 1 {
+                self.scratch[..hi - lo].copy_from_slice(&self.cells[lo..hi]);
+                let mut w = lo;
+                for (x, &col) in layer_cols.iter().enumerate() {
+                    let mut bits = col;
+                    while bits != 0 {
+                        let sq = x * crate::geom::FIELD_HEIGHT as usize + bits.trailing_zeros() as usize;
+                        bits &= bits - 1;
+                        self.cells[w] = self.scratch[self.building[sq] as usize - lo];
+                        w += 1;
+                    }
+                }
+                debug_assert_eq!(w, hi);
+            }
             for i in lo..hi {
                 let sq = self.cells[i].sq as usize;
                 self.best[sq] = self.cells[i].prob;
@@ -346,7 +466,11 @@ impl Routes {
                     self.cells[t].next = i as u16;
                 }
                 self.tail[sq] = i as u16;
+                if self.cells[i].prob == 1.0 {
+                    full[sq / crate::geom::FIELD_HEIGHT as usize] |= 1 << (sq % crate::geom::FIELD_HEIGHT as usize);
+                }
             }
+            prev_cols = layer_cols;
             self.layers += 1;
             from_lo = lo;
             from_hi = hi;
@@ -470,6 +594,121 @@ mod tests {
         assert_eq!(r.prob(sq(12, 7), 2), Some(5.0 / 6.0));
     }
 
+    /// Two tables are the same: the counters and flags, every cell (probability to the bit,
+    /// square, parent, next cell, layer) and every square's first cell.
+    fn same_table(a: &Routes, b: &Routes) -> bool {
+        if (a.n, a.layers, a.overflow, a.masked, a.start) != (b.n, b.layers, b.overflow, b.masked, b.start) {
+            return false;
+        }
+        let cell = |c: &Cell| (c.prob.to_bits(), c.sq, c.parent, c.next, c.layer);
+        (0..a.n).all(|i| cell(&a.cells[i]) == cell(&b.cells[i])) && (0..SQUARES).all(|sq| a.first(sq) == b.first(sq))
+    }
+
+    /// The pulled layers give the table of the push, cell for cell, on random crowded boards
+    /// (`moves::tests::random_position`: players in a five-by-five window, any state, random
+    /// skills, movement, steps taken, weather), through the ball and not, with random first-step
+    /// masks and as jump searches.
+    #[test]
+    fn the_pulled_layers_are_the_push() {
+        let mut r = crate::moves::tests::Rng(0x0075_7E5E_A2C4_0001);
+        let (mut a, mut b) = (Box::new(Routes::new()), Box::new(Routes::new()));
+        let (mut searched, mut cells, mut dodges, mut long) = (0u32, 0u64, 0u32, 0u32);
+        for i in 0..40_000u32 {
+            let mut pos = crate::moves::tests::random_position(&mut r);
+            let slot = pos.acting.slot;
+            if slot == NO_SLOT || pos.board.state(slot).is_none() || !pos.board.coord(slot).is_on_pitch() {
+                continue;
+            }
+            if r.below(2) == 0 {
+                // An open board: the others spread over the pitch, a mover with movement.
+                for s in 0..crate::board::SLOTS as u8 {
+                    let c = Coord::new(r.below(26) as i8, r.below(15) as i8);
+                    if s != slot && pos.board.coord(s).is_on_pitch() && pos.board.player_at(c) == NO_SLOT {
+                        pos.board.set_coord(s, c);
+                    }
+                }
+                pos.acting.current_move = r.below(3) as i16;
+                pos.players[slot as usize].stats[stat::MA] = 4 + r.below(6) as i8;
+            }
+            if r.below(4) == 0 {
+                pos.g.ball = Coord::new(r.below(26) as i8, r.below(15) as i8);
+                pos.g.ball_in_play = true;
+                pos.g.ball_moving = true;
+            }
+            let through = r.below(2) == 0;
+            a.through_ball = through;
+            b.through_ball = through;
+            let mut first = [true; 8];
+            if r.below(4) == 0 {
+                for f in &mut first {
+                    *f = r.below(3) != 0;
+                }
+            }
+            let mut jumps = [(Coord::NONE, 0.0f64); 6];
+            let jump = r.below(8) == 0;
+            for j in &mut jumps {
+                *j = (Coord::new(r.below(26) as i8, r.below(15) as i8), [1.0, 0.5, 2.0 / 3.0][r.below(3) as usize]);
+            }
+            let jumps = jump.then_some(&jumps[..]);
+            a.run_with::<true>(&pos, first, jumps);
+            b.run_with::<false>(&pos, first, jumps);
+            assert!(same_table(&a, &b), "case {i}: the pulled table differs from the push's");
+            searched += 1;
+            cells += a.n as u64;
+            dodges += (0..a.n).any(|c| a.cells[c].prob < 1.0) as u32;
+            long += (a.layers > 8) as u32;
+        }
+        println!("ROUTES pull==push searches={searched} cells={cells} with a risky route {dodges}, more than 8 layers {long}");
+        assert!(searched > 10_000 && dodges > 5_000 && long > 1_000, "{searched} {dodges} {long}");
+    }
+
+    /// The pulled layers against the push, timed in one process on the same boards (release
+    /// build: `cargo test --release -- --ignored probe_pull_cost --nocapture`).
+    #[test]
+    #[ignore]
+    fn probe_pull_cost() {
+        let mut r = crate::moves::tests::Rng(0x0075_7E5E_A2C4_0002);
+        let (mut a, mut b) = (Box::new(Routes::new()), Box::new(Routes::new()));
+        a.through_ball = true;
+        b.through_ball = true;
+        let (mut pull_ns, mut push_ns, mut boards, mut cells) = (0u128, 0u128, 0u32, 0u64);
+        while boards < 2_000 {
+            let mut pos = crate::moves::tests::random_position(&mut r);
+            let slot = pos.acting.slot;
+            if slot == NO_SLOT || pos.board.state(slot).is_none() || !pos.board.coord(slot).is_on_pitch() {
+                continue;
+            }
+            // An open board, as in play: the others spread over the pitch.
+            for s in 0..crate::board::SLOTS as u8 {
+                let c = Coord::new(r.below(26) as i8, r.below(15) as i8);
+                if s != slot && pos.board.coord(s).is_on_pitch() && pos.board.player_at(c) == NO_SLOT {
+                    pos.board.set_coord(s, c);
+                }
+            }
+            pos.acting.current_move = 0;
+            pos.players[slot as usize].stats[stat::MA] = 6;
+            let (mut best_pull, mut best_push) = (u128::MAX, u128::MAX);
+            for _ in 0..8 {
+                let t = std::time::Instant::now();
+                a.run_with::<true>(std::hint::black_box(&pos), [true; 8], None);
+                best_pull = best_pull.min(t.elapsed().as_nanos());
+                let t = std::time::Instant::now();
+                b.run_with::<false>(std::hint::black_box(&pos), [true; 8], None);
+                best_push = best_push.min(t.elapsed().as_nanos());
+            }
+            pull_ns += best_pull;
+            push_ns += best_push;
+            cells += a.n as u64;
+            boards += 1;
+        }
+        println!(
+            "PROBE routes boards={boards} cells/search={:.0} pull {:.0} ns push {:.0} ns",
+            cells as f64 / boards as f64,
+            pull_ns as f64 / boards as f64,
+            push_ns as f64 / boards as f64
+        );
+    }
+
     #[test]
     fn a_marked_start_dodges_and_a_detour_is_kept_when_safer() {
         let mut pos = Position::blank();
@@ -496,6 +735,9 @@ struct DodgeTable {
     harder: Columns,
     base: i32,
     count_zones: bool,
+    /// `max(1/6, (7 - min) / 6)` by `min` (`min` of 7 and more: 1/6), made by the same
+    /// operations as the step's.
+    by_min: [f64; 8],
 }
 
 impl DodgeTable {
@@ -529,7 +771,11 @@ impl DodgeTable {
                 base -= 1;
             }
         }
-        DodgeTable { tz, dodge_tz, harder, base, count_zones: !p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_DODGING) }
+        let mut by_min = [0.0; 8];
+        for (min, p) in by_min.iter_mut().enumerate() {
+            *p = java_max(1.0 / 6.0, (7.0 - min as f64) / 6.0);
+        }
+        DodgeTable { tz, dodge_tz, harder, base, count_zones: !p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_DODGING), by_min }
     }
 
     /// An opponent with a tackle zone stands next to `c`.
@@ -549,8 +795,44 @@ impl DodgeTable {
     fn prob(&self, to: Coord, harder: bool) -> f64 {
         let zones = if self.count_zones { Board::count_next_to(&self.dodge_tz, to) as i32 } else { 0 };
         let min = (self.base + zones + harder as i32).max(2);
-        java_max(1.0 / 6.0, (7.0 - min as f64) / 6.0)
+        self.by_min[min.min(7) as usize]
     }
+
+    /// [`DodgeTable::prob`] to `to` without and with a harder opponent, the zones counted once.
+    #[inline]
+    fn probs(&self, to: Coord) -> (f64, f64) {
+        let zones = if self.count_zones { Board::count_next_to(&self.dodge_tz, to) as i32 } else { 0 };
+        let min = self.base + zones;
+        (self.by_min[min.clamp(2, 7) as usize], self.by_min[(min + 1).clamp(2, 7) as usize])
+    }
+}
+
+/// A step's probability with a dodge of `dodge`: the push's product, factor by factor.
+#[inline]
+fn step_times(dodge: f64, rush: bool, gfi_prob: f64, pick: bool, pick_prob: f64) -> f64 {
+    let mut p = 1.0f64;
+    p *= dodge;
+    if rush {
+        p *= gfi_prob;
+    }
+    if pick {
+        p *= pick_prob;
+    }
+    p
+}
+
+/// The pitch squares with a member of `set` next to them (not counting the square itself):
+/// `Board::next_to(set, c) != [0; 3]` for every square at once.
+#[inline]
+fn around(set: &Columns) -> Columns {
+    let mut out = [0u16; COLS];
+    for x in 0..COLS {
+        let l = if x > 0 { set[x - 1] } else { 0 };
+        let r = if x + 1 < COLS { set[x + 1] } else { 0 };
+        let side = l | r;
+        out[x] = (side | side << 1 | side >> 1 | set[x] << 1 | set[x] >> 1) & crate::board::ROWS_MASK;
+    }
+    out
 }
 
 /// `Math.max(a, b)` for the non-NaN values of the search.

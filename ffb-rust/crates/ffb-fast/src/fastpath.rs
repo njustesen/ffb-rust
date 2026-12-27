@@ -40,7 +40,7 @@ use crate::state::ind;
 use crate::steps::end_turn;
 use crate::reroll::skill_roll_successful;
 use crate::steps::stand_up::MINIMUM_MOVE_TO_STAND_UP;
-use crate::geom::{Coord, FIELD_WIDTH, SQUARES};
+use crate::geom::{Coord, FIELD_HEIGHT, FIELD_WIDTH};
 use crate::machine::{Fx, Halt, Machine, Tail};
 use crate::moves::{find_tacklezones, is_next_move_going_for_it, is_next_move_possible};
 use crate::props::prop;
@@ -1903,17 +1903,18 @@ pub fn same_position(a: &Position, b: &Position) -> bool {
     {
         return false;
     }
-    let mut s = 0;
-    while s < SLOTS {
+    // (The players of one shared table are the same without a look: `trial` compares a fork
+    // with its source, and they share the table unless a step changed it.)
+    let shared = core::ptr::eq::<crate::players::Table>(&**players, &*b.players);
+    for s in 0..SLOTS {
         let slot = s as Slot;
-        if players[s] != b.players[s]
+        if (!shared && players[s] != b.players[s])
             || board.coord(slot) != b.board.coord(slot)
             || board.state(slot) != b.board.state(slot)
             || board.arrival(slot) != b.board.arrival(slot)
         {
             return false;
         }
-        s += 1;
     }
     if board.arrival_counter() != b.board.arrival_counter()
         || board.state_slots() != b.board.state_slots()
@@ -1929,15 +1930,13 @@ pub fn same_position(a: &Position, b: &Position) -> bool {
     {
         return false;
     }
-    let mut i = 0;
-    while i < SQUARES {
-        let c = Coord::from_index(i);
-        if board.player_at(c) != b.board.player_at(c) || board.count_at(c) != b.board.count_at(c) {
-            return false;
-        }
-        i += 1;
-    }
-    true
+    // (Iterator loops: the `while` loops of the first version took about twice as long.)
+    (0..FIELD_WIDTH).all(|x| {
+        (0..FIELD_HEIGHT).all(|y| {
+            let c = Coord::new(x, y);
+            board.player_at(c) == b.board.player_at(c) && board.count_at(c) == b.board.count_at(c)
+        })
+    })
 }
 
 #[cfg(test)]
@@ -1945,13 +1944,161 @@ mod tests {
     use super::*;
     use crate::board::is_home_slot;
     use crate::dice::SeededDice;
-    use crate::geom::Path;
+    use crate::geom::{Path, SQUARES};
     use crate::moves::tests::{random_position, Rng};
     use crate::pstate::{PState, BIT_ACTIVE, MOVING, STANDING};
     use crate::rules::Bb25;
     use crate::state::SkillSet;
 
     type R = Bb25<SeededDice>;
+
+    /// `same_position` as it was written first: every reader, slot by slot and square by square,
+    /// with an early exit.
+    fn same_position_reference(a: &Position, b: &Position) -> bool {
+        let Position { target, folded_blitz_target, g, acting, turn, board, players, used, move_squares, pass_block } = a;
+        if *target != b.target
+            || *folded_blitz_target != b.folded_blitz_target
+            || *g != b.g
+            || *acting != b.acting
+            || *turn != b.turn
+            || *used != b.used
+            || move_squares.as_slice() != b.move_squares.as_slice()
+            || *pass_block != b.pass_block
+        {
+            return false;
+        }
+        for s in 0..SLOTS {
+            let slot = s as Slot;
+            if players[s] != b.players[s]
+                || board.coord(slot) != b.board.coord(slot)
+                || board.state(slot) != b.board.state(slot)
+                || board.arrival(slot) != b.board.arrival(slot)
+            {
+                return false;
+            }
+        }
+        if board.arrival_counter() != b.board.arrival_counter()
+            || board.state_slots() != b.board.state_slots()
+            || board.blocked_or_moving() != b.board.blocked_or_moving()
+            || board.occupied_squares() != b.board.occupied_squares()
+            || board.tacklezone_squares(true) != b.board.tacklezone_squares(true)
+            || board.tacklezone_squares(false) != b.board.tacklezone_squares(false)
+            || board.chomps() != b.board.chomps()
+            || players.grant() != b.players.grant()
+            || players.wisdom() != b.players.wisdom()
+            || players.base_player() != b.players.base_player()
+            || players.wisdom_base_player() != b.players.wisdom_base_player()
+        {
+            return false;
+        }
+        (0..SQUARES).all(|i| {
+            let c = Coord::from_index(i);
+            board.player_at(c) == b.board.player_at(c) && board.count_at(c) == b.board.count_at(c)
+        })
+    }
+
+    /// The branch-free `same_position` answers as the reference on random positions and on
+    /// copies with one change each: a player moved, a state, an arrival, a used skill, a stat,
+    /// the ball, the acting player, the move counter, a slot off the board.
+    #[test]
+    fn same_position_is_the_reference() {
+        let mut r = Rng(0x5A3E_9051_0000_0001);
+        let (mut equal, mut differ) = (0u32, 0u32);
+        for i in 0..20_000u32 {
+            let a = random_position(&mut r);
+            let mut b = a;
+            let slot = r.below(SLOTS as u64) as Slot;
+            match r.below(10) {
+                0 => {}
+                1 => {
+                    let c = Coord::new(r.below(26) as i8, r.below(15) as i8);
+                    if b.board.player_at(c) == NO_SLOT {
+                        b.board.set_coord(slot, c);
+                    }
+                }
+                2 => {
+                    if let Some(st) = b.board.state(slot) {
+                        b.board.set_state(slot, PState(st.0 ^ 1 << r.below(12)));
+                    }
+                }
+                3 => b.used[slot as usize].0[r.below(4) as usize] ^= 1 << r.below(64),
+                4 => b.players[slot as usize].stats[r.below(5) as usize] += 1,
+                5 => b.g.ball = Coord::new(r.below(26) as i8, r.below(15) as i8),
+                6 => b.acting.slot = slot,
+                7 => b.acting.current_move += 1,
+                8 => {
+                    if b.board.coord(slot).is_on_pitch() {
+                        b.board.set_coord(slot, Coord::NONE);
+                    }
+                }
+                _ => b.turn[r.below(2) as usize].turn_nr ^= 1,
+            }
+            let (want, got) = (same_position_reference(&a, &b), same_position(&a, &b));
+            assert_eq!(got, want, "case {i}");
+            assert!(same_position(&a, &a) && same_position(&b, &b), "case {i}");
+            if want {
+                equal += 1;
+            } else {
+                differ += 1;
+            }
+        }
+        assert!(equal > 2_000 && differ > 10_000, "{equal} {differ}");
+    }
+
+    #[test]
+    #[ignore]
+    fn probe_same_position_cost() {
+        let mut r = Rng(7);
+        let mut best = u128::MAX;
+        let mut parts = [u128::MAX; 4];
+        let mut reference = u128::MAX;
+        for _ in 0..200 {
+            let a = random_position(&mut r);
+            let b = a;
+            let t = std::time::Instant::now();
+            for _ in 0..64 {
+                std::hint::black_box(same_position(std::hint::black_box(&a), std::hint::black_box(&b)));
+            }
+            best = best.min(t.elapsed().as_nanos() / 64);
+            let t = std::time::Instant::now();
+            for _ in 0..64 {
+                std::hint::black_box(std::hint::black_box(&a).used == std::hint::black_box(&b).used);
+            }
+            parts[0] = parts[0].min(t.elapsed().as_nanos() / 64);
+            let t = std::time::Instant::now();
+            for _ in 0..64 {
+                std::hint::black_box(same_position_reference(std::hint::black_box(&a), std::hint::black_box(&b)));
+            }
+            reference = reference.min(t.elapsed().as_nanos() / 64);
+            let t = std::time::Instant::now();
+            for _ in 0..64 {
+                std::hint::black_box(same_position(std::hint::black_box(&a), std::hint::black_box(&b)));
+            }
+            best = best.min(t.elapsed().as_nanos() / 64);
+            let t = std::time::Instant::now();
+            for _ in 0..64 {
+                let (x, y) = (std::hint::black_box(&a), std::hint::black_box(&b));
+                std::hint::black_box((0..SLOTS).all(|s| x.players[s] == y.players[s]));
+            }
+            parts[1] = parts[1].min(t.elapsed().as_nanos() / 64);
+            let t = std::time::Instant::now();
+            for _ in 0..64 {
+                let (x, y) = (std::hint::black_box(&a), std::hint::black_box(&b));
+                std::hint::black_box(x.g == y.g && x.acting == y.acting && x.turn == y.turn && x.pass_block == y.pass_block);
+            }
+            parts[2] = parts[2].min(t.elapsed().as_nanos() / 64);
+            let t = std::time::Instant::now();
+            for _ in 0..64 {
+                let (x, y) = (std::hint::black_box(&a), std::hint::black_box(&b));
+                std::hint::black_box((0..SQUARES).all(|i| {
+                    let c = Coord::from_index(i);
+                    x.board.player_at(c) == y.board.player_at(c) && x.board.count_at(c) == y.board.count_at(c)
+                }));
+            }
+            parts[3] = parts[3].min(t.elapsed().as_nanos() / 64);
+        }
+        println!("PROBE same_position {best} ns (reference {reference}); used {} players {} scalars {} squares {}", parts[0], parts[1], parts[2], parts[3]);
+    }
 
     thread_local! {
         static STEPS_LEFT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
