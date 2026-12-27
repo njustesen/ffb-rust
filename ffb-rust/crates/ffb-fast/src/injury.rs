@@ -2568,10 +2568,14 @@ pub fn handle_breathe_fire<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: 
 /// and A Sneaky Pair only on a foul or stab; Stunty and Thick Skull as [`injury_roll`] applies
 /// them).
 ///
+/// A Ball & Chain defender rolls his armour (the type does not place a failed armour prone, so
+/// `handle_injury` breaks nothing first); `convertStunToKO` makes his STUNNED a KNOCKED_OUT, and
+/// such a knock-out gets no apothecary ([`evaluated_converting`]).
+///
 /// `None`, no die drawn: an injury modification skill of the attacker, or of the defender when
-/// there is no attacker (the alternate context); a defender who is not plain but for a
-/// chainsaw or whose Iron Hard Skin is marked used; and as [`handle_fall`] for the outcome. (A
-/// niggling injury: as [`handle_crowd_push`].)
+/// there is no attacker (the alternate context); a defender with a property
+/// [`ball_and_chain_props`] does not hold or whose Iron Hard Skin is marked used; and as
+/// [`handle_fall`] for the outcome. (A niggling injury: as [`handle_crowd_push`].)
 pub fn handle_chainsaw<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, k: u8) -> Option<Injury> {
     if defender as usize >= SLOTS || (attacker != NO_SLOT && attacker as usize >= SLOTS) {
         return None;
@@ -2582,10 +2586,12 @@ pub fn handle_chainsaw<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot
         kind::CHAINSAW_FOUL_KICKBACK if attacker == NO_SLOT => ApothecaryMode::Attacker,
         _ => return None,
     };
-    let d = &ctx.pos.players[defender as usize];
+    // The type does not place a failed armour prone: a Ball & Chain defender rolls his armour
+    // (as the vomit's), his stun is a knock-out and his knock-out gets no apothecary.
+    let (ball_and_chain, convert_stun) = ball_and_chain_props(&ctx.pos.players[defender as usize])?;
     // The modification of the attacker, or of the defender without one (`is_chainsaw`).
     let modifying = if attacker == NO_SLOT { defender } else { attacker };
-    if !plain_but_chainsaw(d) || unused_modification(&ctx.pos, modifying, chainsaw_type(&ctx.pos, attacker, k))?.is_some() {
+    if unused_modification(&ctx.pos, modifying, chainsaw_type(&ctx.pos, attacker, k))?.is_some() {
         return None;
     }
     let modifier = if ignores_skill_armour_modifiers(&ctx.pos, defender)? { 0 } else { CHAINSAW };
@@ -2597,7 +2603,7 @@ pub fn handle_chainsaw<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot
         return None;
     }
     let base = injury_roll(ctx, defender, 0)?;
-    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..hit })
+    evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..hit }, convert_stun, ball_and_chain)
 }
 
 /// The injury type of a chainsaw result for the modifications: `InjuryTypeChainsawForSpp`
@@ -2643,9 +2649,7 @@ pub fn handle_chainsaw_modified<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defen
         kind::CHAINSAW_FOUL_KICKBACK if attacker == NO_SLOT => ApothecaryMode::Attacker,
         _ => return None,
     };
-    if !plain_but_chainsaw(&ctx.pos.players[defender as usize]) {
-        return None;
-    }
+    let (ball_and_chain, convert_stun) = ball_and_chain_props(&ctx.pos.players[defender as usize])?;
     let ignores = ignores_skill_armour_modifiers(&ctx.pos, defender)?;
     let modifier = if ignores { 0 } else { CHAINSAW };
     // `is_self_inflicted` (the modes are no lash-out) and `has_prerequisite`.
@@ -2676,14 +2680,14 @@ pub fn handle_chainsaw_modified<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defen
     let modified = match alternate {
         Some(true) => {
             let base = injury_roll(ctx, defender, 0)?;
-            Some(evaluated(&ctx.pos, Injury { base, armor_broken: true, ..hit })?)
+            Some(evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..hit }, convert_stun, ball_and_chain)?)
         }
         Some(false) => Some(evaluated(&ctx.pos, Injury { base: UNKNOWN, ..hit })?),
         None => None,
     };
     let injury = if broken {
         let base = injury_roll(ctx, defender, 0)?;
-        evaluated(&ctx.pos, Injury { base, armor_broken: true, ..hit })?
+        evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..hit }, convert_stun, ball_and_chain)?
     } else {
         evaluated(&ctx.pos, Injury { base: UNKNOWN, ..hit })?
     };

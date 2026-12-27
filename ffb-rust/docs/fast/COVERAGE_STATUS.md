@@ -6,6 +6,154 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-27 The reach, star and legal lanes merged into fast-core (m29)
+
+Merged on top of m28 (`99727e8ac`): `fast-core-start` (Catch of the Day, Blast It, Star of the
+Show, the zap of a player with prayer temporaries, the mercenary's Intensive Training),
+`fast-core-ind` (the Jump free-modifier dialog and declared Bounding Leap, the Swift Twins
+partner pass, the chainsaw for SPP, the Trickster pick-up in a block, Cannoneer on long passes
+only), `fast-core-legal` (legal round 5, `Game::decider()` / `Game::prompt()`, list tuning).
+
+Checked by reading:
+- `injury::handle_chainsaw` (the one textual conflict): fast-core's `ball_and_chain_props`
+  (a Ball & Chain defender rolls armour; the type places no failed armour prone) with the star
+  lane's `chainsaw_type` in `unused_modification`. `InjuryTypeChainsawForSpp` rolls exactly as
+  `InjuryTypeChainsaw` (+3 armour unless Iron Hard Skin, `failed_armour_places_prone` false,
+  the chainsaw injury modifiers), so the pairing holds for both types. The dropped
+  `plain_but_chainsaw` guard is covered by `ball_and_chain_props`. `handle_chainsaw_modified`
+  already had the same pairing; the "for SPP" type is no Old Pro type (`itype::OTHER`), so it
+  falls through to `handle_chainsaw`.
+- `players.rs`: `derive` copies `from.raise` whole, so a derived table keeps `temps`,
+  `zap_plain`, `zap_slot` / `zap_orig` and the hires (`merc_drop` / `merc_keep`).
+  `TableX::same` compares `raise` with the derived `PartialEq`, so it covers all of them, and
+  `tandem` is a `PlayerData` field in `t`. `content_hash` hashes a subset only: equal tables
+  still hash equal. A zap in a granted table is refused (`remade` / `unzapped` refuse a grant).
+  That is conservative, never a parity break.
+- `init_selecting`: the parked thrower's CLIENT_PASS checks range with `pass_distance`, and
+  `find_passing_distance` returns PASS_TO_PARTNER only for a pass already in range. The two
+  agree, and the distance itself is published by the pass steps.
+- data25 regenerated (`fast-bench --gen-data25`): unchanged apart from line endings;
+  `start_gen`'s up-to-date test passes.
+
+Fixed (legal and decider only, no step code changed):
+- **The Star of the Show question was not in the legal list.** StepEndTurn's wait listed only
+  argue and bribe answers, and the decider gave the away coach by the phase bits. New
+  `end_turn::star_waiting`. The list now holds USE_SKILL StarOfTheShow no / yes; the decider
+  is the scorer's coach; the prompt kind is SkillUse, about the scorer.
+- **StepApothecaryMultiple's dialog had no list** (`--legal` skill_dir: one agent miss,
+  ACKNOWLEDGE, and one DECIDER mismatch). The list now holds USE_APOTHECARY yes / no for the
+  step's injured players (every slot in the oracle) and ACKNOWLEDGE. The decider is the step's
+  team (`apothecary_multiple::team_home`, now public); the prompt kind is Apothecary.
+
+Conversion key `955629022686dde5` (was `97fcf4599a269993`): every recording was reconverted.
+Each set ran with `--ledger --cache D:/ffb_fast/cache2 --threads 5 --agent both` and its own
+flags: bias, forced `--coverage-bias 1`; inducement, forced2, options2 `--coverage-bias 1
+--inducement-cash 2000000`; inducement_same also `--hire-same-star`. Result: 0 differences and
+0 panics in every set.
+
+| set | games | OUTs m28 | OUTs m29 |
+|---|---|---|---|
+| full | 13,612 | 0 | 0 |
+| bias | 492 | 0 | 0 |
+| skill_dir | 862 | 1 (Jump) | 0 |
+| options | 1,000 | 0 | 0 |
+| star | 6,560 | 37 | 9 (RightStuff 8, Jump 1) |
+| inducement | 200 | 5 | 1 (TrapDoor) |
+| inducement_same | 20 | 1 | 1 (TrapDoor) |
+| forced | 720 | 2 | 2 (LookIntoMyEyes 2) |
+| forced2 | 760 | 33 | 8 (Tentacles 4, LookIntoMyEyes 2, EndPassing, TrapDoor) |
+| options2 | 280 | 9 | 5 (ThrowARock 2, ApothecaryMultiple 2, DropFallingPlayers) |
+
+Ledger (`m29_ledger.tsv`):
+- steps 166 / 178
+- skills 152 / 176
+- options 102 / 103
+- stars 63 / 63
+- inducements 16 / 17
+- prayers 16 / 16
+- kick-off results 11 / 11
+- prompts never native: 0 of 88
+
+Other checks:
+- **Stand-alone full matrix** (`m29_standalone_full`): 13,612 games, 0 differences, 0 OUTs,
+  0 panics, 123 stops.
+- **`--cache-confirm` on inducement_same**: 20 confirmed, 0 mismatches.
+- **`--legal` on skill_dir** (live, `m29_legal_skill_dir2`, after the two fixes): 655,604
+  decisions, sound refused 0, sound unported 7 (InitMoving). One agent miss: the old
+  Fumblerooskie declaration at InitSelecting (declared), the same as the legal lane's.
+  DECIDER: 655,604 checks, 5 mismatches, all the documented MoveDodge Arm Bar. BLOCKDICE:
+  12,867 checks, 0 mismatches.
+- **`--legal-oracle` on skill_dir** (`m29_oracle_skill_dir`): 655,160 checks, 655,153 equal,
+  0 missing, extra refused 0, extra unported 7.
+- **Decider live check on `k1_scope.txt`** (`m29_decider_scope`, 400 games): 308,488 checks,
+  0 mismatches; BLOCKDICE 6,036, 0 mismatches; 0 differences.
+- **Engine self-play** (`m29_selfplay`, the 720 games of `f1_matchups18.txt`): 0 position
+  differences, 0 out of sync, 0 class A, 697 over, 22 class B.
+  - The other game, goblin v snotling 61087, ends with the engine without a prompt after an
+    agent-played composite Foul declaration. No listed code mapped to it, and the fast core
+    stayed in sync.
+
+Speed (×2, lineman v lineman, seeds 1-20, ×100, `--verify-fastpath`):
+
+| run | apply_mean | engine alone_mean | ratio |
+|---|---|---|---|
+| 1 | 263.4 ns | 118.2 µs | 449 |
+| 2 | 262.1 ns | 117.0 µs | 446 |
+
+- FASTPATH 87.5 %, 0 mismatches.
+- Sizes unchanged: Position 4,520, Machine 3,368, Ctx 4,648.
+- The engine side is 50-85 % slower than in m28 (77.2 / 63.3 µs), and the fast side slowed
+  with it. These figures were taken on a loaded machine; measure again on a quiet one.
+
+## 12-26 Grants on any table, the parked thrower's CLIENT_PASS, the chainsaw on Ball & Chain (m28)
+
+Grants on a raised table: `players::derive(from, Change, keep)` builds the table one change
+away (a tracked enhancement, a Wisdom grant, a raise) from ANY table, and every derived table
+goes through one content-interning store (`ffb_fast_start::game_start::keep_table`, keyed by
+`TableX::content_hash`, equality `TableX::same`; set as `players::set_keep` by
+`shared_players` and `convert::players_of`). Tables stay immutable statics; equal content is
+one table, so a raise then a grant and a grant then a raise reach the same pointer (same
+state hash); a fork copies only the `Players` pointer, so a sibling never sees it. The
+prepared `Grants` of a root are now `derive` results. A granted table's `base` is the base
+root's descendant at the same raise cell (ungrant works on raised tables). No new Position
+byte, codec unchanged. New refusal: a raise into the granted player's own slot. Tests:
+`a_grant_and_a_raise_reach_the_same_table_in_either_order` (players.rs),
+`a_grant_in_one_fork_never_reaches_its_sibling_and_works_in_a_raised_table` (game_start.rs).
+
+StepInitSelecting's CLIENT_PASS (the parked thrower's throw, engine
+`step_init_selecting.rs:1264-1308`) is ported (`init_selecting::command`, the act-kind gate in
+`steps/mod.rs` lets PASS reach InitSelecting); the three forced "PassBlock: the thrower's old
+player state is not in the stack JSON" OUTs were re-entries after that refusal and are gone
+with it. The PassBlock old state itself is still not loadable: the engine keeps
+`old_acting_player_state` and the dump-off snapshot as StepPassBlock instance fields with no
+JSON key, so loading it needs a view/cache change (slow key, full re-record).
+`injury::handle_chainsaw(_modified)` takes a Ball & Chain defender (`ball_and_chain_props`):
+the chainsaw type does not place a failed armour prone, so he rolls armour; his stun is a
+knock-out without an apothecary (`evaluated_converting`). The engine self-play report's
+"fast core Empty, engine without a prompt after it" is class B (`legal_bridge::end_label`).
+
+Conversion key `97fcf4599a269993` (was `7d47a9686da4818e`): every set reconverted. 0
+differences, 0 panics everywhere.
+
+| set | OUTs m27 | OUTs m28 |
+|---|---|---|
+| full | 0 | 0 |
+| bias | 1 | 0 |
+| skill_dir | 1 | 1 (Jump) |
+| options | 1 | 0 |
+| star | 39 | 37 (RightStuff 8, CatchOfTheDay 8, MissedPass 8, Pass 5, EndTurn 4, Jump 4) |
+| inducement | 5 | 5 (MissedPass 4, TrapDoor) |
+| inducement_same | 1 | 1 (TrapDoor) |
+| forced | 7 | 2 (LookIntoMyEyes 2) |
+| forced2 | 33 | 33 |
+| options2 | 9 | 9 |
+
+Stand-alone full matrix (`m28_standalone_full`): 13,612 games, 0 differences, 0 OUTs, 0
+panics, 123 stops. `--cache-confirm` on inducement_same: 20 confirmed, 0 mismatches. Engine
+self-play (`m28_selfplay`, 720 games): 0 out of sync, 698 over, 22 class B. Speed (×2):
+apply_mean 157.8 / 118.4 ns, engine alone 77.2 / 63.3 µs (ratio 489 / 535), FASTPATH 87.5 %,
+0 mismatches; sizes unchanged.
+
 ## 12-26 The legal, start and inducement lanes merged into fast-core (m27)
 
 Merged: `fast-core-legal` (the PASS_BLOCK re-roll team: `reroll::choice` with
@@ -1676,6 +1824,177 @@ Ledger merge (`r4_ledger.txt`): steps 164 / 178, skills 150 / 176, options 102 /
 inducements 16 / 17.
 
 Speed: ratio 471, fastpath 87.5 %, 0 mismatches.
+
+## 12-26 The frog's temporaries, the zap of a prayed-for player, Blast It (start lane, fifth hand-back)
+
+- **What a frog gains while zapped (the reported hole).** In fast play nothing is lost at the
+  unzap. Every in-game temporary a frog can gain is one of two kinds:
+  - A grant table (Wisdom of the White Dwarf, tracked enhancements). While a grant is held,
+    `Players::unzapped` is `None` and the drive end is unported. The turn start removes the
+    Wisdom grant first.
+  - An overlay entry. Baleful Hex survives the unzap, as the engine's `restore_original`
+    keeps the live player's temporaries. Dodgy Snack cannot hit a frog: the spells come only
+    at the end-of-turn windows, never at a kick-off. Getting Even applies only to SI players,
+    and a frog's casualty is BH.
+
+  A player raised after the zap makes the unzap refuse. Test:
+  `what_a_frog_gains_while_zapped_is_never_lost_at_the_unzap` (end_turn.rs).
+
+  The bridge had two real holes, both fixed in `convert.rs`:
+  - `zap_orig` came from the engine's zap-time copy, which carried stale temporaries (for
+    example a Wisdom grant removed since). It is now built as `restore_original` builds it:
+    the original, plus the live player's temporary collections.
+  - The `zap_plain` derivation counted overlay and grant temporaries. That made a converted
+    table differ from the fast-played one, so the hashes disagreed. It is now root-based
+    (`temp_code`).
+- **The zap of a player with a prayer's temporaries** (`players::Raise::temps`, `players::temp`).
+  - Each slot carries a code of the prayers' enhancements: Stiletto (Stab), Iron Man (AV+1),
+    Greasy Cleats (MA-1), Knuckle Dusters (Mighty Blow), Bad Habits (Loner 2), Blessed Statue
+    and Blessing of Nuffle (Pro), and one Intensive Training skill.
+  - Writers: `prayer.rs` (`Raise::with_temp`) and the bridge (`temp_code` from the engine
+    player's temporary collections).
+  - `special_effect::zap_player` makes the frog `temp::apply(zapped(p), code)`, which keeps
+    the temporaries as the engine's `add_zapped_player` does. The unzap puts back the
+    original, temporaries included.
+  - Sound for forks: the code lives in the immutable, shared, content-deduplicated table. A
+    converted game and a fast-played game get equal content, so the same table and the same
+    hash (bridge test
+    `a_zapped_player_is_held_with_his_prayers_and_his_original_as_the_unzap_gives_him`).
+  - Still unported: a player whose temporaries are not known (code 0 and not `zap_plain`), an
+    overlay entry on the zapped player, and a zap of a frog (`with_zapped` refuses a slot held
+    already; the engine pushes a second `ZappedPlayer` whose original is the frog).
+- **Blast It** (MissedPass, CatchScatterThrowIn).
+  - New `Scalars::using_blast_it: bool` = `Game.using_blast_it == Some(true)`. `Some(false)` (the
+    "never use" answer, which no agent sends, and the catch step's clearing) reads as `None`:
+    the missed pass's own tri-state starts `None` with the step. It is in the codec and the
+    state hash (one flag bit of the existing flags word, 0 bytes of hash cost) and in both flip
+    tests. In `Position` it costs 8 bytes (1 byte of data plus alignment: 4,512 → 4,520). The start crate takes it
+    from `BLANK` (false).
+  - It is reset by `StepInitPassing`, as the engine resets it at the pass sequence's push.
+  - `missed_pass` plays the dialog. After each roll of a Hail Mary whose acting player has the
+    skill (unused and not answered yet, or used on this pass), the step waits. The answer
+    (`act::USE_SKILL` naming a skill with CAN_RE_ROLL_HMP_SCATTER) re-rolls the direction (the
+    skill marked used, the pass state holds Blast It) or keeps it. The payload now holds the
+    engine JSON at the dialog: rolls / directionArray as counts, doRoll, reRolling, roll in
+    word 0; the three squares as `sq9` words; the direction.
+  - The catch modifier "Blast It!" -1 applies to a catcher of the active team in CATCH_SCATTER
+    and CATCH_MISSED_PASS. `bounce_ball` and the final failure of a catch clear it.
+  - The bridge's "blast it pass state" refusal is gone.
+  - Still unported: several skills with the property, or the property held through a temporary
+    property; a thrower who is not the acting player at the dialog.
+  - Tests: `a_missed_hail_mary_scatters_unless_blast_it_is_asked`,
+    `blast_it_rolls_the_scatter_again` (the engine's `handle_command_use_skill_*` tests),
+    `blast_it_makes_the_scatter_catch_one_easier`.
+
+forced2: 52 → 33 OUTs (zaps 12 → 1, MissedPass 8 → 0). Of the 33:
+- 17 are the PassBlock-mode MoveDodge/Tentacles OUTs of the fast-core lane.
+- 4 are Prayer Intensive Training.
+- The one zap left (`human v orc opts=harnessForce=zap@3`, heuristic seed 46626) is the home
+  team's zap after the away team's zap of the same window. Its cause is not determined.
+  Candidates: a frog zapped again, or a player whose temporaries are not known.
+
+The star set's 6 Blast It OUTs are gone (113 → 105). inducement went 5 → 1.
+
+Runs (`D:/ffb_fast/runs_start/r5_*`, `--threads 5 --cache D:/ffb_fast/cache2 --ledger`; 0
+differences and 0 panics everywhere):
+
+| Set | Games | OUTs (r4 → r5) |
+|---|---|---|
+| full | 13,612 | 0 → 0 |
+| bias | 492 | 2 → 2 |
+| skill_dir | 862 | 10 → 10 |
+| options | 1,000 | 2 → 2 |
+| star | 6,560 | 113 → 105 |
+| inducement | 200 | 5 → 1 |
+| inducement_same | 20 | 1 → 1 |
+| forced | 720 | 21 → 21 |
+| forced2 | 760 | 52 → 33 |
+| options2 | 280 | 170 → 166 |
+
+Ledger merge (`r5_ledger.txt`): steps 164 / 178, skills 150 / 176, options 102 / 103,
+inducements 16 / 17.
+
+Speed (`--speed --verify-fastpath`, lineman v lineman, seeds 1-20): ratio 504.9 (apply), fastpath
+87.5 %, 0 mismatches. `Position` grew from 4,512 to 4,520 bytes (`using_blast_it` plus padding).
+
+## 12-26 Catch of the Day, Star of the Show, the mercenary's Intensive Training count, the zap of a snacked player (start lane, sixth hand-back)
+
+- **The last zap OUT (forced2, `human v orc opts=harnessForce=zap@3`, heuristic seed 46626).**
+  Cause: the zapped player had a Dodgy Snack overlay entry. The snack is a kick-off event, so
+  it can come before the zap (last round's note that a snack cannot hit a frog was about the
+  order the other way round). Overlay entries are keyed by slot and applied on top of the
+  table, so the snack (MA-1, AV-1) and the Baleful Hex stay on the frog as the engine keeps the
+  live player's temporaries. `special_effect::zap_player` now refuses only a gained Hatred
+  (`ov::HATRED`). Test: `the_zap_makes_the_frog` (snack kept, Hatred unported).
+- **Catch of the Day** (new `steps/catch_of_the_day.rs`, `seqs::catch_of_the_day`). It is
+  declared like Baleful Hex: the action becomes MOVE and the skill's action is dispatched with
+  `forceGotoOnDispatch` (`init_selecting`, the bridge's ActivatePlayer arm). EndSelecting then
+  pushes the Select sequence and the activation, with CATCH_OF_THE_DAY labelled END and the
+  failure label END_SELECTING. The step does the following:
+  - Without the unused skill and not re-rolling: the next step.
+  - The end of the turn or of the action: the action and the skill are marked used, then the
+    failure label.
+  - On a first pass, `mark_action_used` and the skill are marked used.
+  - A moving ball within three steps: d6 3+, and the ball rests on the player. A failed first
+    roll offers the team re-roll (`reroll::offer_with`). A declined or failed source means the
+    next step.
+  - Tests are derived from the engine's: the skill, end of turn, success, failure, ball not
+    moving, out of range, offer, decline and accept. There is also an EndSelecting test.
+  - Not ported: the CLIENT_USE_SKILL / CAN_GET_BALL_ON_GROUND dispatch (not met).
+- **Star of the Show** (end_turn.rs). On a touchdown by a player with the skill unused, the
+  step stores the touchdown and waits. `command` takes the answer (`act::USE_SKILL` naming
+  StarOfTheShow); any other command asks again. An accepted skill is marked used. The team
+  whose turn ended gets `rerolls + 1` and `reroll_show_star_one_drive + 1` just before
+  `start_turn`, or after the new half's start when a half starts. One case stays unported: an
+  accepted Star of the Show at a drive end whose secret-weapon gates wait. The second pass does
+  not know `isHomeTurnEnding`; the existing `command` guard refuses it. Test:
+  `star_of_the_show_asks_at_a_touchdown_and_grants_a_drive_re_roll` (accept, decline, accept
+  on the half's last turn).
+- **Intensive Training of a mercenary hired with an extra skill.** New `Hires::merc_drop` and
+  `merc_keep` (per candidate, `SkillSet`) hold the skills whose addition lowers the candidate's
+  count by exactly one or leaves it. They are worked out by the bridge
+  (`convert::merc_trainable`: `trainable` of the candidate with the skill added as
+  `Player::add_skill` adds it). The start crate takes them from the generated tables
+  (`PositionRow::hire_merc_drop/keep`, `data25.rs` regenerated). Any other skill still gives
+  `TRAINABLE_UNKNOWN`. Codec: two new fields. Conversion key changed, so recordings are
+  reconverted. Tests: `hiring_mercenaries_with_an_extra_skill`, and the bridge's
+  `the_hire_candidates_are_the_players_the_engine_hires` (every mercenary skill checked
+  against `trainable`).
+
+Not done from the list: Look Into My Eyes (INIT_LOOK_INTO_MY_EYES, LOOK_INTO_MY_EYES and the
+Trickster step are all unported, two steps of work), the Tentacles re-roll (the whole
+re-roll path of the step, not a conversion), PickUp, Throw a Rock, Kick 'Em, the Trap Door
+mascot branch, EndPassing.
+
+Results:
+- star: 105 → 93 (the CatchOfTheDay activation 8 → 0, EndTurn 4 → 0).
+- forced2: 33 → 28 (Prayer 4 → 0, SpecialEffect 1 → 0).
+- No other set changed.
+
+Runs (`D:/ffb_fast/runs_start/r6_*`, `--threads 5 --cache D:/ffb_fast/cache2 --ledger`, one at a time;
+0 differences and 0 panics everywhere; every recording was reconverted because the
+conversion key changed):
+
+| Set | Games | OUTs (r5 → r6) |
+|---|---|---|
+| full | 13,612 | 0 → 0 |
+| bias | 492 | 2 → 2 |
+| skill_dir | 862 | 10 → 10 |
+| options | 1,000 | 2 → 2 |
+| star | 6,560 | 105 → 93 |
+| inducement | 200 | 1 → 1 |
+| inducement_same | 20 | 1 → 1 |
+| forced | 720 | 21 → 21 |
+| forced2 | 760 | 33 → 28 |
+| options2 | 280 | 166 → 166 |
+
+Ledger merge (`r6_ledger.txt`): steps 165 / 178 (CatchOfTheDay), skills 151 / 176, options
+102 / 103, inducements 16 / 17.
+
+Speed (`--speed --verify-fastpath`, lineman v lineman, seeds 1-20, on a shared machine):
+ratio 454.5 (apply; 504.9 last round, the engine side and the fast side both measured
+under the integration run's load), fastpath 87.5 %, 0 mismatches. `Position` stays at
+4,520 bytes (the new `Hires` fields live in the shared players table).
 
 ## How to reproduce
 

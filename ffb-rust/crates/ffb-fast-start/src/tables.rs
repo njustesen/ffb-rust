@@ -153,6 +153,10 @@ pub struct PositionRow {
     /// The hire candidate as `convert::hires_of` makes him (a mercenary with his type and Loner).
     pub hire: Proto,
     pub hire_trainable: u8,
+    /// A mercenary candidate's `Hires::merc_drop` and `merc_keep` (`convert::merc_trainable`,
+    /// the words of a `SkillSet`; 12-26).
+    pub hire_merc_drop: [u64; 4],
+    pub hire_merc_keep: [u64; 4],
     /// The riotous rookie of the position (`StepRiotousRookies::riotous_player`).
     pub rookie: Proto,
     pub rookie_trainable: u8,

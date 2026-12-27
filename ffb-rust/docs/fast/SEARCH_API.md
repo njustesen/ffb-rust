@@ -161,7 +161,7 @@ reason for each skip, is the module doc of `crates/ffb-fast/src/state_hash.rs`. 
 | `Ctx` | `path` | `dice` (a: xoshiro state, `calls`, Java stream, `java_calls`) |
 | `Machine` | `current`, waiting, `forwarded`, stack length and every live `Entry` (step, label, flags, phase, p[0..6]) | `bad_gotos` (c), stack slots above the length (b), stack `seg`/`nseg`/`mark` (b) |
 | `Position` | `target`, `folded_blitz_target`, `acting` (8 fields), `used` of every slot that holds a player, `move_squares` (in order: trickster reads the first), `pass_block` (6 fields), players' table identity (raise cells, tracked grant, Wisdom grant, and the table's address, `Players::identity`: the pre-game remakes the table for a prayer's skill, a hire or a rookie) | the tables' contents, raise and hire candidates (`players::Hires`) and grants (d: a table is never written; a changed table is another table); `used` of a slot with neither square nor state (c) |
-| `Scalars` | all of them (about 116 fields: `penalty_score`, `overlay` entries, `fouling_frenzy`, `under_scrutiny`, `trap_doors`, and `pregame` with its `flags`, a u16 since the third inducement round (`pg::PRAYER_ROLL_8`, `BLESSING_OF_NUFFLE`, `ADD_LINEMEN_MORE_*` included), and the inducement costs `costs`) | none |
+| `Scalars` | all of them (about 117 fields: `penalty_score`, `overlay` entries, `fouling_frenzy`, `under_scrutiny`, `trap_doors`, `using_blast_it` (12-26), and `pregame` with its `flags`, a u16 since the third inducement round (`pg::PRAYER_ROLL_8`, `BLESSING_OF_NUFFLE`, `ADD_LINEMEN_MORE_*` included), and the inducement costs `costs`) | none |
 | `TurnData` | 29 of 31 fields (`flags` without `TURN_STARTED`; `wizards`, `rocks`, `biased_refs`, `mortuary_left`, `plague_regen_left` included) | `blitzing` (c), the `TURN_STARTED` bit (c) |
 | `PlayerData` (the match's tables) | the table's identity only (see `Position`) | every field, `star` included (d: a table is never written) |
 | `Board` | per slot: coordinate, state and whether there is one; the order of arrival on a square two players share; `chomps` | arrival stamps as numbers and `arrival_counter` (b), `id_rank` (d), `top`/`count`/`tz`/`occ`/`busy` (b) |
@@ -296,8 +296,260 @@ while let game::Status::Decision(_) = g.status() {
 }
 ```
 
+Action kinds (`ffb_fast::rules::act`, code kind = top byte) the 12-26 merge added, each with a
+list rule since round 5 (`LEGAL_ACTIONS.md`):
+
+| Kind | Name | Code form | Listed at |
+|---:|---|---|---|
+| 80 | `MULTI_BLOCK` | Wide (a: two 7-bit slot+1 fields, bit 14 Stab for the first; b 0) | the declared MultipleBlock player's selection |
+| 81 | `BLOCK_CHOICE_FOR_TARGET` | Small (die, target slot) | StepBlockRollMultiple |
+| 82 | `RE_ROLL_FOR_TARGET` | Small (target 0-2) | StepBlockRollMultiple, StepDauntlessMultiple, StepFoulAppearanceMultiple |
+| 90 | `FURIOUS_OUTBURST_SQUARE` | SquareA | StepFirstMoveFuriousOutburst, StepSecondMoveFuriousOutburst |
+| 100 | `KICKOFF_RESULT_CHOICE` | Small (result 2-12) | StepKickoffResultRoll (overtime choice) |
+
 `fast-bench --selfplay` plays such games (`crates/ffb-fast-bridge/src/legal_selfplay.rs`) and
 prints how they ended and the end-to-end speed; results in `LEGAL_ACTIONS.md` (Self-play).
+
+## Who decides, and what is asked: `Game::decider`, `Game::prompt` (12-26)
+
+Both live in `crates/ffb-fast/src/legal/prompt.rs`. They are computed on call from the waiting
+step entry and the position. The `Game` holds nothing for them, so a game that never calls
+them pays nothing (the apply path is unchanged).
+
+```rust
+use ffb_fast::legal::prompt::{Prompt, PromptKind, BlockDice, ReRollSources};
+
+g.decider(&self) -> bool          // true: the home coach answers the current decision
+g.prompt(&self)  -> Prompt        // plain Copy struct, no allocation
+// free forms: prompt::decider(&Machine<Action>, &Position) -> bool,
+//             prompt::prompt(&Machine<Action>, &Ctx<D>) -> Prompt
+
+pub struct Prompt {
+    pub kind: PromptKind,                  // None, Activation, Action, Setup, Kick, KickoffEvent,
+                                           // Touchback, CoinChoice, ReceiveChoice, BlockDice, Pushback,
+                                           // FollowUp, ReRoll, SkillUse, Interception, Apothecary,
+                                           // Bribe, Mvp, Other
+    pub step: StepId,                      // the waiting step, for finer cases
+    pub home: bool,                        // = decider()
+    pub subject: Slot,                     // acting player / thrower / injured player; NO_SLOT if none
+    pub rerolled_action: Option<&'static str>,  // the engine's name ("Dodge", "Rush", "Block", ...)
+    pub sources: ReRollSources,            // { team: bool, pro: bool, skill: Option<SkillId> }
+    pub roll: Option<i16>,                 // the roll the decision follows, when the step holds it
+    pub minimum_roll: Option<i16>,         // the step's minimum; for a rush, the rules' (minimum_roll_gfi)
+    pub fumble: bool,                      // a pass decision after a fumbled throw
+    pub block: Option<BlockDice>,          // { n: u8, faces: [u8; 5], chooser_home: bool, attacker_chooses: bool }
+}
+```
+
+`Decision.home` (`status()`) stays what it was: the engine's `active_side`, the playing team.
+`decider()` is the coach the existing engine prompts. The derivation follows `ffb-server`
+`bot::addressee`: a prompt without a dialog goes to the playing coach, and a dialog goes to the
+team or player it names. The cases that differ from `home_playing`:
+
+| Step | Decider |
+|---|---|
+| BlockRoll, defender's choice (`NR_OF_DICE < 0`) | the defender's coach, once no re-roll of the block is open to the attacker (team re-roll, Pro, Brawler on a Both Down outside a blitz); while one is, the attacker's (the engine asks the re-roll first). The list at that wait holds both answers. |
+| Touchback | the receiving coach (`!home_playing`) |
+| Intercept | the coach who does not own the thrower |
+| Apothecary | the injured player's coach |
+| ReceiveChoice | the coin toss's winner (`choosingTeamId`) |
+| Mvp | home while home has nominations open, then away |
+| Pushback | the pushed player's coach for his Stand Firm and Side Step questions, and for the square once he side-steps; else the attacker's (Grab, the plain push). Grab cancels the Side Step question only where the step's `grab_cancels` does (not in a blitz without the option, not for an attacker whose properties void Grab) |
+| Followup | the defender's coach while his Fend or Taunt question is open; else the attacker's |
+| BlockDodge, DumpOff, InitPassing in the DumpOff turn mode | the defender's (thrower's) coach |
+| Wrestle | the attacker's while he has Wrestle and has not answered, then the defender's |
+| DropFallingPlayers (Saboteur) | the side `drop_falling_players::asked_side` names |
+| Shadowing, Tentacles, DivingTackle, PickMeUp, the Trickster question | the other coach |
+| CatchScatterThrowIn re-roll | the catcher's coach |
+| CatchScatterThrowIn, the Diving Catch choice | the acting team in ASK_ACTIVE, the other team in ASK_PASSIVE (the step phase; the step asks the acting team first, then the other, each only when it has a diver or the player under the ball) |
+| MoveDodge, the Arm Bar choice (several Arm Bar players) | the other coach, where the wait can only be that choice: a re-roll was used, or no re-roll offer is open (see Known gaps) |
+| Apothecary, the RAISE_DEAD position choice (`PH_RAISE_ASKED`) | the raising team, the dead player's opponents |
+| HandleDropPlayerContext, the injury modification question | the coach of the player the step asks (`playerId`) |
+| BuyInducements | the team of the step's phase (HOME / AWAY) |
+| EndTurn (argue the call, bribes) | away, home, then away, home (`secret_weapon_gates`) |
+
+Re-roll offers, the follow-up choice, kick-off events, the pass block and set-up go to the
+playing coach. The engine switches `home_playing` for set-up, kick-off events, the pass block
+and the Trickster turn, and the fast core does the same.
+
+Verification: `fast-bench --diff --legal` on a live engine game (without `--cache`) now
+compares, at every decision, `decider()` with `ffb_fast_bridge::decider_ref::addressee`, a copy
+of the server's `addressee` on the engine's game. At each block-dice choice it also compares
+`prompt().block` (count, faces, chooser) with the engine's `BlockChoice` prompt. The report has
+`DECIDER ...` and `BLOCKDICE ...` lines in `legal.txt`. A cached run cannot do this check: a
+recording keeps the prompt's name but not its dialog, and adding the dialog would change the
+slow key (a re-recording of the cache). Unit tests: `legal::prompt::tests` (one per family).
+
+Results (12-26, live, `D:/ffb_fast/runs_legal/k1_dec_*`, exe `k1_dec6.exe`):
+
+| Set | Games | Decisions checked | Mismatches | Block dice checks / mismatches |
+|---|---:|---:|---:|---:|
+| the search team's scope (human v human, `k1_scope20.txt`; run with an earlier exe) | 20 | 29,869 | 0 | 594 / 0 |
+| skill set `skill_dir.txt` (every skill fielded) | 862 | 655,603 | 5 (all MoveDodge Arm Bar) | 12,867 / 0 |
+| star slice `k1_star300.txt` (first 150 lines of `star.txt`, 300 seeds, both agents) | 600 | 458,802 | 2 (all MoveDodge Arm Bar) | 9,156 / 0 |
+| forced set `forced.txt` (360 seeds, both agents) | 720 | 545,348 | 0 | 11,379 / 0 |
+
+On the skill set the count went 7,051 → 96 → 31 → 5. The star slice and the forced set
+turned up three more families, now fixed: the RAISE_DEAD position choice at Apothecary (2 + 2),
+the injury modification question at HandleDropPlayerContext (1), and the Side Step question
+at Pushback when the attacker blitzes with Grab (8).
+
+### Known gaps
+
+What is left, until it reaches 0:
+
+- **MoveDodge, the Arm Bar choice after a declined re-roll** (5 of 8 on the skill set, 2 of 5
+  on the star slice). A failed dodge with two or more opposing Arm Bar players next to the
+  square left waits for the other coach to pick the Arm Bar player. Once the dodge re-roll is
+  declined, this wait has the same payload as the re-roll offer (DODGE re-rolled, no source, no
+  re-roll used, `ARM_BAR_CHOICE` clear), and the position is the same too. `decider()` gives the
+  other coach only where the wait cannot be the offer: a re-roll was used, or
+  `reroll::offer` has no offer open. That covers 3 of 8 and 3 of 5. A declined offer with a
+  re-roll still open stays the acting coach's, which is wrong.
+  - Bit needed: "the Arm Bar choice is open", one bit set where `fail_dodge` returns
+    `Continue` (several Arm Bar players) and cleared by the SELECT_PLAYER / SELECT_NONE answer.
+    It fits in the `ROLL` word (bits 12-15 are free above the roll, `ARM_BAR_CHOICE` and the
+    7-bit player), so it needs no new Position bytes. It is a `move_dodge.rs` edit, which is
+    outside this lane.
+  - The engine's step JSON does not hold it either. `StepMoveDodge` writes `armBarPlayerId` and
+    `armBarChoice` but not `armBarPlayers`, and before a decline and after one its re-roll state
+    is the same. Only the game's dialog parameter (PLAYER_CHOICE, mode ARM_BAR) tells the two
+    apart. The bridge could load the bit from a live game. A cached recording does not keep the
+    dialog, so loading it there changes the slow key (a re-recording).
+  - **What each answer does at either wait (12-26, from the code).** The fast core's `move_dodge::command` and the engine's `handle_command_1121` take every answer at both waits, and they agree:
+    - A re-roll answer at the Arm Bar wait: `plain` holds, so it is accepted. USE_RE_ROLL spends the re-roll and rolls the dodge again; the engine's CLIENT_USE_RE_ROLL arm does the same. DECLINE falls again and waits again.
+    - SELECT_PLAYER / SELECT_NONE at the re-roll offer: accepted as a decline plus the Arm Bar answer. The engine sets `armBarChoice`, the dodger falls, and the named player is used without any check that he has Arm Bar or is adjacent.
+    - So no answer changes state differently from the engine: **not a fast-vs-engine parity hole**. It is a Java quirk, though, and the legal list does hold it. `legal()`'s default arm lists `players(SELECT_PLAYER)` and SELECT_NONE at every MoveDodge wait.
+    - At a plain re-roll offer the acting coach can answer SELECT_NONE: the re-roll is declined *and* the opponents' Arm Bar is cancelled. He can also answer SELECT_PLAYER(x): Arm Bar is applied with any player x, even when nobody adjacent has Arm Bar.
+    - A search will find SELECT_NONE better than DECLINE_RE_ROLL whenever an Arm Bar player stands next to the square left. Mask these answers if the search should play the GUI's rules.
+- The other two cases from the first report are closed:
+  - **The Diving Catch choice**: the step phase tells who is asked (ASK_ACTIVE for the acting
+    team, ASK_PASSIVE for the other). The step asks the acting team first and the other team
+    second, and each only when it has a candidate, so the phase is enough and the divers'
+    identities are not needed.
+  - **The BlockRoll defender's choice**: Brawler is never offered in a blitz
+    (`evaluateBrawlerAvailability`). The open-re-roll test now has that condition.
+
+Also in `legal::prompt`:
+- `skill_name(SkillId) -> &'static str`: the engine's `SkillId::display_name` (Java
+  `Skill.getName()`, bb2025 spelling). The bridge test
+  `decider_ref::tests::the_skill_names_are_the_engines` checks all 204 skills against the
+  engine.
+- Not added:
+  - Block, foul, catch and pass odds helpers. A helper that reuses the step code needs that
+    code made public per family (only `steps::pick_up::minimum_roll` and
+    `moves::minimum_roll_gfi` are public now), plus a differential check of each; that was not
+    cheap enough for this round. What `prompt()` gives instead is the step's own
+    `minimum_roll` where the step holds one.
+  - Player cost on `PlayerData`: not free. It is a new field in `state.rs` (the conversion key
+    of the differential cache, and the table identity). The cost is already at hand at start:
+    `ffb_fast_start::team::position(i).cost` for a `PlayerSpec` with `Pos::Roster(i)`.
+
+## Answers to the search agent (12-26)
+
+**1. Route probability through the ball square.** Yes, the route probability includes the
+pick-up roll, by design. The legal lists set `Routes::through_ball = true`
+(`legal.rs` `Lister::moves`, also before `jump_search`), because the engine plays a path over a
+loose ball: the player picks it up and moves on. The step onto the ball square multiplies in
+`max(1/6, (7 - min)/6)`, with `min` from `steps::pick_up::minimum_roll` (AG, or 2 for Secure
+the Ball; +1 in Pouring Rain unless the player ignores weather; +1 per opponent tackle zone on
+the ball unless he ignores them for pick-ups; -1 Extra Arms). See `routes.rs` `run`.
+
+The probability is the product, per step, of:
+- the dodge, when the square left is in an opponent's tackle zone and the player does not
+  ignore tackle zones when moving. `DodgeTable::prob`: AG + the zones on the target that count
+  for dodging, +1 if a `MAKES_DODGING_HARDER` opponent (Prehensile Tail) marks the square left,
+  -1 Two Heads, -1 Titchy, minimum 2;
+- the rush, from `moves::minimum_roll_gfi` (weather included), on each step past MA. Sprint's
+  extra rushes add layers;
+- the pick-up, on the ball square;
+- for a jump, the jump's own probability from the step.
+
+It does not cover:
+- re-rolls of any kind (team, Dodge, Sure Feet, Sure Hands, Pro);
+- Diving Tackle, Break Tackle, Tentacles, Shadowing;
+- the activation negatraits (Bone Head, Really Stupid, Animal Savagery and the others: rolled
+  at declaration, before the route);
+- interceptions, the catch, and the turnover itself.
+
+A natural 1 always fails, so a step is at most 5/6. Without `through_ball` (the policy form,
+`mde::find_routes`) the ball square ends a route instead.
+
+**2. Square frames.** `KICK_BALL` is always in the home frame: the kicking coach names the
+square as if he were the home team, and `kick::command` mirrors it (`Coord::transform`, across
+the centre line) when the away team kicks (`steps/kickoff.rs`). Per kind
+(`rules.rs` `act`):
+- Home frame (mirrored by the step for the away side):
+  - `KICK_BALL` (kicking team);
+  - `PLACE_PLAYER`, at set-up and at the kick-off placements (Quick Snap, Solid Defence, High
+    Kick), by the placed player's team (`setup::setup_player`, `apply_kickoff_result`);
+  - `THROW_TEAM_MATE` (thrower's team, `init_throw_team_mate`);
+  - `PUNT` (punter's team, `punt_steps`);
+  - `SWOOP` (thrown player's team, `swoop`);
+  - `WIZARD_SPELL` (the casting team, `wizard`).
+- Absolute (board coordinates, not mirrored):
+  - `MOVE` / `BLITZ_MOVE` route squares;
+  - `PUSH_TO`, `PASS`, `HIT_AND_RUN`, `TRICKSTER_MOVE`, `PLACE_BALL_SQUARE`,
+    `RAIDING_PARTY_TARGET`, `FURIOUS_OUTBURST_SQUARE`.
+- `decode` gives each code back in its own frame. `buf.prob` and the routes are absolute.
+
+**3. Serialising a `Game`.** There is no public or stable byte format.
+- `ffb-fast-bridge` `codec.rs` writes a `Position` and the player tables, but it is
+  `pub(crate)`, has no `Machine` or dice, and its layout belongs to one build (it is part of
+  the differential cache's key).
+- In one process, `Game` is a plain value: `Clone` / `copy_from` copy its parts (7,904 bytes).
+  `Position` points to the match's `&'static` player table.
+- To resume, use the seed and the actions: `start_game(home, away, BASELINE_OPTIONS, seed)`,
+  then replay. The replay is exact, dice order included. `apply_seeded(a, s)` / `apply_code(c,
+  buf, s)` reset the dice to `SeededDice::new(s)` before each apply (`game.rs`), so keep each
+  apply's seed. `apply_code_own` / `apply` go on from the game's own dice, so a replay from the
+  start, in the same order, is just as exact.
+- Store `Action`s (`legal::decode(code, &buf)`), not codes: a move code names a route of the
+  list it came from. Determinism is tested (`game::tests::applies_are_deterministic_by_seed_and_by_dice`).
+
+**4. Set-up without `legal()`.** Yes, the caller can skip `legal()` at set-up.
+- Every non-move code decodes without the buffer: `decode` reads `buf` only for routes, and
+  `legal::encode(&Action::new(act::PLACE_PLAYER, slot, sq.pack()))` builds the code directly.
+  You can also skip codes and call `g.apply(Action::new(act::PLACE_PLAYER, slot,
+  home_frame_sq.pack()), &mut fx)`, then `act::CONFIRM_SETUP`. Placements roll no dice.
+- An illegal placement does nothing and the game keeps waiting at Setup
+  (`setup::setup_player`): a player of the team not setting up, an occupied square, or
+  `NO_SLOT`. A square in the other half, or a bad formation, is not refused at placement (as
+  in the engine). `CONFIRM_SETUP` then runs `check_setup`. On a bad formation the step resets
+  `END_SETUP` and waits again ("the coach tries again"): the list leaves `CONFIRM_SETUP` out
+  there.
+- There is no whole-formation command. 11 placements plus a confirm cost about 12 applies at
+  about 156 ns each (scope set, `--kinds`), against one Setup `legal()` of about 3.9 µs (2,376
+  codes, one trial: the confirm).
+- A `legal_count` would be trivial at set-up (reserve players × free squares of the half, plus
+  the board's placed players, plus the confirm) but is not added: the list format is unchanged,
+  and skipping `legal()` at set-up is cheaper than counting.
+
+**5. Edge cases.**
+- `Unported(step)`: a leaf. The fast core does not play that rule and the game cannot go on
+  natively. It is a truncated game with no result. Their reading is right.
+- `Stopped(Overflow)`: a fixed buffer is full (stack or effects; `machine.rs` `Halt::Overflow`,
+  "a defect of the caps, never a game state"). Treat it as a leaf too. It was never seen in the
+  runs below.
+- `Stopped(Empty)`: terminal, but not a finished game. The step stack ran out with the game not
+  over, and the engine does the same there (no prompt, not over; `LEGAL_ACTIONS.md`
+  "Fast-core findings", class B). It comes from END_TURN inside a kick-off Blitz turn or a
+  Trickster turn. The score at that point is a mid-game score: treat it as a terminal node
+  scored by your own evaluation, not as the match result. Its share in the random 18-matchup
+  self-play was 16/720 = 2.2 %. In their scope it was 0: the engine self-play
+  (`--legal-engine-selfplay`, `D:/ffb_fast/runs_legal/k1_scope.txt`, 200 games, 44,547
+  decisions) gave 200 over, 0 out of sync, 0 differences, 0 Unported, 0 Stopped. The stand-alone
+  `--selfplay` of the same 200 games also ended 200 over, with 0 refused codes.
+- A length or repetition cap is needed. Both engines can circle (`UseSkill Block` repeated,
+  and Trickster's three answers each change the step's payload), and self-play caps at 20,000
+  decisions.
+- Team load: `ffb_fast_io::parse_team(text, side)` then
+  `ffb_fast_start::start_game(&home, &away, data25::BASELINE_OPTIONS, seed)` is right.
+- `ffb_fast_io::team()` was a defect, now fixed: a missing or unreadable team file silently
+  gave a team drafted from the roster (or the lineman team). `team` now returns `Err` naming the
+  file. The old behaviour is `ffb_fast_io::team_or_drafted`, which the bridge's
+  stand-alone-start check uses to match the harness. Test:
+  `ffb-fast-io` `tests::an_unreadable_team_file_is_an_error`.
 
 ## What is missing
 

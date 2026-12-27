@@ -50,6 +50,26 @@ fn trial_changes(m: &Machine<Action>, ctx: &Ctx<SeededDice>, a: Action) -> Strin
     part("acting", format!("{:?}", p.acting), format!("{:?}", q.acting));
     part("turn", format!("{:?}", p.turn), format!("{:?}", q.turn));
     part("used", format!("{:?}", p.used), format!("{:?}", q.used));
+    part("move_squares", format!("{:?}", p.move_squares), format!("{:?}", q.move_squares));
+    part("pass_block", format!("{:?}", p.pass_block), format!("{:?}", q.pass_block));
+    part("path", format!("{:?}", ctx.path), format!("{:?}", c2.path));
+    part(
+        "players",
+        format!("{:?} {:?} {}", p.players.grant(), p.players.wisdom(), p.players.identity()),
+        format!("{:?} {:?} {}", q.players.grant(), q.players.wisdom(), q.players.identity()),
+    );
+    part("forwarded",format!("{:?}", m.current()), format!("{:?}", m2.current()));
+    part(
+        "machine",
+        format!("{} {:?} {}", m.is_waiting(), m.forwarded(), m.bad_gotos),
+        format!("{} {:?} {}", m2.is_waiting(), m2.forwarded(), m2.bad_gotos),
+    );
+    for slot in 0..ffb_fast::board::SLOTS {
+        if p.players[slot] != q.players[slot] {
+            part(&format!("player data {slot}"), format!("{:?} {:?}", p.players[slot].skills(), p.players[slot].stats), format!("{:?} {:?} (differs)", q.players[slot].skills(), q.players[slot].stats));
+        }
+        part(&format!("arrival {slot}"), format!("{:?}", p.board.arrival(slot as u8)), format!("{:?}", q.board.arrival(slot as u8)));
+    }
     for slot in 0..ffb_fast::board::SLOTS as u8 {
         part(
             &format!("slot {slot}"),
@@ -134,6 +154,14 @@ pub struct StepStats {
     pub oracle_hist: BTreeMap<String, u64>,
     /// The declaration census (oracle mode): key → [not listed, listed] by the trial list.
     pub decl: BTreeMap<String, [u64; 2]>,
+    /// Timing mode, the same decision's yardsticks: a plain copy of the machine and the
+    /// context (ns, summed), one trial of the first listed code (copy + apply + compare), the
+    /// route search of the acting player (every first step, through the ball).
+    pub copy_ns: u128,
+    pub trial1_ns: u128,
+    pub trial1_n: u64,
+    pub route_ns: u128,
+    pub route_n: u64,
 }
 
 static STATS: Mutex<BTreeMap<String, StepStats>> = Mutex::new(BTreeMap::new());
@@ -308,9 +336,27 @@ fn why(ctx: &Ctx<SeededDice>, buf: &LegalBuf, a: &Action) -> String {
 /// the existing engine's game at the same decision when the run is live.
 pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action>, g: Option<&GameState>) {
     let Some(e) = m.current() else { return };
+    if let Some(gs) = g {
+        check_decider(m, ctx, gs);
+    }
     let mut key = format!("{:?}", e.step);
     if e.step == ffb_fast::enums::StepId::InitSelecting {
         key.push_str(if ctx.pos.acting.slot == ffb_fast::board::NO_SLOT { " (select)" } else { " (declared)" });
+    }
+    // Timing mode: the turns outside a regular or blitz turn apart (their moves are tried).
+    if TIMING.load(Ordering::Relaxed)
+        && matches!(e.step, ffb_fast::enums::StepId::InitSelecting | ffb_fast::enums::StepId::InitMoving)
+        && !matches!(ctx.pos.g.turn_mode, ffb_fast::enums::TurnMode::Regular | ffb_fast::enums::TurnMode::Blitz)
+    {
+        key.push_str(&format!(" [{:?}]", ctx.pos.g.turn_mode));
+    }
+    // Timing mode: a jumping player apart (his jump routes are tried).
+    if TIMING.load(Ordering::Relaxed)
+        && matches!(e.step, ffb_fast::enums::StepId::InitSelecting | ffb_fast::enums::StepId::InitMoving)
+        && ctx.pos.acting.slot != ffb_fast::board::NO_SLOT
+        && ctx.pos.acting.flag(ffb_fast::state::ap::JUMPING)
+    {
+        key.push_str(" (jumping)");
     }
     BUF.with(|cell| {
         let mut cell = cell.borrow_mut();
@@ -335,6 +381,31 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
             if status == Status::Listed {
                 st.codes = buf.n as u64;
                 st.max_n = buf.n as u64;
+            }
+            // The yardsticks of this decision (same machine load as the list).
+            const COPIES: u32 = 4;
+            let t1 = Instant::now();
+            for _ in 0..COPIES {
+                let m2 = std::hint::black_box(*m);
+                let c2 = std::hint::black_box(Ctx { pos: ctx.pos, dice: ctx.dice.clone(), path: ctx.path });
+                std::hint::black_box((&m2, &c2));
+            }
+            st.copy_ns = t1.elapsed().as_nanos() / COPIES as u128;
+            if status == Status::Listed && buf.n > 0 {
+                let a = decode(buf.codes[0], buf);
+                let t2 = Instant::now();
+                std::hint::black_box(trial(m, ctx, a, scratch));
+                st.trial1_ns = t2.elapsed().as_nanos();
+                st.trial1_n = 1;
+            }
+            let acting = ctx.pos.acting.slot;
+            if acting != ffb_fast::board::NO_SLOT && ctx.pos.board.state(acting).is_some() && ctx.pos.board.coord(acting).is_on_pitch() {
+                let r = &mut obuf.routes;
+                r.through_ball = true;
+                let t3 = Instant::now();
+                r.search(&ctx.pos);
+                st.route_ns = t3.elapsed().as_nanos();
+                st.route_n = 1;
             }
             let mut all = STATS.lock().unwrap();
             merge(all.entry(key).or_default(), st);
@@ -685,9 +756,77 @@ fn merge(t: &mut StepStats, s: StepStats) {
     t.oracle_extra_refused += s.oracle_extra_refused;
     t.oracle_extra_unported += s.oracle_extra_unported;
     t.oracle_extra_accepted += s.oracle_extra_accepted;
+    t.copy_ns += s.copy_ns;
+    t.trial1_ns += s.trial1_ns;
+    t.trial1_n += s.trial1_n;
+    t.route_ns += s.route_ns;
+    t.route_n += s.route_n;
 }
 
 /// The stats so far, by waiting step.
+/// The decider check of one (fast step, engine prompt) pair.
+#[derive(Default)]
+struct DeciderStats {
+    checks: u64,
+    miss: u64,
+    samples: Vec<String>,
+}
+
+static DECIDER: Mutex<BTreeMap<String, DeciderStats>> = Mutex::new(BTreeMap::new());
+/// Decisions whose engine prompt goes to both coaches or to none (not checked).
+static DECIDER_NONE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The block dice of `prompt()` against the engine's BlockChoice prompt: checks, mismatches,
+/// samples.
+static BLOCK_DICE: Mutex<(u64, u64, Vec<String>)> = Mutex::new((0, 0, Vec::new()));
+
+/// `decider()` and `prompt()` against the engine's prompt at the same decision.
+fn check_decider(m: &Machine<Action>, ctx: &Ctx<SeededDice>, gs: &GameState) {
+    use crate::decider_ref;
+    let Some(want) = decider_ref::addressee(gs) else {
+        DECIDER_NONE.fetch_add(1, Ordering::Relaxed);
+        return;
+    };
+    let got = ffb_fast::legal::prompt::decider(m, &ctx.pos);
+    let step = m.current().map(|e| e.step);
+    let key = format!("{:?} / {}", step, decider_ref::prompt_kind(gs));
+    {
+        let mut all = DECIDER.lock().unwrap();
+        let d = all.entry(key).or_default();
+        d.checks += 1;
+        if got != want {
+            d.miss += 1;
+            if d.samples.len() < 3 {
+                let pos = &ctx.pos;
+                d.samples.push(format!(
+                    "want home={want} got home={got}; home_playing {} turn_mode {:?} acting {} defender {} thrower {} phase {:#x} p {:?}",
+                    pos.g.home_playing,
+                    pos.g.turn_mode,
+                    pos.acting.slot,
+                    pos.g.defender,
+                    pos.g.thrower,
+                    m.current().map_or(0, |e| e.phase),
+                    m.current().map(|e| e.p),
+                ));
+            }
+        }
+    }
+    // The block dice the engine shows with its die choice.
+    if let Some((dice, own, nr)) = decider_ref::block_choice(gs) {
+        let p = ffb_fast::legal::prompt::prompt(m, ctx);
+        let mut b = BLOCK_DICE.lock().unwrap();
+        b.0 += 1;
+        let faces: Vec<i32> = p.block.map(|bd| bd.faces[..bd.n as usize].iter().map(|&f| f as i32).collect()).unwrap_or_default();
+        let chooser_ok = p.block.is_some_and(|bd| bd.chooser_home == (if own { ctx.pos.g.home_playing } else { !ctx.pos.g.home_playing }));
+        let n_ok = p.block.is_some_and(|bd| bd.n as i32 == nr.abs());
+        if faces.as_slice() != dice || !chooser_ok || !n_ok {
+            b.1 += 1;
+            if b.2.len() < 10 {
+                b.2.push(format!("engine dice {dice:?} own {own} nr {nr}; fast {:?}", p.block));
+            }
+        }
+    }
+}
+
 pub fn stats() -> BTreeMap<String, StepStats> {
     STATS.lock().unwrap().clone()
 }
@@ -699,7 +838,7 @@ pub fn report() -> String {
     let mut total = StepStats::default();
     writeln!(
         out,
-        "step\tdecisions\tlisted\tunsupported\toverflow\tagent_in\tagent_miss\tcomplete%\tcomposite\tagent_unmapped\tagent_unported\tagent_refused\tsound_ok\tsound_refused\tsound_unported\tbad_code\tavg_n\tmax_n\tavg_trials\tavg_ns\tmax_ns\troute_checks\troute_equal\troute_masked\tmax_cells\tmax_layers\toracle_checks\toracle_equal\toracle_missing\textra_refused\textra_unported\textra_accepted"
+        "step\tdecisions\tlisted\tunsupported\toverflow\tagent_in\tagent_miss\tcomplete%\tcomposite\tagent_unmapped\tagent_unported\tagent_refused\tsound_ok\tsound_refused\tsound_unported\tbad_code\tavg_n\tmax_n\tavg_trials\tavg_ns\tmax_ns\troute_checks\troute_equal\troute_masked\tmax_cells\tmax_layers\toracle_checks\toracle_equal\toracle_missing\textra_refused\textra_unported\textra_accepted\tavg_copy_ns\tavg_trial1_ns\tavg_route_ns\troute_n\tsum_ns"
     )
     .unwrap();
     let mut rows: Vec<(&String, &StepStats)> = all.iter().collect();
@@ -738,6 +877,31 @@ pub fn report() -> String {
             writeln!(out, "DECL {what}: listed {yes} not {no}").unwrap();
         }
     }
+    // The decider check (live runs only: the engine's game names the coach its prompt goes to).
+    let dec = DECIDER.lock().unwrap();
+    let (checks, miss) = dec.values().fold((0u64, 0u64), |(c, m), d| (c + d.checks, m + d.miss));
+    writeln!(out, "DECIDER checks {checks} mismatches {miss} unaddressed {}", DECIDER_NONE.load(Ordering::Relaxed)).unwrap();
+    let mut drows: Vec<(&String, &DeciderStats)> = dec.iter().collect();
+    drows.sort_by(|a, b| b.1.miss.cmp(&a.1.miss).then(b.1.checks.cmp(&a.1.checks)));
+    for (k, d) in drows {
+        writeln!(out, "DECIDER {k}: checks {} mismatches {}", d.checks, d.miss).unwrap();
+        for x in &d.samples {
+            writeln!(out, "DECIDER_SAMPLE {k}: {x}").unwrap();
+        }
+    }
+    let blk = BLOCK_DICE.lock().unwrap();
+    writeln!(out, "BLOCKDICE checks {} mismatches {}", blk.0, blk.1).unwrap();
+    for x in &blk.2 {
+        writeln!(out, "BLOCKDICE_SAMPLE {x}").unwrap();
+    }
+    writeln!(
+        out,
+        "SIZES machine {} position {} ctx {}",
+        std::mem::size_of::<Machine<Action>>(),
+        std::mem::size_of::<ffb_fast::state::Position>(),
+        std::mem::size_of::<Ctx<SeededDice>>()
+    )
+    .unwrap();
     out
 }
 
@@ -747,7 +911,7 @@ fn row(out: &mut String, k: &str, s: &StepStats) {
     let per = |x: f64, n: u64| if n == 0 { 0.0 } else { x / n as f64 };
     writeln!(
         out,
-        "{k}\t{}\t{}\t{}\t{}\t{}\t{}\t{pct:.3}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.1}\t{}\t{:.1}\t{:.0}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        "{k}\t{}\t{}\t{}\t{}\t{}\t{}\t{pct:.3}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.1}\t{}\t{:.1}\t{:.0}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.0}\t{:.0}\t{:.0}\t{}\t{}",
         s.decisions,
         s.listed,
         s.unsupported,
@@ -778,6 +942,11 @@ fn row(out: &mut String, k: &str, s: &StepStats) {
         s.oracle_extra_refused,
         s.oracle_extra_unported,
         s.oracle_extra_accepted,
+        per(s.copy_ns as f64, s.decisions),
+        per(s.trial1_ns as f64, s.trial1_n),
+        per(s.route_ns as f64, s.route_n),
+        s.route_n,
+        s.ns,
     )
     .unwrap();
 }

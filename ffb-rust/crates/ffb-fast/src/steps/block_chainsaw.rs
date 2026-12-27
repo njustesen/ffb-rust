@@ -335,6 +335,32 @@ mod tests {
         assert!(d.already_dropped && d.end_turn);
     }
 
+    /// A Ball & Chain defender (`placedProneCausesInjuryRoll`, `convertStunToKO`): the chainsaw's
+    /// type does not place a failed armour prone (`failed_armour_places_prone` false, so
+    /// `handle_injury` does not break his armour first): he rolls his armour with the chainsaw's
+    /// 3 (4 + 3 + 3 against 9, broken); the injury roll's stun (3 + 4) becomes a knock-out and a
+    /// knocked-out Ball & Chain player gets no apothecary (`evaluate_injury_context`, :205-237).
+    /// Armour that holds (1 + 2 + 3) is a result without an injury.
+    #[test]
+    fn a_chainsaw_on_a_ball_and_chain_defender_rolls_his_armour() {
+        let mut c = fixed(&[2, 4, 3, 3, 4], 0);
+        let mut s = SkillSet::EMPTY;
+        s.insert(SkillId::BallAndChain);
+        c.pos.players[DEF as usize].set_skills(s);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(true), &mut fx), Flow::Next);
+        let d = DropCtx::unpack(published(&fx, ParamKey::DropPlayerContext)).unwrap();
+        assert_eq!((d.injury.defender, d.injury.base, d.injury.armor_broken), (DEF, KNOCKED_OUT, true));
+        assert!(!d.injury.request);
+        assert_eq!(c.dice.1, 5);
+        let mut c = fixed(&[2, 1, 2], 0);
+        c.pos.players[DEF as usize].set_skills(s);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(true), &mut fx), Flow::Next);
+        let d = DropCtx::unpack(published(&fx, ParamKey::DropPlayerContext)).unwrap();
+        assert_eq!((d.injury.base, d.injury.armor_broken), (UNKNOWN, false));
+    }
+
     /// `failed_chainsaw_kicks_back_on_attacker`: a roll of 1 with no re-roll: the kickback on
     /// the attacker, mode ATTACKER, himself the attacker, the steady-footing context with the
     /// default option's turnover (armour held: END_TURN without a knock-down; broken: the end

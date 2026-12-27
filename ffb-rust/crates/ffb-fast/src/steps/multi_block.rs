@@ -1154,8 +1154,9 @@ pub mod apothecary_multiple {
         v
     }
 
-    /// Whether the step's team (the acting team's or the other's) is the home team.
-    fn team_home(pos: &Position, e: &Entry) -> bool {
+    /// Whether the step's team (the acting team's or the other's) is the home team (its coach
+    /// answers the apothecaries dialog).
+    pub fn team_home(pos: &Position, e: &Entry) -> bool {
         (e.p[RESULTS + 1] & ACTING != 0) == pos.g.home_playing
     }
 

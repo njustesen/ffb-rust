@@ -292,6 +292,8 @@ fn bounce_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, columns: (
     let end = start.step(DIRECTIONS[(roll - 1) as usize], 1);
     pos.g.ball = end;
     pos.g.ball_moving = true;
+    // A bounce ends the Blast It! catch bonus (`PassState.setUsingBlastIt(false)`).
+    pos.g.using_blast_it = false;
     if in_bounds(columns, end) {
         landing_mode(pos, e, end, mode::NONE)
     } else {
@@ -402,7 +404,7 @@ fn throw_in_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, start: Coord) -> i16 
 }
 
 /// The sum of the catch modifiers (`catch_modifier_selection_service::find_modifiers`, no skill
-/// selected, no Blast It): pouring rain +1, "Inaccurate Pass or Scatter" +1 in CATCH_SCATTER,
+/// selected): pouring rain +1, "Inaccurate Pass or Scatter" +1 in CATCH_SCATTER, "Blast It!" -1,
 /// one per opposing tackle zone (unless the catcher ignores them when catching), the opposing
 /// Disturbing Presences, Extra Arms -1, Diving Catch -1 on an accurate pass.
 pub fn catch_modifiers(pos: &Position, catcher: Slot, m: i16) -> i32 {
@@ -413,6 +415,10 @@ pub fn catch_modifiers(pos: &Position, catcher: Slot, m: i16) -> i32 {
     }
     if m == mode::CATCH_SCATTER || m == mode::CATCH_BOMB {
         sum += 1;
+    }
+    // "Blast It!" -1: the pass state holds Blast It, a catcher of the active team.
+    if pos.g.using_blast_it && is_home_slot(catcher) == pos.g.home_playing && (m == mode::CATCH_SCATTER || m == mode::CATCH_MISSED_PASS) {
+        sum -= 1;
     }
     if !p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_CATCHING) {
         sum += find_tacklezones(pos, catcher) as i32;
@@ -567,6 +573,7 @@ fn final_failure<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, catcher: Slot, m: i16
         } else {
             pos.g.ball = at;
             pos.g.ball_moving = true;
+            pos.g.using_blast_it = false;
         }
     }
     Caught::Mode(mode::FAILED_CATCH)
@@ -1253,6 +1260,30 @@ pub(crate) mod tests {
         r.c.pos.g.weather = Weather::Nice;
         assert_eq!(catch_modifiers(&r.c.pos, HOME, mode::CATCH_HAND_OFF), -1);
         assert_eq!(catch_modifiers(&r.c.pos, HOME, mode::CATCH_ACCURATE_PASS), -2);
+    }
+
+    /// bb2025 catch_modifier_collection "Blast It!" -1: the pass state holds Blast It, the
+    /// catcher is of the active team, the mode CATCH_SCATTER or CATCH_MISSED_PASS. A bounce
+    /// and the final failure of a catch clear it (`bounceBall`, `catch_ball_1121` :747-761).
+    #[test]
+    fn blast_it_makes_the_scatter_catch_one_easier() {
+        let mut r = catch_rig(0, HOME);
+        place(&mut r.c.pos, AWAY, Coord::new(20, 10), STANDING);
+        r.c.pos.g.home_playing = true;
+        r.c.pos.g.using_blast_it = true;
+        assert_eq!(catch_modifiers(&r.c.pos, HOME, mode::CATCH_MISSED_PASS), -1);
+        assert_eq!(catch_modifiers(&r.c.pos, HOME, mode::CATCH_SCATTER), 0);
+        assert_eq!(catch_modifiers(&r.c.pos, HOME, mode::CATCH_HAND_OFF), 0);
+        assert_eq!(catch_modifiers(&r.c.pos, AWAY, mode::CATCH_MISSED_PASS), 0);
+        r.c.pos.g.home_playing = false;
+        assert_eq!(catch_modifiers(&r.c.pos, HOME, mode::CATCH_MISSED_PASS), 0);
+        assert_eq!(catch_modifiers(&r.c.pos, AWAY, mode::CATCH_MISSED_PASS), -1);
+        let mut e = Entry::new(StepId::CatchScatterThrowIn);
+        let _ = bounce_ball(&mut r.c, &mut e, &mut Fx::new(), (0, FIELD_WIDTH - 1));
+        assert!(!r.c.pos.g.using_blast_it);
+        r.c.pos.g.using_blast_it = true;
+        let _ = final_failure(&mut r.c, &mut e, HOME, mode::CATCH_MISSED_PASS);
+        assert!(!r.c.pos.g.using_blast_it);
     }
 
     /// `failed_catch_transitions_to_scatter_ball`: a failed catch with no re-roll to offer

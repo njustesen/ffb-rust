@@ -580,10 +580,6 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         }
     };
     let folded_blitz_target = map.opt(&game.folded_blitz_target, "folded blitz target")?;
-    // `PassState.usingBlastIt`: the "Blast It!" catch modifier, which the fast core does not hold.
-    if game.using_blast_it == Some(true) {
-        return Err("blast it pass state".into());
-    }
     // The bomb options are option bits (`opt::BOMB_*`, `opt::CATCH_WORKS_FOR_BOMBS`), but
     // `bombUsesMb`: the bb2025 modifier sets ignore `set_use_all`, so it changes nothing.
     // `swoopDistance` is `Scalars::swoop_distance`.
@@ -960,6 +956,8 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         },
         interceptor: map.opt(&game.pass_interceptor_id, "interceptor")?,
         interceptor_chosen: game.interceptor_chosen,
+        // `PassState.usingBlastIt`: `Some(false)` reads as `None` (`Scalars::using_blast_it`).
+        using_blast_it: game.using_blast_it == Some(true),
         pass_old_turn_mode: game.pass_old_turn_mode.map(|m| fe::TurnMode::from_u8(m as u8)),
         original_bombardier: map.opt(&game.original_bombardier, "original bombardier")?,
         throw_two_bombs: game.throw_two_bombs,
@@ -1108,9 +1106,12 @@ pub fn expanded_move_squares(pos: &Position) -> Vec<MoveSq> {
 }
 
 /// The engine's zapped players as `players::Raise::zap_slot` / `zap_orig` hold them: each
-/// original player's slot and `PlayerData`. `None` (the unzap is then not held,
-/// `Scalars::drive_end_unheld`): more than `ZAP_HELD`, an original the conversion does not hold,
-/// or a zapped player with something temporary (the unzap would give it to the original).
+/// original player's slot and `PlayerData`: the original as the unzap puts him back
+/// (`Game::restore_original`: his own stats and skills with the live player's temporaries; the
+/// copy the zap kept still has the temporaries he had then), without the overlay's. `None` (the
+/// unzap is then not held, `Scalars::drive_end_unheld`): more than `ZAP_HELD`, an original the
+/// conversion does not hold, or a zapped player whose temporaries the table does not hold
+/// ([`temp_code`]: a tracked skill enhancement, a Wisdom grant, or another than a prayer's).
 pub fn zap_entries(game: &Game, map: &SlotMap) -> Option<([Slot; ffb_fast::players::ZAP_HELD], [PlayerData; ffb_fast::players::ZAP_HELD])> {
     use ffb_fast::players::ZAP_HELD;
     let mut slots = [ffb_fast::board::NO_SLOT; ZAP_HELD];
@@ -1121,20 +1122,108 @@ pub fn zap_entries(game: &Game, map: &SlotMap) -> Option<([Slot; ffb_fast::playe
     for (i, z) in game.zapped_players.iter().enumerate() {
         let id = &z.original_player.id;
         let live = game.player(id)?;
-        if !(live.temporary_skills.is_empty()
-            && live.temporary_properties.is_empty()
-            && live.temporary_stat_mods.is_empty()
-            && live.temporary_skill_sources.is_empty()
-            && live.temporary_skills_map.is_empty()
-            && live.temporary_modifiers_map.is_empty()
-            && live.temporary_properties_map.is_empty())
-        {
+        if temp_code(live)?.1 {
             return None;
         }
+        let mut orig = z.original_player.clone();
+        orig.temporary_skills = live.temporary_skills.clone();
+        orig.temporary_skill_sources = live.temporary_skill_sources.clone();
+        orig.temporary_skills_map = live.temporary_skills_map.clone();
+        orig.temporary_stat_mods = live.temporary_stat_mods.clone();
+        orig.temporary_modifiers_map = live.temporary_modifiers_map.clone();
+        orig.temporary_properties = live.temporary_properties.clone();
+        orig.temporary_properties_map = live.temporary_properties_map.clone();
         slots[i] = map.slot(id)?;
-        data[i] = player_data(&z.original_player, map).ok()?;
+        data[i] = split_overlay(&orig, map, false).ok()?.0;
     }
     Some((slots, data))
+}
+
+/// The engine's prayer enhancement sources (`Prayer::get_name`, bb2025) and their
+/// `players::temp` codes.
+const PRAYER_TEMPS: [(&str, u16); 7] = [
+    ("Stiletto", ffb_fast::players::temp::STAB),
+    ("Iron Man", ffb_fast::players::temp::AV_UP),
+    ("Greasy Cleats", ffb_fast::players::temp::MA_DOWN),
+    ("Knuckle Dusters", ffb_fast::players::temp::MIGHTY_BLOW),
+    ("Bad Habits", ffb_fast::players::temp::LONER),
+    ("Blessed Statue of Nuffle", ffb_fast::players::temp::PRO),
+    ("Blessing of Nuffle", ffb_fast::players::temp::PRO),
+];
+/// The Intensive Training enhancement source.
+const INTENSIVE_TRAINING: &str = "Intensive Training";
+
+/// The temporaries of a player as the table holds them (`players::Raise::temps`, 12-26): the
+/// code of his prayer enhancements, apart from what the table does not hold as the player's
+/// own (the overlay's Getting Even, Dodgy Snack and Baleful Hex, the tracked skill enhancements
+/// and the Wisdom grant). With it, whether he holds a tracked skill enhancement or a Wisdom
+/// grant. `None`: a temporary the codes do not say (another source, a prayer source with
+/// another content, a trained skill `temp::apply` does not give).
+pub fn temp_code(p: &ffb_model::model::player::Player) -> Option<(u16, bool)> {
+    use ffb_fast::players::temp;
+    use ffb_model::model::player::{STAT_AV, STAT_MA};
+    let rules = ffb_model::enums::Rules::Bb2025;
+    let granted = GRANTS.iter().any(|s| p.has_active_enhancement(s.category_and_name_for(rules).1))
+        || p.has_active_enhancement(ffb_fast::players::WISDOM_SOURCE);
+    let apart = |s: &str| {
+        s == ffb_fast::players::WISDOM_SOURCE
+            || s == DODGY_SNACK
+            || s == BALEFUL_HEX
+            || s.starts_with(GETTING_EVEN)
+            || GRANTS.iter().any(|g| g.category_and_name_for(rules).1 == s)
+    };
+    let prayer = |s: &str| PRAYER_TEMPS.iter().find(|(n, _)| *n == s).map(|(_, c)| *c);
+    let mut code = 0u16;
+    for (s, k) in &p.temporary_skill_sources {
+        if apart(s) {
+            continue;
+        }
+        let bit = match (prayer(s), *k) {
+            (Some(temp::STAB), ffb_model::enums::SkillId::Stab)
+            | (Some(temp::MIGHTY_BLOW), ffb_model::enums::SkillId::MightyBlow)
+            | (Some(temp::LONER), ffb_model::enums::SkillId::Loner)
+            | (Some(temp::PRO), ffb_model::enums::SkillId::Pro) => prayer(s).unwrap_or(0),
+            (None, k) if s == INTENSIVE_TRAINING && code >> temp::TRAINED_SHIFT == 0 => (k as u16 + 1) << temp::TRAINED_SHIFT,
+            _ => return None,
+        };
+        code |= bit;
+    }
+    // The values: Bad Habits' Loner "2", no value on Knuckle Dusters' Mighty Blow, the default
+    // on a trained skill (as `temp::apply` gives them).
+    for sw in &p.temporary_skills {
+        let want = match sw.skill_id {
+            ffb_model::enums::SkillId::Loner if code & temp::LONER != 0 => Some("2".to_string()),
+            _ => sw.value.clone(),
+        };
+        if sw.value != want {
+            return None;
+        }
+    }
+    for (s, stat, delta, ..) in &p.temporary_stat_mods {
+        if apart(s) {
+            continue;
+        }
+        match (prayer(s), *stat, *delta) {
+            (Some(temp::AV_UP), STAT_AV, 1) => code |= temp::AV_UP,
+            (Some(temp::MA_DOWN), STAT_MA, -1) => code |= temp::MA_DOWN,
+            _ => return None,
+        }
+    }
+    if p.temporary_properties.iter().any(|(s, _)| !apart(s)) {
+        return None;
+    }
+    // The client maps hold the same sources (an enhancement's name stands in all three).
+    let known = |s: &String| apart(s) || prayer(s).is_some() || s == INTENSIVE_TRAINING;
+    if !(p.temporary_skills_map.iter().all(|(s, _)| known(s))
+        && p.temporary_modifiers_map.iter().all(|(s, _)| known(s))
+        && p.temporary_properties_map.iter().all(|(s, _)| known(s)))
+    {
+        return None;
+    }
+    if temp::apply(&PlayerData::EMPTY, code).is_none() {
+        return None;
+    }
+    Some((code, granted))
 }
 
 /// The raise candidates of the match (`Raise`), per raising team, as `handle_rip_raise` would
@@ -1203,20 +1292,15 @@ pub fn raise_of(game: &Game, map: &SlotMap, players: &Table, g: &Scalars) -> Res
             use ffb_fast::players::{hire, name_key};
             use ffb_model::enums::PlayerType;
             r.hires.trainable_slots[s] = trainable(p);
-            // `players::Raise::zap_plain`: nothing temporary on the player.
-            if p.temporary_skills.is_empty()
-                && p.temporary_properties.is_empty()
-                && p.temporary_stat_mods.is_empty()
-                && p.temporary_skill_sources.is_empty()
-                && p.temporary_skills_map.is_empty()
-                && p.temporary_modifiers_map.is_empty()
-                && p.temporary_properties_map.is_empty()
-            {
-                // (A zapped player is not: the zap made his table, as `Players::remade` clears
-                // the bit.)
-                if !r.zap_slot.contains(&(s as Slot)) {
-                    r.zap_plain |= 1u64 << s;
-                }
+            // `players::Raise::zap_plain`: nothing temporary on the player as the table holds
+            // him (the overlay, a tracked skill enhancement and a Wisdom grant apart: the table
+            // of the grant shares its root's raise); else `Raise::temps`, his prayers' code.
+            match temp_code(p) {
+                // (A zapped player is not plain: the zap made his table, as `Players::remade`
+                // clears the bit.)
+                Some((0, _)) if !r.zap_slot.contains(&(s as Slot)) => r.zap_plain |= 1u64 << s,
+                Some((code, _)) => r.temps[s] = code,
+                None => {}
             }
             let kind = match p.player_type {
                 PlayerType::Star => hire::STAR,
@@ -1285,15 +1369,16 @@ fn shared_table(
 pub(crate) type TableGrant = Option<(ffb_fast::players::Grant, PlayerData)>;
 
 /// `TableX::build` (or `build_granted` over the table without the enhancement) with every table
-/// leaked (kept for the life of the process).
+/// kept for the life of the process, once per content (`ffb_fast_start::game_start::keep_table`,
+/// the store the fast core's own tables go to: `players::derive`).
 pub(crate) fn keep_table(
     players: &Table,
     raise: &ffb_fast::players::Raise,
     grant: TableGrant,
 ) -> Result<&'static TableX, String> {
-    let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut |x| &*Box::leak(Box::new(x));
+    let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut ffb_fast_start::game_start::keep_table;
     match grant {
-        None if *raise == ffb_fast::players::Raise::NONE => Ok(Box::leak(Box::new(TableX::plain(*players)))),
+        None if *raise == ffb_fast::players::Raise::NONE => Ok(keep(TableX::plain(*players))),
         None => TableX::build(players, raise, keep).ok_or_else(|| "raise candidates out of range".to_string()),
         Some((g, d)) => {
             let mut t = *players;
@@ -1305,13 +1390,14 @@ pub(crate) fn keep_table(
     }
 }
 
-/// `TableX::build_wisdom` over the table without the Wisdom grant, every table leaked.
+/// `TableX::build_wisdom` over the table without the Wisdom grant, every table kept as
+/// [`keep_table`] keeps them.
 pub(crate) fn keep_wisdom_table(
     players: &Table,
     raise: &ffb_fast::players::Raise,
     (w, d): (ffb_fast::players::Grant, PlayerData),
 ) -> Result<&'static TableX, String> {
-    let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut |x| &*Box::leak(Box::new(x));
+    let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut ffb_fast_start::game_start::keep_table;
     let mut t = *players;
     t[w.slot as usize] = d;
     let base = keep_table(&t, raise, None)?;
@@ -1327,13 +1413,14 @@ pub(crate) fn players_of(t: &'static TableX) -> Players {
     if !ffb_fast::players::remake_set() {
         ffb_fast::players::set_remake(remake);
     }
+    ffb_fast::players::set_keep(ffb_fast_start::game_start::keep_table);
     static GRANTS: std::sync::Mutex<Option<HashMap<usize, Option<&'static ffb_fast::players::Grants>>>> = std::sync::Mutex::new(None);
     let root = if t.grant.is_some() || t.wisdom.is_some() { t.base() } else { Some(t) };
     let Some(root) = root else { return Players::shared(t) };
     let mut all = GRANTS.lock().unwrap_or_else(|e| e.into_inner());
     let all = all.get_or_insert_with(HashMap::new);
     let g = *all.entry(root as *const TableX as usize).or_insert_with(|| {
-        let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut |x| &*Box::leak(Box::new(x));
+        let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut ffb_fast_start::game_start::keep_table;
         ffb_fast::players::build_grants(root, keep).map(|g| &*Box::leak(Box::new(g)))
     });
     Players::with_grants(t, g)
@@ -1739,6 +1826,9 @@ fn hires_of(game: &Game, map: &SlotMap, h: &mut ffb_fast::players::Hires) -> Res
             let d = if custom { Err(String::new()) } else { player_data(&p, map) };
             h.hireable[t][n] = d.is_ok();
             h.trainable[t][n] = trainable(&p);
+            if kind == hire::MERCENARY && d.is_ok() {
+                (h.merc_drop[t][n], h.merc_keep[t][n]) = merc_trainable(&p, h.trainable[t][n]);
+            }
             h.data[t][n] = d.unwrap_or(PlayerData::EMPTY);
             n += 1;
         }
@@ -1775,9 +1865,36 @@ fn hires_of(game: &Game, map: &SlotMap, h: &mut ffb_fast::players::Hires) -> Res
             h.trainable[t] = [0; HIRE_CANDIDATES];
             h.data[t] = [PlayerData::EMPTY; HIRE_CANDIDATES];
             h.hireable[t] = [false; HIRE_CANDIDATES];
+            h.merc_drop[t] = [ffb_fast::state::SkillSet::EMPTY; HIRE_CANDIDATES];
+            h.merc_keep[t] = [ffb_fast::state::SkillSet::EMPTY; HIRE_CANDIDATES];
         }
     }
     Ok(())
+}
+
+/// `Hires::merc_drop`, `Hires::merc_keep` of a mercenary candidate with the count `n`: per
+/// skill he lacks, [`trainable`] of him with the skill added as `Player::add_skill` adds it (an
+/// extra skill without a value) is `n - 1` (drop) or `n` (keep); a capped count keeps neither.
+pub(crate) fn merc_trainable(p: &ffb_model::model::player::Player, n: u8) -> (ffb_fast::state::SkillSet, ffb_fast::state::SkillSet) {
+    use ffb_fast::state::SkillSet;
+    let (mut drop, mut keep) = (SkillSet::EMPTY, SkillSet::EMPTY);
+    if n >= 254 {
+        return (drop, keep);
+    }
+    for (skill, fast) in crate::enum_maps::SKILL_IDS {
+        if p.starting_skills.iter().chain(p.extra_skills.iter()).any(|s| s.skill_id == skill) {
+            continue;
+        }
+        let mut q = p.clone();
+        q.extra_skills.push(ffb_model::model::skill_def::SkillWithValue { skill_id: skill, value: None });
+        let m = trainable(&q);
+        if m + 1 == n {
+            drop.insert(fast);
+        } else if m == n {
+            keep.insert(fast);
+        }
+    }
+    (drop, keep)
 }
 
 /// The fields in which two positions differ, as text; empty when they are equal.
@@ -2366,6 +2483,54 @@ mod tests {
         assert!(position_of(&game, &map).is_err());
     }
 
+    /// `temp_code` and `zap_entries` (start lane, fifth hand-back): a hexed player's table is
+    /// the plain one (the overlay holds the hex; `zap_plain` as the fast core keeps it); a zapped
+    /// player with Iron Man is held: the frog is `zapped` with the prayer (`temp::apply`), the
+    /// original is the zap's copy with the live player's temporaries (`restore_original`: the
+    /// Wisdom grant taken away after the zap is gone from him too), and the unzapped game reads
+    /// the table the fast core's unzap makes (`Players::unzapped`: the same content, the same
+    /// table).
+    #[test]
+    fn a_zapped_player_is_held_with_his_prayers_and_his_original_as_the_unzap_gives_him() {
+        use ffb_fast::players::temp;
+        use ffb_model::model::zapped_player::ZappedPlayer;
+        use ffb_model::model::zapped_position::ZappedPosition;
+        let g = new_oracle_game(3, "lineman", "lineman");
+        let map = SlotMap::of(g.game()).unwrap();
+        let base = position_of(g.game(), &map).unwrap();
+        let mut hexed = g.game().clone();
+        let p = &mut hexed.team_away.players[2];
+        p.begin_enhancement(BALEFUL_HEX);
+        p.add_temporary_properties(BALEFUL_HEX, &[ffb_model::model::property::NamedProperties::HAS_TO_MISS_TURN]);
+        assert_eq!(position_of(&hexed, &map).unwrap().players.identity(), base.players.identity());
+        let mut game = g.game().clone();
+        let id = game.team_away.players[2].id.clone();
+        let slot = map.slot(&id).unwrap() as usize;
+        let p = game.player_mut(&id).unwrap();
+        p.begin_enhancement("Iron Man");
+        p.add_temporary_stat_mod_limited("Iron Man", ffb_model::model::player::STAT_AV, 1, (3, 11));
+        let prayed = position_of(&game, &map).unwrap();
+        assert_eq!((prayed.players.raise().temps[slot], prayed.players.raise().zap_plain >> slot & 1), (temp::AV_UP, 0));
+        assert_eq!(Some(prayed.players[slot]), temp::apply(&base.players[slot], temp::AV_UP));
+        game.player_mut(&id).unwrap().add_prayer_skill(ffb_fast::players::WISDOM_SOURCE, ffb_model::enums::SkillId::Dauntless, None);
+        let original = game.player(&id).unwrap().clone();
+        let (pid, name) = (original.position_id.clone(), original.name.clone());
+        game.add_zapped_player(ZappedPlayer::new(original, ZappedPosition::new_bb2020(pid, name)));
+        game.player_mut(&id).unwrap().remove_enhancements(ffb_fast::players::WISDOM_SOURCE);
+        let zapped = position_of(&game, &map).unwrap();
+        let r = zapped.players.raise();
+        assert_eq!((r.zap_slot[0] as usize, r.zap_orig[0]), (slot, prayed.players[slot]));
+        assert_eq!((r.temps[slot], r.zap_plain >> slot & 1), (temp::AV_UP, 0));
+        let frog = temp::apply(&ffb_fast::steps::special_effect::zapped(&base.players[slot]), temp::AV_UP);
+        assert_eq!(Some(zapped.players[slot]), frog);
+        assert!(!zapped.g.drive_end_unheld);
+        let fast = zapped.players.unzapped().unwrap();
+        assert!(game.unzap_player(&id));
+        let unzapped = position_of(&game, &map).unwrap();
+        assert_eq!(fast.identity(), unzapped.players.identity());
+        assert_eq!(fast.identity(), prayed.players.identity());
+    }
+
     #[test]
     fn a_changed_field_shows_in_the_diff() {
         let mut g = new_oracle_game(3, "lineman", "lineman");
@@ -2451,6 +2616,7 @@ mod tests {
             ("pass result", Box::new(|x| x.pass_result = Some("INACCURATE".into()))),
             ("interceptor", Box::new(|x| x.pass_interceptor_id = Some(x.team_away.players[0].id.clone()))),
             ("interceptor chosen", Box::new(|x| x.interceptor_chosen = !x.interceptor_chosen)),
+            ("using Blast It", Box::new(|x| x.using_blast_it = Some(true))),
             ("pass old turn mode", Box::new(|x| x.pass_old_turn_mode = Some(ffb_model::enums::TurnMode::Regular))),
             ("acting move", Box::new(|x| x.acting_player.current_move += 1)),
             ("acting flag", Box::new(|x| x.acting_player.has_blocked = !x.acting_player.has_blocked)),
@@ -2653,6 +2819,19 @@ mod tests {
                     let mut q = p.clone();
                     q.add_skill(s);
                     assert_eq!(d, player_data(&q, &map).unwrap(), "{} + {s:?}", pos.id);
+                    // The count with the extra skill (`merc_drop`, `merc_keep`), where held.
+                    let fs = fe::SkillId::from_u8(s as u8);
+                    let n = h.trainable[t][c];
+                    if d != h.data[t][c] {
+                        if h.merc_drop[t][c].has(fs) {
+                            assert_eq!(trainable(&q), n - 1, "{} + {s:?}", pos.id);
+                        } else if h.merc_keep[t][c].has(fs) {
+                            assert_eq!(trainable(&q), n, "{} + {s:?}", pos.id);
+                        }
+                        if [SkillId::Block, SkillId::Dodge, SkillId::Guard].contains(&s) {
+                            assert!(h.merc_drop[t][c].has(fs) || h.merc_keep[t][c].has(fs), "{} + {s:?}", pos.id);
+                        }
+                    }
                     checked += 1;
                 }
             }

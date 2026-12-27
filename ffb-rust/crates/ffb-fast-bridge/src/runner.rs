@@ -1773,6 +1773,7 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
                 | PlayerActionChoice::AutoGazeZoat
                 | PlayerActionChoice::BlackInk
                 | PlayerActionChoice::BalefulHex
+                | PlayerActionChoice::CatchOfTheDay
                 | PlayerActionChoice::ThenIStartedBlastin
                 | PlayerActionChoice::Treacherous
                 | PlayerActionChoice::MultipleBlock),
@@ -1784,6 +1785,7 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
                 PlayerActionChoice::WisdomOfTheWhiteDwarf => ffb_fast::enums::PlayerAction::WisdomOfTheWhiteDwarf,
                 PlayerActionChoice::RaidingParty => ffb_fast::enums::PlayerAction::RaidingParty,
                 PlayerActionChoice::BalefulHex => ffb_fast::enums::PlayerAction::BalefulHex,
+                PlayerActionChoice::CatchOfTheDay => ffb_fast::enums::PlayerAction::CatchOfTheDay,
                 PlayerActionChoice::ThenIStartedBlastin => ffb_fast::enums::PlayerAction::ThenIStartedBlastin,
                 PlayerActionChoice::BlackInk => ffb_fast::enums::PlayerAction::BlackInk,
                 _ => ffb_fast::enums::PlayerAction::AutoGazeZoat,

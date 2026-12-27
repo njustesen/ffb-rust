@@ -508,6 +508,12 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             seqs::baleful_hex(fx);
             Flow::Next
         }
+        // The Select sequence, then the CatchOfTheDay sequence over it (12-26).
+        PlayerAction::CatchOfTheDay => {
+            seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false });
+            seqs::catch_of_the_day(fx);
+            Flow::Next
+        }
         // The Select sequence, then the ThenIStartedBlastin sequence over it.
         PlayerAction::ThenIStartedBlastin => {
             seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false });
@@ -1026,6 +1032,22 @@ mod tests {
         assert_eq!(pushed.last().map(|e| e.step), Some(StepId::BalefulHex));
     }
 
+    /// The engine's CATCH_OF_THE_DAY arm (`StepEndSelecting` :715-726): the Select sequence,
+    /// then the CatchOfTheDay sequence (activation, CATCH_OF_THE_DAY labelled END with the
+    /// failure label END_SELECTING).
+    #[test]
+    fn the_catch_of_the_day_pushes_its_sequence_over_the_select_sequence() {
+        let select = pushed_by(|fx| seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false }));
+        let mut c = acting(PlayerAction::Move);
+        let (flow, pushed) = run(&mut c, &mut dispatching(PlayerAction::CatchOfTheDay));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed[..select.len()], select[..]);
+        assert_eq!(pushed[select.len()..], pushed_by(seqs::catch_of_the_day)[..]);
+        let last = pushed.last().unwrap();
+        assert_eq!((last.step, last.label), (StepId::CatchOfTheDay, crate::enums::Label::END));
+        assert_eq!(last.p[crate::steps::catch_of_the_day::FAILURE], crate::enums::Label::END_SELECTING as i16);
+    }
+
     /// The engine's THEN_I_STARTED_BLASTIN arm (`StepEndSelecting` :728-737): the Select
     /// sequence, then the ThenIStartedBlastin sequence.
     #[test]
@@ -1092,6 +1114,7 @@ mod tests {
             PlayerAction::BlackInk,
             PlayerAction::ThrowKeg,
             PlayerAction::BalefulHex,
+            PlayerAction::CatchOfTheDay,
             PlayerAction::ThenIStartedBlastin,
             PlayerAction::Treacherous,
             PlayerAction::MultipleBlock,

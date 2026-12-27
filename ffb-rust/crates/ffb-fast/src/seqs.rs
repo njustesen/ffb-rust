@@ -864,6 +864,19 @@ fn baleful_hex_build(seq: &mut Builder) {
     seq.add_labelled(StepId::BalefulHex, end, &[(K::GotoLabelOnFailure, Label::END_SELECTING as i32)]);
 }
 
+/// `generator/bb2025/catch_of_the_day.rs` `CatchOfTheDay::build_sequence` as StepEndSelecting
+/// pushes it: the activation (failure END), CATCH_OF_THE_DAY (END) with the failure label
+/// END_SELECTING.
+pub fn catch_of_the_day(fx: &mut Fx) {
+    emit(fx, &templates!(1)[0], catch_of_the_day_build);
+}
+
+fn catch_of_the_day_build(seq: &mut Builder) {
+    let end = Label::END;
+    Activation::new(end).add_to(seq);
+    seq.add_labelled(StepId::CatchOfTheDay, end, &[(K::GotoLabelOnFailure, Label::END_SELECTING as i32)]);
+}
+
 /// `generator/bb2025/then_i_started_blastin.rs` `ThenIStartedBlastin::build_sequence`: the
 /// activation (failure END), THEN_I_STARTED_BLASTIN (end END), STEADY_FOOTING (success END),
 /// HANDLE_DROP_PLAYER_CONTEXT, APOTHECARY (DEFENDER), CATCH_SCATTER_THROW_IN,

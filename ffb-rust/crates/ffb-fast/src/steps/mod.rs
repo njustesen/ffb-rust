@@ -198,6 +198,8 @@ use multi_block::{
     multiple_block_fork,
 };
 pub mod baleful_hex;
+// Catch of the Day (12-26).
+pub mod catch_of_the_day;
 pub mod treacherous;
 // Furious Outburst (12-26).
 pub mod furious_outburst;
@@ -668,6 +670,7 @@ wired! {
     EndThenIStartedBlastin => end_blastin,
     AllYouCanEat => all_you_can_eat,
     BalefulHex => baleful_hex,
+    CatchOfTheDay => catch_of_the_day,
     Treacherous => treacherous,
     QuickBite => quick_bite,
     FoulAppearanceMultiple => foul_appearance_multiple,
@@ -863,9 +866,11 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
     // The throw and the hand-over of a player that declared the MOVE form: only StepInitMoving
     // reads them here.
-    // The throw also answers the wait of StepInitPassing.
+    // The throw also answers the wait of StepInitPassing, and StepInitSelecting's CLIENT_PASS
+    // (the parked thrower's throw, `init_selecting::command`).
     if matches!(a.kind, crate::rules::act::HAND_OFF | crate::rules::act::FOUL) && e.step != StepId::InitMoving
-        || a.kind == crate::rules::act::PASS && !matches!(e.step, StepId::InitMoving | StepId::InitPassing | StepId::Pass)
+        || a.kind == crate::rules::act::PASS
+            && !matches!(e.step, StepId::InitMoving | StepId::InitPassing | StepId::Pass | StepId::InitSelecting)
     {
         return Flow::Unported;
     }
@@ -955,6 +960,7 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::CatchScatterThrowIn => catch_scatter_throw_in::command(ctx, e, a, fx),
         StepId::Pass => pass::command(ctx, e, a, fx),
         StepId::HailMaryPass => hail_mary_pass::command(ctx, e, a, fx),
+        StepId::MissedPass => missed_pass::command(ctx, e, a, fx),
         StepId::Intercept => intercept::command(ctx, e, a, fx),
         StepId::BoneHead => bone_head::command(ctx, e, a, fx),
         StepId::FoulAppearance => foul_appearance::command(ctx, e, a, fx),
@@ -1010,6 +1016,7 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::EndThenIStartedBlastin => end_blastin::command(ctx, e, a, fx),
         StepId::AllYouCanEat => all_you_can_eat::command(ctx, e, a, fx),
         StepId::BalefulHex => baleful_hex::command(ctx, e, a, fx),
+        StepId::CatchOfTheDay => catch_of_the_day::command(ctx, e, a, fx),
         StepId::Treacherous => treacherous::command(ctx, e, a, fx),
         StepId::QuickBite => quick_bite::command(ctx, e, a, fx),
         StepId::KickoffScatterRoll => scatter_roll::command(ctx, e, a, fx),

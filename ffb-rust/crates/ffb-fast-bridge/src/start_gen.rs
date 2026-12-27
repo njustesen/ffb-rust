@@ -438,6 +438,11 @@ pub fn generate() -> String {
                 cand.player_type = PlayerType::Mercenary;
                 cand.add_skill(SkillId::Loner);
             }
+            let merc = if hire_kind == hire::MERCENARY {
+                crate::convert::merc_trainable(&cand, crate::convert::trainable(&cand))
+            } else {
+                (ffb_fast::state::SkillSet::EMPTY, ffb_fast::state::SkillSet::EMPTY)
+            };
             let mut rookie = Player::from_position("rookie", "rookie", 0, &rp);
             rookie.player_type = PlayerType::RiotousRookie;
             rookie.add_skill(SkillId::Loner);
@@ -449,7 +454,7 @@ pub fn generate() -> String {
             };
             position_rows.push(format!(
                 "    PositionRow {{ id: {:?}, name: {:?}, roster: {ri}, mvp_never: {mvp_never}, quantity: {}, cost: {}, json_type: {:?}, team: {}, raise: {}, \
-                 team_kind: {team_kind}, team_trainable: {}, hire_kind: {hire_kind}, hire: {}, hire_trainable: {}, rookie: {}, rookie_trainable: {} }},\n",
+                 team_kind: {team_kind}, team_trainable: {}, hire_kind: {hire_kind}, hire: {}, hire_trainable: {}, hire_merc_drop: {:?}, hire_merc_keep: {:?}, rookie: {}, rookie_trainable: {} }},\n",
                 rp.id,
                 rp.name,
                 rp.quantity,
@@ -460,6 +465,8 @@ pub fn generate() -> String {
                 crate::convert::trainable(&team),
                 proto(&cand),
                 crate::convert::trainable(&cand),
+                merc.0 .0,
+                merc.1 .0,
                 proto(&rookie),
                 crate::convert::trainable(&rookie),
             ));

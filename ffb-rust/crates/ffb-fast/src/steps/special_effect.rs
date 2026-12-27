@@ -25,7 +25,7 @@
 //! square scatters, a standing player of the acting team ends the turn ([`zap_player`]).
 //!
 //! Unported, each at its branch: lightning (dead in bb2025: no spell carries it); a zap of a
-//! player with something temporary or an overlay entry, or whose table cannot be remade; an
+//! player whose temporaries are not known or with a gained Hatred, or whose table cannot be remade; an
 //! injury `injury::handle_fireball` or `injury::handle_bomb` does not hold.
 //!
 //! Payload: the failure label, the player (slot + 1), `rollForEffect`, the effect (its index in
@@ -144,23 +144,31 @@ pub fn zapped(p: &PlayerData) -> PlayerData {
 /// (`Players::remade`), the player before the zap held for the unzap at the drive end
 /// (`Raise::with_zapped`, 12-26), the zapped bit; the ball on his square scatters
 /// (CATCH_SCATTER_THROW_IN_MODE SCATTER_BALL); standing, a player of the acting team ends the
-/// turn. Unported: a player with something temporary (`zap_plain` clear), an overlay entry, a
+/// turn. The frog keeps a prayer's temporaries ([`Raise::temps`](crate::players::Raise::temps),
+/// `temp::apply`). Unported: a player whose temporaries are not known, a gained Hatred (`ov::HATRED`), a
 /// table that cannot be remade (a grant held, a raised player), or more zapped players at once
 /// than `players::ZAP_HELD`.
 fn zap_player<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, is_standing: bool, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
     let s = slot as usize;
+    // The Dodgy Snack and the Baleful Hex stay on the frog as overlay entries (the engine's frog
+    // keeps the temporary modifiers and properties; the overlay applies them to the frog's
+    // stats, `Position::ma` / `av` / `has_to_miss_turn`). A gained Hatred is a seriously
+    // injured player's, who is out of the game.
     if s >= SLOTS
-        || pos.players.raise().zap_plain >> s & 1 == 0
-        || pos.g.overlay.entries().iter().any(|x| x.slot == slot)
+        || !pos.players.raise().temps_known(slot)
+        || pos.g.overlay.entries().iter().any(|x| x.slot == slot && x.kind == crate::state::ov::HATRED)
     {
         return Flow::Unported;
     }
     let mut t: crate::players::Table = *pos.players;
-    // The player before the zap, put back at the drive end (`Raise::zap_slot`; more zapped
-    // players at once than `ZAP_HELD` are unported).
+    // The player before the zap, put back at the drive end with his temporaries
+    // (`Raise::zap_slot`; more zapped players at once than `ZAP_HELD` are unported).
     let Some(raise) = pos.players.raise().with_zapped(slot, t[s]) else { return Flow::Unported };
-    t[s] = zapped(&t[s]);
+    // The frog keeps the temporaries (`Raise::temps`, the prayers' enhancements).
+    let code = if raise.zap_plain >> s & 1 != 0 { 0 } else { raise.temps[s] };
+    let Some(frog) = crate::players::temp::apply(&zapped(&t[s]), code) else { return Flow::Unported };
+    t[s] = frog;
     let Some(players) = pos.players.remade(&t, &raise) else { return Flow::Unported };
     pos.players = players;
     pos.g.zapped[s / crate::board::TEAM_SLOTS] |= 1 << (s % crate::board::TEAM_SLOTS);
@@ -564,16 +572,66 @@ mod tests {
         let mut fx = Box::new(Fx::new());
         assert_eq!(start(&mut c, &mut zap(MATE, false), &mut fx), Flow::Next);
         assert_eq!(fx.published(0), None);
-        // A player with an overlay entry (the Dodgy Snack): unported.
+        // A player with the Dodgy Snack: the frog keeps it (the engine's frog keeps the
+        // temporary modifiers): MA 5 - 1, AV 5 - 1. A gained Hatred: unported.
         let mut c = game(1);
+        c.pos.g.turn_mode = TurnMode::Regular;
         plain(&mut c);
         assert!(c.pos.g.overlay.add(MATE, crate::state::ov::SNACK, 0));
+        assert_eq!(start(&mut c, &mut zap(MATE, false), &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!((c.pos.ma(MATE), c.pos.av(MATE)), (4, 4));
+        assert!(c.pos.g.overlay.has(MATE, crate::state::ov::SNACK));
+        let mut c = game(1);
+        plain(&mut c);
+        assert!(c.pos.g.overlay.add(MATE, crate::state::ov::HATRED, 1));
         assert_eq!(start(&mut c, &mut zap(MATE, false), &mut Fx::new()), Flow::Unported);
         // A third zapped player at once (`ZAP_HELD`): unported, nothing changed.
         let mut c = game(1);
         plain(&mut c);
         let mut r = *c.pos.players.raise();
         r = r.with_zapped(20, c.pos.players[20]).unwrap().with_zapped(21, c.pos.players[21]).unwrap();
+        c.pos.players.set_raise(r);
+        let before = c.pos.players[MATE as usize];
+        assert_eq!(start(&mut c, &mut zap(MATE, false), &mut Box::new(Fx::new())), Flow::Unported);
+        assert_eq!(c.pos.players[MATE as usize], before);
+    }
+
+    /// `Game::add_zapped_player` keeps the temporaries (engine test
+    /// `a_zapped_player_keeps_the_temporary_skills_of_the_original`; Java ZappedPlayer
+    /// :276-324): the frog of a player with Iron Man and Bad Habits has AV 6 and Loner (2+), and
+    /// the player before the zap is held with them (`restore_original` puts them back with the
+    /// live player's temporaries, the same ones). A player whose temporaries are not known (the
+    /// code 0 without the plain bit): unported.
+    #[test]
+    fn the_frog_keeps_the_prayers_temporaries() {
+        use crate::players::temp;
+        let mut c = game(1);
+        c.pos.g.turn_mode = TurnMode::Regular;
+        plain(&mut c);
+        let mut p = c.pos.players[MATE as usize];
+        p.stats[crate::state::stat::AV] += 1;
+        let mut s = *p.skills();
+        s.insert(SkillId::Loner);
+        p.set_skills(s);
+        p.loner = 2;
+        c.pos.players[MATE as usize] = p;
+        let r = c.pos.players.raise().with_temp(MATE, temp::AV_UP).with_temp(MATE, temp::LONER);
+        assert_eq!((r.zap_plain >> MATE & 1, r.temps[MATE as usize]), (0, temp::AV_UP | temp::LONER));
+        c.pos.players.set_raise(r);
+        assert_eq!(start(&mut c, &mut zap(MATE, false), &mut Box::new(Fx::new())), Flow::Next);
+        let f = c.pos.players[MATE as usize];
+        assert_eq!((f.stats, f.loner), ([5, 1, 2, 0, 6], 2));
+        assert!(f.has_skill(SkillId::Loner) && f.has_skill(SkillId::Stunty));
+        assert_eq!(c.pos.players.raise().zap_orig[0], p);
+        assert_eq!(c.pos.players.raise().temps[MATE as usize], temp::AV_UP | temp::LONER);
+        // The unzap: the player before, his temporaries still known, not plain.
+        let (t, r) = c.pos.players.raise().unzap(&c.pos.players);
+        assert_eq!((t[MATE as usize], r.zap_plain >> MATE & 1, r.temps[MATE as usize]), (p, 0, temp::AV_UP | temp::LONER));
+        // Not known: unported, nothing changed.
+        let mut c = game(1);
+        plain(&mut c);
+        let mut r = *c.pos.players.raise();
+        r.zap_plain &= !(1u64 << MATE);
         c.pos.players.set_raise(r);
         let before = c.pos.players[MATE as usize];
         assert_eq!(start(&mut c, &mut zap(MATE, false), &mut Box::new(Fx::new())), Flow::Unported);
