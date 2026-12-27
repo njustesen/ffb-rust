@@ -596,8 +596,8 @@ fn regeneration_inducement(pos: &Position, home: bool) -> i16 {
 }
 
 /// `is_waiting_for_knockout_reserve` (BRETONNIAN_PASTRIES on): the pastries offered on their
-/// own, or the apothecary dialog for a knock-out.
-fn waits_for_knockout_reserve(e: &Entry, injury: Injury) -> bool {
+/// own, or the apothecary dialog for a knock-out. Also read by the legal list.
+pub(crate) fn waits_for_knockout_reserve(e: &Entry, injury: Injury) -> bool {
     match e.p[STATE] & ST_STATUS {
         status::WAIT_FOR_PASTRIES_USE => true,
         status::WAIT_FOR_APOTHECARY_USE => injury.base == KNOCKED_OUT && e.p[STATE] & ST_NEW == 0,

@@ -228,7 +228,12 @@ const fn form(kind: u8) -> Form {
         | act::USE_APOTHECARY
         | act::KEYWORD_SELECTION => Form::SlotArg,
         act::ACTIVATE_WITH_TARGET | act::ACTIVATE_SKILL_MOVE => Form::SlotTarget,
-        act::MVP_NOMINATION | act::PICK_ME_UP | act::KICKOFF_CHOICE | act::ARGUE_PLAYERS | act::BRIBE_PLAYERS => {
+        act::MVP_NOMINATION
+        | act::PICK_ME_UP
+        | act::KICKOFF_CHOICE
+        | act::ARGUE_PLAYERS
+        | act::BRIBE_PLAYERS
+        | act::DWARFEN_WISDOM_CHOICE => {
             Form::Players
         }
         act::WIZARD_SPELL => Form::ArgSquare,
@@ -2009,6 +2014,45 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             }
             l.try_kind(act::CONFIRM_SETUP, 0, 0);
         }
+        StepId::DwarfenWisdom => {
+            // StepDwarfenWisdom's three waits (`kickoff::dwarfen_wisdom`), all the handled
+            // team's (the step gives it the play): the use-inducement dialog (the type or the
+            // decline); the DWARFEN_WISDOM player choice (any non-empty set of the eligible
+            // players, no more than the allowed number); in DWARFEN_WISDOM mode the placements
+            // of the chosen players on the free squares of the half, and the end of the setup.
+            use crate::steps::kickoff::dwarfen_wisdom as dw;
+            let pos = &ctx.pos;
+            let home = pos.g.home_playing;
+            if pos.g.turn_mode == crate::enums::TurnMode::DwarfenWisdom {
+                let (free, nfree) = free_half_squares(pos, home);
+                let chosen = dw::selected(e);
+                let base = if home { 0 } else { TEAM_SLOTS };
+                for i in 0..TEAM_SLOTS {
+                    if chosen >> i & 1 != 0 && pos.board.state((base + i) as Slot).is_some() {
+                        l.put_placements((base + i) as u8, &free[..nfree]);
+                    }
+                }
+                l.try_kind(act::END_TURN, 0, 0);
+                l.try_kind(act::CONFIRM_SETUP, 0, 0);
+            } else if e.p[dw::STATE] & dw::S_CONFIRMED == 0 {
+                use crate::steps::init_inducement::ty;
+                l.try_kind(act::ACKNOWLEDGE, 0, 0);
+                l.try_kind(act::USE_INDUCEMENT, ty::NONE, 0);
+                l.try_kind(act::USE_INDUCEMENT, ty::DWARFEN_WISDOM, 0);
+            } else {
+                let elig = dw::eligible(e);
+                if elig >> PLAYER_BITS != 0 {
+                    return Status::Unsupported(step);
+                }
+                let k = (dw::allowed(e).max(0) as u32).min(elig.count_ones());
+                for size in 1..=k {
+                    if !l.put_subsets(act::DWARFEN_WISDOM_CHOICE, !home as u32, 0, elig, Some(size)) {
+                        l.overflow = true;
+                        break;
+                    }
+                }
+            }
+        }
         StepId::InitPassing if direct => {
             // StepInitPassing: a square in range of the thrower (the dump-off's defender, else
             // the acting player; a Hail Mary reaches every square), the two ends.
@@ -2084,6 +2128,18 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 l.try_kind(act::USE_INDUCEMENT, ty::MORTUARY_ASSISTANT, 0);
                 l.try_kind(act::USE_INDUCEMENT, ty::PLAGUE_DOCTOR, 0);
             }
+            // The Bretonnian Pastries (`knockout_reserve_service`): offered for the injured
+            // player of a team with a use left, on their own or with the knock-out's apothecary
+            // dialog; the answer names the pastries and the player (slot + 1).
+            if let Some(i) = crate::steps::apothecary::result(e) {
+                let t = !is_home_slot(i.defender) as usize;
+                if crate::steps::apothecary::waits_for_knockout_reserve(e, i)
+                    && ctx.pos.turn[t].inducements & crate::state::ind::KNOCKOUT_RESERVE != 0
+                {
+                    let pastries = crate::steps::init_inducement::ty::BRETONNIAN_PASTRIES;
+                    l.try_kind(act::USE_INDUCEMENT, pastries, i.defender as i16 + 1);
+                }
+            }
             // The raise-dead prompt: a position of the raising team's candidates.
             for t in 0..2usize {
                 for a in 0..ctx.pos.players.raise().n[t] as i16 {
@@ -2111,15 +2167,25 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             // for a player of the step's results (the oracle tries every slot), and the
             // dialog's decline for all (ACKNOWLEDGE).
             use crate::steps::multi_block::apothecary_multiple as am;
-            let held = |slot: i16| (0..am::MAX).any(|i| am::result(e, i).is_some_and(|r| r.defender as i16 == slot));
-            for slot in 0..SLOTS as i16 {
-                if direct && !held(slot) {
-                    continue;
+            // The keyword question of Getting Even (`am::keyword_question`): the dialog names
+            // one player and offers his keywords; nothing else is answered there.
+            if let Some((player, keywords)) = am::keyword_question(&ctx.pos, e) {
+                for k in 0..crate::state::keyword::COUNT as i16 {
+                    if keywords >> k & 1 != 0 {
+                        l.try_kind(act::KEYWORD_SELECTION, player as i16, k);
+                    }
                 }
-                l.try_kind(act::USE_APOTHECARY, slot, 0);
-                l.try_kind(act::USE_APOTHECARY, slot, 1);
+            } else {
+                let held = |slot: i16| (0..am::MAX).any(|i| am::result(e, i).is_some_and(|r| r.defender as i16 == slot));
+                for slot in 0..SLOTS as i16 {
+                    if direct && !held(slot) {
+                        continue;
+                    }
+                    l.try_kind(act::USE_APOTHECARY, slot, 0);
+                    l.try_kind(act::USE_APOTHECARY, slot, 1);
+                }
+                l.try_kind(act::ACKNOWLEDGE, 0, 0);
             }
-            l.try_kind(act::ACKNOWLEDGE, 0, 0);
         }
         StepId::Intercept => {
             l.yes_no(act::INTERCEPT);
@@ -3678,6 +3744,193 @@ mod tests {
         for a in list {
             assert_eq!(trial(&m, &ctx, a, &mut s), Trial::Accepted, "{a:?}");
         }
+        // The Team Mascot on offer (no team re-roll left, the re-roll team's mascot): its named
+        // answer is listed (an accept that names it rolls the mascot).
+        let mut pos = ctx.pos;
+        pos.turn[1].rerolls = 0;
+        pos.turn[1].inducements |= crate::state::ind::MASCOT;
+        let mut c = Ctx { pos, dice: SeededDice::new(1), path: crate::geom::Path::EMPTY };
+        c.pos.g.named_re_roll = crate::reroll::named::NONE;
+        let m = Machine::at_decision(Stack::new(), e);
+        let list = listed(&m, &c);
+        let mascot = Action::new(act::USE_RE_ROLL, crate::reroll::named::TEAM_MASCOT as i16, 0);
+        assert!(list.contains(&mascot), "{list:?}");
+        assert_eq!(trial(&m, &c, mascot, &mut s), Trial::Accepted);
+    }
+
+    /// StepApothecaryMultiple's keyword question of Getting Even (engine self-play options2
+    /// goblin v undead seed 47048): the list holds KEYWORD_SELECTION of the named player for
+    /// each keyword the dialog offers (the attacker's keywords he does not hate already) and
+    /// nothing else; his coach answers; before the question the apothecaries dialog is listed.
+    #[test]
+    fn the_multi_block_keyword_question_lists_the_offered_keywords_of_the_named_player() {
+        use crate::enums::{ApothecaryMode, ParamKey};
+        use crate::injury::{kind, Injury};
+        use crate::machine::{Flow, Param};
+        use crate::pstate::{PState, BADLY_HURT, SERIOUS_INJURY, STANDING};
+        use crate::steps::multi_block::apothecary_multiple as am;
+        const ATT: Slot = 0;
+        const D1: Slot = 32;
+        const D2: Slot = 33;
+        let (human, undead, orc) = (17u8, 40u8, 30u8);
+        let mut pos = Position::blank();
+        for (s, x) in [(ATT, 10i8), (D1, 11), (D2, 12)] {
+            pos.board.set_coord(s, Coord::new(x, 7));
+            pos.board.set_state(s, PState(STANDING));
+        }
+        pos.g.home_playing = true;
+        pos.g.options |= crate::state::opt::ENABLE_GETTING_EVEN;
+        pos.turn[1].apothecaries = 1;
+        pos.players[ATT as usize].get_even = 1 << human | 1 << undead | 1 << orc;
+        // D1 hates orcs already: not offered.
+        pos.players[D1 as usize].hates = 1 << orc;
+        let mut e = Entry::new(StepId::ApothecaryMultiple);
+        for (s, base) in [(D1, SERIOUS_INJURY), (D2, BADLY_HURT)] {
+            let r = Injury { defender: s, mode: ApothecaryMode::Defender, base, attacker: ATT, kind: kind::BLOCK, request: true, armor_broken: true };
+            am::set_param(&mut e, &Param { key: ParamKey::InjuryResult, v: r.pack() });
+        }
+        let mut c = Ctx { pos, dice: SeededDice::new(1), path: crate::geom::Path::EMPTY };
+        assert_eq!(am::start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        // The apothecaries dialog: no keyword answer.
+        let m = Machine::at_decision(Stack::new(), e);
+        assert_eq!(am::keyword_question(&c.pos, &e), None);
+        assert!(listed(&m, &c).iter().all(|a| a.kind != act::KEYWORD_SELECTION));
+        assert!(!crate::legal::prompt::decider(&m, &c.pos));
+        assert_eq!(am::command(&mut c, &mut e, &Action::new(act::ACKNOWLEDGE, 0, 0), &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!(am::keyword_question(&c.pos, &e), Some((D1, 1 << human | 1 << undead)));
+        let m = Machine::at_decision(Stack::new(), e);
+        let mut list = listed(&m, &c);
+        list.sort_by_key(|a| a.b);
+        assert_eq!(list, vec![Action::new(act::KEYWORD_SELECTION, D1 as i16, human as i16), Action::new(act::KEYWORD_SELECTION, D1 as i16, undead as i16)]);
+        // D1's coach (away) answers; the prompt is about D1.
+        assert!(!crate::legal::prompt::decider(&m, &c.pos));
+        assert_eq!(crate::legal::prompt::prompt(&m, &c).subject, D1);
+    }
+
+    /// A prayer's dialogs (forced2 `--legal`: 130 decider mismatches at StartGame) go to the
+    /// praying team, the step's TEAM, not to the playing one.
+    #[test]
+    fn a_prayer_dialog_goes_to_the_praying_team() {
+        let mut pos = Position::blank();
+        pos.g.home_playing = true;
+        pos.g.turn_mode = crate::enums::TurnMode::StartGame;
+        for (team, want) in [(1i16, false), (2, true)] {
+            let mut e = Entry::new(StepId::Prayer);
+            e.p[crate::steps::prayer::TEAM] = team;
+            let m = Machine::at_decision(Stack::new(), e);
+            assert_eq!(crate::legal::prompt::decider(&m, &pos), want, "team {team}");
+        }
+    }
+
+    /// The Bretonnian Pastries offered on their own for a knocked-out player (forced2
+    /// `--legal`: 30 misses at Apothecary): USE_INDUCEMENT of the pastries naming him (slot + 1)
+    /// is listed and accepted.
+    #[test]
+    fn the_pastries_offer_lists_the_pastries_for_the_injured_player() {
+        use crate::enums::{ApothecaryMode, ParamKey};
+        use crate::injury::Injury;
+        use crate::machine::{Flow, Param};
+        use crate::pstate::{PState, KNOCKED_OUT, PRONE};
+        use crate::steps::apothecary;
+        const P: Slot = 3;
+        let mut pos = Position::blank();
+        pos.board.set_coord(P, Coord::new(5, 5));
+        pos.board.set_state(P, PState(PRONE));
+        pos.g.home_playing = true;
+        pos.turn[0].inducements = crate::state::ind::KNOCKOUT_RESERVE;
+        pos.turn[0].pastries_left = 1;
+        let mut e = Entry::new(StepId::Apothecary);
+        apothecary::set_param(&mut e, &Param { key: ParamKey::ApothecaryMode, v: ApothecaryMode::Attacker as i32 });
+        let injury = Injury { defender: P, mode: ApothecaryMode::Attacker, base: KNOCKED_OUT, armor_broken: true, ..Injury::FALL };
+        apothecary::set_param(&mut e, &Param { key: ParamKey::InjuryResult, v: injury.pack() });
+        let mut c = Ctx { pos, dice: SeededDice::new(1), path: crate::geom::Path::EMPTY };
+        assert_eq!(apothecary::start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        let m = Machine::at_decision(Stack::new(), e);
+        let list = listed(&m, &c);
+        let use_them = Action::new(act::USE_INDUCEMENT, crate::steps::init_inducement::ty::BRETONNIAN_PASTRIES, P as i16 + 1);
+        assert!(list.contains(&use_them), "{list:?}");
+        let mut s = Box::new(Scratch::new());
+        assert_eq!(trial(&m, &c, use_them, &mut s), Trial::Accepted);
+    }
+
+    /// StepDwarfenWisdom's three waits (forced2 `--legal`: 480 misses, an empty list): the
+    /// use-inducement dialog lists the type and the decline; the player choice every non-empty
+    /// set of the eligible players up to the allowed number; DWARFEN_WISDOM mode the chosen
+    /// players' placements.
+    #[test]
+    fn dwarfen_wisdom_lists_its_dialog_its_choice_and_its_placements() {
+        use crate::machine::Flow;
+        use crate::pstate::{PState, BIT_ACTIVE, STANDING};
+        use crate::steps::init_inducement::ty;
+        use crate::steps::kickoff::dwarfen_wisdom as dw;
+        let mut pos = Position::blank();
+        for (s, y) in [(0u8, 5i8), (1, 7), (2, 9)] {
+            pos.board.set_coord(s, Coord::new(12, y));
+            pos.board.set_state(s, PState(STANDING | BIT_ACTIVE));
+        }
+        pos.g.home_playing = true;
+        pos.g.turn_mode = crate::enums::TurnMode::Kickoff;
+        pos.turn[0].inducements = crate::state::ind::RESETUP;
+        let mut e = Entry::new(StepId::DwarfenWisdom);
+        let mut c = Ctx { pos, dice: SeededDice::new(5), path: crate::geom::Path::EMPTY };
+        assert_eq!(dw::start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        let list = listed(&Machine::at_decision(Stack::new(), e), &c);
+        assert!(list.contains(&Action::new(act::USE_INDUCEMENT, ty::DWARFEN_WISDOM, 0)), "{list:?}");
+        assert!(list.iter().all(|a| matches!(a.kind, act::USE_INDUCEMENT | act::ACKNOWLEDGE)), "{list:?}");
+        assert_eq!(dw::command(&mut c, &mut e, &Action::new(act::USE_INDUCEMENT, ty::DWARFEN_WISDOM, 0), &mut Box::new(Fx::new())), Flow::Continue);
+        let k = dw::allowed(&e) as usize;
+        assert!((1..=3).contains(&k));
+        let m = Machine::at_decision(Stack::new(), e);
+        let list = listed(&m, &c);
+        assert!(list.iter().all(|a| a.kind == act::DWARFEN_WISDOM_CHOICE && (1..=k).contains(&a.path.len())), "{list:?}");
+        assert_eq!(list.len() as u64, (1..=k as u64).map(|n| binomial(3, n)).sum::<u64>());
+        let mut s = Box::new(Scratch::new());
+        let one = list[0];
+        assert_eq!(trial(&m, &c, one, &mut s), Trial::Accepted);
+        assert_eq!(dw::command(&mut c, &mut e, &one, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!(c.pos.g.turn_mode, crate::enums::TurnMode::DwarfenWisdom);
+        let chosen = one.path.as_slice()[0].x as i16;
+        let list = listed(&Machine::at_decision(Stack::new(), e), &c);
+        let placements: Vec<_> = list.iter().filter(|a| a.kind == act::PLACE_PLAYER).collect();
+        assert!(!placements.is_empty());
+        assert!(placements.iter().all(|a| a.a == chosen), "{placements:?}");
+    }
+
+    /// StepTrapDoor's re-roll offer with the Team Mascot of the re-roll team on offer (no team
+    /// re-roll left): the re-roll answers, the mascot's named answer among them.
+    #[test]
+    fn the_trap_door_offer_lists_the_mascot_when_it_is_on_offer() {
+        use crate::machine::Flow;
+        use crate::pstate::{PState, BIT_ACTIVE, STANDING};
+        use crate::steps::trap_door;
+        let mut pos = Position::blank();
+        let at = trap_door::TRAP_DOOR_SQUARES[0];
+        pos.board.set_coord(3, at);
+        pos.board.set_state(3, PState(STANDING | BIT_ACTIVE));
+        pos.acting.slot = 3;
+        pos.acting.action = Some(PlayerAction::Move);
+        pos.g.trap_doors = true;
+        pos.g.home_playing = true;
+        pos.g.turn_mode = crate::enums::TurnMode::Regular;
+        pos.turn[0].rerolls = 0;
+        pos.turn[0].inducements |= crate::state::ind::MASCOT;
+        let mut e = Entry::new(StepId::TrapDoor);
+        e.p[trap_door::PLAYER] = 3 + 1;
+        let (e, ctx) = (1..400u64)
+            .find_map(|seed| {
+                let mut c = Ctx { pos, dice: SeededDice::new(seed), path: crate::geom::Path::EMPTY };
+                let mut e2 = e;
+                let mut fx = Box::new(Fx::new());
+                (trap_door::start(&mut c, &mut e2, &mut fx) == Flow::Continue).then_some((e2, c))
+            })
+            .expect("a failed trap door roll");
+        let m = Machine::at_decision(Stack::new(), e);
+        let list = listed(&m, &ctx);
+        let mascot = Action::new(act::USE_RE_ROLL, crate::reroll::named::TEAM_MASCOT as i16, 0);
+        assert!(list.contains(&Action::new(act::DECLINE_RE_ROLL, 0, 0)), "{list:?}");
+        assert!(list.contains(&mascot), "{list:?}");
+        let mut s = Box::new(Scratch::new());
+        assert_eq!(trial(&m, &ctx, mascot, &mut s), Trial::Accepted);
     }
 
     /// StepLookIntoMyEyes: a failed roll with a team re-roll waits on the offer (the re-roll

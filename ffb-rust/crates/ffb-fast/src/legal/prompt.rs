@@ -283,6 +283,12 @@ pub fn decider(m: &Machine<Action>, pos: &Position) -> bool {
         StepId::Apothecary if e.phase & crate::steps::apothecary::PH_RAISE_ASKED != 0 => crate::steps::apothecary::result(e)
             .and_then(|i| owner(pos, i.defender))
             .map_or(home, |h| !h),
+        // The keyword question of Getting Even in the multiple block: the named player's coach.
+        StepId::ApothecaryMultiple if crate::steps::multi_block::apothecary_multiple::keyword_question(pos, e).is_some() => {
+            crate::steps::multi_block::apothecary_multiple::keyword_question(pos, e)
+                .and_then(|(s, _)| owner(pos, s))
+                .unwrap_or(home)
+        }
         // The apothecaries dialog of the multiple block: the step's team (the acting team's or
         // the other's).
         StepId::ApothecaryMultiple => crate::steps::multi_block::apothecary_multiple::team_home(pos, e),
@@ -290,6 +296,13 @@ pub fn decider(m: &Machine<Action>, pos: &Position) -> bool {
         StepId::Apothecary => crate::steps::apothecary::result(e)
             .and_then(|i| owner(pos, i.defender))
             .unwrap_or(home),
+        // A prayer's player and skill dialogs: the praying team (the step's TEAM: 2 home,
+        // 1 away), not the playing one (the pre-game prayers of both teams run in StartGame).
+        StepId::Prayer => match e.p[crate::steps::prayer::TEAM] {
+            2 => true,
+            1 => false,
+            _ => home,
+        },
         // DialogReceiveChoice's choosingTeamId: the coin toss's winner.
         StepId::ReceiveChoice => match e.p[crate::steps::receive_choice::CHOOSING_TEAM] {
             2 => true,
@@ -488,7 +501,11 @@ fn subject_of(e: &Entry, pos: &Position, k: PromptKind) -> Slot {
         StepId::Apothecary => crate::steps::apothecary::result(e).map_or(NO_SLOT, |i| i.defender),
         StepId::Intercept => pos.g.thrower,
         // The apothecaries dialog may name several players: the first of the step's results.
-        StepId::ApothecaryMultiple => crate::steps::multi_block::apothecary_multiple::result(e, 0).map_or(NO_SLOT, |i| i.defender),
+        // The keyword question names the player it asks.
+        StepId::ApothecaryMultiple => match crate::steps::multi_block::apothecary_multiple::keyword_question(pos, e) {
+            Some((s, _)) => s,
+            None => crate::steps::multi_block::apothecary_multiple::result(e, 0).map_or(NO_SLOT, |i| i.defender),
+        },
         StepId::EndTurn if k == PromptKind::SkillUse => crate::steps::end_turn::star_waiting(pos, e).unwrap_or(NO_SLOT),
         // The Tentacles re-roll offer is about the Tentacles player (the game's defender).
         StepId::Tentacles if k == PromptKind::ReRoll => pos.g.defender,

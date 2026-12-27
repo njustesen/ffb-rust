@@ -1497,6 +1497,24 @@ pub mod apothecary_multiple {
         }
         Flow::Next
     }
+
+    /// The open keyword question (`checkGettingEven`'s DialogSelectKeywordParameter): the
+    /// player it names (the first result waiting as WAIT_FOR_GETTING_EVEN; his coach answers)
+    /// and the keywords it offers (the engine's `availableKeywordsMap`, computed as the step
+    /// does when it applies the results: the attacker's keywords less the ones the player hates
+    /// already). `None`: no keyword question. Read by the legal list and the decider.
+    pub(crate) fn keyword_question(pos: &Position, e: &Entry) -> Option<(Slot, u64)> {
+        if e.phase & PH_KEYWORD_ASKED == 0 {
+            return None;
+        }
+        let i = (0..MAX).find(|&i| status_of(e, i) == status::WAIT_FOR_GETTING_EVEN)?;
+        let r = result(e, i)?;
+        if r.defender as usize >= SLOTS || r.attacker as usize >= SLOTS {
+            return None;
+        }
+        let offered = pos.players[r.attacker as usize].get_even & !keyword::UNHELD;
+        Some((r.defender, offered & !pos.players[r.defender as usize].hates & !pos.g.overlay.hated(r.defender)))
+    }
 }
 
 #[cfg(test)]

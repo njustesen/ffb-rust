@@ -6,6 +6,134 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-27 The third lane merge and the dialog rule on m30 (m31)
+
+Merged on top of m30 (`70585751c`):
+- `fast-core-start` (`7bfea3ac6`). Conflicts:
+  - `reroll.rs`: the star lane's `other_choice` and the reach lane's `other_offer` are both kept.
+    They model different engine paths. `other_choice` is `ask_for_re_roll_modifier_choice_for`,
+    where a usable-every-turn single-die skill drops the team properties. `other_offer` is
+    `re_roll_offer`, where the team option stays. A doc note on `other_offer` records this.
+  - `injury.rs`: only two neighbouring tests clashed; both kept.
+- `fast-core-ind` (`7586258b1`, auto-merged). It adds the multi-block Getting Even keyword
+  question (`apothecary_multiple`, `PH_KEYWORD_ASKED`, status `WAIT_FOR_GETTING_EVEN`).
+- `fast-core-legal` (`51226fddf`), dialog rule rounds 1-2. Conflicts:
+  - `tentacles.rs`: `offer_waiting` and the legal lane's `is_holder` are both kept.
+  - `end_blocking.rs`: doc text only.
+  - `legal.rs`: the Tentacles offer arm stays ahead of the lane's Shadowing/Tentacles arm.
+  - RightStuff keeps its real answers: re-rolls, skill uses, the thrown player's single-die
+    skill re-roll, and USE_SKILL 0/1 for Swoop.
+
+Fixed (legal lists and decider only; the step code is unchanged apart from one visibility
+change):
+- **ApothecaryMultiple keyword question** (`multi_block::apothecary_multiple::keyword_question`).
+  The list holds KEYWORD_SELECTION, one entry per keyword the attacker offers and the named
+  player does not already hate. The decider is the named player's coach.
+- **Prayer decider**: the praying team, from `prayer::TEAM`. In m30 forced2 this was 130 of the
+  mismatches.
+- **Apothecary, the Bretonnian Pastries offer**: USE_INDUCEMENT PASTRIES for the injured player
+  when his team holds a Knockout Reserve. `apothecary::waits_for_knockout_reserve` is now
+  `pub(crate)`.
+- **DwarfenWisdom**: a new list arm covering three waits:
+  - the dialog (ACKNOWLEDGE, USE_INDUCEMENT none / Dwarfen Wisdom);
+  - the player choice (DWARFEN_WISDOM_CHOICE subsets up to the allowed size);
+  - the placements (the chosen players on free squares of the half, then END_TURN and
+    CONFIRM_SETUP).
+  - DWARFEN_WISDOM_CHOICE joins `Form::Players`.
+- **The Tentacles and Trap Door offers** list TEAM_MASCOT when the mascot is on offer (tests).
+
+Tests:
+- `legal.rs`, new tests:
+  - `the_multi_block_keyword_question_lists_the_offered_keywords_of_the_named_player`;
+  - `a_prayer_dialog_goes_to_the_praying_team`;
+  - `the_pastries_offer_lists_the_pastries_for_the_injured_player`;
+  - `dwarfen_wisdom_lists_its_dialog_its_choice_and_its_placements`;
+  - `the_trap_door_offer_lists_the_mascot_when_it_is_on_offer`.
+  - The Tentacles test now also covers the mascot.
+- Totals:
+  - ffb-fast 1,499 passed, 4 ignored (+ 3 source checks);
+  - ffb-fast-bridge 101 passed, 6 ignored (+ 2 source checks);
+  - ffb-fast-start and ffb-fast-io 9 passed, 1 ignored.
+
+Conversion key `955629022686dde5`, unchanged. Each set ran with `--ledger --cache
+D:/ffb_fast/cache2 --threads 5 --agent both` and the m30 flags (`D:/ffb_fast/runs/m31_<set>`).
+Result: 0 differences and 0 panics in every set, and 0 OUTs.
+
+| set | games | OUTs m30 | OUTs m31 |
+|---|---|---|---|
+| full | 13,612 | 0 | 0 |
+| bias | 492 | 0 | 0 |
+| skill_dir | 862 | 0 | 0 |
+| options | 1,000 | 0 | 0 |
+| star | 6,560 | 0 | 0 |
+| inducement | 200 | 1 | 0 |
+| inducement_same | 20 | 1 | 0 |
+| forced | 720 | 0 | 0 |
+| forced2 | 760 | 4 | 0 |
+| options2 | 280 | 4 | 0 |
+
+The m30 OUTs came from the mascot branch (Trap Door, Tentacles), EndPassing, ThrowARock and
+the Getting Even re-entry. The three merged lanes ported all of them.
+
+Ledger (`m31_ledger.tsv`):
+- steps 168 / 178
+- skills 152 / 176
+- options 102 / 103
+- stars 63 / 63
+- inducements 16 / 17
+- prayers 16 / 16
+- kick-off results 11 / 11
+- prompts never native: 0 of 88
+
+Other checks:
+- **Stand-alone full matrix** (`m31_standalone_full`): 13,612 games, 0 differences, 0 OUTs,
+  0 panics, 123 stops (the same random-agent stalls as m30).
+- **`--cache-confirm` on inducement_same**: 20 confirmed, 0 mismatches.
+- **`--legal`** (0 sound refused everywhere):
+
+  | set | decisions | agent miss | decider mismatches | BLOCKDICE |
+  |---|---|---|---|---|
+  | skill_dir (live) | 655,604 | 1, Fumblerooskie | 5, MoveDodge Arm Bar (documented) | 12,867 / 0 |
+  | forced (live) | 497,443 | 1, the parked Treacherous thrower's PASS (since m28) | 0 | 10,535 / 0 |
+  | forced2 (live) | 534,282 | 4, Fumblerooskie | 2, BlockRoll defender's die (m30: 132) | 10,603 / 0 |
+  | full (cache) | 10,310,090 | 32, Fumblerooskie | (no live engine) | n/a |
+
+  - forced2's Apothecary misses (30 in m30) are gone.
+  - DwarfenWisdom: 480 misses in m30, 0 now. 38 of its 640 lists are Unsupported because an
+    eligible player sits in team slot 20 or higher, past `Form::Players`'s 20 bits. The list
+    format is fixed, so these are counted, never listed partially.
+  - Fumblerooskie: its USE_SKILL changes no state, so no trial can tell it from a refusal.
+  - The BlockRoll defender's die needs a recorded dialog bit. Both stay as documented.
+- **`--legal-oracle` on skill_dir** (`m31_oracle_skill_dir`): 655,160 checks, 655,153 equal,
+  0 missing, 7 extra unported. The same as m30.
+- **`--legal-dialog` live** (the off-dialog rows left):
+  - `k1_scope.txt`: only the BlockRoll defender's die rows (BlockChoice(opponent) /
+    ReRollOffer) and the SelectBlitzTarget probe residue.
+  - skill_dir: the BlockRoll defender's die (also its BlockSkillReRoll), InitSelecting
+    BlitzBlockSkill / MultiBlockTargets (19 decisions, the union), MoveDodge (Arm Bar 5,
+    Dodge 7), RightStuff USE_SKILL (243 decisions, kept on purpose: the star lane's real
+    answers), SelectBlitzTarget's residue, Swoop 2.
+- **Decider live check on `k1_scope.txt`** (`m31_dialog_scope`, 400 games): 308,488 checks,
+  0 mismatches; BLOCKDICE 6,036, 0 mismatches; 0 differences.
+- **Engine self-play** (`--legal-engine-selfplay --agent random`): 0 position differences,
+  0 out of sync, 0 class A in all three sets.
+
+  | set | seeds | over | class B | other |
+  |---|---|---|---|---|
+  | a `f1_matchups18` | 61001-61720 | 709 | 9 | 1 ArgueTheCall own command, both stalled (goblin v snotling 61100) |
+  | b `f1_matchups18b` | 62001-62720 | 716 | 4 | 0 |
+  | c `m31_matchups18c` | 63001-63720 | 708 | 9 | 2 capped, 1 no listed code played (goblin v snotling 63082) |
+
+Speed (×2, lineman v lineman, seeds 1-20, ×100, `--verify-fastpath`):
+
+| run | apply_mean | engine alone_mean | ratio |
+|---|---|---|---|
+| 1 | 112.9 ns | 60.4 µs | 536 |
+| 2 | 115.8 ns | 61.0 µs | 527 |
+
+- FASTPATH 87.5 %, 0 mismatches.
+- Sizes unchanged: Position 4,520, Machine 3,368, Ctx 4,648.
+
 ## 12-27 The star and reach lanes' rounds merged on m29 (m30)
 
 Merged on top of m29 (`9ba356bdd`): `fast-core-ind` `05645d68c` (star lane: `reroll::other_choice`,
