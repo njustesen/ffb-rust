@@ -1089,6 +1089,7 @@ last six codes played, and what the fast core waited for at a "no listed code" e
 | `--legal-dialog` skill_dir (final) | 655,604 | 0 | 5 (gaze at kick-off return) | 0 | off-dialog rows left: BlockRoll defender's die, MoveDodge, RightStuff USE_SKILL |
 | `--legal-dialog` star slice 300 (final) | 458,802 | 0 | 0 (n2: 1) | 0 | off-dialog rows: BlitzBlockSkill, SelectBlitzTarget, Swoop, Dauntless, BlockChainsaw gone |
 | `--legal-dialog` k1_scope (q1_d) | 308,488 | 0 | 0 | 0 | off-dialog rows: BlockRoll defender's die only |
+| `--legal-oracle` skill_dir (final) | 655,604 | 0 | 5 (as above) | 0 | oracle 655,153 of 655,160 equal, 0 missing, 7 extra unported (m31: the same) |
 
 Engine self-play (`--legal-engine-selfplay`, agent random; 0 differences, 0 out of sync in every
 set): set a 720 games, 714 over, 4 class B (all the intercepted bomb), 1 "no listed code"

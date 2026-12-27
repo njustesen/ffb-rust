@@ -860,7 +860,6 @@ impl<D: Dice + Clone> Lister<'_, D> {
     /// be about.
     fn skill_uses(&mut self) {
         let mut seen = SkillSet([0; 4]);
-        let mut drop_ball = false;
         for slot in self.about() {
             if slot == NO_SLOT || slot as usize >= SLOTS {
                 continue;
@@ -868,12 +867,21 @@ impl<D: Dice + Clone> Lister<'_, D> {
             for s in new_skills(&mut seen, self.pos().players[slot as usize].skills()) {
                 self.try_kind(act::USE_SKILL, 0, s as i16);
                 self.try_kind(act::USE_SKILL, 1, s as i16);
-                drop_ball |= s != SkillId::Fumblerooskie && crate::props::skill_props(s).has(prop::CAN_DROP_BALL);
             }
         }
         // A `canDropBall` skill of another name (Fumblerooski): the client's command names
-        // Fumblerooskie (`skill_uses_direct`).
-        if drop_ball && !seen.has(SkillId::Fumblerooskie) {
+        // Fumblerooskie, under the condition of `skill_uses_direct` (the acting player's
+        // moving action at StepInitSelecting / StepInitMoving, the ball not dropped yet).
+        let ctx = self.ctx;
+        let pos = &ctx.pos;
+        let slot = pos.acting.slot;
+        if matches!(self.step, StepId::InitSelecting | StepId::InitMoving)
+            && !seen.has(SkillId::Fumblerooskie)
+            && slot != NO_SLOT
+            && (slot as usize) < SLOTS
+            && pos.players[slot as usize].has_prop(prop::CAN_DROP_BALL)
+            && fumblerooskie_drops(pos)
+        {
             self.try_kind(act::USE_SKILL, 1, SkillId::Fumblerooskie as i16);
         }
     }
