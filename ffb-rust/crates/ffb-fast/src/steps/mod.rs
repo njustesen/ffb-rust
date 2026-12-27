@@ -200,6 +200,9 @@ use multi_block::{
 pub mod baleful_hex;
 // Catch of the Day (12-26).
 pub mod catch_of_the_day;
+// Look Into My Eyes (12-26).
+pub mod look_into_my_eyes;
+use look_into_my_eyes::{init_look_into_my_eyes, look_into_my_eyes as look_into_my_eyes_step};
 pub mod treacherous;
 // Furious Outburst (12-26).
 pub mod furious_outburst;
@@ -668,6 +671,8 @@ wired! {
     AllYouCanEat => all_you_can_eat,
     BalefulHex => baleful_hex,
     CatchOfTheDay => catch_of_the_day,
+    InitLookIntoMyEyes => init_look_into_my_eyes,
+    LookIntoMyEyes => look_into_my_eyes_step,
     Treacherous => treacherous,
     QuickBite => quick_bite,
     FoulAppearanceMultiple => foul_appearance_multiple,
@@ -835,6 +840,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                     | StepId::BlockRollMultiple
                     | StepId::ApothecaryMultiple
                     | StepId::PenaltyShootout
+                    | StepId::LookIntoMyEyes
             )
         || a.kind == crate::rules::act::SELECT_WEATHER && e.step != StepId::WeatherMage
         || a.kind == crate::rules::act::WIZARD_SPELL && e.step != StepId::Wizard
@@ -1011,6 +1017,8 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::AllYouCanEat => all_you_can_eat::command(ctx, e, a, fx),
         StepId::BalefulHex => baleful_hex::command(ctx, e, a, fx),
         StepId::CatchOfTheDay => catch_of_the_day::command(ctx, e, a, fx),
+        StepId::InitLookIntoMyEyes => init_look_into_my_eyes::command(ctx, e, a, fx),
+        StepId::LookIntoMyEyes => look_into_my_eyes_step::command(ctx, e, a, fx),
         StepId::Treacherous => treacherous::command(ctx, e, a, fx),
         StepId::QuickBite => quick_bite::command(ctx, e, a, fx),
         StepId::KickoffScatterRoll => scatter_roll::command(ctx, e, a, fx),

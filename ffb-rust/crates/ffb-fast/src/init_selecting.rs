@@ -682,6 +682,7 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
             | PlayerAction::BlackInk
             | PlayerAction::BalefulHex
             | PlayerAction::CatchOfTheDay
+            | PlayerAction::LookIntoMyEyes
             | PlayerAction::ThenIStartedBlastin
     ) {
         pos.g.original_bombardier = NO_SLOT;
@@ -1209,6 +1210,7 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
             PlayerAction::BlackInk,
             PlayerAction::BalefulHex,
             PlayerAction::CatchOfTheDay,
+            PlayerAction::LookIntoMyEyes,
             PlayerAction::ThenIStartedBlastin,
             PlayerAction::Treacherous,
             PlayerAction::MultipleBlock,
@@ -1466,6 +1468,7 @@ mod tests {
             PlayerAction::BlackInk,
             PlayerAction::BalefulHex,
             PlayerAction::CatchOfTheDay,
+            PlayerAction::LookIntoMyEyes,
             PlayerAction::ThenIStartedBlastin,
         ] {
             for prone in [false, true] {

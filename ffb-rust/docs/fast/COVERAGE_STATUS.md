@@ -1848,6 +1848,102 @@ ratio 454.5 (apply; 504.9 last round, the engine side and the fast side both mea
 under the integration run's load), fastpath 87.5 %, 0 mismatches. `Position` stays at
 4,520 bytes (the new `Hires` fields live in the shared players table).
 
+## 12-26 Look Into My Eyes, the Tentacles re-roll (start lane, seventh hand-back)
+
+- **Look Into My Eyes** (new `steps/look_into_my_eyes.rs`: `init_look_into_my_eyes` and
+  `look_into_my_eyes`; `seqs::look_into_my_eyes`).
+  - The declaration works like Baleful Hex's: the action becomes MOVE, and LOOK_INTO_MY_EYES
+    is dispatched with `forceGotoOnDispatch` (`init_selecting`, the bridge's ActivatePlayer
+    arm).
+  - EndSelecting then pushes the sequence alone, with PUSH_SELECT and no end label. The
+    sequence is the activation, INIT_LOOK_INTO_MY_EYES, FOUL_APPEARANCE (failure END),
+    TRICKSTER (STAR_PLAYER_RULE; TRICKSTER_GAZE is on), and LOOK_INTO_MY_EYES (END).
+  - The init step clears the defender. An adjacent opponent who holds the ball and can be
+    blocked becomes the defender.
+  - The step rolls a d6 (2 or more). A success puts the ball on the player's square and ends
+    the action. A failed first roll offers the team re-roll (`reroll::offer_with`).
+  - Every other leave marks the skill used and shows the information dialog. The step then
+    waits for any command (`PH_ACK`); with PUSH_SELECT it pushes the Select sequence after
+    that.
+  - The end of the turn or of the action, success, and no defender all go through
+    `cancelPlayerAction` and then EndPlayerAction (no feeding). Blitz, gaze and keg clear the
+    stack and restore the turn mode. KTM, TTM and foul set their turn flags.
+  - Two fields have no JSON key, and the bridge works them out:
+    - PUSH_SELECT comes from the end label (`load_push_select`). StepEndSelecting's push has
+      none; StepSelectBlitzTarget's special has its own label (that path is unported in fast).
+    - The dialog wait is told apart from the offer by the re-roll state and the used skill
+      (`waiting_in_dialog`). The offer is made before the skill is marked used.
+  - Tests are derived from the engine's tests:
+    - init: defender choice, prone, far, team-mate, no acting player.
+    - step: no skill, the dialog with and without PUSH_SELECT, end of turn, blitz cancel,
+      success, no defender, failure, offer, accept, decline, a failed re-roll.
+    - The sequence shape, the EndSelecting arm, and the declaration.
+  - The unported examples in `game.rs`, `rules.rs` and the bridge's loader test now use
+    KickTeamMate.
+- **The Tentacles re-roll.** A failed first roll offers the re-roll to the Tentacles player
+  (`ask_for_reroll_if_available_for(defender, "TENTACLES")`).
+  - A team re-roll is listed for him only on the re-roll team, which in PASS_BLOCK is the
+    thrower's team. The step records TENTACLES and the source "TRR", keeps `usingTentacles`
+    true, and waits.
+  - The answers run the hook again. A declined offer, or a team re-roll that does not work
+    (`use_source_of` for the Tentacles player), lets the mover go. Otherwise a new d6 decides.
+  - The JSON's re-roll fields are now loaded (no longer `UNSET`).
+  - Still unported:
+    - A single-die skill of the Tentacles player.
+    - Pro.
+    - A Team Mascot of either team. This is the same gap as Trap Door's mascot branch. The
+      remaining forced2 OUT (seed 46408, decision 37, PASS_BLOCK) is one of these three; the
+      mascot is the likely one under `--inducement-cash 2000000`, but this is not verified.
+  - Test: `a_failed_roll_offers_the_tentacles_players_team_re_roll` (accept and hold, accept
+    and fail, decline, outside the window, mascot).
+
+Runs (`D:/ffb_fast/runs_start/r8_*`, forced and forced2 as `r8b_*`; `--threads 5 --cache
+D:/ffb_fast/cache2 --ledger`; conversion key `f8b7266eced94a18`, unchanged). There were
+0 differences and 0 panics everywhere.
+
+| Set | Games | OUTs (r7 → r8) |
+|---|---|---|
+| full | 13,612 | 0 → 0 |
+| bias | 492 | 1 → 1 (BlockChainsaw) |
+| skill_dir | 862 | 1 → 1 (Jump) |
+| options | 1,000 | 1 → 1 (BlockChainsaw) |
+| star | 6,560 | 19 → 19 |
+| inducement | 200 | 1 → 1 (TrapDoor) |
+| inducement_same | 20 | 1 → 1 (TrapDoor) |
+| forced | 720 | 7 → 5 (LookIntoMyEyes 2 → 0) |
+| forced2 | 760 | 9 → 5 (LookIntoMyEyes 2 → 0; Tentacles 4 → 1) |
+| options2 | 280 | 5 → 5 |
+
+The game whose Tentacles re-roll is now played (forced2, seed 46064) goes on to a PassBlock
+refusal at a later entry. That is the new forced2 PassBlock OUT.
+
+What is left, ranked (`FFB_FAST_OUT_DETAIL=1`):
+
+- **forced2:**
+  - TrapDoor (seed 46653, `mascot [8, 0]`: the mascot branch).
+  - Tentacles (seed 46408, PASS_BLOCK; mascot, single-die skill or Pro).
+  - EndPassing on `UseReRoll true` (seed 46064).
+  - Jump (seed 46130, star lane).
+  - PassBlock old state (fast-core lane).
+- **inducement:** TrapDoor (seed 40607, `mascot [0, 8]`: the mascot branch again).
+
+So one change, the mascot offer for a non-acting player's roll (Trap Door, Tentacles), would
+clear three OUTs across the sets.
+
+Engine self-play (`--legal-engine-selfplay`, `f1_matchups18`, random): 720 games, 155,505
+decisions, 0 differences, 698 over, 22 class B, 0 class A. This is the same as r7.
+
+Speed (`--speed --verify-fastpath`, lineman v lineman, seeds 1-20). The machine was shared
+with two other lanes' fast-bench runs.
+- apply 290.8 ns, against 230.9 in r7.
+- engine 128,215 ns, against 113,271 in r7.
+- ratio 440.9.
+- fastpath 87.5 %, 0 mismatches.
+- `Position` stays at 4,520 bytes.
+
+Both the engine side and the fast side are slower under the load. LIME and Tentacles add
+nothing to the lineman path.
+
 ## How to reproduce
 
 ```

@@ -410,12 +410,12 @@ mod tests {
         let mut g = a_game();
         let (m, _) = g.parts_mut();
         let mut stack = Stack::new();
-        assert!(stack.push(Entry::new(StepId::LookIntoMyEyes)));
+        assert!(stack.push(Entry::new(StepId::KickTeamMate)));
         *m = Machine::new();
         m.stack = stack;
-        assert!(!crate::rules::ported(StepId::LookIntoMyEyes));
-        assert_eq!(g.run(&mut fx), Status::Unported(StepId::LookIntoMyEyes));
-        assert_eq!(g.status(), Status::Unported(StepId::LookIntoMyEyes));
+        assert!(!crate::rules::ported(StepId::KickTeamMate));
+        assert_eq!(g.run(&mut fx), Status::Unported(StepId::KickTeamMate));
+        assert_eq!(g.status(), Status::Unported(StepId::KickTeamMate));
     }
 
     /// The end of the game is a status with the score; an empty stack before the end is a stop.

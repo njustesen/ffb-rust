@@ -13,13 +13,25 @@
 //! squares updated, back on the square left with the ball he holds; COORDINATE_FROM none, SKIP
 //! and END_PLAYER_ACTION are published. Either way the last defender is restored.
 //!
-//! Unported: a failed roll of a Tentacles player the engine may offer a re-roll
-//! (`shadowing::failed_roll_stands`, after the die), an entry that waits for that re-roll
-//! (`usingTentacles` true), any other command (`SelectPlayer`, which the engine also takes as
-//! an answer, among them), and a dodge or jump without an acting player.
+//! After a failed first roll the Tentacles player is offered a re-roll
+//! (`ask_for_reroll_if_available_for(defender, "TENTACLES")`): a team re-roll, listed for him
+//! only on the re-roll team (in PASS_BLOCK the thrower's team, the one that does not play). The
+//! step records TENTACLES and the source "TRR", keeps `usingTentacles` true and waits. The
+//! answers (`act::USE_RE_ROLL`, `act::DECLINE_RE_ROLL`) run the hook again: a declined offer or
+//! a team re-roll that does not work (`reroll::use_source_of` for the Tentacles player, with
+//! its Loner roll) lets the mover go; else one new d6, whose failure stands.
+//!
+//! Unported: a failed roll whose offer `reroll` does not decide (a single-die re-roll skill of
+//! the Tentacles player, Pro `reroll::pro_available` does not decide, a turn mode `reroll`
+//! does not decide, a Team Mascot of either team), a recorded source that is not the team
+//! re-roll or a use `reroll::use_source_of` does not decide, an entry that holds
+//! `usingTentacles` true without the re-roll state, any other command (`SelectPlayer`, which
+//! the engine also takes as an answer, among them), and a dodge or jump without an acting
+//! player.
 //!
 //! Payload: the success label, the square left (`Coord::pack`, 0 = none), using tentacles
-//! (1 = `Some(true)`). `Entry::phase` [`DECIDED`]: `using_tentacles` is `Some(..)`.
+//! (1 = `Some(true)`), the re-roll state ([`RR`], the `reroll` convention with the step's own
+//! action list [`ACTION_NAMES`]). `Entry::phase` [`DECIDED`]: `using_tentacles` is `Some(..)`.
 
 use crate::acting::set_jumping;
 use crate::board::{is_home_slot, Slot, NO_SLOT};
@@ -28,58 +40,122 @@ use crate::enums::{ParamKey, SkillId};
 use crate::geom::Coord;
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::update_move_squares;
-use crate::reroll::skill_roll_successful;
+use crate::props::prop;
+use crate::reroll::{self, has_unused_skill_with, skill_roll_successful, source, team_offer_any, Offer};
 use crate::rules::{act, Action, Ctx};
 use crate::select::has_ball;
 use crate::stack::Entry;
-use crate::state::{ap, stat};
-use crate::steps::shadowing::failed_roll_stands;
-use crate::steps::{Field, NO_PLAYER};
+use crate::state::{ap, ind, stat, Position};
+use crate::steps::{Field, FieldKind, NO_PLAYER};
 
 pub const GOTO_ON_SUCCESS: usize = 0;
 pub const FROM: usize = 1;
 pub const USING: usize = 2;
+/// The re-roll state (`reroll` convention, shift 0, the actions of [`ACTION_NAMES`]).
+pub const RR: usize = 3;
 
 pub const DECIDED: u8 = 1;
+
+/// The step's re-rolled actions (`re_rolled_actions::java_name`): TENTACLES = 1.
+pub const ACTION_NAMES: &[&str] = &["Tentacles"];
+const TENTACLES: i16 = 1;
 
 pub const FIELDS: &[Field] = &[
     Field::label("gotoLabelOnSuccess", GOTO_ON_SUCCESS),
     Field::square("coordinateFrom", FROM),
     Field::flag("usingTentacles", USING),
+    Field::new("reRolledAction", RR, FieldKind::Names(ACTION_NAMES), 0).plus_one().packed(0, 5),
+    reroll::source_field(RR, 0),
 ];
-pub const UNSET: &[&str] = &["reRolledAction", "reRollSource", "playerIdSingleUseReRoll"];
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
 
-/// `handle_command`: the answer to the Tentacles question (`PlayerChoice` of mode TENTACLES),
-/// then the hook with `using_tentacles` answered.
+/// The offer of `ask_for_reroll_if_available_for(holder, "TENTACLES")` after a failed first
+/// roll. No skill re-rolls the action; the terms are an unused single-die skill of the holder,
+/// Pro (the acting player's only) and the team re-roll or the mascot, listed for a player of
+/// the re-roll team only.
+fn holder_offer(pos: &Position, holder: Slot) -> Offer {
+    if has_unused_skill_with(pos, holder, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
+        return Offer::Unknown;
+    }
+    let Some(pro) = reroll::pro_available(pos, holder) else { return Offer::Unknown };
+    match team_offer_any(pos, holder) {
+        Offer::None if !pro => Offer::None,
+        Offer::Unknown => Offer::Unknown,
+        // The source the prompt carries for the mascot or Pro is not held.
+        _ if pro || (pos.turn[0].inducements | pos.turn[1].inducements) & ind::MASCOT != 0 => Offer::Unknown,
+        _ => Offer::Asked,
+    }
+}
+
+/// `handle_command`: the answer to the Tentacles question (`PlayerChoice` of mode TENTACLES) or
+/// to the re-roll offer, then the hook with `using_tentacles` answered.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    let offered = reroll::action_of(e.p[RR], 0) == TENTACLES;
+    if offered && e.p[USING] != 0 && reroll::answer(&mut e.p[RR], 0, a.kind) {
+        return hook(ctx, e, fx, true);
+    }
     // Only the question `start` raised is answered here: nothing decided yet.
-    if a.kind != act::SHADOW_CHOICE || a.b != 1 || e.p[USING] != 0 || e.phase & DECIDED != 0 {
+    if a.kind != act::SHADOW_CHOICE || a.b != 1 || e.p[USING] != 0 || offered || e.phase & DECIDED != 0 {
         return Flow::Unported;
     }
     let pos = &mut ctx.pos;
-    let mut held = a.a != NO_PLAYER;
+    let held = a.a != NO_PLAYER;
     if held {
         pos.g.last_defender = pos.g.defender;
         pos.g.defender = a.a as Slot;
     }
+    hook(ctx, e, fx, held)
+}
+
+/// The hook with `using_tentacles` decided (`held`: `Some(true)`).
+fn hook<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, mut held: bool) -> Flow {
+    let pos = &mut ctx.pos;
     let (holder, mover) = (pos.g.defender, pos.acting.slot);
     if held && holder != NO_SLOT {
         if mover == NO_SLOT {
             return Flow::Unported;
         }
-        // One d6 against `max(6 - (holder's ST - mover's ST), 2)`; a 6 always, a 1 never.
-        let roll = ctx.dice.d6(RollKind::Other);
-        let st = |s: Slot| pos.players[s as usize].stats[stat::ST] as i32;
-        let minimum = (6 - (st(holder) - st(mover))).max(2);
-        if !skill_roll_successful(roll, minimum) {
-            // The re-roll offer is for the Tentacles player, as for a shadower.
-            if !failed_roll_stands(pos, holder) {
-                return Flow::Unported;
+        let re_rolled = reroll::action_of(e.p[RR], 0) == TENTACLES;
+        let mut roll_it = true;
+        if re_rolled {
+            // The re-roll is the Tentacles player's (his team's).
+            match reroll::source_of(e.p[RR], 0) {
+                source::NONE => roll_it = false,
+                source::TEAM => match reroll::use_source_of(pos, &mut ctx.dice, holder, source::TEAM) {
+                    Some(true) => {}
+                    Some(false) => roll_it = false,
+                    None => return Flow::Unported,
+                },
+                _ => return Flow::Unported,
             }
-            held = false;
+            if !roll_it {
+                held = false;
+            }
+        }
+        if roll_it {
+            // One d6 against `max(6 - (holder's ST - mover's ST), 2)`; a 6 always, a 1 never.
+            let roll = ctx.dice.d6(RollKind::Other);
+            let st = |s: Slot| pos.players[s as usize].stats[stat::ST] as i32;
+            let minimum = (6 - (st(holder) - st(mover))).max(2);
+            if !skill_roll_successful(roll, minimum) {
+                if !re_rolled {
+                    match holder_offer(pos, holder) {
+                        Offer::Unknown => return Flow::Unported,
+                        Offer::Asked => {
+                            e.p[USING] = 1;
+                            reroll::set_action(&mut e.p[RR], 0, TENTACLES);
+                            reroll::set_source(&mut e.p[RR], 0, source::TEAM);
+                            return Flow::Continue;
+                        }
+                        Offer::None => {}
+                    }
+                }
+                held = false;
+            }
         }
     }
     e.phase |= DECIDED;
+    e.p[USING] = held as i16;
     if held {
         // The mover is held: back on the square left, with the ball he holds.
         pos.acting.set_flag(ap::DODGING, false);
@@ -332,6 +408,71 @@ mod tests {
         e.phase = DECIDED;
         assert_eq!(command(&mut c, &mut e, &Action::new(act::SHADOW_CHOICE, 40, 1), &mut fx), Flow::Unported);
         assert_eq!(c.dice.1, 0);
+    }
+
+    /// Dice that show the given rolls in turn.
+    struct Seq(&'static [i32], usize);
+
+    impl Dice for Seq {
+        fn die(&mut self, sides: u32, _kind: RollKind) -> i32 {
+            assert_eq!(sides, 6);
+            self.1 += 1;
+            self.0[self.1 - 1]
+        }
+        fn collections_next_int(&mut self, _bound: i32) -> i32 {
+            unreachable!()
+        }
+        fn main_calls(&self) -> u64 {
+            self.1 as u64
+        }
+    }
+
+    /// [`asked`] inside a pass-block window: the home team blocks (it plays), the mover is its
+    /// pass blocker, and the Tentacles player is on the thrower's team, the re-roll team, with
+    /// one team re-roll.
+    fn in_pass_block(rolls: &'static [i32]) -> Box<Ctx<Seq>> {
+        let c = asked(1, 3, 3);
+        let mut pos = c.pos;
+        pos.g.home_playing = true;
+        pos.g.turn_mode = crate::enums::TurnMode::PassBlock;
+        pos.turn[1].rerolls = 1;
+        Box::new(Ctx { pos, dice: Seq(rolls, 0), path: Path::EMPTY })
+    }
+
+    /// tentacles_behaviour.rs `execute` (:204-224): a failed first roll asks for a re-roll for
+    /// the Tentacles player (`ask_for_reroll_if_available_for(defender, "TENTACLES")`); the step
+    /// records TENTACLES and the team re-roll, keeps `usingTentacles` and waits. Accepted, the
+    /// thrower's team re-roll is spent and the new roll decides; declined
+    /// (step_tentacles.rs `decline_reroll_clears_source`), the mover goes.
+    #[test]
+    fn a_failed_roll_offers_the_tentacles_players_team_re_roll() {
+        const CASES: [(bool, &[i32], bool); 3] = [(true, &[1, 6], true), (true, &[1, 2], false), (false, &[1], false)];
+        for (accept, rolls, held) in CASES {
+            let mut c = in_pass_block(rolls);
+            let mut fx = Box::new(Fx::new());
+            let mut e = entry();
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::SHADOW_CHOICE, 40, 1), &mut fx), Flow::Continue);
+            assert_eq!((e.p[USING], reroll::action_of(e.p[RR], 0), reroll::source_of(e.p[RR], 0)), (1, TENTACLES, source::TEAM));
+            assert_eq!((c.pos.g.defender, c.pos.g.last_defender, c.dice.1), (40, 41, 1));
+            assert_eq!(fx.published(0), None);
+            let kind = if accept { act::USE_RE_ROLL } else { act::DECLINE_RE_ROLL };
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(command(&mut c, &mut e, &Action::new(kind, 0, 0), &mut fx), Flow::Next);
+            assert_eq!(c.dice.1, rolls.len());
+            assert_eq!((c.pos.turn[0].rerolls, c.pos.turn[1].rerolls), (0, if accept { 0 } else { 1 }));
+            assert_eq!(c.pos.board.coord(3), if held { Coord::new(5, 5) } else { Coord::new(6, 5) });
+            assert_eq!(c.pos.acting.flag(ap::HELD_IN_PLACE), held);
+            assert_eq!((c.pos.g.defender, c.pos.g.last_defender), (41, NO_SLOT));
+            assert_eq!(fx.published(2), if held { Some(Param { key: ParamKey::EndPlayerAction, v: 1 }) } else { None });
+        }
+        // Outside the window the Tentacles player is not on the re-roll team: no offer.
+        let mut c = in_pass_block(&[1]);
+        c.pos.g.turn_mode = crate::enums::TurnMode::Regular;
+        assert_eq!(command(&mut c, &mut entry(), &Action::new(act::SHADOW_CHOICE, 40, 1), &mut Fx::new()), Flow::Next);
+        // A Team Mascot is not held.
+        let mut c = in_pass_block(&[1]);
+        c.pos.turn[1].inducements |= ind::MASCOT;
+        assert_eq!(command(&mut c, &mut entry(), &Action::new(act::SHADOW_CHOICE, 40, 1), &mut Fx::new()), Flow::Unported);
     }
 
     #[test]
