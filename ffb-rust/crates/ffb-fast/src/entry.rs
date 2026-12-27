@@ -18,6 +18,8 @@
 //!   Assassin on one player;
 //! - `ignoreFirstArmourBreak`, `preventArmourModifications`,
 //!   `preventDamagingInjuryModifications` (bb2016 cards; no bb2025 skill, roster, star or prayer);
+//! - a keyword that is not held (`keyword::UNHELD`: more custom keywords in the match than
+//!   `keyword::CUSTOMS`; no bb2025 roster or star has a custom keyword);
 //! - a conceded or admin-mode game (`Scalars::end_unheld`): the fast core has no concede
 //!   command, so only a position entered from the engine can hold one.
 
@@ -90,6 +92,9 @@ fn player_gate(p: &PlayerData) -> Option<&'static str> {
     {
         return Some("a bb2016 card property (Lucky Charm and the like)");
     }
+    if (p.keywords | p.get_even | p.animosity) & crate::state::keyword::UNHELD != 0 {
+        return Some("a keyword that is not held (more custom keywords than keyword::CUSTOMS)");
+    }
     None
 }
 
@@ -119,6 +124,18 @@ pub fn assert_refused_at_entry<R: PartialEq + std::fmt::Debug>(release: R, f: im
         let e = r.expect_err("the class-c site was not reached");
         let msg = e.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| e.downcast_ref::<String>().cloned()).unwrap_or_default();
         assert!(msg.contains("refused at entry"), "{msg}");
+    } else {
+        assert_eq!(r.expect("no panic without debug assertions"), release);
+    }
+}
+
+/// For the unit tests of a class-a site (impossible, `debug_assert!(false, ..)` plus the natural
+/// refusal): `f` reaches it. With debug assertions it panics; without, it returns `release`.
+#[cfg(test)]
+pub fn assert_impossible<R: PartialEq + std::fmt::Debug>(release: R, f: impl FnOnce() -> R) {
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    if cfg!(debug_assertions) {
+        assert!(r.is_err(), "the class-a site was not reached");
     } else {
         assert_eq!(r.expect("no panic without debug assertions"), release);
     }

@@ -84,6 +84,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         || Some(Label::from_u8(e.p[GOTO_ON_SUCCESS] as u8)) != success_label
         || Some(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8)) != failure_label
     {
+        // (a) A block has its defender; the block sequence pushes the step with the two
+        // context labels.
+        debug_assert!(false, "a vomit step without the defender or its labels");
         return Flow::Unported;
     }
     let Some(skill) = vomit_skill(&ctx.pos.players[slot as usize]) else { return Flow::Unported };
@@ -343,10 +346,10 @@ mod tests {
         let mut c = ctx(true);
         let mut e = step(true);
         set_param(&mut e, &Param { key: ParamKey::GotoLabelOnFailure, v: Label::END_BLOCKING as i32 });
-        assert_eq!(run(&mut c, &mut e), Flow::Unported);
+        crate::entry::assert_impossible(Flow::Unported, || run(&mut c, &mut e));
         let mut c = ctx(true);
         c.pos.g.defender = NO_SLOT;
-        assert_eq!(run(&mut c, &mut step(true)), Flow::Unported);
+        crate::entry::assert_impossible(Flow::Unported, || run(&mut c, &mut step(true)));
         let mut c = fixed(&[4], 0);
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::ProjectileVomit);

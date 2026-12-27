@@ -136,6 +136,8 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, published: &mut Option<i32>
     if e.p[FLAGS] & (F_END_TURN | F_END_PLAYER_ACTION) != 0 {
         let failure = Label::from_u8(e.p[FAILURE] as u8);
         if failure == Label::None {
+            // (a) `seqs::treacherous` pushes the step with the failure label END_SELECTING.
+            debug_assert!(false, "a star-skill step without its failure label");
             return Flow::Unported;
         }
         mark_skill_used(pos, acting, skill);

@@ -544,6 +544,10 @@ def _has(s, *words):
 CLASS_RULES = [
     ("c", "a gate the entry refuses (`entry::class_c`), debug-asserted at the site",
      lambda s: s.asserted),
+    # (m37 round 4) Class a by construction: the refusal's own branch opens with
+    # `debug_assert!(false, ..)` (the comment above it says why it cannot happen).
+    ("a", "impossible by construction, debug-asserted in the refusal's branch",
+     lambda s: "debug_assert!(false" in s.cond),
     ("a", "dispatch: unported step kind (machine checks `ported` first)",
      lambda s: s.path == "src/steps/mod.rs" and s.fn_name in ("start", "command_bare") and s.cond.startswith("_ =>")),
     ("d", "dispatch: action kind another step reads",
@@ -552,6 +556,9 @@ CLASS_RULES = [
      lambda s: re.search(r"(>=|<)\s*(crate::board::)?(SLOTS|SkillId::COUNT|PlayerAction::COUNT|keyword::COUNT|TEAM_SLOTS)\b|\bNO_SLOT\b|is_none\(\)|valid\(|pair_valid|from_u8|to_word|NO_PLAYER", s.cond) is not None
      and re.search(r"has_(prop|skill)|Unported\(\"", s.cond) is None
      and s.phase == "decision"),
+    # (m37 round 4) `moves::update_move_squares` never errs: its `Result` is kept for the callers.
+    ("a", "`update_move_squares` never errs (moves.rs: nothing is unported)",
+     lambda s: "update_move_squares(" in s.cond and ".is_err()" in s.cond),
     ("a", "a buffer or capacity of the fast state (`is_err` of a capped store)",
      lambda s: re.search(r"\.is_err\(\)|Err\(_\)|overflow|is_full|capacity", s.cond) is not None and not _has(s, "not ported", "unported")),
     ("c", "other edition / not bb2025 / never fielded (said so at the site)",

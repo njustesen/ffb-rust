@@ -177,6 +177,8 @@ pub mod init_bomb {
             ParamKey::GotoLabelOnEnd => e.p[GOTO_ON_END] = p.v as i16,
             ParamKey::CatcherId => {
                 if !put_slot(e, CATCHER, p.v) {
+                    // (a) CATCHER_ID is published by the fast core only: a slot or none.
+                    debug_assert!(false, "CATCHER_ID that is no slot");
                     return Recv::Unknown;
                 }
             }
@@ -279,6 +281,8 @@ pub mod recheck_explode_skill {
             }
             ParamKey::CatcherId => {
                 if !put_slot(e, CATCHER, p.v) {
+                    // (a) CATCHER_ID is published by the fast core only: a slot or none.
+                    debug_assert!(false, "CATCHER_ID that is no slot");
                     return Recv::Unknown;
                 }
             }
@@ -345,6 +349,8 @@ pub mod resolve_bomb {
     /// `set_parameter`; nothing is consumed.
     pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         if p.key == ParamKey::CatcherId && !put_slot(e, CATCHER, p.v) {
+            // (a) CATCHER_ID is published by the fast core only: a slot or none.
+            debug_assert!(false, "CATCHER_ID that is no slot");
             return Recv::Unknown;
         }
         Recv::Pass
@@ -453,6 +459,8 @@ pub mod end_bomb {
             } else if !end_turn && pos.g.allow_move_after_bomb {
                 // The bombardier who may move after a quick bomb moves on.
                 if bomber == NO_SLOT {
+                    // (a) StepPass records the original bombardier at every bomb thrown.
+                    debug_assert!(false, "a bomb ended without its bombardier");
                     return Flow::Unported;
                 }
                 if change_player_action_to_none(pos).is_err() {
@@ -495,6 +503,8 @@ pub mod end_bomb {
         match p.key {
             ParamKey::CatcherId => {
                 if !put_slot(e, CATCHER, p.v) {
+                    // (a) CATCHER_ID is published by the fast core only: a slot or none.
+                    debug_assert!(false, "CATCHER_ID that is no slot");
                     return Recv::Unknown;
                 }
             }
@@ -557,6 +567,9 @@ pub mod all_you_can_eat {
             return Flow::Next;
         }
         if player != ctx.pos.acting.slot {
+            // (a) StepEndBomb pushes the step after the bombardier's own second bomb, with the
+            // acting player back on him.
+            debug_assert!(false, "All You Can Eat for a bombardier who is not the acting player");
             return Flow::Unported;
         }
         let re_rolled = match reroll::answered(&mut ctx.pos, &mut ctx.dice, e.p[RR], 0, ALL_YOU_CAN_EAT) {
@@ -1116,7 +1129,8 @@ mod tests {
         assert_eq!(e, Entry::new(StepId::EndBomb));
         let e = end(&[(ParamKey::CatcherId, 4), (ParamKey::EndTurn, 1), (ParamKey::BombExploded, 1)]);
         assert_eq!(e.p[..2], [5, end_bomb::F_END_TURN | end_bomb::F_EXPLODED]);
-        let mut e = Entry::new(StepId::EndBomb);
-        assert_eq!(end_bomb::set_param(&mut e, &Param { key: ParamKey::CatcherId, v: 200 }), Recv::Unknown);
+        crate::entry::assert_impossible(Recv::Unknown, || {
+            end_bomb::set_param(&mut Entry::new(StepId::EndBomb), &Param { key: ParamKey::CatcherId, v: 200 })
+        });
     }
 }

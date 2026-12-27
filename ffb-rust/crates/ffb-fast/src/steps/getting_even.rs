@@ -65,6 +65,8 @@ pub fn entry(player: Slot, keyword: u8) -> Entry {
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     let (player, kw) = (e.p[PLAYER] - 1, e.p[KEYWORD] - 1);
     if player < 0 || player as usize >= SLOTS || kw < 0 || kw as usize >= keyword::COUNT {
+        // (a) Only `entry` pushes the step, with a player and a held keyword.
+        debug_assert!(false, "a Getting Even step without its player or keyword");
         return Flow::Unported;
     }
     let slot = player as Slot;
@@ -352,7 +354,7 @@ mod tests {
         assert_eq!(e, entry(P, HUMAN));
         // A step without them is not held.
         let mut c = ctx(&[]);
-        assert_eq!(run(&mut c, &mut Entry::new(StepId::GettingEven)), Flow::Unported);
+        crate::entry::assert_impossible(Flow::Unported, || run(&mut c, &mut Entry::new(StepId::GettingEven)));
     }
 
     #[test]

@@ -115,6 +115,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         || Some(Label::from_u8(e.p[GOTO_ON_SUCCESS] as u8)) != kind::context_label(kind::BREATHE_FIRE, ApothecaryMode::Defender)
         || Some(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8)) != kind::context_label(kind::BREATHE_FIRE, ApothecaryMode::Attacker)
     {
+        // (a) Breathe Fire is the one skill with the property; a block has its defender; the
+        // block sequence pushes the step with the two context labels.
+        debug_assert!(false, "a Breathe Fire step without the skill, the defender or its labels");
         return Flow::Unported;
     }
     // The re-roll answer first (the skill mark below does not change what it reads), so that an
@@ -145,7 +148,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     match status_of(e) {
         status::KNOCK_DOWN => Flow::Next,
         status::FAILURE => {
-            let Some(injury) = handle_breathe_fire(ctx, slot, slot, ApothecaryMode::Attacker) else { return Flow::Unported };
+            let Some(injury) = handle_breathe_fire(ctx, slot, slot, ApothecaryMode::Attacker) else {
+                // The ATTACKER mode refuses only Dwarfen Grit and the bb2016 defender properties.
+                debug_assert!(false, "Dwarfen Grit is refused at entry (entry::class_c)");
+                return Flow::Unported;
+            };
             publish(fx, injury, true);
             Flow::Next
         }
@@ -157,6 +164,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             remove_selected_blitz_target(ctx, defender);
             // A Ball and Chain defender takes his own injury instead (`drop_player`).
             if drop_player(ctx, fx, defender, true, ApothecaryMode::Defender).is_err() {
+                // (a) `drop_player` refuses only the mode THROWN_PLAYER.
+                debug_assert!(false, "drop_player refused the DEFENDER mode");
                 return Flow::Unported;
             }
             Flow::Goto(Label::from_u8(e.p[GOTO_ON_SUCCESS] as u8))
@@ -404,10 +413,10 @@ mod tests {
         let mut c = ctx(true);
         let mut e = step(true);
         set_param(&mut e, &Param { key: ParamKey::GotoLabelOnFailure, v: Label::END_BLOCKING as i32 });
-        assert_eq!(run(&mut c, &mut e), Flow::Unported);
+        crate::entry::assert_impossible(Flow::Unported, || run(&mut c, &mut e));
         let mut c = ctx(true);
         c.pos.g.defender = NO_SLOT;
-        assert_eq!(run(&mut c, &mut step(true)), Flow::Unported);
+        crate::entry::assert_impossible(Flow::Unported, || run(&mut c, &mut step(true)));
         // (A Ball and Chain defender's own injury is held, `injury::handle_ball_and_chain`, a
         // niggling injury too.)
     }

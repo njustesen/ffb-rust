@@ -364,7 +364,11 @@ mod tests {
             for e0 in &entries {
                 for &v in &values {
                     let mut e = *e0;
-                    let r = steps::set_param(&mut e, &Param { key, v });
+                    // A debug-asserted (class a) arm panics: the step acts on the key.
+                    let Ok(r) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| steps::set_param(&mut e, &Param { key, v }))) else {
+                        out.push(key);
+                        continue 'key;
+                    };
                     if r != Recv::Pass || e != *e0 {
                         out.push(key);
                         continue 'key;

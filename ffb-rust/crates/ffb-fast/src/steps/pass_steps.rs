@@ -96,11 +96,10 @@ pub mod animosity {
     use crate::enums::{Label, ParamKey, SkillId};
     use crate::injury::is_bomb_turn;
     use crate::machine::{Flow, Fx, Param, Recv};
-    use crate::props::prop;
-    use crate::reroll::{self, action, has_unused_skill_with, source, team_offer_any, Offer};
+    use crate::reroll::{self, action, source, Offer};
     use crate::rules::{Action, Ctx};
     use crate::stack::Entry;
-    use crate::state::{ap, ind, keyword, Position};
+    use crate::state::{ap, keyword, Position};
     use crate::steps::{Field, FieldKind};
 
     pub const GOTO_ON_FAILURE: usize = 0;
@@ -184,7 +183,10 @@ pub mod animosity {
         } else {
             match animosity_exists(pos, e.p[CATCHER]) {
                 Some(v) => do_roll = v,
-                None => return Flow::Unported,
+                None => {
+                    debug_assert!(false, "a keyword that is not held is refused at entry (entry::class_c)");
+                    return Flow::Unported;
+                }
             }
         }
         if do_roll {
@@ -196,24 +198,23 @@ pub mod animosity {
             if roll == 6 || (roll != 1 && roll >= MINIMUM_ROLL) {
                 pos.acting.set_flag(ap::SUFFERING_ANIMOSITY, false);
             } else if !re_rolled {
-                // The offer for the thrower: his unused single-die skill and Pro, then the team
-                // re-roll and the Team Mascot.
-                if thrower == NO_SLOT
-                    || has_unused_skill_with(pos, thrower, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
-                    || pos.players[thrower as usize].has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
-                {
+                // (a) A roll is made for a thrower only (`animosity_exists` is false without
+                // one).
+                if thrower == NO_SLOT {
+                    debug_assert!(false, "animosity: a failed roll without a thrower");
                     return Flow::Unported;
                 }
-                match team_offer_any(pos, thrower) {
+                // The offer for the thrower (`ask_for_reroll_if_available_for`, as StepTrapDoor
+                // asks it): his unused single-die skill, the team re-roll or the Team Mascot,
+                // Pro of the acting player. The step records "TRR"; an accept that names the
+                // skill, the mascot or Pro spends it in `reroll::use_team`.
+                match reroll::other_offer(pos, thrower) {
                     // (a): Unknown is never produced since m37 (every offer is decided).
                     o @ (Offer::None | Offer::Unknown) => {
                         debug_assert!(o != Offer::Unknown, "an undecided offer");
                         pos.acting.set_flag(ap::SUFFERING_ANIMOSITY, true)
                     }
                     Offer::Asked => {
-                        if pos.turn[!pos.g.home_playing as usize].inducements & ind::MASCOT != 0 {
-                            return Flow::Unported;
-                        }
                         reroll::set_action(&mut e.p[RR], 0, action::ANIMOSITY);
                         reroll::set_source(&mut e.p[RR], 0, source::TEAM);
                         return Flow::Continue;
@@ -245,6 +246,8 @@ pub mod animosity {
             ParamKey::GotoLabelOnFailure => e.p[GOTO_ON_FAILURE] = p.v as i16,
             ParamKey::CatcherId => {
                 if !put_slot(e, CATCHER, p.v) {
+                    // (a) CATCHER_ID is published by the fast core only: a slot or none.
+                    debug_assert!(false, "CATCHER_ID that is no slot");
                     return Recv::Unknown;
                 }
             }
@@ -404,7 +407,15 @@ pub mod pass_block {
                 }
                 f
             }
-            None => Flow::Unported,
+            // (a) `window` / `open` / `restore` refuse only what the fast core never makes: a
+            // Squig Rage retirement (`change_player_action_to_none`, refused at entry), a window
+            // that ends without the old turn mode this step stored when it opened it (only
+            // this step sets PASS_BLOCK / DUMP_OFF_PASS_BLOCK), a state word of a player on the
+            // pitch that does not pack (every held state packs).
+            None => {
+                debug_assert!(false, "a pass block window the fast core never makes");
+                Flow::Unported
+            }
         }
     }
 
@@ -555,7 +566,11 @@ pub mod pass_block {
             }
             ParamKey::EndTurn => F_END_TURN,
             ParamKey::EndPlayerAction => F_END_PLAYER_ACTION,
-            ParamKey::PassBlockResume => return Recv::Unknown,
+            // (a) No fast step publishes PASS_BLOCK_RESUME.
+            ParamKey::PassBlockResume => {
+                debug_assert!(false, "PASS_BLOCK_RESUME is never published");
+                return Recv::Unknown;
+            }
             _ => return Recv::Pass,
         };
         e.p[FLAGS] = if p.v != 0 { e.p[FLAGS] | bit } else { e.p[FLAGS] & !bit };
@@ -592,13 +607,16 @@ pub mod dispatch_passing {
     ];
     pub const UNSET: &[&str] = &[];
 
-    /// Unported: no thrower or no thrower action (the engine step waits).
+    /// (a) No thrower or no thrower action (the engine step waits): StepInitPassing sets both
+    /// before the step runs.
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         let pos = &ctx.pos;
         let Some(action) = pos.g.thrower_action else {
+            debug_assert!(false, "a pass dispatched without a thrower action");
             return Flow::Unported;
         };
         if pos.g.thrower == NO_SLOT {
+            debug_assert!(false, "a pass dispatched without a thrower");
             return Flow::Unported;
         }
         let label = |at: usize| Flow::Goto(Label::from_u8(e.p[at] as u8));
@@ -618,6 +636,8 @@ pub mod dispatch_passing {
             ParamKey::GotoLabelOnHandOver => e.p[GOTO_ON_HAND_OVER] = p.v as i16,
             ParamKey::CatcherId => {
                 if !put_slot(e, CATCHER, p.v) {
+                    // (a) CATCHER_ID is published by the fast core only: a slot or none.
+                    debug_assert!(false, "CATCHER_ID that is no slot");
                     return Recv::Unknown;
                 }
             }
@@ -771,16 +791,21 @@ pub mod pass {
     fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let pos = &mut ctx.pos;
         let thrower = pos.g.thrower;
+        // (a) StepInitPassing sets the thrower and his action before the step.
         let Some(thrower_action) = pos.g.thrower_action else {
+            debug_assert!(false, "a pass without a thrower action");
             return Flow::Unported;
         };
         // The acting player's PASS or bomb, or the dump-off of the blocked defender (who is not
-        // on the playing team).
+        // on the playing team). (a) The fast core starts a Pass sequence only so: the acting
+        // player's PASS / THROW_BOMB (InitPassing), the defender's DUMP_OFF (StepDumpOff, the
+        // opposing team's player during the block); the Hail Mary kinds go to StepHailMaryPass.
         let dump_off = thrower_action == PlayerAction::DumpOff;
         if thrower == NO_SLOT
             || !(dump_off || matches!(thrower_action, PlayerAction::Pass | PlayerAction::ThrowBomb) && thrower == pos.acting.slot)
             || dump_off && (thrower == pos.acting.slot || pos.is_active_team(thrower))
         {
+            debug_assert!(false, "a pass the fast core never starts");
             return Flow::Unported;
         }
         let bomb = thrower_action == PlayerAction::ThrowBomb;
@@ -849,7 +874,12 @@ pub mod pass {
                         let r = evaluate_pass(pa, p.has_prop(prop::DONT_DROP_FUMBLES), e.p[ROLL] as i32, d, modifiers);
                         if r == PassOutcome::SavedFumble && safe_pass(e) == SAFE_DECLINED { PassOutcome::Fumble } else { r }
                     }
-                    None => return Flow::Unported,
+                    // (a) bb2025 never makes WILDLY_INACCURATE (the engine's PassMechanic
+                    // returns FUMBLE instead; nothing of the fast core writes it).
+                    None => {
+                        debug_assert!(false, "a WILDLY_INACCURATE pass result");
+                        return Flow::Unported;
+                    }
                 };
                 if modifying_skill(pos, thrower, e.p[ROLL] as i32, d, modifiers, current) {
                     fx.publish(ParamKey::PassingDistance, d);
@@ -901,7 +931,11 @@ pub mod pass {
             match stored_result(pos.g.pass_result) {
                 Some(None) => evaluate_pass(pa, p.has_prop(prop::DONT_DROP_FUMBLES), e.p[ROLL] as i32, d, modifiers),
                 Some(Some(r)) => r,
-                None => return Flow::Unported,
+                // (a) bb2025 never makes WILDLY_INACCURATE (as above).
+                None => {
+                    debug_assert!(false, "a WILDLY_INACCURATE pass result");
+                    return Flow::Unported;
+                }
             }
         };
         let p = &pos.players[thrower as usize];
@@ -1085,7 +1119,11 @@ pub mod pass {
             ParamKey::GotoLabelOnEnd => e.p[GOTO_ON_END] = p.v as i16,
             ParamKey::GotoLabelOnFailure | ParamKey::GotoLabelOnMissedPass => e.p[GOTO_ON_MISSED_PASS] = p.v as i16,
             ParamKey::GotoLabelOnSuccess | ParamKey::GotoLabelOnSavedFumble => e.p[GOTO_ON_SAVED_FUMBLE] = p.v as i16,
-            ParamKey::UsingModifyingSkill => return Recv::Unknown,
+            // (a) No fast step publishes USING_MODIFYING_SKILL to a pass step.
+            ParamKey::UsingModifyingSkill => {
+                debug_assert!(false, "USING_MODIFYING_SKILL is never published to StepPass");
+                return Recv::Unknown;
+            }
             _ => {}
         }
         Recv::Pass
@@ -1180,7 +1218,14 @@ pub mod hail_mary_pass {
         let thrower = pos.g.thrower;
         // The thrower need not be the acting player: a Hail Mary thrower the pass block left
         // in the pass state throws again when the pass blocker's own throw is out of range.
-        if thrower == NO_SLOT || pos.g.thrower_action != Some(PlayerAction::HailMaryPass) {
+        if thrower == NO_SLOT {
+            // (a) StepInitPassing sets the thrower before the sequence.
+            debug_assert!(false, "a Hail Mary pass without a thrower");
+            return Flow::Unported;
+        }
+        if pos.g.thrower_action != Some(PlayerAction::HailMaryPass) {
+            // StepDispatchPassing sends HAIL_MARY_PASS and HAIL_MARY_BOMB here only.
+            debug_assert!(false, "a Hail Mary bomb (Bombardier with Hail Mary Pass) is refused at entry (entry::class_c)");
             return Flow::Unported;
         }
         // The modifying skill (Strong Passing Game): its report, its dialogs, its roll.
@@ -1321,11 +1366,17 @@ pub mod hail_mary_pass {
             ParamKey::GotoLabelOnFailure => e.p[GOTO_ON_FAILURE] = p.v as i16,
             ParamKey::PassResultParam => {
                 if !(0..=3).contains(&p.v) {
+                    // (a) PASS_RESULT is published by the fast core only: a RESULT_* value.
+                    debug_assert!(false, "a PASS_RESULT out of range");
                     return Recv::Unknown;
                 }
                 e.p[RESULT] = p.v as i16 + 1;
             }
-            ParamKey::UsingModifyingSkill => return Recv::Unknown,
+            // (a) No fast step publishes USING_MODIFYING_SKILL to a pass step.
+            ParamKey::UsingModifyingSkill => {
+                debug_assert!(false, "USING_MODIFYING_SKILL is never published to StepHailMaryPass");
+                return Recv::Unknown;
+            }
             _ => {}
         }
         Recv::Pass
@@ -1395,11 +1446,13 @@ pub mod missed_pass {
             None
         };
         if e.p[FROM] == 0 {
-            if pos.g.pass_coordinate.is_none() {
+            // (a) A missed pass has its target square on the pitch (the declared target, kept
+            // by StepPass / StepHailMaryPass).
+            let Some(w) = sq9_word(pos.g.pass_coordinate).filter(|_| pos.g.pass_coordinate.is_some()) else {
+                debug_assert!(false, "a missed pass without a target on the pitch");
                 return Flow::Unported;
-            }
+            };
             e.p[FLAGS] |= DO_ROLL;
-            let Some(w) = sq9_word(pos.g.pass_coordinate) else { return Flow::Unported };
             e.p[FROM] = w;
         }
         let mut start = word_sq9(e.p[FROM]);
@@ -1429,9 +1482,16 @@ pub mod missed_pass {
                 if ((unused && !pos.g.using_blast_it) || pos.g.using_blast_it) && !re_rolling {
                     // The dialog names the thrower's skill; the answer marks the acting player's.
                     if pos.g.thrower != acting {
+                        // (a) With a Hail Mary Pass as the acting player's action he is the
+                        // thrower (only a dump-off throws for another player, in a block).
+                        debug_assert!(false, "a Hail Mary pass thrown by another player");
                         return Flow::Unported;
                     }
-                    let (Some(to), Some(at)) = (sq9_word(end), sq9_word(last_valid)) else { return Flow::Unported };
+                    // (a) `end` is one step from a square on the pitch, `last_valid` on it.
+                    let (Some(to), Some(at)) = (sq9_word(end), sq9_word(last_valid)) else {
+                        debug_assert!(false, "a scatter square further than one step off the pitch");
+                        return Flow::Unported;
+                    };
                     e.p[TO] = to;
                     e.p[LAST_VALID] = at;
                     e.p[FLAGS] |= RE_ROLLING;
@@ -1446,6 +1506,8 @@ pub mod missed_pass {
             e.p[FROM] = sq9_word(start).unwrap_or(-1);
         }
         if last_valid.is_none() {
+            // (a) The loop rolls at least once from the target on the pitch.
+            debug_assert!(false, "a missed pass that never scattered");
             return Flow::Unported;
         }
         pos.g.pass_coordinate = last_valid;
@@ -1645,9 +1707,12 @@ pub mod intercept {
         // A pass that is neither the acting player's PASS or bomb nor a dump-off is not held;
         // the modifiers read the pass state's result.
         let dump_off = pos.g.thrower_action == Some(PlayerAction::DumpOff);
+        // (a) StepPass ran before (the same Pass sequence) and held the same thrower and action
+        // (its own class-a check), and it stores a result whenever the pass is thrown.
         if !(dump_off || matches!(pos.g.thrower_action, Some(PlayerAction::Pass) | Some(PlayerAction::ThrowBomb)) && thrower == pos.acting.slot)
             || pos.g.pass_result == pass_result::NONE
         {
+            debug_assert!(false, "an interception of a pass StepPass did not hold");
             return Flow::Unported;
         }
         // 1121 :218-226, the answer to the rescue dialog: the recorded source re-rolls (the
@@ -1665,7 +1730,11 @@ pub mod intercept {
                         debug_assert!(spent.is_some(), "use_team undecided");
                         spent.unwrap_or(false)
                     }
-                    _ => return Flow::Unported,
+                    // (a) `intercept_1121` records "TRR" only, with the interceptor chosen.
+                    _ => {
+                        debug_assert!(false, "intercept: a re-roll source the step never records");
+                        return Flow::Unported;
+                    }
                 };
             if spent {
                 e.p[STATE] |= USED;
@@ -1702,7 +1771,11 @@ pub mod intercept {
                     return Flow::Next;
                 }
                 Some(false) => {}
-                None => return Flow::Unported,
+                // Only Consummate Professional's optional modifier (`intercept_1121`).
+                None => {
+                    debug_assert!(false, "Consummate Professional is refused at entry (entry::class_c)");
+                    return Flow::Unported;
+                }
             }
             if e.p[STATE] & AWAITING != 0 {
                 return Flow::Continue;
@@ -1744,11 +1817,12 @@ pub mod intercept {
         if e.p[STATE] & USED != 0 {
             return Some(false);
         }
-        if reroll::pro_available(pos, interceptor) != Some(false) {
-            return None;
-        }
-        // No skill re-rolls INTERCEPTION; the dialog names his unused single-die skill.
-        let skill = reroll::unused_single_die_skill(pos, interceptor).ok()?;
+        // (a) Pro is never available in the INTERCEPTION turn mode (`pro_available`: REGULAR,
+        // BLITZ and the bomb turns only), and the interceptor is never the acting player.
+        debug_assert_eq!(reroll::pro_available(pos, interceptor), Some(false), "Pro on the interception dialog");
+        // No skill re-rolls INTERCEPTION; the dialog names his unused single-die skill
+        // (`unused_single_die_skill` is total since m37).
+        let skill = reroll::unused_single_die_skill(pos, interceptor).unwrap_or(None);
         match reroll::team_offer_any(pos, interceptor) {
             // (a): Unknown is never produced since m37 (every offer is decided).
             o @ (Offer::None | Offer::Unknown) if skill.is_none() => {
@@ -2028,6 +2102,8 @@ pub mod resolve_pass {
                 } else if p.v >= 0 && p.v < SLOTS as i32 {
                     p.v as u8 + 1
                 } else {
+                    // (a) CATCHER_ID is published by the fast core only: a slot or none.
+                    debug_assert!(false, "CATCHER_ID that is no slot");
                     return Recv::Unknown;
                 };
                 e.phase = e.phase & !PH_CATCHER | w;
@@ -2038,6 +2114,8 @@ pub mod resolve_pass {
                 } else if p.v >= 0 && p.v < SLOTS as i32 {
                     p.v as i16 + 1
                 } else {
+                    // (a) INTERCEPTOR_ID is published by the fast core only: a slot or none.
+                    debug_assert!(false, "INTERCEPTOR_ID that is no slot");
                     return Recv::Unknown;
                 };
             }
@@ -2099,6 +2177,8 @@ pub mod hand_over {
     /// `set_parameter`; nothing is consumed.
     pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         if p.key == ParamKey::CatcherId && !put_slot(e, CATCHER, p.v) {
+            // (a) CATCHER_ID is published by the fast core only: a slot or none.
+            debug_assert!(false, "CATCHER_ID that is no slot");
             return Recv::Unknown;
         }
         Recv::Pass
@@ -2322,6 +2402,51 @@ mod tests {
         assert_eq!(animosity::command(&mut c, &mut animosity_entry(), &answer(act::USE_RE_ROLL), &mut fx), Flow::Unported);
     }
 
+    /// animosity_behaviour.rs :123-131 (m37 round 4): the offer after a failed first roll is
+    /// `ask_for_reroll_if_available_for` for the thrower, as StepTrapDoor asks it
+    /// (`reroll::other_offer`): the Team Mascot with no team re-roll left, his unused Halfling
+    /// Luck, Pro of the acting thrower each raise it, recorded "TRR"; an accept that names the
+    /// source spends it (`reroll::use_team`) and the roll is made again. No source: no offer.
+    #[test]
+    fn the_failed_animosity_roll_offers_the_mascot_a_single_die_skill_and_pro() {
+        use crate::reroll::named;
+        use crate::state::ind;
+        let rig = |dice: &'static [i32], set: &dyn Fn(&mut Ctx<Fixed>)| {
+            let mut c = fixed(PlayerAction::Pass, dice);
+            c.pos.g.home_playing = true;
+            c.pos.g.turn_mode = TurnMode::Regular;
+            c.pos.turn[0].rerolls = 0;
+            c.pos.players[THROWER as usize].animosity_all = true;
+            set(&mut c);
+            let mut e = animosity_entry();
+            let flow = animosity::start(&mut c, &mut e, &mut Fx::new());
+            (c, e, flow)
+        };
+        let accept = Action::new(act::USE_RE_ROLL, 0, 0);
+        // Nothing to offer: the flag, the failure label.
+        let (c, _, flow) = rig(&[1], &|_| {});
+        assert_eq!((flow, c.pos.acting.flag(ap::SUFFERING_ANIMOSITY)), (Flow::Goto(Label::END_PASSING), true));
+        // The mascot: 4 or more, then the roll again (3 passes).
+        let (mut c, mut e, flow) = rig(&[1, 4, 3], &|c| c.pos.turn[0].inducements = ind::MASCOT);
+        assert_eq!((flow, reroll::source_of(e.p[animosity::RR], 0)), (Flow::Continue, source::TEAM));
+        c.pos.g.named_re_roll = named::TEAM_MASCOT;
+        assert_eq!(animosity::command(&mut c, &mut e, &accept, &mut Fx::new()), Flow::Next);
+        assert_eq!((c.dice.1, c.pos.turn[0].inducements & ind::MASCOT), (3, 0));
+        assert!(!c.pos.acting.flag(ap::SUFFERING_ANIMOSITY));
+        // Halfling Luck: spent, the roll again.
+        let (mut c, mut e, flow) = rig(&[1, 3], &|c| c.pos.players[THROWER as usize].set_skills(skills(&[SkillId::HalflingLuck])));
+        assert_eq!(flow, Flow::Continue);
+        c.pos.g.named_re_roll = named::skill(SkillId::HalflingLuck);
+        assert_eq!(animosity::command(&mut c, &mut e, &accept, &mut Fx::new()), Flow::Next);
+        assert!(c.pos.used[THROWER as usize].has(SkillId::HalflingLuck));
+        assert_eq!(c.dice.1, 2);
+        // Pro of the acting thrower: raised; declined, the flag.
+        let (mut c, mut e, flow) = rig(&[1], &|c| c.pos.players[THROWER as usize].set_skills(skills(&[SkillId::Pro])));
+        assert_eq!(flow, Flow::Continue);
+        assert_eq!(animosity::command(&mut c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut Fx::new()), Flow::Goto(Label::END_PASSING));
+        assert!(c.pos.acting.flag(ap::SUFFERING_ANIMOSITY));
+    }
+
     /// step_pass_block.rs `no_thrower_returns_next`, `bomb_turn_mode_skips_pass_block`, the
     /// hand-over, and a pass with and without a player who is on the ball.
     #[test]
@@ -2356,7 +2481,7 @@ mod tests {
         assert_eq!(pass_block::set_param(&mut e, &Param { key: ParamKey::EndPlayerAction, v: 1 }), Recv::Pass);
         assert_eq!(pass_block::set_param(&mut e, &Param { key: ParamKey::GotoLabelOnEnd, v: Label::END_PASSING as i32 }), Recv::Pass);
         assert_eq!(e.p, [Label::END_PASSING as i16, 3, 0, 0, 0, 0]);
-        assert_eq!(pass_block::set_param(&mut e, &Param { key: ParamKey::PassBlockResume, v: 1 }), Recv::Unknown);
+        crate::entry::assert_impossible(Recv::Unknown, || pass_block::set_param(&mut e, &Param { key: ParamKey::PassBlockResume, v: 1 }));
         // `fresh_instance_does_not_consume_end_turn`; the instance whose window runs does.
         e.p[pass_block::OLD_TURN_MODE] = TurnMode::Regular as i16 + 1;
         assert_eq!(pass_block::set_param(&mut e, &Param { key: ParamKey::EndTurn, v: 1 }), Recv::Consumed);
@@ -2523,12 +2648,14 @@ mod tests {
         ] {
             assert_eq!(dispatch_passing::start(&mut game(a), &mut e, &mut fx), flow, "{a:?}");
         }
+        // (a) No thrower or no thrower action.
         let mut c = game(PlayerAction::Pass);
         c.pos.g.thrower = NO_SLOT;
-        assert_eq!(dispatch_passing::start(&mut c, &mut e, &mut fx), Flow::Unported);
+        crate::entry::assert_impossible(Flow::Unported, || dispatch_passing::start(&mut c, &mut e, &mut fx));
         let mut c = game(PlayerAction::Pass);
         c.pos.g.thrower_action = None;
-        assert_eq!(dispatch_passing::start(&mut c, &mut e, &mut fx), Flow::Unported);
+        let mut e = Entry::new(StepId::DispatchPassing);
+        crate::entry::assert_impossible(Flow::Unported, || dispatch_passing::start(&mut c, &mut e, &mut Fx::new()));
     }
 
     /// step_hand_over.rs `no_catcher_still_returns_next_step` and the adjacent catcher: the
@@ -2724,8 +2851,9 @@ mod tests {
         assert_eq!(published(&fx)[4], (ParamKey::CatchScatterThrowInMode, (mode::SCATTER_BALL - 1) as i32));
         assert_eq!(c.dice.1, 0);
 
-        assert_eq!(pass::start(&mut fixed(PlayerAction::HailMaryBomb, &[]), &mut pass_step(), &mut Fx::new()), Flow::Unported);
-        assert_eq!(pass::set_param(&mut pass_step(), &Param { key: ParamKey::UsingModifyingSkill, v: 1 }), Recv::Unknown);
+        // (a) A pass the fast core never starts here; USING_MODIFYING_SKILL is never published.
+        crate::entry::assert_impossible(Flow::Unported, || pass::start(&mut fixed(PlayerAction::HailMaryBomb, &[]), &mut pass_step(), &mut Fx::new()));
+        crate::entry::assert_impossible(Recv::Unknown, || pass::set_param(&mut pass_step(), &Param { key: ParamKey::UsingModifyingSkill, v: 1 }));
     }
 
     /// step_pass.rs `bomb_action_sets_bomb_moving`, `original_bombardier_is_recorded_except_in_bb2016`
@@ -3172,14 +3300,16 @@ mod tests {
         let e = hmp_step();
         assert_eq!(e.p[hail_mary_pass::GOTO_ON_FAILURE], Label::SCATTER_BALL as i16);
         let mut e = hmp_step();
-        assert_eq!(hail_mary_pass::set_param(&mut e, &Param { key: ParamKey::UsingModifyingSkill, v: 1 }), Recv::Unknown);
+        crate::entry::assert_impossible(Recv::Unknown, || hail_mary_pass::set_param(&mut e, &Param { key: ParamKey::UsingModifyingSkill, v: 1 }));
+        let mut e = hmp_step();
         assert_eq!(hail_mary_pass::set_param(&mut e, &Param { key: ParamKey::PassResultParam, v: 1 }), Recv::Pass);
         assert_eq!(e.p[hail_mary_pass::RESULT], 2);
         let mut c = hmp(&[SkillId::StrongPassingGame], &[4]);
         assert_eq!(hail_mary_pass::start(&mut c, &mut hmp_step(), &mut Fx::new()), Flow::Unported);
+        // A Hail Mary bomb (Bombardier with Hail Mary Pass) is refused at entry.
         let mut c = hmp(&[], &[4]);
-        c.pos.g.thrower_action = Some(PlayerAction::Pass);
-        assert_eq!(hail_mary_pass::start(&mut c, &mut hmp_step(), &mut Fx::new()), Flow::Unported);
+        c.pos.g.thrower_action = Some(PlayerAction::HailMaryBomb);
+        crate::entry::assert_refused_at_entry(Flow::Unported, || hail_mary_pass::start(&mut c, &mut hmp_step(), &mut Fx::new()));
         assert_eq!(c.dice.1, 0);
     }
 
@@ -3207,7 +3337,7 @@ mod tests {
         let mut c = fixed(PlayerAction::HailMaryPass, &[2]);
         c.pos.players[THROWER as usize].set_skills(skills(&[SkillId::BlastIt]));
         c.pos.g.thrower = MATE;
-        assert_eq!(missed_pass::start(&mut c, &mut Entry::new(StepId::MissedPass), &mut Fx::new()), Flow::Unported);
+        crate::entry::assert_impossible(Flow::Unported, || missed_pass::start(&mut c, &mut Entry::new(StepId::MissedPass), &mut Fx::new()));
     }
 
     /// step_missed_pass.rs `handle_command_use_skill_true_sets_do_roll_and_re_rolling` and
@@ -3309,7 +3439,8 @@ mod tests {
         assert_eq!(published(&fx), vec![(ParamKey::InterceptorId, NO_PLAYER as i32)]);
 
         c.pos.board.set_coord(OPP, Coord::new(13, 7));
-        assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        // (a) A pass state without a result (StepPass always stores one).
+        crate::entry::assert_impossible(Flow::Unported, || intercept::start(&mut c, &mut e, &mut Fx::new()));
         // Prone, he cannot intercept; nor behind the thrower.
         c.pos.board.set_state(OPP, PState(PRONE));
         assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Goto(Label::RESOLVE_PASS));
@@ -3408,7 +3539,10 @@ mod tests {
         assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::SELECT_PLAYER, MATE as i16, 0), &mut Fx::new()), Flow::Unported);
         assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut Fx::new()), Flow::Unported);
         assert_eq!((c.pos.g.interceptor_chosen, c.dice.1), (false, 0));
-        assert_eq!(intercept::command(&mut c, &mut e, &Action::new(act::INTERCEPT, 1, 0), &mut Fx::new()), Flow::Unported);
+        // Consummate Professional is refused at entry.
+        crate::entry::assert_refused_at_entry(Flow::Unported, || {
+            intercept::command(&mut c, &mut e, &Action::new(act::INTERCEPT, 1, 0), &mut Fx::new())
+        });
         assert_eq!(c.dice.1, 1);
         // `offerRescue` with Pro (util_server_re_roll.rs `re_roll_properties`: listed only when
         // `is_pro_re_roll_available`, never for a player who is not the acting one): the
@@ -3421,7 +3555,7 @@ mod tests {
         assert_eq!(published(&fx), none);
         assert_eq!(c.dice.1, 1);
         let (mut c, mut e) = intercept_rig(&[], pass_result::NONE);
-        assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        crate::entry::assert_impossible(Flow::Unported, || intercept::start(&mut c, &mut e, &mut Fx::new()));
     }
 
     /// step_intercept.rs `yoink_is_offered_used_once_and_marked_used` (the half with the skill
@@ -3741,7 +3875,7 @@ mod tests {
         let mut fx = Box::new(Fx::new());
         assert_eq!(resolve_pass::start(&mut c, &mut e, &mut fx), Flow::Next);
         assert_ne!(c.pos.g.ball, c.pos.board.coord(OPP));
-        assert_eq!(resolve_pass::set_param(&mut e, &Param { key: ParamKey::InterceptorId, v: 999 }), Recv::Unknown);
+        crate::entry::assert_impossible(Recv::Unknown, || resolve_pass::set_param(&mut e, &Param { key: ParamKey::InterceptorId, v: 999 }));
     }
 
     /// step_pass.rs `a_dump_off_re_roll_never_resolves_the_blockers_pass_skill_at_head`: the
