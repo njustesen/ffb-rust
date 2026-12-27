@@ -656,9 +656,12 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
             // the skill marked used.
             s @ (src::LORD_OF_CHAOS | src::UNSTOPPABLE_MOMENTUM | src::WOODLAND_FURY | src::WORKING_IN_TANDEM) => {
                 let Some(skill) = skill_of_source(s) else { return Flow::Unported };
-                // (The dice count is computed first when it is not set; never so here.)
+                // (The dice count is computed first when it is not set; never so here.) (m37,
+                // class a) A block has an acting player, and the dice were rolled (and counted)
+                // before any re-roll: the dice stay.
                 if slot == NO_SLOT || e.p[NR_OF_DICE] == 0 {
-                    return Flow::Unported;
+                    debug_assert!(false, "BlockRoll re-roll without an acting player or dice");
+                    return Flow::Continue;
                 }
                 match reroll::use_skill(pos, &mut ctx.dice, slot, skill) {
                     None => return Flow::Unported,
@@ -679,18 +682,27 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
             // one die for each index, in order; no index: a fresh roll of all the dice.
             src::SAVAGE_BLOW => {
                 if slot == NO_SLOT || e.p[NR_OF_DICE] == 0 {
-                    return Flow::Unported;
+                    debug_assert!(false, "BlockRoll re-roll without an acting player or dice");
+                    return Flow::Continue;
                 }
                 let Some((count, indexes)) = multi else {
                     // The indexes are not held: decided only when the re-roll cannot work (a
                     // tracked Savage Blow already used: `use_reroll` fails, the dice stay).
+                    // (m37, class a) Only `command`'s USE_MULTI_BLOCK_DICE runs this source with
+                    // its indexes; every other command sets a source of its own or answers with
+                    // the result (which returns above), and no step is pushed above this one, so
+                    // a pass without them is never run in play: a debug assertion, the dice stay.
                     let skill = SkillId::SavageBlow;
                     if !(reroll::tracked(skill) && pos.players[slot as usize].has_skill(skill) && pos.used[slot as usize].has(skill)) {
-                        return Flow::Unported;
+                        debug_assert!(false, "BlockRoll: a Savage Blow pass without its dice indexes");
+                        return Flow::Continue;
                     }
                     return match reroll::use_skill(pos, &mut ctx.dice, slot, skill) {
                         Some(false) => Flow::Continue,
-                        _ => Flow::Unported,
+                        _ => {
+                            debug_assert!(false, "BlockRoll: a Savage Blow pass without its dice indexes");
+                            Flow::Continue
+                        }
                     };
                 };
                 // The skill the arm marks, looked up before anything changes.
@@ -737,7 +749,8 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
             },
             src::BRAWLER => {
                 if slot == NO_SLOT {
-                    return Flow::Unported;
+                    debug_assert!(false, "BlockRoll re-roll without an acting player or dice");
+                    return Flow::Continue;
                 }
                 // The skill the Brawler arm marks, looked up before anything changes.
                 let Some(marked) = reroll::only_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_BOTH_DOWN) else {
@@ -760,7 +773,8 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
             // then `handle_implicit_reroll_index(Skull)`.
             src::HATRED => {
                 if slot == NO_SLOT {
-                    return Flow::Unported;
+                    debug_assert!(false, "BlockRoll re-roll without an acting player or dice");
+                    return Flow::Continue;
                 }
                 match reroll::use_skill(pos, &mut ctx.dice, slot, SkillId::Hatred) {
                     None => return Flow::Unported,
@@ -772,7 +786,8 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
             }
             src::PRO => {
                 if slot == NO_SLOT {
-                    return Flow::Unported;
+                    debug_assert!(false, "BlockRoll re-roll without an acting player or dice");
+                    return Flow::Continue;
                 }
                 let Some(marked) = reroll::only_skill_with(pos, slot, prop::CAN_REROLL_ONCE_PER_TURN) else {
                     return Flow::Unported;
@@ -792,7 +807,12 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
                 }
                 return Flow::Continue;
             }
-            _ => return Flow::Unported,
+            // (m37, class a) `command` sets only the sources above (TEAM to HATRED): a stored
+            // value past them is a debug assertion; the dice stay.
+            _ => {
+                debug_assert!(false, "BlockRoll: re-roll source {}", source(e.p[STATE]));
+                return Flow::Continue;
+            }
         };
         if !consumed {
             return Flow::Continue;
@@ -1258,13 +1278,19 @@ mod tests {
         } else {
             assert_eq!((c.dice.calls, e.p[BLOCK_ROLL]), (2, rolled));
         }
-        // A step loaded with a source this step does not name is not run.
+    }
+
+    /// (m37, class a) A source this step does not name is never stored (`command` sets the
+    /// named ones, the bridge loads `reRollSource` by name): a debug assertion.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "re-roll source")]
+    fn an_unnamed_source_is_a_debug_assertion() {
         let mut c = game();
         let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 1).with(BLOCK_ROLL, 3);
         reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::BLOCK);
         set_source(&mut e.p[STATE], src::HATRED + 1);
-        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Unported);
-        assert_eq!(c.dice.calls, 0);
+        start(&mut c, &mut e, &mut Box::new(Fx::new()));
     }
 
     /// engine: step_block_roll.rs::hatred_finds_skull_die_and_rerolls_it,
@@ -1493,13 +1519,12 @@ mod tests {
         assert_eq!(state(&e), (action::BLOCK, src::SAVAGE_BLOW));
         assert!(c.pos.acting.used_skills.has(SkillId::SavageBlow));
         assert_eq!(SOURCE_NAMES[src::SAVAGE_BLOW as usize - 1], "Savage Blow");
-        // A later pass with the source: decided only when the tracked skill is used up.
-        let mut again = e;
-        let flow = start(&mut c, &mut again, &mut fx);
+        // A later pass with the source (never run in play, m37 class a): with the tracked skill
+        // used up the re-roll fails and the dice stay.
         if reroll::tracked(SkillId::SavageBlow) {
+            let mut again = e;
+            let flow = start(&mut c, &mut again, &mut fx);
             assert_eq!((flow, again.p[BLOCK_ROLL], c.dice.calls), (Flow::Continue, e.p[BLOCK_ROLL], 2));
-        } else {
-            assert_eq!(flow, Flow::Unported);
         }
         // No index: all the dice afresh.
         let mut c = game();

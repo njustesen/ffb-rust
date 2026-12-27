@@ -203,8 +203,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         && pos.g.thrower != NO_SLOT
         && pos.g.thrower == pos.acting.slot;
     if e.p[END_PLAYER_ACTION] == 0 && thrower_passing {
-        // `Pass::build_sequence`
-        return Flow::Unported;
+        // `Pass::build_sequence` with the pass coordinate (m37; step_end_feeding.rs :143-155):
+        // a PASS_MOVE or HAND_OVER_MOVE that Take Root turned into its pass (take_root.rs).
+        seqs::pass(fx, &seqs::PassParams { target_coordinate: pos.g.pass_coordinate });
+        return Flow::Next;
     }
 
     if pass_block || mode == TurnMode::KickoffReturn {
@@ -595,10 +597,11 @@ mod tests {
         assert!(!check_touchdown(&game().pos));
     }
 
-    /// `execute_step`: a thrower that moved first throws next (not ported); with
-    /// END_PLAYER_ACTION, or when the thrower is another player, the action ends.
+    /// `execute_step`: a thrower that moved first throws next (the Pass sequence with the pass
+    /// coordinate, m37); with END_PLAYER_ACTION, or when the thrower is another player, the
+    /// action ends.
     #[test]
-    fn a_thrower_that_moved_first_is_unported() {
+    fn a_thrower_that_moved_first_throws() {
         let thrower = |slot: Slot| {
             let mut c = game();
             acting(&mut c);
@@ -606,7 +609,18 @@ mod tests {
             c.pos.g.thrower_action = Some(PlayerAction::Pass);
             c
         };
-        assert_eq!(run(&mut thrower(H1), &mut step(false, false, false)).0, Flow::Unported);
+        for (action, target) in [(PlayerAction::Pass, Coord::new(9, 7)), (PlayerAction::HandOver, Coord::NONE)] {
+            let mut c = thrower(H1);
+            c.pos.g.thrower_action = Some(action);
+            c.pos.g.pass_coordinate = target;
+            let acting_before = c.pos.acting;
+            let (flow, pushed) = run(&mut c, &mut step(false, false, false));
+            assert_eq!(flow, Flow::Next);
+            let mut fx = Box::new(Fx::new());
+            seqs::pass(&mut fx, &seqs::PassParams { target_coordinate: target });
+            assert_eq!(pushed, fx.pushed().to_vec());
+            assert_eq!(c.pos.acting, acting_before, "the acting player stays");
+        }
         let (flow, pushed) = run(&mut thrower(H1), &mut step(true, false, false));
         assert_eq!((flow, pushed[0].step), (Flow::Next, StepId::InitSelecting));
         let (flow, pushed) = run(&mut thrower(H2), &mut step(false, false, false));

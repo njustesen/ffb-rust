@@ -18,6 +18,9 @@
 //!   `inducementBretonnianPastriesMax`.)
 //! - `rookies2`: the purchase buys two Riotous Rookies (one more when the agent bought one) when
 //!   offered and paid for.
+//! - `bloodlust` (m37): the answer to the Blood Lust action-change dialog is "change" (the
+//!   agents keep the declared action), so the alternate action reaches StepEndSelecting /
+//!   StepEndBlocking. A new name: the lines without it are unchanged, so [`VERSION`] stays.
 //!
 //! This file is not part of the cache keys: the games it changes are named by their option,
 //! whose [`VERSION`] moves when a rewrite changes.
@@ -38,6 +41,7 @@ pub mod force {
     pub const BUGMAN: u32 = 2;
     pub const PASTRIES: u32 = 4;
     pub const ROOKIES2: u32 = 8;
+    pub const BLOODLUST: u32 = 16;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -64,6 +68,7 @@ pub fn forces(spec: &GameSpec) -> u32 {
                 "bugman" => force::BUGMAN,
                 "pastries" => force::PASTRIES,
                 "rookies2" => force::ROOKIES2,
+                "bloodlust" => force::BLOODLUST,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
             };
         }
@@ -113,6 +118,7 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
         EngineAction::WizardSpell { spell: WizardSpellChoice::Fireball, coord } if f & force::ZAP != 0 => {
             EngineAction::WizardSpell { spell: WizardSpellChoice::Zap, coord }
         }
+        EngineAction::BloodlustAction { change: false } if f & force::BLOODLUST != 0 => EngineAction::BloodlustAction { change: true },
         EngineAction::BuyInducements {
             home,
             mut purchases,

@@ -14,10 +14,12 @@
 //!   twice). The Vicious Vines action forces "no" as a pinned attacker does (12-26);
 //! - a defender who has one of the two properties without the skill Fend / Taunt, or no state
 //!   on the pitch, or Fend without an old defender state;
-//! - a Taunt answer "yes" that the step can no longer use (the engine waits without a dialog);
 //! - an attacker who moves randomly and has Squig Rage while no choice is held (the Squig Rage
 //!   rule of the forced follow-up; a Ball & Chain player without it is played as any other);
 //! - any command but the follow-up choice.
+//!
+//! A Taunt answer "yes" that the step can no longer use (the engine waits without a dialog) is
+//! never so (m37, class a): a debug assertion, and the wait.
 //!
 //! Left out (no state a rule reads): the track number of a blitz, the sound, the reports.
 //!
@@ -164,8 +166,11 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, answered: Opti
         }
         if forced.is_none() {
             if using_taunt == 2 {
-                // The engine waits here without a dialog.
-                return Flow::Unported;
+                // The engine waits here without a dialog. (m37, class a) "Taunt used" is set
+                // only by the answer to the Taunt question, which is asked in the branch above
+                // that then forces the follow-up; a debug assertion, and the wait.
+                debug_assert!(false, "Followup: Taunt used without the follow-up forced");
+                return Flow::Continue;
             }
             e.p[USING_FEND] = using_fend;
             e.p[USING_TAUNT] = using_taunt;

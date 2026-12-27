@@ -31,6 +31,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::PickMeUp
         | StepId::PlaceCarriedPlayer
         | StepId::ResetFumblerooskie
+        | StepId::ResetToMove
         | StepId::SetDefender
         | StepId::Touchback
         | StepId::Weather

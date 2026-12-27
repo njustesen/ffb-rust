@@ -18,4 +18,12 @@ src/steps/end_feeding.rs	remove_tracked_effects	a tracked skill enhancement in a
 src/steps/end_turn.rs	ask_for_secret_weapon_bribes	bribes that are not the one inducement	b	bribes held as something other than the one Bribes inducement (the inducement set's representation)
 src/steps/end_turn.rs	use_secret_weapon_bribes	bribes that are not the one inducement	b	the same
 src/steps/end_turn.rs	argue_the_call	argue the call with several inducements of a usage	b	Argue the Call with several inducements of one usage
+src/steps/end_turn.rs	rest	drive_end && !drive_end_is_held	b	m37: the drive-end parts not held (unzap tables, the end of a conceded / admin game, a half ending outside REGULAR without a touchdown, the partner property when a player is hurt, the fallback once-per-half skills)
+src/steps/end_turn.rs	finish	Ok(true) => return if store(e, s)	b	m37: more than three argued / failed-bribe players of a team (the payload set holds three)
+src/steps/end_turn.rs	finish	update_player_state_dependent_properties	b	m37: the state-dependent properties of a partner at the half's start (the same as injury.rs's partner rows)
+src/steps/end_feeding.rs	change_player_action_to_none	squig rage retire	c	m37: Squig Rage is in no bb2025 roster or star (refuse at entry: skill Squig Rage)
+src/steps/end_selecting.rs	dispatch_player_action	PlayerAction::HailMaryBomb	c	m37: a player with Bombardier and Hail Mary Pass; no bb2025 roster or star has both (refuse at entry)
+src/steps/end_selecting.rs	dispatch_player_action	PlayerAction::SquigRage	c	m37: Squig Rage is in no bb2025 roster or star (refuse at entry: skill Squig Rage)
+src/steps/end_blocking.rs	run	{ return Flow::Unported;	b	m37: a block whose action is not listed (KickEmBlitz, StandUpBlitz, FuriousOutburst and the other block-capable actions the engine ends generically), or no acting player
+src/steps/followup.rs	execute	REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION	c	m37: Squig Rage is in no bb2025 roster or star (refuse at entry: skill Squig Rage)
 src/steps/mod.rs	set_param	opaque_receiver	a	a parameter delivered to an unported kind: the machine halts before such a kind runs, and no ported kind pushes one (UNPORTED_SITES "Step kinds")

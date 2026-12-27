@@ -17,7 +17,8 @@
 //! ignores Tackle when blocked dodges all the same. The pushback comes after the defender's
 //! new state; with Strip Ball it knocks the ball loose (see `init_pushback`).
 //!
-//! Unported: no result (the engine step would wait without a question).
+//! No result (the engine step would wait without a question) is never so in play (m37, class
+//! a): a debug assertion, and the wait.
 //!
 //! Not carried: the pushback squares of the field model, which `init_pushback` clears (see
 //! `steps/pushback.rs`), and the report.
@@ -123,8 +124,11 @@ pub(crate) fn init_pushback(pos: &Position, fx: &mut Fx) {
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
+    // (m37, class a) BlockRoll (and the multiple block) publishes the result before this step
+    // runs; without one the engine waits (`None => cont`): a debug assertion, and the wait.
     if e.p[BLOCK_RESULT] == 0 {
-        return Flow::Unported;
+        debug_assert!(false, "BlockChoice without a block result");
+        return Flow::Continue;
     }
     let old_state = word_state(e.p[OLD_DEFENDER_STATE]);
     let pushback = Label::from_u8(e.p[GOTO_ON_PUSHBACK] as u8);
@@ -194,18 +198,26 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             init_pushback(pos, fx);
             Flow::Goto(pushback)
         }
-        _ => Flow::Unported,
+        // (m37, class a) `set_param` holds the five results only.
+        _ => {
+            debug_assert!(false, "BlockChoice: result {}", e.p[BLOCK_RESULT]);
+            Flow::Next
+        }
     }
 }
 
 /// `set_parameter`; nothing is consumed.
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     let fits = match p.key {
+        // (m37, class a) The publishers (block_roll.rs, multi_block.rs) send a result of the
+        // dice or none; another value is a debug assertion (off in the unit tests, whose
+        // interest probe sends every value) and held as none.
         ParamKey::BlockResult => {
-            if p.v < -1 || p.v > result::POW {
-                return Recv::Unknown;
+            let ok = (-1..=result::POW).contains(&p.v);
+            if !cfg!(test) {
+                debug_assert!(ok, "BlockChoice: BLOCK_RESULT {}", p.v);
             }
-            e.p[BLOCK_RESULT] = p.v as i16 + 1;
+            e.p[BLOCK_RESULT] = if ok { p.v as i16 + 1 } else { 0 };
             true
         }
         // The dice are not held.
@@ -420,13 +432,16 @@ mod tests {
         assert_eq!(run(&mut c, &mut step(result::POW)), (Flow::Goto(Label::PUSHBACK), loose.to_vec()));
     }
 
-    /// A step without a result is unported.
+    /// `no_block_result_stays_cont` (m37, class a: never so in play, a debug assertion): a step
+    /// without a result waits.
     #[test]
-    fn the_unported_branches_change_nothing() {
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "without a block result")]
+    fn a_step_without_a_result_is_a_debug_assertion() {
         let mut c = game();
         let mut e = step(result::POW);
         assert_eq!(give(&mut e, ParamKey::BlockResult, -1), Recv::Pass);
-        assert_eq!(run(&mut c, &mut e).0, Flow::Unported);
+        run(&mut c, &mut e);
     }
 
     /// `set_parameter_*`: stored, none consumed; the report word packs as the table says.
@@ -442,7 +457,9 @@ mod tests {
         assert_eq!(e.p[REPORT], 0b101 | 1 << 3 | 1 << 6 | 1 << 7 | 3 << 8);
         assert_eq!(give(&mut e, ParamKey::BlockRollId, 128), Recv::Unknown);
         assert_eq!(give(&mut e, ParamKey::NrOfDice, 4), Recv::Unknown);
-        assert_eq!(give(&mut e, ParamKey::BlockResult, 5), Recv::Unknown);
+        // (m37, class a) A result out of range is held as none.
+        assert_eq!(give(&mut e, ParamKey::BlockResult, 5), Recv::Pass);
+        assert_eq!(e.p[BLOCK_RESULT], 0);
         assert_eq!(give(&mut e, ParamKey::EndTurn, 1), Recv::Pass);
     }
 }

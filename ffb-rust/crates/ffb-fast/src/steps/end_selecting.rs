@@ -13,9 +13,10 @@
 //! persistence update, the Wisdom step over it); RAIDING_PARTY (the same Select sequence, the
 //! RaidingParty sequence over it).
 //!
-//! Unported, each at its branch: every other action (their generators are not there); a
-//! dispatched BLITZ or BLOCK under Blood Lust; clearing the multi-block targets while a player is marked as one (the lists are not
-//! carried).
+//! m37: the action the Blood Lust dialog changed to (`bloodlust_action`, held since m37) is
+//! dispatched under Blood Lust as the engine does. Refused (class c, at entry): HAIL_MARY_BOMB
+//! and SQUIG_RAGE. Every other action is one the engine step panics on (class a). Clearing the
+//! multi-block targets changes nothing in play (`clear_multi_block_targets`).
 //!
 //! Also ported: THROW_TEAM_MATE and KICK_TEAM_MATE (the ThrowTeamMate sequence, kicked for a
 //! kick or a held IS_KICKED_PLAYER). The `kicked` field has no key in the engine step's JSON: it
@@ -35,8 +36,9 @@
 //! Payload: end turn, end player action with the gaze victim (the Move and BlitzMove sequences
 //! get it with the parameters; Blood Lust forgets it for a GAZE), the action to dispatch, the
 //! move word, the number of dice (stored and never read, as in the engine), check forgo. The
-//! other fields of the engine step without a word have their parameters taken (consumed) only
-//! with the value the field already has, any other value answers `Recv::Unknown`.
+//! other fields of the engine step without a word have their parameters taken (consumed); the
+//! fast core publishes them with the value the field already has only (m37: a debug assertion
+//! checks it, and a value out of a word's range is a debug assertion too).
 
 use crate::board::{Slot, NO_SLOT, SLOTS};
 use crate::dice::Dice;
@@ -44,7 +46,6 @@ use crate::enums::{ParamKey, PlayerAction, SkillId};
 use crate::geom::Coord;
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::is_moving;
-use crate::pstate::{BIT_SELECTED_BLOCK_TARGET, BIT_SELECTED_STAB_TARGET};
 use crate::rules::Ctx;
 use crate::select::change_player_action;
 use crate::seqs;
@@ -58,6 +59,21 @@ pub const END_TURN: usize = 0;
 const F_END_TURN: i16 = 1;
 const KEG_TARGET_SHIFT: u8 = 1;
 const KEG_TARGET_MASK: i16 = 0x7f << KEG_TARGET_SHIFT;
+
+/// Bits 8 to 14 of the END_TURN word: `bloodlust_action` (BLOOD_LUST_ACTION, the JSON's
+/// `playerAction`), the `PlayerAction` discriminant + 1, 0 = none (m37).
+const BLOODLUST_SHIFT: u8 = 8;
+const BLOODLUST_MASK: i16 = 0x7f << BLOODLUST_SHIFT;
+
+/// `bloodlust_action`.
+fn bloodlust_of(e: &Entry) -> Option<PlayerAction> {
+    let w = (e.p[END_TURN] & BLOODLUST_MASK) >> BLOODLUST_SHIFT;
+    if w >= 1 && w as usize <= PlayerAction::COUNT {
+        Some(PlayerAction::from_u8((w - 1) as u8))
+    } else {
+        None
+    }
+}
 
 /// `target_player_id`, `NO_SLOT` for none.
 fn keg_target_of(e: &Entry) -> Slot {
@@ -212,6 +228,7 @@ pub const DISPATCH_NAMES: &[&str] = &[
 pub const FIELDS: &[Field] = &[
     Field::bit("endTurn", END_TURN, 0),
     Field::new("targetPlayerId", END_TURN, FieldKind::Player, 0).plus_one().packed(KEG_TARGET_SHIFT, 7),
+    Field::new("playerAction", END_TURN, FieldKind::Names(DISPATCH_NAMES), 0).packed(BLOODLUST_SHIFT, 7),
     Field::bit("endPlayerAction", END_PLAYER_ACTION, 0),
     Field::new("gazeVictimId", END_PLAYER_ACTION, FieldKind::Player, 0).plus_one().packed(GAZE_SHIFT, 7),
     Field::new("dispatchPlayerAction", DISPATCH, FieldKind::Names(DISPATCH_NAMES), 0).packed(0, 7),
@@ -232,7 +249,6 @@ pub const UNSET: &[&str] = &[
     "hailMaryPass",
     "kickedPlayerId",
     "selectedBlockTargets",
-    "playerAction",
 ];
 
 /// The payload word of a dispatch action.
@@ -267,19 +283,15 @@ pub fn multi_block_targets(e: &Entry) -> i16 {
     ((e.p[MOVE] as u16) >> 1) as i16
 }
 
-/// `FieldModel::clear_multi_block_targets`. The target lists are not carried; with no player
-/// marked as a stab or block target there is nothing of them in the position. `false`: a
-/// player is marked, and the lists would say whose mark goes.
-fn clear_multi_block_targets(pos: &Position) -> bool {
-    let mut s = 0;
-    while s < SLOTS {
-        if pos.board.state(s as Slot).is_some_and(|ps| ps.has_bit(BIT_SELECTED_STAB_TARGET | BIT_SELECTED_BLOCK_TARGET)) {
-            return false;
-        }
-        s += 1;
-    }
-    true
-}
+/// `FieldModel::clear_multi_block_targets` (m37, class a): it unmarks the players of the
+/// field model's `multi_block_targets` list and empties the list and its two coordinate sets.
+/// In the engine that list is filled by `FieldModel::add_multi_block_target` only, which no
+/// engine step calls (its one caller is a unit test of `server_util_player.rs`), and the two
+/// coordinate sets are filled by that function only; so the clear changes nothing in play. A
+/// stab mark Furious Outburst set (`step_first_move_furious_outburst.rs`, straight on the state,
+/// not in the list) stays, as in the engine. Nothing to do.
+#[inline]
+fn clear_multi_block_targets(_pos: &Position) {}
 
 /// `UtilPlayer::can_gaze` (BB2025): the player's skill with `inflictsConfusion` (Hypnotic Gaze
 /// is the only one, in every edition) is not marked used on the player, and the player is
@@ -324,16 +336,27 @@ fn move_params(e: &Entry, path: &crate::geom::Path, with_param: bool) -> seqs::M
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[END_TURN] & F_END_TURN != 0 || e.p[END_PLAYER_ACTION] & F_END_PLAYER_ACTION != 0 {
-        if !clear_multi_block_targets(&ctx.pos) {
-            return Flow::Unported;
-        }
+        clear_multi_block_targets(&ctx.pos);
         seqs::end_player_action(fx, &end_params(e));
         return Flow::Next;
     }
     let dispatch = dispatch_of(e);
     if ctx.pos.acting.flag(ap::SUFFERING_BLOOD_LUST) {
-        // `bloodlust_action` is never held: the step dispatches its own action with the
-        // parameters, or the acting player's without.
+        // The action the Blood Lust dialog changed to (m37): it is dispatched, with the
+        // parameters only when it is not a moving action; MOVE changes the player action first
+        // (not jumping).
+        if let Some(bl) = bloodlust_of(e) {
+            if bl == PlayerAction::Move {
+                let pos = &mut ctx.pos;
+                let slot = pos.acting.slot;
+                if slot != NO_SLOT && change_player_action(pos, slot, PlayerAction::Move, false).is_err() {
+                    return Flow::Unported;
+                }
+            }
+            return dispatch_player_action(ctx, e, fx, bl, !is_moving(bl));
+        }
+        // Without one the step dispatches its own action with the parameters, or the acting
+        // player's without.
         return match dispatch {
             // BLITZ: the player action changes to it first. GAZE: the gaze victim is forgotten.
             Some(dpa) => {
@@ -380,9 +403,7 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
     let slot = pos.acting.slot;
     let pinned = slot != NO_SLOT && pos.board.state(slot).is_some_and(|ps| ps.is_pinned());
     if action == PlayerAction::Move && pinned && can_gaze(pos, slot) {
-        if !clear_multi_block_targets(pos) {
-            return Flow::Unported;
-        }
+        clear_multi_block_targets(pos);
         seqs::select(fx, &seqs::SelectParams { update_persistence: false, is_blitz_move: false });
         return Flow::Next;
     }
@@ -538,8 +559,11 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
                     continue;
                 }
                 if let Some(st) = pos.board.state(t) {
-                    let Some(word) = crate::pstate::PState::to_word(st.0 as i32) else { return Flow::Unported };
-                    *w = word;
+                    // (m37, class a) A board state holds a base up to 0x15 and the flag bits
+                    // 0x100 to 0x40000 only (pstate.rs), which the word holds.
+                    let word = crate::pstate::PState::to_word(st.0 as i32);
+                    debug_assert!(word.is_some(), "a board state the word cannot hold: {:#x}", st.0);
+                    *w = word.unwrap_or(0);
                 }
             }
             seqs::multi_block(fx, targets, states);
@@ -556,16 +580,48 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             seqs::furious_outburst(fx);
             Flow::Next
         }
-        _ => Flow::Unported,
+        // (m37, class c) The Pass sequence of a HAIL_MARY_BOMB: its pass steps are not ported
+        // (pass_steps.rs). Gated by a player with Bombardier and Hail Mary Pass, which no bb2025
+        // roster or star fields (only an advance could make one): refused at entry.
+        PlayerAction::HailMaryBomb => Flow::Unported,
+        // (m37, class c) The Select and SquigRage sequences of SQUIG_RAGE: the skill is in no
+        // roster of the data: refused at entry.
+        PlayerAction::SquigRage => Flow::Unported,
+        // (m37, class a) Every other action: the engine step panics ("Unhandled player action",
+        // Java's IllegalStateException), so no game reaches it. The end of the action stands in.
+        _ => {
+            debug_assert!(false, "EndSelecting dispatches {action:?}, which the engine does not handle");
+            end_action(fx)
+        }
     }
 }
 
-/// A parameter of a field without a payload word: taken when it leaves the field as it is.
+/// A debug assertion on a received parameter (m37). Off in the unit tests: `interest.rs` probes
+/// every key with any value to find the keys a kind takes.
+macro_rules! recv_assert {
+    ($($t:tt)*) => {
+        if !cfg!(test) {
+            debug_assert!($($t)*);
+        }
+    };
+}
+
+/// A parameter of a field without a payload word: taken; the field keeps its value (m37,
+/// class a: KICKED_PLAYER_ID and HAIL_MARY_PASS have no fast publisher, BALL_AND_CHAIN_RR_SETTING
+/// is published as NONE only, `seqs::move_`).
 fn unheld(unchanged: bool) -> Recv {
-    if unchanged {
-        Recv::Consumed
+    recv_assert!(unchanged, "EndSelecting: a value for a field without a payload word");
+    Recv::Consumed
+}
+
+/// `slot + 1` of a player-id parameter, 0 for none (m37, class a: every fast publisher sends a
+/// slot or `NO_PLAYER`); anything else is taken as none.
+fn player_word(v: i32) -> i16 {
+    if v >= 0 && v < SLOTS as i32 {
+        v as i16 + 1
     } else {
-        Recv::Unknown
+        recv_assert!(v == NO_PLAYER as i32, "a player id out of range: {v}");
+        0
     }
 }
 
@@ -587,37 +643,28 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         }
         // `gaze_victim_id`, slot + 1 above the end of the action.
         ParamKey::GazeVictimId => {
-            if p.v == NO_PLAYER as i32 {
-                set_gaze_victim(e, NO_SLOT);
-            } else if p.v >= 0 && p.v < SLOTS as i32 {
-                set_gaze_victim(e, p.v as Slot);
-            } else {
-                return Recv::Unknown;
-            }
+            let w = player_word(p.v);
+            set_gaze_victim(e, if w == 0 { NO_SLOT } else { (w - 1) as Slot });
         }
         ParamKey::CheckForgo => e.p[CHECK_FORGO] = e.p[CHECK_FORGO] & !F_CHECK_FORGO | (p.v != 0) as i16,
         ParamKey::ThrownPlayerId => {
-            let w = if p.v == NO_PLAYER as i32 {
-                0
-            } else if p.v >= 0 && p.v < SLOTS as i32 {
-                p.v as i16 + 1
-            } else {
-                return Recv::Unknown;
-            };
+            let w = player_word(p.v);
             e.p[CHECK_FORGO] = e.p[CHECK_FORGO] & !THROWN_MASK | w << THROWN_SHIFT;
         }
         ParamKey::DispatchPlayerAction => {
-            // The block targets of a MULTIPLE_BLOCK share the MOVE word with the move start.
+            // The block targets of a MULTIPLE_BLOCK share the MOVE word with the move start
+            // (m37, class a: one command's parameters reach the step, and InitSelecting's
+            // MULTI_BLOCK publishes no move start; the fast publishers send an action or NONE).
             let to_multi = p.v == PlayerAction::MultipleBlock as i32;
-            if (to_multi || dispatch_of(e) == Some(PlayerAction::MultipleBlock)) && e.p[MOVE] >> 1 != 0 {
-                return Recv::Unknown;
-            }
-            if p.v == NONE as i32 {
-                e.p[DISPATCH] &= !DISPATCH_MASK;
-            } else if p.v >= 0 && (p.v as usize) < PlayerAction::COUNT {
+            recv_assert!(
+                !((to_multi || dispatch_of(e) == Some(PlayerAction::MultipleBlock)) && e.p[MOVE] >> 1 != 0),
+                "a multiple block dispatch with a move start or targets held"
+            );
+            if p.v >= 0 && (p.v as usize) < PlayerAction::COUNT {
                 e.p[DISPATCH] = e.p[DISPATCH] & !DISPATCH_MASK | (p.v as i16 + 1);
             } else {
-                return Recv::Unknown;
+                recv_assert!(p.v == NONE as i32, "DISPATCH_PLAYER_ACTION {}", p.v);
+                e.p[DISPATCH] &= !DISPATCH_MASK;
             }
         }
         ParamKey::MoveStack => {
@@ -625,49 +672,37 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             let has = p.v > 0;
             e.p[MOVE] = (e.p[MOVE] & !HAS_MOVE_STACK) | has as i16;
         }
+        // (m37, class a) The publishers (InitSelecting, InitMoving) send a square on the pitch,
+        // never with a multiple block dispatch; a square off the pitch is taken as none.
         ParamKey::MoveStart => {
             let c = Coord::unpack(p.v as i16);
-            if !c.is_on_pitch() || dispatch_of(e) == Some(PlayerAction::MultipleBlock) {
-                return Recv::Unknown;
-            }
-            e.p[MOVE] = (e.p[MOVE] & HAS_MOVE_STACK) | ((c.index() as i16 + 1) << 1);
+            recv_assert!(c.is_on_pitch() && dispatch_of(e) != Some(PlayerAction::MultipleBlock), "MOVE_START {}", p.v);
+            let code = if c.is_on_pitch() { c.index() as i16 + 1 } else { 0 };
+            e.p[MOVE] = (e.p[MOVE] & HAS_MOVE_STACK) | (code << 1);
         }
+        // (m37, class a) The publishers send 3, 4, 7 (machine.rs) or a block's dice count
+        // (-3 to 3).
         ParamKey::NrOfDice => {
-            if !(-8..=7).contains(&p.v) {
-                return Recv::Unknown;
-            }
+            recv_assert!((-8..=7).contains(&p.v), "NR_OF_DICE {}", p.v);
             e.p[DISPATCH] = e.p[DISPATCH] & !DICE_MASK | ((p.v as i16 & 0xf) << DICE_SHIFT);
         }
-        // `block_defender_id` lives in `Entry::phase` as slot + 1 (see the module text).
-        ParamKey::BlockDefenderId => {
-            if p.v < 0 || p.v >= SLOTS as i32 {
-                return Recv::Unknown;
-            }
-            e.phase = p.v as u8 + 1;
-        }
-        // `foul_defender_id`, slot + 1 above the thrown player.
+        // `block_defender_id` lives in `Entry::phase` as slot + 1 (see the module text). (m37,
+        // class a) Every publisher sends a slot; anything else is taken as none.
+        ParamKey::BlockDefenderId => e.phase = player_word(p.v) as u8,
+        // `foul_defender_id`, slot + 1 above the thrown player (the same, m37).
         ParamKey::FoulDefenderId => {
-            if p.v < 0 || p.v >= SLOTS as i32 {
-                return Recv::Unknown;
-            }
-            e.p[CHECK_FORGO] = e.p[CHECK_FORGO] & !FOULED_MASK | (p.v as i16 + 1) << FOULED_SHIFT;
+            let w = player_word(p.v);
+            e.p[CHECK_FORGO] = e.p[CHECK_FORGO] & !FOULED_MASK | w << FOULED_SHIFT;
         }
-        // The engine's field has no "none".
+        // The engine's field has no "none". (m37, class a) The publishers send a square on the
+        // pitch; one off it is taken as none.
         ParamKey::TargetCoordinate => {
             let c = Coord::unpack(p.v as i16);
-            if !c.is_on_pitch() {
-                return Recv::Unknown;
-            }
-            e.p[TARGET] = c.pack() + 1;
+            recv_assert!(c.is_on_pitch(), "TARGET_COORDINATE {}", p.v);
+            e.p[TARGET] = if c.is_on_pitch() { c.pack() + 1 } else { 0 };
         }
         ParamKey::TargetPlayerId => {
-            let w = if p.v == NO_PLAYER as i32 {
-                0
-            } else if p.v >= 0 && p.v < SLOTS as i32 {
-                p.v as i16 + 1
-            } else {
-                return Recv::Unknown;
-            };
+            let w = player_word(p.v);
             e.p[END_TURN] = e.p[END_TURN] & !KEG_TARGET_MASK | w << KEG_TARGET_SHIFT;
         }
         ParamKey::KickedPlayerId => return unheld(p.v == NO_PLAYER as i32),
@@ -682,16 +717,25 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         }
         // The targets of a MULTIPLE_BLOCK dispatch (`multi_block` pair) above bit 0 of the MOVE
         // word; the empty list of the Select sequence's build changes nothing else.
+        // (m37, class a) The only non-empty publisher is InitSelecting's MULTI_BLOCK, which
+        // publishes the dispatch first and checks the pair (`pair_valid`).
         ParamKey::BlockTargets => {
             let multi = dispatch_of(e) == Some(PlayerAction::MultipleBlock);
             if multi && crate::steps::multi_block::pair_valid(p.v) {
                 e.p[MOVE] = (e.p[MOVE] & HAS_MOVE_STACK) | ((p.v as u16) << 1) as i16;
-            } else if p.v != 0 {
-                return Recv::Unknown;
+            } else {
+                recv_assert!(p.v == 0, "BLOCK_TARGETS {} without a multiple block dispatch", p.v);
             }
         }
+        // (m37) `bloodlust_action`, the action + 1 in bits 8 to 14 of the END_TURN word. The
+        // publisher (blood_lust.rs) sends NONE or an action.
+        ParamKey::BloodLustAction => {
+            let w = if p.v >= 0 && (p.v as usize) < PlayerAction::COUNT { p.v as i16 + 1 } else { 0 };
+            recv_assert!(p.v == NONE as i32 || w != 0, "BLOOD_LUST_ACTION {}", p.v);
+            e.p[END_TURN] = e.p[END_TURN] & !BLOODLUST_MASK | w << BLOODLUST_SHIFT;
+        }
         ParamKey::HailMaryPassFlag => return unheld(p.v == 0),
-        ParamKey::BloodLustAction | ParamKey::BallAndChainRrSetting => return unheld(p.v == NONE as i32),
+        ParamKey::BallAndChainRrSetting => return unheld(p.v == NONE as i32),
         _ => return Recv::Pass,
     }
     Recv::Consumed
@@ -703,7 +747,7 @@ mod tests {
     use crate::dice::SeededDice;
     use crate::enums::{Label, StepId};
     use crate::geom::Path;
-    use crate::pstate::{PState, BIT_ACTIVE, BIT_ROOTED, MOVING, STANDING};
+    use crate::pstate::{PState, BIT_ACTIVE, BIT_ROOTED, BIT_SELECTED_BLOCK_TARGET, BIT_SELECTED_STAB_TARGET, MOVING, STANDING};
     use crate::state::{stat, SkillSet};
 
     const P1: Slot = 3;
@@ -814,18 +858,60 @@ mod tests {
         }
     }
 
-    /// `ending_the_action_clears_the_multi_block_targets`: the lists are not carried, so a
-    /// marked target is unported; unmarked players change nothing.
+    /// `ending_the_action_clears_the_multi_block_targets` (m37): the engine clears the players
+    /// of the field model's list, which no engine step fills, so a mark set straight on a state
+    /// (Furious Outburst's stab target) stays, and the action ends as without it.
     #[test]
-    fn a_marked_block_target_at_the_end_is_unported() {
+    fn a_mark_outside_the_list_stays_at_the_end() {
         for bit in [BIT_SELECTED_BLOCK_TARGET, BIT_SELECTED_STAB_TARGET] {
             let mut c = acting(PlayerAction::Move);
             c.pos.board.set_coord(40, Coord::new(6, 5));
             c.pos.board.set_state(40, PState(STANDING | bit));
             let (flow, pushed) = run(&mut c, &mut step().with(END_PLAYER_ACTION, 1));
-            assert_eq!(flow, Flow::Unported);
-            assert!(pushed.is_empty());
+            assert_eq!(flow, Flow::Next);
+            assert_eq!(pushed, end_seq(false, false));
+            assert_eq!(c.pos.board.state(40), Some(PState(STANDING | bit)));
         }
+    }
+
+    /// `set_parameter_bloodlust_action` and the Blood Lust arm of `execute_step` (:302-329): the
+    /// changed action is dispatched under Blood Lust, without the parameters for a moving one;
+    /// MOVE changes the player action first. Not suffering, the stored action is not read.
+    #[test]
+    fn the_blood_lust_action_is_dispatched_while_suffering() {
+        // Declared BLOCK, changed to MOVE by the dialog.
+        let mut c = acting(PlayerAction::Block);
+        c.pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, true);
+        c.path = Path::from_slice(&[Coord::new(6, 5)]).unwrap();
+        let mut e = dispatching(PlayerAction::Block);
+        assert_eq!(give(&mut e, ParamKey::BloodLustAction, PlayerAction::Move as i32), Recv::Consumed);
+        assert_eq!(bloodlust_of(&e), Some(PlayerAction::Move));
+        give(&mut e, ParamKey::MoveStack, 1);
+        let mut fx = Box::new(Fx::new());
+        let flow = start(&mut c, &mut e, &mut fx);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(fx.pushed().to_vec(), move_seq(0, Coord::NONE));
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::Move));
+        // NONE clears it.
+        assert_eq!(give(&mut e, ParamKey::BloodLustAction, NONE as i32), Recv::Consumed);
+        assert_eq!(bloodlust_of(&e), None);
+        // Not suffering: the step's own dispatch.
+        let mut c = acting(PlayerAction::Block);
+        let mut e = dispatching(PlayerAction::Block);
+        give(&mut e, ParamKey::BloodLustAction, PlayerAction::Move as i32);
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, block_seq(NO_SLOT));
+        // A changed STAND_UP_BLITZ is a BLITZ_SELECT: dispatched (with the parameters, which it
+        // does not read), the player action kept.
+        let mut c = acting(PlayerAction::StandUpBlitz);
+        c.pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, true);
+        let mut e = step();
+        give(&mut e, ParamKey::BloodLustAction, PlayerAction::BlitzSelect as i32);
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed, pushed_by(|fx| seqs::select_blitz_target(fx)));
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::StandUpBlitz));
     }
 
     /// `dispatch_player_action_move_pushes_move_sequence`, with the path InitSelecting
@@ -920,7 +1006,10 @@ mod tests {
         let (flow, pushed) = run(&mut c, &mut dispatching(PlayerAction::Block));
         assert_eq!(flow, Flow::Next);
         assert_eq!(pushed, block_seq(NO_SLOT));
-        assert_eq!(give(&mut step(), ParamKey::BlockDefenderId, NO_PLAYER as i32), Recv::Unknown);
+        // NO_PLAYER is no defender (m37).
+        let mut e = step();
+        assert_eq!(give(&mut e, ParamKey::BlockDefenderId, NO_PLAYER as i32), Recv::Consumed);
+        assert_eq!(e.phase, 0);
     }
 
     /// The engine's Move arm: every action in it opens the Move sequence.
@@ -1138,12 +1227,10 @@ mod tests {
             PlayerAction::MultipleBlock,
             PlayerAction::FuriousOutburst,
         ];
-        let mut n = 0;
-        for a in PlayerAction::ALL {
-            if ported.contains(&a) {
-                continue;
-            }
-            n += 1;
+        // (m37) The two the engine handles and the fast core refuses (class c); the rest the
+        // engine panics on (`a_dispatch_the_engine_panics_on_is_a_debug_assertion`).
+        assert!(!ported.contains(&PlayerAction::HailMaryBomb));
+        for a in [PlayerAction::HailMaryBomb, PlayerAction::SquigRage] {
             let mut c = acting(a);
             let position = (c.pos.acting, c.pos.turn, c.pos.board.state(P1));
             let (flow, pushed) = run(&mut c, &mut dispatching(a));
@@ -1151,8 +1238,16 @@ mod tests {
             assert!(pushed.is_empty());
             assert_eq!((c.pos.acting, c.pos.turn, c.pos.board.state(P1)), position);
         }
-        assert_eq!(n, PlayerAction::COUNT - ported.len());
-        assert!(!ported.contains(&PlayerAction::HailMaryBomb));
+        assert_eq!(PlayerAction::ALL.iter().filter(|a| !ported.contains(a)).count(), PlayerAction::COUNT - ported.len());
+    }
+
+    /// `other => panic!("StepEndSelecting: unhandled player action")` (m37, class a).
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "which the engine does not handle")]
+    fn a_dispatch_the_engine_panics_on_is_a_debug_assertion() {
+        let mut c = acting(PlayerAction::DumpOff);
+        run(&mut c, &mut dispatching(PlayerAction::DumpOff));
     }
 
     /// step_end_selecting.rs MULTIPLE_BLOCK (:491-499): the MultiBlock sequence with the targets
@@ -1165,15 +1260,20 @@ mod tests {
         let pair = pair_of(40, 41);
         assert_eq!(give(&mut e, ParamKey::BlockTargets, pair as i32), Recv::Consumed);
         assert_eq!(multi_block_targets(&e), pair);
-        assert_eq!(give(&mut e, ParamKey::MoveStart, Coord::new(3, 3).pack() as i32), Recv::Unknown);
-        assert_eq!(give(&mut e, ParamKey::DispatchPlayerAction, PlayerAction::Move as i32), Recv::Unknown);
         let (flow, pushed) = run(&mut c, &mut e);
         assert_eq!(flow, Flow::Next);
         assert_eq!(pushed.len(), 22);
         let fork = pushed.iter().find(|x| x.step == StepId::MultipleBlockFork).unwrap();
         assert_eq!(fork.p[crate::steps::multi_block::multiple_block_fork::TARGETS], pair);
-        // Without a dispatch to a multiple block the targets are not held.
-        assert_eq!(give(&mut step(), ParamKey::BlockTargets, pair as i32), Recv::Unknown);
+    }
+
+    /// (m37, class a) A move start with a multiple block is never published (a debug assertion
+    /// outside the unit tests, whose interest probe sends every value): it is taken.
+    #[test]
+    fn a_move_start_with_a_multiple_block_is_taken() {
+        let mut e = dispatching(PlayerAction::MultipleBlock);
+        give(&mut e, ParamKey::BlockTargets, crate::steps::multi_block::pair_of(40, 41) as i32);
+        assert_eq!(give(&mut e, ParamKey::MoveStart, Coord::new(3, 3).pack() as i32), Recv::Consumed);
     }
 
     /// `dispatch_player_action_pass_pushes_pass_sequence`: PASS, HAND_OVER, THROW_BOMB and
@@ -1362,14 +1462,11 @@ mod tests {
         assert_eq!(e.p[DISPATCH], 2 << DICE_SHIFT);
         assert_eq!(give(&mut e, ParamKey::NrOfDice, -3), Recv::Consumed);
         assert_eq!(e.p[DISPATCH], 0xd << DICE_SHIFT);
-        assert_eq!(give(&mut e, ParamKey::NrOfDice, 8), Recv::Unknown);
         // The target square of a pass.
         assert_eq!(give(&mut e, ParamKey::TargetCoordinate, Coord::new(5, 5).pack() as i32), Recv::Consumed);
         assert_eq!(e.p[TARGET], Coord::new(5, 5).pack() + 1);
-        assert_eq!(give(&mut e, ParamKey::TargetCoordinate, Coord::NONE.pack() as i32), Recv::Unknown);
         assert_eq!(give(&mut e, ParamKey::EndTurn, 0), Recv::Consumed);
         assert_eq!(e.p[END_TURN], 0);
-        assert_eq!(give(&mut e, ParamKey::DispatchPlayerAction, PlayerAction::COUNT as i32), Recv::Unknown);
     }
 
     /// The move word: the stack bit and the start live side by side, in either order.
@@ -1390,8 +1487,6 @@ mod tests {
         // A loaded entry: `moveStack` non-empty is 1, no start.
         let e = step().with(MOVE, 1);
         assert_eq!(move_start_of(&e), Coord::NONE);
-        // A start off the pitch has no code.
-        assert_eq!(give(&mut step(), ParamKey::MoveStart, Coord::new(-1, 3).pack() as i32), Recv::Unknown);
     }
 
     /// `a_failed_blood_lust_discarding_a_delivered_stack_settles_the_debt`: the discard
@@ -1440,18 +1535,12 @@ mod tests {
             assert_eq!(give(&mut e, key, v), Recv::Consumed, "{key:?}");
             assert_eq!(e, step());
         }
-        let changed = [
-            (ParamKey::BlockDefenderId, none_player),
-            (ParamKey::FoulDefenderId, none_player),
-            (ParamKey::KickedPlayerId, 4),
-            (ParamKey::HailMaryPassFlag, 1),
-            (ParamKey::BlockTargets, 2),
-            (ParamKey::BloodLustAction, PlayerAction::Move as i32),
-            (ParamKey::BallAndChainRrSetting, 0),
-        ];
-        for (key, v) in changed {
+        // (m37) The empty defender ids are no defender; the values no fast publisher sends
+        // (a kicked player id, a hail mary flag, targets without a multiple block, a ball and
+        // chain setting) are debug assertions (`an_unheld_value_is_a_debug_assertion`).
+        for key in [ParamKey::BlockDefenderId, ParamKey::FoulDefenderId] {
             let mut e = step();
-            assert_eq!(give(&mut e, key, v), Recv::Unknown, "{key:?}");
+            assert_eq!(give(&mut e, key, none_player), Recv::Consumed, "{key:?}");
             assert_eq!(e, step());
         }
         // The block kinds are held, each its own bit, and false clears it again.
@@ -1483,7 +1572,6 @@ mod tests {
         assert_eq!(keg_target_of(&e), 63);
         assert_eq!(give(&mut e, ParamKey::TargetPlayerId, none_player), Recv::Consumed);
         assert_eq!(e, step());
-        assert_eq!(give(&mut e, ParamKey::TargetPlayerId, 64), Recv::Unknown);
         // The gaze victim is held above the end of the action, and the empty id clears it.
         let mut e = step();
         assert_eq!(give(&mut e, ParamKey::GazeVictimId, 40), Recv::Consumed);
@@ -1492,6 +1580,18 @@ mod tests {
         assert_eq!(give(&mut e, ParamKey::EndPlayerAction, 0), Recv::Consumed);
         assert_eq!(gaze_victim_of(&e), 40);
         assert_eq!(give(&mut e, ParamKey::GazeVictimId, none_player), Recv::Consumed);
+        assert_eq!(e, step());
+    }
+
+    /// (m37, class a) A value no fast publisher sends for a field without a word, and a player
+    /// id out of range (debug assertions outside the unit tests): taken, the step unchanged or
+    /// the player none.
+    #[test]
+    fn an_unheld_value_or_a_player_out_of_range_is_taken_as_none() {
+        let mut e = step();
+        assert_eq!(give(&mut e, ParamKey::KickedPlayerId, 4), Recv::Consumed);
+        assert_eq!(e, step());
+        assert_eq!(give(&mut e, ParamKey::TargetPlayerId, 64), Recv::Consumed);
         assert_eq!(e, step());
     }
 
