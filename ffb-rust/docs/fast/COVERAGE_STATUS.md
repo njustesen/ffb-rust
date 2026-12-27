@@ -95,6 +95,47 @@ Plan for the rest of m37:
 5. For lineman under 3 µs, the pre-die work too: InitBlocking's 34 steps before BlockRoll, the
    Pushback trials (direct list from the pushback squares).
 
+### Lane T (team-mate throw family; `legal()` pre-die work)
+
+- **The team-mate throw family's own sites** (the ten step files right_stuff, swoop,
+  init_scatter_player, always_hungry, throw_team_mate, end_throw_team_mate,
+  init_throw_team_mate, dispatch_scatter_player, end_scatter_player, eat_team_mate):
+  77 → 39 sites; the table 982 → 944 sites, early-stop set 24 → 25 kinds (EatTeamMate).
+  - (a), closed (38): every `recv` site of the family (ThrownPlayerId, ThrownPlayerState,
+    PassResultParam, Direction, CoordinateTo, BloodLustAction, ...) answers what every fast
+    publisher gives (`throw_team_mate::{player_word, state_word_of, pass_result_of}`; a value no
+    publisher gives is a `bad_value` panic in debug builds outside tests, the natural default in
+    release); the impossible own conditions (no thrower at InitThrowTeamMate, a Swoop take-off
+    without its target, a second Always Hungry roll, the thrown player throwing himself, a
+    property held by another skill than Bullseye / Swoop / Always Hungry, the in-the-air state
+    word, the scatter start off the pitch) are `debug_assert!`s with the engine's behaviour.
+  - (b), left with rows in `unported_classes.tsv`: the Answered/Offer re-roll helpers, the crowd
+    landing (`handle_ttm_crowd`), the landing injury, `change_player_action` at the throw and the
+    Swoop take-off, the Pro / single-die Always Hungry escape.
+  - (c), for the single refusal at entry: EndThrowTeamMate `move_due_to_bloodlust` (gate: a
+    Blood Lust player with Throw / Kick Team-Mate), a negative `swoopDistance` option.
+- **Pushback's free squares by class** (`Lister::push_square`, direct arm): a free pitch
+  square that is not the pushed player's is read by `pushback::command` only through `on_ball`;
+  the run to StepFollowup's wait reads no square. One trial per class (`on_ball` false / true)
+  when it stops at StepFollowup without a die; the rest `put_alike` (debug builds and the oracle
+  try every square). Checks: `--legal-oracle` skill_dir 655,153 of 655,160 equal, 0 missing,
+  7 extra unported (unchanged); `--legal` skill_dir 0 misses, 0 refused; `--legal-dialog`
+  k1_scope and skill_dir 0 off-dialog rows; debug self-play k1_scope (200 over) and
+  f1_matchups18 without an assert; engine self-play k1_scope and f1_matchups18 0 differences;
+  skill_dir, forced2, forced3 from cache2 0 differences, 100 % hits, nothing recorded.
+  `legal_hot` ns (`--selfplay --kinds 1`, one thread, `m37t_before.exe` / `m37t_push.exe`
+  under `D:/ffb_fast/runs_legal`, alternating; the machine shared):
+
+  | set | Pushback trials | Pushback before → after (pair 1; pair 2) | TOTAL before → after (pair 1; pair 2) |
+  |---|---|---|---|
+  | lineman 1-20, reps 5 | 49.0 → 8.1 | 13,047 → 2,046; 11,354 → 1,703 | 6,033 → 5,578; 5,056 → 5,086 |
+  | k1_scope | 50.5 → 10.0 | 11,274 → 1,985; 11,192 → 1,852 | 8,394 → 8,179; 8,227 → 7,662 |
+
+  Pushback is 2.6 % of the decisions: about 0.25 µs a decision, inside the noise of TOTAL.
+- Not done: InitBlocking's pre-die steps (every BLOCK reads its defender in the 34 steps; no
+  class key was proven), the select list (no trials: its cost is the lister itself), the
+  team-mate throw's rolled trials (the square is read after the die: early stop's work).
+
 ## 12-27 The certification build (m36)
 
 The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit
