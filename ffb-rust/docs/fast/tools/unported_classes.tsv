@@ -1,0 +1,21 @@
+# Hand classes of unported sites (docs/fast/tools/unported_sites.py reads this before its rules).
+# Columns, tab-separated: file	function	condition substring	class	reason
+# A row applies to every site of that file and function whose condition holds the substring.
+# Classes: a impossible by construction, b engine rule that can occur in bb2025 (to port),
+# c not bb2025 / not fielded (refuse at entry), d command refused at the decision.
+src/acting.rs	cleanup_granted_skills_on_deselect	wisdom enhancement removal	b	Wisdom of the White Dwarf: the players table cannot take the enhancement back (a table a raise or another grant led to)
+src/steps/end_turn.rs	refresh_players_for_turn_start	wisdom of the white dwarf removal	b	Wisdom of the White Dwarf removal at the turn start, the same table limit
+src/steps/end_turn.rs	refresh_players_for_turn_start	baleful hex removal	b	Baleful Hex: a player who has to miss a turn is not made active again (removal not ported)
+src/injury.rs	update_state_dependent_properties	partner at a knock-out or casualty	b	the state-dependent properties of a partner (Pick-me-up / tandem) when a player goes to a box
+src/injury.rs	apply	partner at a knock-out or casualty	b	the state-dependent properties of a partner when a player goes to a box
+src/injury.rs	regenerate	partner at a regeneration	b	the state-dependent properties of a partner at a regeneration
+src/injury.rs	drop_player	ball and chain placed prone	b	Ball & Chain placed prone: its injury roll path that handle_ball_and_chain does not decide
+src/injury.rs	stun_player	ball and chain stunned	b	Ball & Chain stunned: the same
+src/select.rs	is_considered_stalling	stalling route search in a kick-off return	b	the stalling test's route search in a kick-off return (home half as the field)
+src/select.rs	staller_check	pick-up partners	b	the stalling test of a player who can carry a partner
+src/init_selecting.rs	grant_enhancement	a tracked skill enhancement the table does not hold	b	a tracked skill enhancement the players table does not hold
+src/steps/end_feeding.rs	remove_tracked_effects	a tracked skill enhancement in a table a raise led to	b	tracked enhancement removal in a table a raise led to
+src/steps/end_turn.rs	ask_for_secret_weapon_bribes	bribes that are not the one inducement	b	bribes held as something other than the one Bribes inducement (the inducement set's representation)
+src/steps/end_turn.rs	use_secret_weapon_bribes	bribes that are not the one inducement	b	the same
+src/steps/end_turn.rs	argue_the_call	argue the call with several inducements of a usage	b	Argue the Call with several inducements of one usage
+src/steps/mod.rs	set_param	opaque_receiver	a	a parameter delivered to an unported kind: the machine halts before such a kind runs, and no ported kind pushes one (UNPORTED_SITES "Step kinds")

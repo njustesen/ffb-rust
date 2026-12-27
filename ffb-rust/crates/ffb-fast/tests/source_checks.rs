@@ -47,12 +47,43 @@ fn without_comments(text: &str) -> String {
     out
 }
 
-/// The text before the unit-test module (by convention the last item of a file).
-fn without_unit_tests(text: &str) -> &str {
-    match text.find("#[cfg(test)]") {
-        Some(i) => &text[..i],
-        None => text,
+/// The text with every `#[cfg(test)]` item blanked: the attribute to its matching `}`, or to its
+/// `;` when no `{` comes first (m37: until then the text was cut at the first `#[cfg(test)]`, so
+/// the code after a test-only helper in the middle of a file was not checked).
+fn without_unit_tests(text: &str) -> String {
+    let code = text.as_bytes();
+    let mut out = code.to_vec();
+    let attr = b"#[cfg(test)]";
+    let mut start = 0;
+    while let Some(i) = code[start..].windows(attr.len()).position(|w| w == attr).map(|i| i + start) {
+        let n = code.len();
+        let mut j = i + attr.len();
+        while j < n && code[j] != b'{' && code[j] != b';' {
+            j += 1;
+        }
+        if j < n && code[j] == b'{' {
+            let mut depth = 0i32;
+            while j < n {
+                if code[j] == b'{' {
+                    depth += 1;
+                } else if code[j] == b'}' {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                j += 1;
+            }
+        }
+        let end = (j + 1).min(n);
+        for b in &mut out[i..end] {
+            if *b != b'\n' {
+                *b = b' ';
+            }
+        }
+        start = end;
     }
+    String::from_utf8(out).unwrap()
 }
 
 fn is_ident(c: char) -> bool {
@@ -112,7 +143,7 @@ fn the_fast_core_has_no_heap_types_env_reads_or_formatting() {
     assert!(!files.is_empty());
     for file in files {
         let text = fs::read_to_string(&file).unwrap();
-        let code = without_comments(without_unit_tests(&text));
+        let code = without_unit_tests(&without_comments(&text));
         let hits = found(&code, NO_HEAP);
         assert!(hits.is_empty(), "{}: {:?} (F3.10)", file.display(), hits);
         if file.file_name().map(|n| n != "dice.rs").unwrap_or(true) {
@@ -139,5 +170,8 @@ fn each_rule_catches_a_planted_line() {
     // Not caught: the word inside a longer name, in a comment, or in the unit tests.
     assert!(found("struct StringLike; fn boxed() {} let vector = 1;", NO_HEAP).is_empty());
     assert!(found(&without_comments("let a = 1; // a Vec would allocate\n"), NO_HEAP).is_empty());
-    assert!(found(without_unit_tests("fn f() {}\n#[cfg(test)]\nmod tests { fn g() -> Vec<u8> { vec![] } }"), NO_HEAP).is_empty());
+    assert!(found(&without_unit_tests("fn f() {}\n#[cfg(test)]\nmod tests { fn g() -> Vec<u8> { vec![] } }"), NO_HEAP).is_empty());
+    // A test-only item in the middle of a file is skipped; the code after it is checked.
+    let mid = "#[cfg(test)]\nfn helper() -> Vec<u8> { vec![] }\nfn live() -> String { x }\n";
+    assert_eq!(found(&without_unit_tests(mid), NO_HEAP), vec!["String"]);
 }

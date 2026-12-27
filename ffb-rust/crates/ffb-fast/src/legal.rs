@@ -38,6 +38,7 @@ use crate::props::prop;
 use crate::rules::{act, Action, Bb25, Ctx};
 use crate::state::{Position, SkillSet};
 
+pub mod early_stop;
 pub mod odds;
 pub mod prompt;
 pub mod routes;
