@@ -107,9 +107,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     }
     let pro = if pos.is_active_team(slot) && pos.acting.slot == slot { reroll::pro_available(pos, slot) } else { Some(false) };
     let Some(pro) = pro else { return Flow::Unported };
-    match team_offer_any(pos, slot) {
-        Offer::None if !pro => Flow::Next,
-        Offer::Unknown => Flow::Unported,
+    let offer = team_offer_any(pos, slot);
+    debug_assert!(offer != Offer::Unknown, "reroll::team_offer is total since m37");
+    match offer {
+        Offer::None | Offer::Unknown if !pro => Flow::Next,
         _ => {
             // With the Team Mascot too the step records "TRR": an accept that names the mascot
             // spends it in `reroll::use_team` (the command's source first).

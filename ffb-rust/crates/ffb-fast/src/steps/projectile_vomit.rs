@@ -90,8 +90,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // The re-roll answer first (the skill mark below does not change what it reads), so that an
     // undecided source changes nothing.
     let re_rolled = match reroll::answered(&mut ctx.pos, &mut ctx.dice, e.p[RR], 0, action::PROJECTILE_VOMIT) {
-        Answered::Unknown => return Flow::Unported,
-        Answered::Failed => None,
+        // (a): Unknown is never produced since m37 (`use_source_of` is total).
+        r @ (Answered::Failed | Answered::Unknown) => {
+            debug_assert!(r != Answered::Unknown, "an undecided re-roll");
+            None
+        }
         Answered::ReRoll => Some(true),
         Answered::First => Some(false),
     };
@@ -111,9 +114,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 true
             } else {
                 match reroll::ask(&ctx.pos, &mut e.p[RR], 0, action::PROJECTILE_VOMIT) {
-                    Offer::Unknown => return Flow::Unported,
                     Offer::Asked => return Flow::Continue,
-                    Offer::None => true,
+                    o => {
+                        debug_assert!(o == Offer::None, "reroll::ask is total since m37");
+                        true
+                    }
                 }
             }
         }

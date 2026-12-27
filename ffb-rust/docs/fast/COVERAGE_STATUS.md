@@ -185,6 +185,12 @@ Plan for the rest of m37:
   2, vomit 1; the escape offer by team re-roll 10, by the thrown player's single-die skill 0. The
   crowd push, block on the ground, sabotage, stab, foul, Breathe Fire, KTM and TTM-hit Ball &
   Chain branches were not reached by random play (unit tests only).
+- **Merged origin/fast-core-start (651f0bd5a)**, table 843 sites, early stop 30. Then the dead
+  re-roll arms of the negative-trait and star-skill steps (bone_head, chomp, foul_appearance,
+  breathe_fire, projectile_vomit, getting_even, trap_door): `Offer::Unknown` and
+  `Answered::Unknown` are never produced (`reroll::ask` / `other_offer` / `team_offer` /
+  `use_source_of` are total), so their arms are `debug_assert!`s with the natural answer (the
+  failure / no offer). Table 843 → 831 sites, early stop 30 → 32 (BoneHead, FoulAppearance).
 
 ## 12-27 The certification build (m36)
 

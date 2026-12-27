@@ -174,7 +174,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // the step records "TRR": an accept that names the mascot spends it in `reroll::use_team`).
     match reroll::other_offer(&ctx.pos, slot) {
         Offer::None => triggered(ctx, e, fx, slot, ball),
-        Offer::Unknown => Flow::Unported,
+        Offer::Unknown => {
+            debug_assert!(false, "reroll::other_offer is total since m37");
+            triggered(ctx, e, fx, slot, ball)
+        }
         Offer::Asked => {
             reroll::set_action(&mut e.p[FLAGS], RR_SHIFT, TRAP_DOOR);
             reroll::set_source(&mut e.p[FLAGS], RR_SHIFT, source::TEAM);

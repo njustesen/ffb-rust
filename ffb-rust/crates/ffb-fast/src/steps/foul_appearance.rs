@@ -93,8 +93,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let pos = &mut ctx.pos;
     match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::FOUL_APPEARANCE) {
-        Answered::Unknown => return Flow::Unported,
-        Answered::Failed => return fail(pos, e, fx),
+        // (a): Unknown is never produced since m37 (`use_source_of` is total).
+        r @ (Answered::Failed | Answered::Unknown) => {
+            debug_assert!(r != Answered::Unknown, "an undecided re-roll");
+            return fail(pos, e, fx);
+        }
         Answered::ReRoll | Answered::First => {}
     }
     // The Foul Appearance roll: one d6, `minimum_roll_resisting_foul_appearance` = 2.
@@ -106,9 +109,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     // No skill registers a re-roll source for the action: the offer, or the failure.
     match reroll::ask(pos, &mut e.p[RR], 0, action::FOUL_APPEARANCE) {
-        Offer::Unknown => Flow::Unported,
         Offer::Asked => Flow::Continue,
-        Offer::None => fail(pos, e, fx),
+        o => {
+            debug_assert!(o == Offer::None, "reroll::ask is total since m37");
+            fail(pos, e, fx)
+        }
     }
 }
 

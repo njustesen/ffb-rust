@@ -15,8 +15,10 @@ pub const fn early_stop(step: StepId) -> bool {
         step,
         StepId::AlwaysHungry
         | StepId::Bombardier
+        | StepId::BoneHead
         | StepId::CoinChoice
         | StepId::EatTeamMate
+        | StepId::FoulAppearance
         | StepId::GotoLabel
         | StepId::Horns
         | StepId::InitActivation
