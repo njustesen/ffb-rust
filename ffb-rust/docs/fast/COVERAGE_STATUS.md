@@ -1914,8 +1914,17 @@ D:/ffb_fast/cache2 --ledger`; conversion key `f8b7266eced94a18`, unchanged). The
 | forced2 | 760 | 9 → 5 (LookIntoMyEyes 2 → 0; Tentacles 4 → 1) |
 | options2 | 280 | 5 → 5 |
 
-The game whose Tentacles re-roll is now played (forced2, seed 46064) goes on to a PassBlock
-refusal at a later entry. That is the new forced2 PassBlock OUT.
+The forced2 PassBlock OUT comes from the Tentacles refusal inside a PASS_BLOCK window. After
+an OUT the core enters again at the next decision. That entry loads a stack that holds the
+PassBlock step, and the thrower's old state is not in its JSON. So each Tentacles OUT in a
+window brings one PassBlock refusal:
+- r7 had it in seed 46064.
+- In r8 it is most likely seed 46408, the mascot game. The eighth hand-back (below) ports the
+  mascot, and the PassBlock OUT goes away together with that Tentacles OUT; nothing else
+  changed for that set.
+
+(An earlier version of this note put the r8 refusal in seed 46064 for certain. That was not
+established.)
 
 What is left, ranked (`FFB_FAST_OUT_DETAIL=1`):
 
@@ -1943,6 +1952,119 @@ with two other lanes' fast-bench runs.
 
 Both the engine side and the fast side are slower under the load. LIME and Tentacles add
 nothing to the lineman path.
+
+## 12-27 The Team Mascot for a non-acting player's roll, the rock on a chainsaw or Ball & Chain player (start lane, eighth hand-back)
+
+- **The Team Mascot offer for a non-acting player's roll** (Trap Door, Tentacles).
+  - New `reroll::other_offer(pos, slot) -> Offer`. It is
+    `ask_for_reroll_if_available_for(slot, action)` for an action no skill re-rolls:
+    1. An unused single-die skill of the player gives `Unknown`.
+    2. The team re-roll or the Team Mascot of the re-roll team (`team_offer_any`) gives
+       `Asked`.
+    3. Pro is listed for the acting player only.
+  - The engine raises the mascot offer with the source "TRR", the same as a team re-roll
+    (`re_roll_offer` :1004-1016). So the step records TEAM:
+    - An accept that names the mascot spends it in `reroll::use_team`: the mascot roll (4 or
+      more), then the new roll.
+    - A bare accept with no team re-roll left finds none, and the roll stands.
+  - `StepGettingEven` already did this. Trap Door and Tentacles had refused it.
+  - Tests:
+    - trap_door: named mascot 4 (escapes), named mascot 3 (falls), bare accept (falls, no die).
+    - tentacles: the same three cases in a PASS_BLOCK window, plus a single-die skill
+      (unported).
+  - **Where this meets the star lane's `reroll::other_choice(pos, slot) -> Choice`** (single-die
+    skill, then team, on its branch):
+    - `other_offer` is the one function both steps call.
+    - Its first term (the single-die skill → `Unknown`) is what `other_choice` decides.
+    - At the merge, `other_offer` should call `other_choice` for that term and keep the
+      team/mascot term (`team_offer_any`, recorded "TRR") and the Pro term as they are.
+    - `trap_door.rs` and `tentacles.rs` need no change beyond that.
+- **The rock on a chainsaw or Ball & Chain player** (`injury::handle_rock`; options2 goblin
+  seeds 47042 and 47057, a Looney and a Fanatic among the targets).
+  - The type's `armour_roll` is a plain `do_armor_roll`, so a chainsaw adds nothing.
+  - The type places a failed armour prone, so `handle_injury` breaks a Ball & Chain player's
+    armour first. He rolls no armour dice and no Dwarfen Grit. A stun becomes a knock-out, and
+    a knocked-out chain player gets no apothecary (`evaluated_converting`, as for a fall).
+  - Still refused:
+    - Lucky Charm and the modification blockers (`ball_and_chain_props`).
+    - An unused Dwarfen Grit on a rolled, broken armour.
+  - The same function serves the stalling rock (`StepStallingPlayer`).
+  - Tests:
+    - `the_rock_takes_no_chainsaw_and_breaks_a_ball_and_chain_players_armour`.
+    - `stalling_player::a_rock_on_a_ball_and_chain_or_dwarfen_grit_player`. It replaces the
+      test that expected the Ball & Chain staller to be unported.
+- **OUT detail** (bridge `unported_facts`): new arms for Tentacles (the re-roll terms of every
+  Tentacles player and the mascot bits) and ThrowARock (the targets that are not plain).
+- **EndPassing on `UseReRoll true`** (forced2 seed 46064, decision 337): still open. The
+  PassBlock entry that this game was thought to reach afterwards does not show up any more (see
+  the correction in the seventh hand-back).
+  - The remaining forced2 OUTs are EndPassing and Jump; there is no PassBlock OUT now.
+  - The fast core has no `command` arm for EndPassing; the engine's `handle_command` is
+    `execute_step`. Why the engine's decision has EndPassing as the current step is not yet
+    traced. That is the next item.
+
+Runs: `D:/ffb_fast/runs_start/r9_*`, with `--threads 5 --cache D:/ffb_fast/cache2 --ledger`
+and conversion key `f8b7266eced94a18`. There were 0 differences and 0 panics everywhere.
+
+| Set | Games | OUTs (r8 → r9) |
+|---|---|---|
+| full | 13,612 | 0 → 0 |
+| bias | 492 | 1 → 1 (BlockChainsaw) |
+| skill_dir | 862 | 1 → 1 (Jump) |
+| options | 1,000 | 1 → 1 (BlockChainsaw) |
+| star | 6,560 | 19 → 19 |
+| inducement | 200 | 1 → 0 (TrapDoor) |
+| inducement_same | 20 | 1 → 0 (TrapDoor) |
+| forced | 720 | 5 → 5 (PassBlock old state 3, InitSelecting 2) |
+| forced2 | 760 | 5 → 2 (TrapDoor, Tentacles, PassBlock → 0; left: EndPassing, Jump) |
+| options2 | 280 | 5 → 3 (ThrowARock 2 → 0; left: ApothecaryMultiple 2, DropFallingPlayers) |
+
+- Self-play (`--legal-engine-selfplay`, 720 games): 155,505 decisions, 0 differences, 698 games
+  over, 22 class B. This is unchanged from r8.
+- SPEED (lineman, seeds 1-20, 100 reps): apply 139.2 ns, engine 69,606 ns, ratio 500.1,
+  fastpath 87.5 %.
+- Tests:
+  - ffb-fast lib: 1448 passed, 4 ignored.
+  - source_checks: 3.
+  - ffb-fast-bridge: 99 passed, 5 ignored.
+  - bridge_source_checks: 2.
+  - ffb-fast-start: 6.
+  - ffb-fast-io: 1.
+
+### What `legal.rs` must list for Look Into My Eyes (audit lane; legal.rs is not edited here)
+
+1. **The declaration.**
+   - `act::ACTIVATE` with `a` = the player's slot and `b` = `PlayerAction::LookIntoMyEyes as
+     i16`, the bare form (there is no composite target form).
+   - Only for a player who has `SkillId::LookIntoMyEyes`.
+   - This needs two edits:
+     - `PlayerAction::LookIntoMyEyes` in the declarable list (next to `BalefulHex`, about line
+       1097).
+     - `PlayerAction::LookIntoMyEyes => SkillId::LookIntoMyEyes` in `skill_action_skill`.
+   - The fast core turns the declaration into MOVE plus a dispatch with forceGoto (like Baleful
+     Hex). So it is a "tried" declaration (`try_kind`), as the other skill declarations are.
+2. **The re-roll offer.**
+   - When: the step `LookIntoMyEyes` waits with `reRolledAction` = "Look Into My Eyes" and a
+     source set, after a failed d6.
+   - What: the answers of `rerolls()`, which are `DECLINE_RE_ROLL`, the bare `USE_RE_ROLL`, and
+     the named sources (TEAM_RE_ROLL, DRIVE_BONUS, TEAM_MASCOT, the Pro compositions, the
+     players' skill sources).
+   - The default arm (`_ =>`) lists them today, so this already holds. A dedicated arm must keep
+     them.
+3. **The information dialog.**
+   - When: the step `LookIntoMyEyes` waits with `PH_ACK` (phase bit 1). That is after every
+     leave that is not an end (no skill, a used skill, the skill marked used before the
+     dialog).
+   - What: `act::ACKNOWLEDGE` (`l.try_kind(act::ACKNOWLEDGE, 0, 0)`).
+   - The step takes any command there, as the engine's dialog does. ACKNOWLEDGE is the command
+     the whitelist in `steps/mod.rs` lets through to it, and the default arm does not list it.
+   - With PUSH_SELECT the answer pushes the Select sequence; otherwise it is the next step.
+4. **InitLookIntoMyEyes never waits.** It needs nothing.
+
+The same gap exists for the Tentacles re-roll. The `Shadowing | Tentacles` arm (about line
+1737) lists only `SHADOW_CHOICE`. A Tentacles step that waits on its re-roll offer (`usingTentacles`
+1, `reRolledAction` "Tentacles") needs the answers of `rerolls()` too. `about()` already holds
+the Tentacles player as the defender.
 
 ## How to reproduce
 

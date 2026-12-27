@@ -15,15 +15,16 @@
 //!
 //! After a failed first roll the Tentacles player is offered a re-roll
 //! (`ask_for_reroll_if_available_for(defender, "TENTACLES")`): a team re-roll, listed for him
-//! only on the re-roll team (in PASS_BLOCK the thrower's team, the one that does not play). The
+//! only on the re-roll team (in PASS_BLOCK the thrower's team, the one that does not play), or
+//! that team's Team Mascot ([`reroll::other_offer`]). The
 //! step records TENTACLES and the source "TRR", keeps `usingTentacles` true and waits. The
 //! answers (`act::USE_RE_ROLL`, `act::DECLINE_RE_ROLL`) run the hook again: a declined offer or
 //! a team re-roll that does not work (`reroll::use_source_of` for the Tentacles player, with
-//! its Loner roll) lets the mover go; else one new d6, whose failure stands.
+//! its Loner roll; an accept that names the mascot rolls it there) lets the mover go; else one
+//! new d6, whose failure stands.
 //!
 //! Unported: a failed roll whose offer `reroll` does not decide (a single-die re-roll skill of
-//! the Tentacles player, Pro `reroll::pro_available` does not decide, a turn mode `reroll`
-//! does not decide, a Team Mascot of either team), a recorded source that is not the team
+//! the Tentacles player, a turn mode `reroll` does not decide), a recorded source that is not the team
 //! re-roll or a use `reroll::use_source_of` does not decide, an entry that holds
 //! `usingTentacles` true without the re-roll state, any other command (`SelectPlayer`, which
 //! the engine also takes as an answer, among them), and a dodge or jump without an acting
@@ -40,12 +41,11 @@ use crate::enums::{ParamKey, SkillId};
 use crate::geom::Coord;
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::update_move_squares;
-use crate::props::prop;
-use crate::reroll::{self, has_unused_skill_with, skill_roll_successful, source, team_offer_any, Offer};
+use crate::reroll::{self, skill_roll_successful, source, Offer};
 use crate::rules::{act, Action, Ctx};
 use crate::select::has_ball;
 use crate::stack::Entry;
-use crate::state::{ap, ind, stat, Position};
+use crate::state::{ap, stat, Position};
 use crate::steps::{Field, FieldKind, NO_PLAYER};
 
 pub const GOTO_ON_SUCCESS: usize = 0;
@@ -70,21 +70,10 @@ pub const FIELDS: &[Field] = &[
 pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
 
 /// The offer of `ask_for_reroll_if_available_for(holder, "TENTACLES")` after a failed first
-/// roll. No skill re-rolls the action; the terms are an unused single-die skill of the holder,
-/// Pro (the acting player's only) and the team re-roll or the mascot, listed for a player of
-/// the re-roll team only.
+/// roll ([`reroll::other_offer`]: no skill re-rolls the action; the holder is never the acting
+/// player, so Pro is not listed).
 fn holder_offer(pos: &Position, holder: Slot) -> Offer {
-    if has_unused_skill_with(pos, holder, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
-        return Offer::Unknown;
-    }
-    let Some(pro) = reroll::pro_available(pos, holder) else { return Offer::Unknown };
-    match team_offer_any(pos, holder) {
-        Offer::None if !pro => Offer::None,
-        Offer::Unknown => Offer::Unknown,
-        // The source the prompt carries for the mascot or Pro is not held.
-        _ if pro || (pos.turn[0].inducements | pos.turn[1].inducements) & ind::MASCOT != 0 => Offer::Unknown,
-        _ => Offer::Asked,
-    }
+    reroll::other_offer(pos, holder)
 }
 
 /// `handle_command`: the answer to the Tentacles question (`PlayerChoice` of mode TENTACLES) or
@@ -469,9 +458,32 @@ mod tests {
         let mut c = in_pass_block(&[1]);
         c.pos.g.turn_mode = crate::enums::TurnMode::Regular;
         assert_eq!(command(&mut c, &mut entry(), &Action::new(act::SHADOW_CHOICE, 40, 1), &mut Fx::new()), Flow::Next);
-        // A Team Mascot is not held.
+        // The Team Mascot of the re-roll team, no team re-roll left (util_server_re_roll.rs
+        // `re_roll_offer` :1004-1016): the offer is raised, recorded "TRR". An accept that names
+        // the mascot rolls it (4 or more) and the Tentacles roll is made again; a failed mascot
+        // roll or a bare accept (no team re-roll to spend) lets the mover go. The use is spent.
+        use crate::reroll::named;
+        use crate::state::ind;
+        const MASCOT_CASES: [(u16, &[i32], bool, bool); 3] =
+            [(named::TEAM_MASCOT, &[1, 4, 6], true, true), (named::TEAM_MASCOT, &[1, 3], false, true), (named::NONE, &[1], false, false)];
+        for (n, rolls, held, spent) in MASCOT_CASES {
+            let mut c = in_pass_block(rolls);
+            c.pos.turn[1].rerolls = 0;
+            c.pos.turn[1].inducements |= ind::MASCOT;
+            let mut e = entry();
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::SHADOW_CHOICE, 40, 1), &mut Fx::new()), Flow::Continue);
+            assert_eq!(reroll::source_of(e.p[RR], 0), source::TEAM);
+            c.pos.g.named_re_roll = n;
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut Fx::new()), Flow::Next);
+            assert_eq!((c.dice.1, c.pos.acting.flag(ap::HELD_IN_PLACE)), (rolls.len(), held), "{n:#x}");
+            assert_eq!(c.pos.turn[1].inducements & ind::MASCOT == 0, spent);
+        }
+        // An unused single-die re-roll skill of the Tentacles player is not held.
         let mut c = in_pass_block(&[1]);
-        c.pos.turn[1].inducements |= ind::MASCOT;
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Tentacles);
+        skills.insert(SkillId::ThinkingMansTroll);
+        c.pos.players[40].set_skills(skills);
         assert_eq!(command(&mut c, &mut entry(), &Action::new(act::SHADOW_CHOICE, 40, 1), &mut Fx::new()), Flow::Unported);
     }
 

@@ -13,7 +13,8 @@
 //!
 //! Not carried: the report, the event, the animation.
 //!
-//! Unported: a hit whose injury `injury::handle_rock` does not hold (after the dice).
+//! Unported: a hit whose injury `injury::handle_rock` does not hold (after the dice; a chainsaw
+//! or a Ball & Chain target is held there).
 //!
 //! Payload: the home team (the team that throws).
 

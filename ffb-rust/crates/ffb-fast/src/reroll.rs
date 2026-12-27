@@ -577,6 +577,32 @@ pub fn team_offer_any(pos: &Position, slot: Slot) -> Offer {
     team_offer(pos, slot)
 }
 
+/// `ask_for_reroll_if_available_for(slot, action)` for a failed roll of `slot`, who need not be
+/// the acting player, for an action no skill re-rolls (Trap Door, Tentacles): the step records
+/// the source "TRR" when this is [`Offer::Asked`].
+///
+/// 1. an unused single-die skill of `slot`: [`Offer::Unknown`] (the dialog's skill is not held);
+/// 2. the team re-roll or the Team Mascot, listed for a player of the re-roll team only
+///    ([`team_offer_any`]). The mascot raises the offer as the team re-roll does, recorded
+///    "TRR": an accept that names the mascot spends it in [`use_team`] (the command's source
+///    first); a bare accept with no team re-roll left finds none and the roll stands;
+/// 3. Pro, listed for the acting player only ([`pro_available`]).
+pub fn other_offer(pos: &Position, slot: Slot) -> Offer {
+    if slot == NO_SLOT {
+        return Offer::Unknown;
+    }
+    if has_unused_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
+        return Offer::Unknown;
+    }
+    let pro = if pos.is_active_team(slot) && pos.acting.slot == slot { pro_available(pos, slot) } else { Some(false) };
+    let Some(pro) = pro else { return Offer::Unknown };
+    match team_offer_any(pos, slot) {
+        Offer::None if !pro => Offer::None,
+        Offer::Unknown => Offer::Unknown,
+        _ => Offer::Asked,
+    }
+}
+
 /// What a bare accept (`UseReRoll { true }` with no named source) of a [`choice`] prompt uses.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Bare {

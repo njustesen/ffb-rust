@@ -1604,25 +1604,32 @@ pub fn handle_ttm_crowd<D: Dice>(ctx: &mut Ctx<D>, thrown: Slot) -> Option<Injur
 /// held: PRONE; broken: the injury roll (**D6, D6**, a casualty the **D16, D6**) with the
 /// defender's injury modifiers (`find_injury_modifiers`, no attacker).
 ///
-/// `None`: a defender that is not plain (Dwarfen Grit among them), no die drawn; and as
-/// [`handle_fall`] for the outcome. (A niggling injury: as [`handle_crowd_push`].)
+/// The defender's chainsaw adds nothing: the type's `armour_roll` calls `do_armor_roll` with no
+/// modifier (not `standard_armour_roll`). A Ball & Chain defender (`placedProneCausesInjuryRoll`;
+/// the type places a failed armour prone, so `handle_injury` breaks his armour before it runs):
+/// no armour dice and so no Dwarfen Grit, the injury roll; `convertStunToKO` makes a STUNNED a
+/// KNOCKED_OUT, and such a knocked-out Ball & Chain player gets no apothecary
+/// (`evaluated_converting`, as [`handle_fall`]).
+///
+/// `None`: a defender property [`handle_fall`] does not hold (`ball_and_chain_props`), no die
+/// drawn; an unused Dwarfen Grit after a rolled, broken armour; and as [`handle_fall`] for the
+/// outcome. (A niggling injury: as [`handle_crowd_push`].)
 pub fn handle_rock<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Injury> {
     if defender as usize >= SLOTS {
         return None;
     }
-    let d = &ctx.pos.players[defender as usize];
-    if !plain_defender(d) {
-        return None;
-    }
+    let (ball_and_chain, convert_stun) = ball_and_chain_props(&ctx.pos.players[defender as usize])?;
     let hit = Injury { defender, mode: ApothecaryMode::HitPlayer, kind: kind::THROW_A_ROCK, ..Injury::FALL };
-    if !armour_roll(ctx, defender, 0) {
-        return Some(hit);
-    }
-    if grit_blocks(&ctx.pos, defender) {
-        return None;
+    if !ball_and_chain {
+        if !armour_roll(ctx, defender, 0) {
+            return Some(hit);
+        }
+        if grit_blocks(&ctx.pos, defender) {
+            return None;
+        }
     }
     let base = injury_roll(ctx, defender, 0)?;
-    evaluated(&ctx.pos, Injury { base, armor_broken: true, ..hit })
+    evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..hit }, convert_stun, ball_and_chain)
 }
 
 /// `handle_injury` for `InjuryTypeBlockProne` / `InjuryTypeBlockStunned` (`stunned`), mode
@@ -5271,6 +5278,32 @@ mod tests {
         c.pos.players[A as usize].mighty_blow = 1;
         let r = handle_block(&mut c, A, P, ApothecaryMode::Defender);
         assert_eq!(r.map(|i| (i.base, i.armor_broken)), Some((KNOCKED_OUT, true)));
+        assert_eq!(c.dice.main_calls(), 2);
+    }
+
+    /// The rock (`InjuryTypeThrowARockStalling`, `armour_roll` = `do_armor_roll` with no
+    /// modifier; `handle_injury` breaks a Ball & Chain player's armour first, the type placing
+    /// a failed armour prone; options2 goblin seeds 47042 and 47057): a chainsaw adds nothing
+    /// to its player's armour roll (5 + 3 would break AV 8; 5 holds); a Ball & Chain player
+    /// rolls no armour dice, the injury roll alone, and his stun is a knock-out.
+    #[test]
+    fn the_rock_takes_no_chainsaw_and_breaks_a_ball_and_chain_players_armour() {
+        let mut c = ctx(&[2, 3], 8);
+        with_skill(&mut c, SkillId::Chainsaw);
+        assert_eq!(handle_rock(&mut c, P).map(|i| (i.base, i.armor_broken, i.kind)), Some((PRONE, false, kind::THROW_A_ROCK)));
+        assert_eq!(c.dice.main_calls(), 2);
+        let mut c = ctx(&[5, 4, 3, 4], 8);
+        with_skill(&mut c, SkillId::Chainsaw);
+        assert_eq!(handle_rock(&mut c, P).map(|i| (i.base, i.armor_broken)), Some((STUNNED, true)));
+        let mut c = ctx(&[3, 4], 9);
+        with_skill(&mut c, SkillId::BallAndChain);
+        let r = handle_rock(&mut c, P);
+        assert_eq!(r.map(|i| (i.base, i.armor_broken, i.request, i.mode)), Some((KNOCKED_OUT, true, false, ApothecaryMode::HitPlayer)));
+        assert_eq!(c.dice.main_calls(), 2);
+        // An unused Dwarfen Grit after a broken armour is not held (the coach's choice).
+        let mut c = ctx(&[5, 4], 8);
+        with_skill(&mut c, SkillId::DwarfenGrit);
+        assert_eq!(handle_rock(&mut c, P), None);
         assert_eq!(c.dice.main_calls(), 2);
     }
 
