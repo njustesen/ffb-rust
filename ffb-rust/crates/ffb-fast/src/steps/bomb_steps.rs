@@ -566,8 +566,11 @@ pub mod all_you_can_eat {
             return Flow::Unported;
         }
         let re_rolled = match reroll::answered(&mut ctx.pos, &mut ctx.dice, e.p[RR], 0, ALL_YOU_CAN_EAT) {
-            Answered::Unknown => return Flow::Unported,
-            Answered::Failed => return sent_off(fx),
+            // (a): Unknown is never produced since m37 (`use_source_of` is total).
+            r @ (Answered::Failed | Answered::Unknown) => {
+                debug_assert!(r != Answered::Unknown, "an undecided re-roll");
+                return sent_off(fx);
+            }
             Answered::ReRoll => true,
             Answered::First => false,
         };
@@ -577,12 +580,12 @@ pub mod all_you_can_eat {
         }
         if !re_rolled {
             match reroll::offer_with(&ctx.pos, false) {
-                Offer::Unknown => return Flow::Unported,
                 Offer::Asked => {
                     waiting(e);
                     return Flow::Continue;
                 }
-                Offer::None => {}
+                // (a): Unknown is never produced since m37 (every offer is decided).
+                o @ (Offer::None | Offer::Unknown) => debug_assert!(o != Offer::Unknown, "an undecided offer"),
             }
         }
         sent_off(fx)

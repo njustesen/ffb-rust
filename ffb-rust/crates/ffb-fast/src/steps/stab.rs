@@ -245,18 +245,8 @@ mod tests {
     fn the_stabs_not_held_are_unported() {
         let (flow, _, rolls) = stab(&[], 8, &[SkillId::IronHardSkin, SkillId::BallAndChain]);
         assert_eq!((flow, rolls), (Flow::Unported, 0));
-        // Two modifications: which is the first is not held.
-        let c = ctx(true);
-        let mut c = Ctx { pos: c.pos, dice: Fixed(&[], 0), path: Path::EMPTY };
-        let mut skills = SkillSet::EMPTY;
-        for k in [SkillId::Stab, SkillId::MasterAssassin, SkillId::ToxinConnoisseur] {
-            skills.insert(k);
-        }
-        c.pos.players[3].set_skills(skills);
-        let mut e = using();
-        set_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: Label::DEFENDER_DROPPED as i32 });
-        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Unported);
-        assert_eq!(c.dice.1, 0);
+        // (Two modifications on one player: no bb2025 position or star has them, m37
+        // `injury::unused_modification`.)
         let mut c = ctx(true);
         let mut e = using();
         set_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: Label::END_BLOCKING as i32 });

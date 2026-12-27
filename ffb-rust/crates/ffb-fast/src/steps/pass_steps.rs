@@ -199,8 +199,11 @@ pub mod animosity {
                     return Flow::Unported;
                 }
                 match team_offer_any(pos, thrower) {
-                    Offer::None => pos.acting.set_flag(ap::SUFFERING_ANIMOSITY, true),
-                    Offer::Unknown => return Flow::Unported,
+                    // (a): Unknown is never produced since m37 (every offer is decided).
+                    o @ (Offer::None | Offer::Unknown) => {
+                        debug_assert!(o != Offer::Unknown, "an undecided offer");
+                        pos.acting.set_flag(ap::SUFFERING_ANIMOSITY, true)
+                    }
                     Offer::Asked => {
                         if pos.turn[!pos.g.home_playing as usize].inducements & ind::MASCOT != 0 {
                             return Flow::Unported;
@@ -793,7 +796,6 @@ pub mod pass {
         } else {
             let had_source = reroll::source_of(e.p[RR], 0) != source::NONE;
             match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::PASS) {
-                Answered::Unknown => return Flow::Unported,
                 Answered::First => false,
                 Answered::ReRoll => {
                     e.p[ROLL] = 0;
@@ -801,7 +803,9 @@ pub mod pass {
                     pos.g.pass_result = pass_result::NONE;
                     false
                 }
-                Answered::Failed => {
+                // (a): Unknown is never produced since m37 (`use_source_of` is total).
+                r @ (Answered::Failed | Answered::Unknown) => {
+                    debug_assert!(r != Answered::Unknown, "an undecided re-roll");
                     unspent = had_source && mod_state == SAFE_NONE;
                     true
                 }
@@ -951,9 +955,11 @@ pub mod pass {
                         return Flow::Continue;
                     }
                     match reroll::offer_with(pos, reroll::unused_pass_skill(pos)) {
-                        Offer::Unknown => return Flow::Unported,
                         // No offer: the modifying skill shows the dialog all the same.
-                        Offer::None if !modifying => {}
+                        // (a): Unknown is never produced since m37 (every offer is decided).
+                        o @ (Offer::None | Offer::Unknown) if !modifying => {
+                            debug_assert!(o != Offer::Unknown, "an undecided offer")
+                        }
                         _ => {
                             reroll::set_action(&mut e.p[RR], 0, action::PASS);
                             reroll::set_source(&mut e.p[RR], 0, source::TEAM);
@@ -1179,14 +1185,17 @@ pub mod hail_mary_pass {
         // The re-roll block: a spent re-roll rolls afresh and forgets its source; a declined or
         // failed one stands on the roll.
         let do_roll = match reroll::answered_of(pos, &mut ctx.dice, thrower, e.p[RR], 0, action::PASS) {
-            Answered::Unknown => return Flow::Unported,
             Answered::First => true,
             Answered::ReRoll => {
                 e.p[ROLL] = 0;
                 reroll::set_source(&mut e.p[RR], 0, source::NONE);
                 true
             }
-            Answered::Failed => false,
+            // (a): Unknown is never produced since m37 (`use_source_of` is total).
+            r @ (Answered::Failed | Answered::Unknown) => {
+                debug_assert!(r != Answered::Unknown, "an undecided re-roll");
+                false
+            }
         };
         if e.p[ROLL] == 0 {
             e.p[ROLL] = ctx.dice.d6(RollKind::Pass) as i16;
@@ -1215,12 +1224,12 @@ pub mod hail_mary_pass {
                 return wait(e, saved);
             }
             match reroll::offer_with(pos, reroll::unused_pass_skill(pos)) {
-                Offer::Unknown => return Flow::Unported,
                 Offer::Asked => {
                     reroll::set_source(&mut e.p[RR], 0, source::TEAM);
                     return wait(e, saved);
                 }
-                Offer::None => {}
+                // (a): Unknown is never produced since m37 (every offer is decided).
+                o @ (Offer::None | Offer::Unknown) => debug_assert!(o != Offer::Unknown, "an undecided offer"),
             }
         }
         // `handleSafePass`.
@@ -1234,10 +1243,10 @@ pub mod hail_mary_pass {
                         pos.g.pass_result = pass_result::FUMBLE;
                     }
                     _ => {
-                        let skill = match reroll::only_skill_with(pos, thrower, prop::DONT_DROP_FUMBLES) {
-                            Some(s) => s.unwrap_or(SkillId::SafePass),
-                            None => return Flow::Unported,
-                        };
+                        // (a): `only_skill_with` is always Some since m37.
+                        let found = reroll::only_skill_with(pos, thrower, prop::DONT_DROP_FUMBLES);
+                        debug_assert!(found.is_some(), "only_skill_with undecided");
+                        let skill = found.flatten().unwrap_or(SkillId::SafePass);
                         reroll::mark_skill_used(pos, thrower, skill);
                         saved = true;
                         dont_drop = Some(true);
@@ -1372,10 +1381,10 @@ pub mod missed_pass {
         let bomb = matches!(pos.g.thrower_action, Some(PlayerAction::ThrowBomb) | Some(PlayerAction::HailMaryBomb));
         let acting = pos.acting.slot;
         let blast_it = if pos.acting.action == Some(PlayerAction::HailMaryPass) && acting != crate::board::NO_SLOT {
-            match crate::reroll::only_skill_with(pos, acting, crate::props::prop::CAN_RE_ROLL_HMP_SCATTER) {
-                Some(s) => s,
-                None => return Flow::Unported,
-            }
+            // (a): `only_skill_with` is always Some since m37.
+            let found = crate::reroll::only_skill_with(pos, acting, crate::props::prop::CAN_RE_ROLL_HMP_SCATTER);
+            debug_assert!(found.is_some(), "only_skill_with undecided");
+            found.flatten()
         } else {
             None
         };
@@ -1644,10 +1653,12 @@ pub mod intercept {
             let spent = e.p[STATE] & USED == 0
                 && match reroll::source_of(e.p[STATE], RR_SHIFT) {
                     reroll::source::NONE => false,
-                    reroll::source::TEAM if interceptor != NO_SLOT => match reroll::use_team(pos, &mut ctx.dice, interceptor) {
-                        Some(spent) => spent,
-                        None => return Flow::Unported,
-                    },
+                    // (a): `use_team` is total since m37.
+                    reroll::source::TEAM if interceptor != NO_SLOT => {
+                        let spent = reroll::use_team(pos, &mut ctx.dice, interceptor);
+                        debug_assert!(spent.is_some(), "use_team undecided");
+                        spent.unwrap_or(false)
+                    }
                     _ => return Flow::Unported,
                 };
             if spent {
@@ -1733,8 +1744,11 @@ pub mod intercept {
         // No skill re-rolls INTERCEPTION; the dialog names his unused single-die skill.
         let skill = reroll::unused_single_die_skill(pos, interceptor).ok()?;
         match reroll::team_offer_any(pos, interceptor) {
-            Offer::Unknown => None,
-            Offer::None if skill.is_none() => Some(false),
+            // (a): Unknown is never produced since m37 (every offer is decided).
+            o @ (Offer::None | Offer::Unknown) if skill.is_none() => {
+                debug_assert!(o != Offer::Unknown, "an undecided offer");
+                Some(false)
+            }
             _ => {
                 e.p[STATE] |= AWAITING;
                 reroll::set_source(&mut e.p[STATE], RR_SHIFT, reroll::source::TEAM);
@@ -1784,14 +1798,14 @@ pub mod intercept {
                 // spent as the command naming it would be.
                 act::USE_RE_ROLL if pos.g.interceptor != NO_SLOT => match reroll::team_offer_any(pos, pos.g.interceptor) {
                     Offer::Asked => reroll::source::TEAM,
-                    Offer::None => match reroll::unused_single_die_skill(pos, pos.g.interceptor) {
+                    // (a): Unknown is never produced since m37 (every offer is decided).
+                    Offer::None | Offer::Unknown => match reroll::unused_single_die_skill(pos, pos.g.interceptor) {
                         Ok(Some(s)) => {
                             pos.g.named_re_roll = reroll::named::skill(s);
                             reroll::source::TEAM
                         }
                         _ => return Flow::Unported,
                     },
-                    Offer::Unknown => return Flow::Unported,
                 },
                 _ => return Flow::Unported,
             };

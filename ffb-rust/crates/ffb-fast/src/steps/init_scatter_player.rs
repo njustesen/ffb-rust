@@ -365,14 +365,18 @@ fn bullseye_command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &m
 /// `reroll::use_team` grants, else keeps the result. Then the player is in the air.
 ///
 /// `Some(Some((end, in_bounds)))`: the scatter; `Some(None)`: the step waits for the re-roll
-/// answer; `None`: unported (a thrown player who is not the acting player, a re-roll use or an
-/// offer not decided here, a negative `swoopDistance`).
+/// answer; `None`: unported (a negative `swoopDistance`, class c).
 fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, thrown: Slot, start: Coord) -> Option<Option<(Coord, bool)>> {
     // (a): StepSwoop's take-off made the thrown player the acting player (SWOOP) before it
     // published the direction this branch runs on.
     debug_assert!(ctx.pos.acting.slot == thrown, "a swoop of a player who is not acting");
+    // (a): `use_team` is total since m37.
     let do_roll = e.p[FLAGS] & F_RE_ROLLED == 0
-        || (e.p[FLAGS] & F_SOURCE_TEAM != 0 && reroll::use_team(&mut ctx.pos, &mut ctx.dice, thrown)?);
+        || (e.p[FLAGS] & F_SOURCE_TEAM != 0 && {
+            let used = reroll::use_team(&mut ctx.pos, &mut ctx.dice, thrown);
+            debug_assert!(used.is_some(), "use_team undecided");
+            used.unwrap_or(false)
+        });
     if do_roll || e.p[SCATTER_COUNT] & SR_HELD == 0 {
         // (a): the caller runs this branch only with a direction.
         let dir = direction_of(e).unwrap_or(Dir::North);
@@ -397,13 +401,11 @@ fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, thrown: Slot, start: Coord) -
         e.p[SCATTER_COUNT] = e.p[SCATTER_COUNT] & !(SR_HELD | SR_OUT) | SR_HELD | if in_bounds { 0 } else { SR_OUT };
         if fixed == 0 && e.p[FLAGS] & F_RE_ROLLED == 0 {
             // SWOOP_DISTANCE is a passive re-roll action: no Pro.
-            match reroll::offer_passive(pos) {
-                Offer::Unknown => return None,
-                Offer::Asked => {
-                    e.p[FLAGS] |= F_RE_ROLLED | F_SOURCE_TEAM;
-                    return Some(None);
-                }
-                Offer::None => {}
+            let offer = reroll::offer_passive(pos);
+            debug_assert!(offer != Offer::Unknown, "an undecided offer");
+            if offer == Offer::Asked {
+                e.p[FLAGS] |= F_RE_ROLLED | F_SOURCE_TEAM;
+                return Some(None);
             }
         }
     }

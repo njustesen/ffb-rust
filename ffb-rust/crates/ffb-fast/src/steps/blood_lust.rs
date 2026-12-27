@@ -176,10 +176,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let do_roll = if re_rolled {
         let used = match reroll::source_of(e.p[RR], 0) {
             source::NONE => false,
-            source::TEAM => match reroll::use_team(&mut ctx.pos, &mut ctx.dice, slot) {
-                Some(used) => used,
-                None => return Flow::Unported,
-            },
+            // (a): `use_team` is total since m37.
+            source::TEAM => {
+                let used = reroll::use_team(&mut ctx.pos, &mut ctx.dice, slot);
+                debug_assert!(used.is_some(), "use_team undecided");
+                used.unwrap_or(false)
+            }
             _ => return Flow::Unported,
         };
         if !used {
@@ -220,14 +222,14 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             failure = true;
             if !re_rolled {
                 match reroll::offer(pos, action::BLOOD_LUST, false) {
-                    Offer::Unknown => return Flow::Unported,
                     Offer::Asked => {
                         reroll::set_action(&mut e.p[RR], 0, action::BLOOD_LUST);
                         reroll::set_source(&mut e.p[RR], 0, source::TEAM);
                         set_status(e, WAITING_FOR_RE_ROLL);
                         return Flow::Continue;
                     }
-                    Offer::None => {}
+                    // (a): Unknown is never produced since m37 (every offer is decided).
+                    o @ (Offer::None | Offer::Unknown) => debug_assert!(o != Offer::Unknown, "an undecided offer"),
                 }
             }
             pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, true);

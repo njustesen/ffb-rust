@@ -76,12 +76,19 @@ fn unused_eat_skill(pos: &Position, thrower: Slot) -> (Option<SkillId>, bool) {
     (first, false)
 }
 
-/// The answered re-roll of a roll of `slot`: spent or not; `None` is not decided here.
-fn spend<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, slot: Slot) -> Option<bool> {
+/// The answered re-roll of a roll of `slot`: spent or not. (a): the step records the team
+/// re-roll only (or none, after a decline), and `use_team` is total since m37.
+fn spend<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, slot: Slot) -> bool {
     match reroll::source_of(e.p[RR], 0) {
-        source::NONE => Some(false),
-        source::TEAM => reroll::use_team(&mut ctx.pos, &mut ctx.dice, slot),
-        _ => None,
+        source::TEAM => {
+            let used = reroll::use_team(&mut ctx.pos, &mut ctx.dice, slot);
+            debug_assert!(used.is_some(), "use_team undecided");
+            used.unwrap_or(false)
+        }
+        src => {
+            debug_assert!(src == source::NONE, "a source Always Hungry never records");
+            false
+        }
     }
 }
 
@@ -106,13 +113,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         ctx.pos.active_turn().set_flag(used, true);
         let rerolling = reroll::action_of(e.p[RR], 0) == action::ALWAYS_HUNGRY;
         if rerolling {
-            match spend(ctx, e, thrower) {
-                Some(true) => {}
-                Some(false) => {
-                    do_escape = true;
-                    do_always_hungry = false;
-                }
-                None => return Flow::Unported,
+            if !spend(ctx, e, thrower) {
+                do_escape = true;
+                do_always_hungry = false;
             }
         }
         if do_always_hungry {
@@ -122,14 +125,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             }
             do_escape = true;
             if !rerolling {
-                match reroll::offer(&ctx.pos, action::ALWAYS_HUNGRY, false) {
-                    Offer::Unknown => return Flow::Unported,
-                    Offer::Asked => {
-                        reroll::set_action(&mut e.p[RR], 0, action::ALWAYS_HUNGRY);
-                        reroll::set_source(&mut e.p[RR], 0, source::TEAM);
-                        return Flow::Continue;
-                    }
-                    Offer::None => {}
+                let offer = reroll::offer(&ctx.pos, action::ALWAYS_HUNGRY, false);
+                debug_assert!(offer != Offer::Unknown, "an undecided offer");
+                if offer == Offer::Asked {
+                    reroll::set_action(&mut e.p[RR], 0, action::ALWAYS_HUNGRY);
+                    reroll::set_source(&mut e.p[RR], 0, source::TEAM);
+                    return Flow::Continue;
                 }
             }
         }
@@ -142,10 +143,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let rerolling = reroll::action_of(e.p[RR], 0) == action::ESCAPE;
     if rerolling {
-        match spend(ctx, e, thrown) {
-            Some(true) => {}
-            Some(false) => return Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8)),
-            None => return Flow::Unported,
+        if !spend(ctx, e, thrown) {
+            return Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8));
         }
     }
     let roll = ctx.dice.d6(RollKind::Other);
@@ -162,14 +161,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         {
             return Flow::Unported;
         }
-        match reroll::team_offer(&ctx.pos, thrown) {
-            Offer::Unknown => return Flow::Unported,
-            Offer::Asked => {
-                reroll::set_action(&mut e.p[RR], 0, action::ESCAPE);
-                reroll::set_source(&mut e.p[RR], 0, source::TEAM);
-                return Flow::Continue;
-            }
-            Offer::None => {}
+        let offer = reroll::team_offer(&ctx.pos, thrown);
+        debug_assert!(offer != Offer::Unknown, "an undecided offer");
+        if offer == Offer::Asked {
+            reroll::set_action(&mut e.p[RR], 0, action::ESCAPE);
+            reroll::set_source(&mut e.p[RR], 0, source::TEAM);
+            return Flow::Continue;
         }
     }
     Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8))

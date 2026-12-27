@@ -150,10 +150,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let used = e.p[STATE] & USED == 0
             && match src {
                 source::NONE => false,
-                source::TEAM => match reroll::use_team(pos, &mut ctx.dice, thrown) {
-                    Some(used) => used,
-                    None => return Flow::Unported,
-                },
+                // (a): `use_team` is total since m37.
+                source::TEAM => {
+                    let used = reroll::use_team(pos, &mut ctx.dice, thrown);
+                    debug_assert!(used.is_some(), "use_team undecided");
+                    used.unwrap_or(false)
+                }
                 // `use_pro_or_skill_re_roll`, the skill branch (the source names the skill).
                 SWOOP => match reroll::use_skill(pos, &mut ctx.dice, thrown, SkillId::Swoop) {
                     Some(used) => used,
@@ -237,11 +239,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                     Choice::None => false,
                 }
             } else {
-                match reroll::team_offer(pos, thrown) {
-                    Offer::Unknown => return Flow::Unported,
-                    Offer::Asked => true,
-                    Offer::None => false,
-                }
+                let offer = reroll::team_offer(pos, thrown);
+                debug_assert!(offer != Offer::Unknown, "an undecided offer");
+                offer == Offer::Asked
             };
             if asked {
                 e.p[STATE] |= AWAITING;

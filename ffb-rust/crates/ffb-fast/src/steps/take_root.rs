@@ -113,8 +113,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::TAKE_ROOT) {
-        Answered::Unknown => return Flow::Unported,
-        Answered::Failed => return cancel_player_action(pos, fx),
+        // (a): Unknown is never produced since m37 (`use_source_of` is total).
+        r @ (Answered::Failed | Answered::Unknown) => {
+            debug_assert!(r != Answered::Unknown, "an undecided re-roll");
+            return cancel_player_action(pos, fx);
+        }
         Answered::ReRoll => {}
         // `hasUnusedSkill(actingPlayer, skill)`: the activation's set.
         Answered::First => {
@@ -133,9 +136,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     match reroll::ask(pos, &mut e.p[RR], 0, action::TAKE_ROOT) {
-        Offer::Unknown => Flow::Unported,
         Offer::Asked => Flow::Continue,
-        Offer::None => cancel_player_action(pos, fx),
+        // (a): Unknown is never produced since m37 (every offer is decided).
+        o @ (Offer::None | Offer::Unknown) => {
+            debug_assert!(o != Offer::Unknown, "an undecided offer");
+            cancel_player_action(pos, fx)
+        }
     }
 }
 

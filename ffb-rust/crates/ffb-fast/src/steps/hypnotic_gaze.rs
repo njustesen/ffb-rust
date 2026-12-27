@@ -66,8 +66,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Unported;
     }
     let gaze = match reroll::answered(&mut ctx.pos, &mut ctx.dice, e.p[RR], 0, action::HYPNOTIC_GAZE) {
-        Answered::Unknown => return Flow::Unported,
-        Answered::Failed => false,
+        // (a): Unknown is never produced since m37 (`use_source_of` is total).
+        r @ (Answered::Failed | Answered::Unknown) => {
+            debug_assert!(r != Answered::Unknown, "an undecided re-roll");
+            false
+        }
         Answered::ReRoll => true,
         Answered::First => {
             let p = &ctx.pos.players[slot as usize];
@@ -88,9 +91,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             }
         } else {
             match reroll::ask(&ctx.pos, &mut e.p[RR], 0, action::HYPNOTIC_GAZE) {
-                Offer::Unknown => return Flow::Unported,
                 Offer::Asked => return Flow::Continue,
-                Offer::None => {}
+                // (a): Unknown is never produced since m37 (every offer is decided).
+                o @ (Offer::None | Offer::Unknown) => debug_assert!(o != Offer::Unknown, "an undecided offer"),
             }
         }
     }

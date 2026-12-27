@@ -140,10 +140,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     pos.g.thrower = pos.acting.slot;
     pos.g.concession_possible = false;
     pos.active_turn().set_flag(if kicked { td::KTM_USED } else { td::TTM_USED }, true);
-    let first = match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, rerolled) {
-        Answered::Unknown => return Flow::Unported,
+    let answered = reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, rerolled);
+    // (a): `use_source_of` is total since m37.
+    debug_assert!(answered != Answered::Unknown, "an undecided re-roll");
+    let first = match answered {
         // Declined, or the re-roll did not work: the first result stands.
-        Answered::Failed => return pass_result(e, fx),
+        Answered::Failed | Answered::Unknown => return pass_result(e, fx),
         Answered::ReRoll => false,
         Answered::First => true,
     };
@@ -168,14 +170,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let ballista = p.has_skill(SkillId::TheBallista)
             && !pos.used[thrower as usize].has(SkillId::TheBallista)
             && !pos.acting.used_skills.has(SkillId::TheBallista);
-        match reroll::offer_with(pos, ballista) {
-            Offer::Unknown => return Flow::Unported,
-            Offer::Asked => {
-                reroll::set_action(&mut e.p[RR], 0, rerolled);
-                reroll::set_source(&mut e.p[RR], 0, reroll::source::TEAM);
-                return Flow::Continue;
-            }
-            Offer::None => {}
+        let offer = reroll::offer_with(pos, ballista);
+        debug_assert!(offer != Offer::Unknown, "an undecided offer");
+        if offer == Offer::Asked {
+            reroll::set_action(&mut e.p[RR], 0, rerolled);
+            reroll::set_source(&mut e.p[RR], 0, reroll::source::TEAM);
+            return Flow::Continue;
         }
     }
     pass_result(e, fx)

@@ -159,9 +159,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::UNCHANNELLED_FURY) {
-        Answered::Unknown => return Flow::Unported,
         // The declined or failed re-roll asks for Fury of the Blood God on BLOCK alone.
-        Answered::Failed => {
+        // (a): Unknown is never produced since m37 (`use_source_of` is total).
+        r @ (Answered::Failed | Answered::Unknown) => {
+            debug_assert!(r != Answered::Unknown, "an undecided re-roll");
             if unused_fury(pos) && pos.acting.action == Some(PlayerAction::Block) {
                 // The Fury of the Blood God dialog (12-26).
                 return Flow::Continue;
@@ -188,9 +189,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     match reroll::ask(pos, &mut e.p[RR], 0, action::UNCHANNELLED_FURY) {
-        Offer::Unknown => return Flow::Unported,
         Offer::Asked => return Flow::Continue,
-        Offer::None => {}
+        // (a): Unknown is never produced since m37 (every offer is decided).
+        o @ (Offer::None | Offer::Unknown) => debug_assert!(o != Offer::Unknown, "an undecided offer"),
     }
     // `has_unused_fury_of_blood_god` on a block action: the skill-use dialog.
     if unused_fury(pos) && action.is_some_and(is_block_action) {

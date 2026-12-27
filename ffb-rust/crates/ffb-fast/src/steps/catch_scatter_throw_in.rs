@@ -527,11 +527,11 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
             if e.p[STATE] & USED != 0 {
                 return final_failure(ctx, e, catcher, m);
             }
-            // The re-roll dialog with Catch as its skill: a skill usable every turn leaves only
-            // Pro of the re-roll properties, and Pro is not decided here.
-            if !catch_offer_decided(pos, catcher) {
-                return Caught::Unported;
-            }
+            // The re-roll dialog with Catch as its skill (`ask_for_re_roll_modifier_choice_for`
+            // with `catch_skill`, `re_roll_allowed`): a skill usable every turn leaves only Pro
+            // of the re-roll properties. Without Pro the dialog offers the skill alone; with Pro
+            // (a catcher who is the acting player, m37h_rerolls seed 937003) it offers the skill
+            // and the team re-roll option, and [`command`] reads a bare accept as "TRR".
             e.p[STATE] |= AWAITING;
             return Caught::Wait;
         }
@@ -955,11 +955,18 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 return Flow::Unported;
             }
             if p.has_skill(SkillId::Catch) {
-                // The dialog with Catch and no re-roll property: the offered skill.
-                if !catch_offer_decided(pos, catcher) || reroll::source_of(e.p[STATE], RR_SHIFT) != src::CATCH {
+                if reroll::source_of(e.p[STATE], RR_SHIFT) != src::CATCH {
                     return Flow::Unported;
                 }
-                src::CATCH
+                if catch_offer_decided(pos, catcher) {
+                    // The dialog with Catch and no re-roll property: the offered skill.
+                    src::CATCH
+                } else {
+                    // The dialog with Catch and Pro (`team_re_roll_option`): no
+                    // `offered_re_roll_skill`, so a bare accept is "TRR" and a named source is
+                    // the one named (Catch, Pro among them), which `use_team` takes.
+                    src::TEAM
+                }
             } else {
                 // The offer of the team re-roll, the mascot or Pro: the accept is "TRR", or the
                 // source the command named (Pro among them), which `use_team` takes.
@@ -1602,7 +1609,9 @@ pub(crate) mod tests {
         assert_eq!((e.p[MODE], r.c.dice.calls), (mode::FAILED_CATCH, 1));
         // Pro beside Catch (util_server_re_roll.rs `re_roll_properties`: Pro is listed when
         // `is_pro_re_roll_available`): a catcher who is not the acting player has no Pro on the
-        // dialog, which waits as with Catch alone; the acting player's Pro is not decided here.
+        // dialog, which waits as with Catch alone; the acting player's Pro is listed beside the
+        // skill (`team_re_roll_option`), so a bare accept is "TRR" (`handle_command_1121`: no
+        // `offered_re_roll_skill`) and a named Catch is the skill (m37h_rerolls seed 937003).
         let mut skills = crate::state::SkillSet::EMPTY;
         skills.insert(SkillId::Catch);
         skills.insert(SkillId::Pro);
@@ -1617,13 +1626,39 @@ pub(crate) mod tests {
         let with_pro = start(&mut r.c, &mut step(mode::CATCH_SCATTER), &mut fx);
         assert_eq!(with_pro, start(&mut plain.c, &mut step(mode::CATCH_SCATTER), &mut fx));
         assert_ne!(with_pro, Flow::Unported);
+        let acting_pro = |r: &mut Rig| {
+            r.c.pos.players[HOME as usize].set_skills(skills);
+            r.c.pos.acting.slot = HOME;
+            r.c.pos.board.set_state(HOME, crate::pstate::PState(crate::pstate::STANDING | crate::pstate::BIT_ACTIVE));
+            assert_eq!(reroll::pro_available(&r.c.pos, HOME), Some(true));
+            assert!(!catch_offer_decided(&r.c.pos, HOME));
+            let mut e = step(mode::CATCH_SCATTER);
+            assert_eq!(start(&mut r.c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+            assert_eq!(e.p[STATE] & (USED | AWAITING), AWAITING);
+            assert_eq!((reroll::action_of(e.p[STATE], RR_SHIFT), reroll::source_of(e.p[STATE], RR_SHIFT)), (action::CATCH, src::CATCH));
+            assert_eq!(r.c.dice.calls, 1);
+            e
+        };
+        // Declined: the final failure, no die.
         let mut r = catch_rig(seed, HOME);
-        r.c.pos.players[HOME as usize].set_skills(skills);
-        r.c.pos.acting.slot = HOME;
-        r.c.pos.board.set_state(HOME, crate::pstate::PState(crate::pstate::STANDING | crate::pstate::BIT_ACTIVE));
-        if reroll::pro_available(&r.c.pos, HOME) != Some(false) {
-            assert_eq!(start(&mut r.c, &mut step(mode::CATCH_SCATTER), &mut fx), Flow::Unported);
-        }
+        let mut e = acting_pro(&mut r);
+        assert_eq!(command(&mut r.c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Repeat);
+        assert_eq!((e.p[MODE], r.c.dice.calls), (mode::FAILED_CATCH, 1));
+        // A bare accept: the source "TRR" (`use_team`), not the skill.
+        let mut r = catch_rig(seed, HOME);
+        let mut e = acting_pro(&mut r);
+        let flow = command(&mut r.c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx);
+        assert_ne!(flow, Flow::Unported);
+        assert_eq!(reroll::source_of(e.p[STATE], RR_SHIFT), src::TEAM);
+        assert!(!r.c.pos.used[HOME as usize].has(SkillId::Catch));
+        // A named Catch (the dispatcher keeps the name in `named_re_roll`): the skill re-roll,
+        // the second die.
+        let mut r = catch_rig(seed, HOME);
+        let mut e = acting_pro(&mut r);
+        r.c.pos.g.named_re_roll = reroll::named::skill(SkillId::Catch);
+        let flow = command(&mut r.c, &mut e, &Action::new(act::USE_RE_ROLL, reroll::named::skill(SkillId::Catch) as i16, 0), &mut fx);
+        assert_eq!((r.c.dice.calls, e.p[ROLL], e.p[STATE] & USED), (2, second as i16, USED));
+        assert_eq!(flow == Flow::Next, skill_roll_successful(second, 4));
     }
 
     /// step_catch_scatter_throw_in.rs `catch_ball_1121` with the option CATCH_WORKS_FOR_BOMBS

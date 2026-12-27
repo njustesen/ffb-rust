@@ -135,6 +135,17 @@ Plan for the rest of m37:
 - Not done: InitBlocking's pre-die steps (every BLOCK reads its defender in the 34 steps; no
   class key was proven), the select list (no trials: its cost is the lister itself), the
   team-mate throw's rolled trials (the square is read after the die: early stop's work).
+- **After the helper lane's merge** (reroll.rs decides every offer and answer): the dead
+  `Offer::Unknown` / `Answered::Unknown` / `use_team == None` / `only_skill_with == None` arms
+  of the lane's step files (the family above, the pass, Hail Mary, interception, bomb, keg,
+  punt, gaze, hex, Blood Lust, Pro, Blastin', negatrait files) are `debug_assert!`s with the
+  natural answer; the table 944 → 899 sites, early stop 25 → 28 kinds.
+- **CatchScatterThrowIn: a failed catch by the acting player with Catch and Pro** (m37h_rerolls
+  seeds 937003 and 937036, the two OUTs of that set): `catch_ball_1121` raises the dialog with
+  Catch as its skill and Pro as the team re-roll option, so `offered_re_roll_skill` is none and
+  a bare accept is "TRR" (`handle_command_1121`); a named source is the one named. Ported
+  (`catch_ball` waits, `command` takes `src::TEAM` for that dialog), unit test
+  `a_failed_catch_with_the_catch_skill_re_rolls`; m37h_rerolls from cache_m37h 0 OUTs.
 
 ## 12-27 The certification build (m36)
 

@@ -13,6 +13,7 @@ src/injury.rs	drop_player	ball and chain placed prone	b	Ball & Chain placed pron
 src/injury.rs	stun_player	ball and chain stunned	b	Ball & Chain stunned: the same
 src/select.rs	is_considered_stalling	stalling route search in a kick-off return	b	the stalling test's route search in a kick-off return (home half as the field)
 src/select.rs	staller_check	pick-up partners	b	the stalling test of a player who can carry a partner
+src/select.rs	is_considered_stalling	squig rage carrier stalling	c	Squig Rage: no bb2025 position or star has it (ffb-fast-start data25.rs), so the entry refuses a team with it
 src/init_selecting.rs	grant_enhancement	a tracked skill enhancement the table does not hold	b	a tracked skill enhancement the players table does not hold
 src/steps/end_feeding.rs	remove_tracked_effects	a tracked skill enhancement in a table a raise led to	b	tracked enhancement removal in a table a raise led to
 src/steps/end_turn.rs	ask_for_secret_weapon_bribes	bribes that are not the one inducement	b	bribes held as something other than the one Bribes inducement (the inducement set's representation)
@@ -32,17 +33,16 @@ src/steps/mod.rs	set_param	opaque_receiver	a	a parameter delivered to an unporte
 #   its property; the thrown player is acting only when swooping, then he has no Pro dialog);
 #   swoop take_off (the take-off runs before the square is chosen); always_hungry start (Always Hungry
 #   alone has its property; the thrower never throws himself). Test: a_single_skill_has_each_ttm_property.
-src/steps/throw_team_mate.rs	start	Answered::Unknown	b	helper: reroll::answered's source the reroll lane does not decide (reroll.rs use_source_of None)
-src/steps/always_hungry.rs	start	None => return Flow::Unported,	b	helper: reroll::use_team undecided (reroll.rs lane)
+#   After the helper lane (reroll.rs total): the Offer::Unknown / Answered::Unknown / use_team None arms of
+#   throw_team_mate, always_hungry, right_stuff, swoop and init_scatter_player are debug asserts too.
 src/steps/always_hungry.rs	start	{ return Flow::Unported;	b	the thrown player's Pro or unused single-die re-roll skill shapes the escape re-roll dialog (step_always_hungry.rs ask_for_reroll for the thrown player): not ported
 src/steps/end_throw_team_mate.rs	start	move_due_to_bloodlust	c	not fielded: a team-mate thrower who suffers Blood Lust (no bb2025 position or star has Blood Lust with Throw Team-Mate or Kick Team-Mate, and both are traits no advancement gives); entry gate: a player with Blood Lust and Throw Team-Mate / Kick Team-Mate
-src/steps/init_scatter_player.rs	start	None => return Flow::Unported,	b	helper: the swoop branch's reroll::use_team / offer_passive undecided (reroll.rs lane); also a negative swoopDistance option (c, entry gate swoopDistance < 0)
+src/steps/init_scatter_player.rs	start	None => return Flow::Unported,	c	not fielded: a negative swoopDistance game option (the swoop branch's only None since the helper lane); entry gate swoopDistance < 0
 src/steps/init_scatter_player.rs	bullseye_command	reduction_undecided	d	a Bullseye answer with no reduction or re-roll question open: the lists do not offer it
 src/steps/init_scatter_player.rs	to_crowd	handle_ttm_crowd	b	helper: injury::handle_ttm_crowd undecided (injury.rs lane)
 src/steps/init_scatter_player.rs	handle_landing	injury else	b	helper: injury::handle_ttm_hit / handle_ttm_hit_for_spp undecided (injury.rs lane)
 src/steps/init_throw_team_mate.rs	execute	change_player_action	b	helper: select::change_player_action refusals (select.rs lane)
-src/steps/right_stuff.rs	start	None => return Flow::Unported,	b	helper: reroll::use_team / use_skill undecided (reroll.rs lane)
+src/steps/right_stuff.rs	start	None => return Flow::Unported,	b	helper: reroll::use_skill (Swoop) undecided (reroll.rs)
 src/steps/right_stuff.rs	start	landed else	b	helper: injury::handle_ttm_landing / handle_ktm_fumble undecided (injury.rs lane)
 src/steps/swoop.rs	take_off	TurnMode::Blitz	b	Swoop in the kick-off Blitz turn mode: the engine's blitz turn state changes its acting player too, not held (the bomb blitz modes have no team-mate throw; the pass square is always set)
 src/steps/swoop.rs	take_off	change_acting_player	b	helper: acting::change_acting_player refusals (acting.rs)
-src/steps/swoop.rs	swoop	None => return Flow::Unported,	b	helper: reroll::use_team undecided (reroll.rs lane)

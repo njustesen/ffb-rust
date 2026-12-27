@@ -31,9 +31,12 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::PettyCash
         | StepId::PickMeUp
         | StepId::PlaceCarriedPlayer
+        | StepId::ReallyStupid
         | StepId::ResetFumblerooskie
         | StepId::SetDefender
+        | StepId::ThrowTeamMate
         | StepId::Touchback
+        | StepId::UnchannelledFury
         | StepId::Weather
         | StepId::WeatherMage
         | StepId::Winnings

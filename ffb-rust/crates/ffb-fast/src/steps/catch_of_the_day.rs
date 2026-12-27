@@ -92,8 +92,11 @@ fn execute<D: Dice>(pos: &mut Position, e: &mut Entry, dice: &mut D) -> Flow {
     }
     if re_rolling {
         match reroll::answered(pos, dice, e.p[RR], 0, CATCH_OF_THE_DAY) {
-            Answered::Unknown => return Flow::Unported,
-            Answered::Failed => return Flow::Next,
+            // (a): Unknown is never produced since m37 (`use_source_of` is total).
+            r @ (Answered::Failed | Answered::Unknown) => {
+                debug_assert!(r != Answered::Unknown, "an undecided re-roll");
+                return Flow::Next;
+            }
             Answered::ReRoll | Answered::First => {}
         }
     } else {
@@ -112,13 +115,13 @@ fn execute<D: Dice>(pos: &mut Position, e: &mut Entry, dice: &mut D) -> Flow {
             pos.g.ball_moving = false;
         } else if !re_rolling {
             match reroll::offer_with(pos, false) {
-                Offer::Unknown => return Flow::Unported,
                 Offer::Asked => {
                     reroll::set_action(&mut e.p[RR], 0, CATCH_OF_THE_DAY);
                     reroll::set_source(&mut e.p[RR], 0, reroll::source::TEAM);
                     return Flow::Continue;
                 }
-                Offer::None => {}
+                // (a): Unknown is never produced since m37 (every offer is decided).
+                o @ (Offer::None | Offer::Unknown) => debug_assert!(o != Offer::Unknown, "an undecided offer"),
             }
         }
     }

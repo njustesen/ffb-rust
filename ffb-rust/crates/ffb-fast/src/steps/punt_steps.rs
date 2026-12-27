@@ -61,7 +61,12 @@ fn re_roll_head<D: Dice>(ctx: &mut Ctx<D>, w: i16, a: i16, answered: Option<Skil
     let slot = ctx.pos.acting.slot;
     match (reroll::source_of(w, 0), answered) {
         (reroll::source::NONE, _) => Some(false),
-        (reroll::source::TEAM, _) => reroll::use_team(&mut ctx.pos, &mut ctx.dice, slot),
+        // (a): `use_team` is total since m37.
+        (reroll::source::TEAM, _) => {
+            let used = reroll::use_team(&mut ctx.pos, &mut ctx.dice, slot);
+            debug_assert!(used.is_some(), "use_team undecided");
+            Some(used.unwrap_or(false))
+        }
         (SOURCE_KICK, _) => reroll::use_skill(&mut ctx.pos, &mut ctx.dice, slot, SkillId::Kick),
         (SOURCE_OTHER_SKILL, Some(s)) => reroll::use_skill(&mut ctx.pos, &mut ctx.dice, slot, s),
         _ => None,
@@ -76,12 +81,15 @@ fn re_roll_tail<D: Dice>(ctx: &Ctx<D>, w: &mut i16, a: i16) -> Option<bool> {
     }
     reroll::set_action(w, 0, a);
     match reroll::offer(&ctx.pos, a, false) {
-        Offer::Unknown => None,
         Offer::Asked => {
             reroll::set_source(w, 0, reroll::source::TEAM);
             Some(true)
         }
-        Offer::None => Some(false),
+        // (a): Unknown is never produced since m37 (every offer is decided).
+        o @ (Offer::None | Offer::Unknown) => {
+            debug_assert!(o != Offer::Unknown, "an undecided offer");
+            Some(false)
+        }
     }
 }
 

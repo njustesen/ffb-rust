@@ -220,11 +220,12 @@ fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Unported;
     }
     if e.p[FLAGS] & F_RE_ROLLED != 0 {
-        let used = e.p[FLAGS] & F_SOURCE_TEAM != 0
-            && match reroll::use_team(pos, &mut ctx.dice, player) {
-                Some(used) => used,
-                None => return Flow::Unported,
-            };
+        // (a): `use_team` is total since m37.
+        let used = e.p[FLAGS] & F_SOURCE_TEAM != 0 && {
+            let used = reroll::use_team(pos, &mut ctx.dice, player);
+            debug_assert!(used.is_some(), "use_team undecided");
+            used.unwrap_or(false)
+        };
         if !used {
             return fly(fx, direction_of(e).unwrap_or(Dir::East));
         }
@@ -257,13 +258,11 @@ fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     if e.p[FLAGS] & F_RE_ROLLED == 0 {
         // SWOOP_DIRECTION is a passive re-roll action: no Pro.
-        match reroll::offer_passive(pos) {
-            Offer::Unknown => return Flow::Unported,
-            Offer::Asked => {
-                e.p[FLAGS] |= F_SOURCE_TEAM;
-                return Flow::Continue;
-            }
-            Offer::None => {}
+        let offer = reroll::offer_passive(pos);
+        debug_assert!(offer != Offer::Unknown, "an undecided offer");
+        if offer == Offer::Asked {
+            e.p[FLAGS] |= F_SOURCE_TEAM;
+            return Flow::Continue;
         }
     }
     fly(fx, dir)
