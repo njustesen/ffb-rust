@@ -532,8 +532,9 @@ mod tests {
         assert_eq!((c.c.pos.turn[0].rerolls, c.c.dice.n), (1, 3));
     }
 
-    /// An offer that is not decided here (Pro of a player who stood up and used a skill) is
-    /// unported, after the die; any other command at the offer too.
+    /// Pro of a player who stood up and used a skill that is no negative trait is offered
+    /// (m37: `reroll::pro_available` reads the negative-trait table), after the die; any other
+    /// command at the offer is unported.
     #[test]
     fn an_undecided_offer_is_unported() {
         let mut c = ctx(&[1], PlayerAction::Move);
@@ -541,7 +542,7 @@ mod tests {
         c.pos.acting.set_flag(crate::state::ap::STANDING_UP, true);
         c.pos.acting.used_skills.insert(SkillId::Dodge);
         let (halt, _, c) = drive(c);
-        assert_eq!(halt, Halt::Unported(STEP));
+        assert_eq!(halt, Halt::Decision);
         assert_eq!(c.c.dice.n, 1);
         // A player of the other team: no team re-roll is his (`re_roll_offer`), so no offer with
         // both banks full: the roll fails as it does without a bank.

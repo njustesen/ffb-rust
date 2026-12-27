@@ -97,13 +97,7 @@ fn retire_old_acting_player(pos: &mut Position) -> Result<(), Unported> {
         && any_skill(&pos.acting.used_skills, |s| skill_props(s).has(prop::ENABLE_THROW_BOMB_ACTION));
     let retire_inactive = acted(pos) && (!is_bomb_action || bombardier_spent);
     let new_state = if retire_inactive {
-        // squig_rage_retired_base: PRONE when the player was only activated by the Squig Rage
-        // roll while prone (SquigRageService::is_only_activated_while_prone, which needs the
-        // roll record), else STANDING.
-        if pos.players[old as usize].has_skill(SkillId::SquigRage) && pos.acting.flag(ap::STANDING_UP) {
-            return Err(Unported("squig rage retire"));
-        }
-        state.change_base(STANDING).change_active(false)
+        state.change_base(squig_rage_retired_base(pos, old)).change_active(false)
     } else if pos.acting.flag(ap::STANDING_UP) || was_prone {
         state.change_base(PRONE)
     } else {
@@ -111,6 +105,25 @@ fn retire_old_acting_player(pos: &mut Position) -> Result<(), Unported> {
     };
     pos.board.set_state(old, new_state);
     Ok(())
+}
+
+/// `squig_rage_retired_base` (`ffb-engine/src/step/util_server_steps.rs`; bb2025
+/// `remains_prone_when_deactivated` = `SquigRageService::is_only_activated_while_prone`): the
+/// base a retired acting player `old` who has acted is left with. PRONE when he rolled for his
+/// rage skill in this activation (`has_rolled`: the skill marked used by the acting player or
+/// the player), stood up, and did nothing else that counts (`has_acted_ignoring_negative_traits`;
+/// the rage skill is a negative trait); else STANDING.
+pub fn squig_rage_retired_base(pos: &Position, old: Slot) -> u32 {
+    match crate::reroll::only_skill_with(pos, old, prop::REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION) {
+        Some(Some(rage))
+            if (pos.acting.used_skills.has(rage) || pos.used[old as usize].has(rage))
+                && pos.acting.flag(ap::STANDING_UP)
+                && !crate::reroll::has_acted_ignoring_negative_traits(pos) =>
+        {
+            PRONE
+        }
+        _ => STANDING,
+    }
 }
 
 fn any_skill(set: &SkillSet, f: impl Fn(SkillId) -> bool) -> bool {
@@ -297,5 +310,49 @@ mod tests {
             assert!(a.board.check().is_ok(), "position {i}");
         }
         assert!(resets > 100_000, "only {resets} resets");
+    }
+
+    /// `util_server_steps.rs` `squig_rage_retired_base` (and its tests'
+    /// `an_undeclared_squig_rage_activation_is_used_up_on_deselect` set-up): a prone squig who
+    /// rolled for his rage, declared a move and did nothing else is left PRONE when the next
+    /// player is selected; one who moved, or who did not roll, STANDING; without the skill the
+    /// rule is not asked.
+    #[test]
+    fn a_squig_only_activated_while_prone_stays_prone() {
+        use crate::pstate::BIT_ACTIVE;
+        let run = |rolled: bool, moved: bool, squig: bool| {
+            let mut pos = Position::blank();
+            if squig {
+                let mut s = SkillSet::EMPTY;
+                s.insert(SkillId::SquigRage);
+                pos.players[1].set_skills(s);
+            }
+            pos.board.set_coord(1, Coord::new(5, 5));
+            pos.board.set_state(1, PState(PRONE | BIT_ACTIVE));
+            pos.board.set_coord(2, Coord::new(8, 8));
+            pos.board.set_state(2, PState(STANDING | BIT_ACTIVE));
+            assert!(change_acting_player(&mut pos, 1, PlayerAction::SquigRage, false).is_ok());
+            assert_eq!(pos.board.state(1).map(|s| s.base()), Some(PRONE));
+            if rolled {
+                pos.acting.used_skills.insert(SkillId::SquigRage);
+            }
+            assert!(change_acting_player(&mut pos, 1, PlayerAction::Move, false).is_ok());
+            assert_eq!(pos.board.state(1).map(|s| s.base()), Some(MOVING));
+            if moved {
+                pos.acting.set_flag(ap::HAS_MOVED, true);
+            }
+            // Something that counts as acted for the retirement, the rage roll or the move.
+            if !rolled && !moved {
+                pos.acting.used_skills.insert(SkillId::Dodge);
+            }
+            assert!(change_acting_player(&mut pos, 2, PlayerAction::Move, false).is_ok());
+            let st = pos.board.state(1).unwrap();
+            assert!(!st.is_active());
+            st.base()
+        };
+        assert_eq!(run(true, false, true), PRONE);
+        assert_eq!(run(true, true, true), STANDING);
+        assert_eq!(run(false, false, true), STANDING);
+        assert_eq!(run(true, false, false), STANDING);
     }
 }

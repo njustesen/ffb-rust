@@ -410,18 +410,20 @@ mod tests {
         assert_eq!(c.dice.main_calls(), 1);
     }
 
-    /// DUMP_OFF_PASS_BLOCK: the offer is not decided.
+    /// DUMP_OFF_PASS_BLOCK (m37, decided: roll_mechanic.rs
+    /// `no_pro_but_team_re_rolls_in_a_dump_off_pass_block`): no prohibiting mode, so the
+    /// playing team's re-roll is offered after the die; without one the rush fails.
     #[test]
     fn a_failed_rush_with_an_undecided_offer_is_unported_after_the_die() {
-        let mut c = ctx(&[1, 2]);
+        let mut c = ctx(&[1, 1]);
         c.pos.g.turn_mode = crate::enums::TurnMode::DumpOffPassBlock;
         c.pos.acting.set_flag(ap::GOES_FOR_IT, true);
         c.pos.acting.current_move = 7;
-        assert_eq!(run(&mut c, &mut first()), Flow::Unported);
+        assert_eq!(run(&mut c, &mut first()), Flow::Goto(Label::STEADY_FOOTING));
         assert_eq!(c.dice.main_calls(), 1);
-        // a blizzard makes the 2 fail
-        c.pos.g.weather = Weather::Blizzard;
-        assert_eq!(run(&mut c, &mut first()), Flow::Unported);
+        c.pos.turn[0].rerolls = 1;
+        assert_eq!(run(&mut c, &mut first()), Flow::Continue);
+        assert_eq!(c.dice.main_calls(), 2);
     }
 
     /// `failed_gfi_no_reroll_goes_to_failure_label` and `fail_gfi`: END_TURN, the context of

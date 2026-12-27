@@ -990,8 +990,11 @@ const MODIFICATIONS: [(SkillId, u16); 14] = {
 /// `Player.getUnusedInjuryModification(type)` followed by `.filter(!applies_to_defender)`, as
 /// `modification_aware_handle_injury` asks it of the injury's attacker: the skill of the
 /// player's first unused skill with a modification valid for the type `t` (an [`itype`] bit),
-/// `Some(None)` without one or when that first one is Dwarfen Grit. `None`, not decided: two or
-/// more unused skills with a valid modification (the skill order is not held).
+/// `Some(None)` without one or when that first one is Dwarfen Grit. Always `Some` since m37: no
+/// bb2025 position or star has two skills with a modification (each is a star's special rule,
+/// category 9 or 10, never learnt; `ffb-fast-start/src/data25.rs`), so the skill order that
+/// would pick between two is never asked (debug-asserted; the first in table order is taken).
+/// The callers' `None` arms are removable.
 pub fn unused_modification(pos: &Position, slot: Slot, t: u16) -> Option<Option<SkillId>> {
     if slot as usize >= SLOTS {
         return Some(None);
@@ -1003,10 +1006,10 @@ pub fn unused_modification(pos: &Position, slot: Slot, t: u16) -> Option<Option<
     while i < MODIFICATIONS.len() {
         let (s, valid) = MODIFICATIONS[i];
         if valid & t != 0 && p.has_skill(s) && !used.has(s) {
-            if found.is_some() {
-                return None;
+            debug_assert!(found.is_none(), "two unused injury modification skills");
+            if found.is_none() {
+                found = Some(s);
             }
-            found = Some(s);
         }
         i += 1;
     }
@@ -1018,16 +1021,12 @@ fn acting_has_tacklezones(pos: &Position) -> bool {
     pos.acting.slot != NO_SLOT && pos.board.state(pos.acting.slot).is_some_and(|s| s.has_tacklezones())
 }
 
-/// `SlayerModification::defender_is_big_guy` (bb2025): the player has the keyword "Big Guy".
-/// `None`: the player has a keyword that is not held.
+/// `SlayerModification::defender_is_big_guy` (bb2025): the player has the keyword "Big Guy"
+/// (compared without case). Always `Some` since m37: "Big Guy" in any case is the official
+/// keyword (`Keyword::for_name`), which is always held; a keyword that is not held is a custom
+/// one, never "Big Guy".
 fn is_big_guy(p: &PlayerData) -> Option<bool> {
-    if p.keywords >> crate::state::keyword::BIG_GUY & 1 == 1 {
-        return Some(true);
-    }
-    if p.keywords & crate::state::keyword::UNHELD != 0 {
-        return None;
-    }
-    Some(false)
+    Some(p.keywords >> crate::state::keyword::BIG_GUY & 1 == 1)
 }
 
 /// The armour roll of an injury as `modification_aware_handle_injury` hands it to the
@@ -1148,8 +1147,8 @@ fn injury_may_fire(pos: &Position, m: SkillId, t: u16, attacker: Slot, defender:
 
 /// `modification_aware_handle_injury` up to the alternate context, for the callers that play
 /// the injury natively only when the attacker's modification gives none: `Some(m)` the
-/// modification the attacker brings (`None` without one), `None` (refuse) when it cannot be
-/// told which.
+/// modification the attacker brings (`None` without one). Always `Some` since m37 (as
+/// [`unused_modification`]); the callers' refusing arms are removable.
 fn modification_or_refuse(pos: &Position, attacker: Slot, t: u16) -> Option<Option<SkillId>> {
     if attacker == NO_SLOT {
         return Some(None);
@@ -1225,16 +1224,16 @@ pub fn partner_marks_defender_with(pos: &Position, defender: Slot, skill: SkillI
 /// The defender ignores the armour modifiers of skills (`ignoresArmourModifiersFromSkills`:
 /// Iron Hard Skin). The injury types ask for an unused skill with the property and
 /// `ArmorModifierFactory::find_armor_modifiers` for the property alone; the two agree unless
-/// the skill is marked used, which is `None` (not held). With it nothing of another player
-/// goes on the armour roll (Claws, Mighty Blow, the arm bar); a fall, whose armour roll takes
-/// no modifier, rolls as without it. The skill's own modifier (value 0) only names it.
+/// the skill is marked used, which nothing does (Iron Hard Skin is never marked used in the
+/// engine: debug-asserted; the unused form, which the injury types ask, is the answer). With it
+/// nothing of another player goes on the armour roll (Claws, Mighty Blow, the arm bar); a
+/// fall, whose armour roll takes no modifier, rolls as without it. The skill's own modifier
+/// (value 0) only names it. Always `Some` since m37.
 pub fn ignores_skill_armour_modifiers(pos: &Position, slot: Slot) -> Option<bool> {
     let p = &pos.players[slot as usize];
-    let has = p.has_prop(prop::IGNORES_ARMOUR_MODIFIERS_FROM_SKILLS);
-    if has != p.has_unused_prop(&pos.used[slot as usize], prop::IGNORES_ARMOUR_MODIFIERS_FROM_SKILLS) {
-        return None;
-    }
-    Some(has)
+    let unused = p.has_unused_prop(&pos.used[slot as usize], prop::IGNORES_ARMOUR_MODIFIERS_FROM_SKILLS);
+    debug_assert_eq!(unused, p.has_prop(prop::IGNORES_ARMOUR_MODIFIERS_FROM_SKILLS), "a used Iron Hard Skin");
+    Some(unused)
 }
 
 /// `ApothecaryMechanic::apothecary_types` (bb2025) is not empty for a player of the team: a
@@ -1262,22 +1261,28 @@ pub fn casualty_modifier(p: &PlayerData) -> i32 {
 /// **D16** and a **D6**; the D16 with the casualty modifiers gives BADLY HURT (up to 8),
 /// SERIOUS INJURY (9 to 14) or RIP. The D6 picks the lasting injury of the serious-injury
 /// table (`interpret_serious_injury_roll` draws nothing more), which is not held. (Only the
-/// bb2016 injury roll reads a zap; `Option` is kept for the callers.)
+/// bb2016 injury roll reads a zap; `Option` is kept for the callers: always `Some`, see
+/// [`casualty`].)
 pub fn casualty_roll<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<u32> {
+    Some(casualty(ctx, defender))
+}
+
+/// [`casualty_roll`], total.
+fn casualty<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> u32 {
     let d16 = ctx.dice.die(16, RollKind::Casualty);
     let _lasting = ctx.dice.d6(RollKind::Casualty);
     // bb2025 RollMechanic :145-147: a ZappedPlayer is BADLY HURT, the dice rolled, no modifier.
     if is_zapped(&ctx.pos, defender) {
-        return Some(BADLY_HURT);
+        return BADLY_HURT;
     }
     let total = d16 + casualty_modifier(&ctx.pos.players[defender as usize]);
-    Some(if total >= 15 {
+    if total >= 15 {
         RIP
     } else if total >= 9 {
         SERIOUS_INJURY
     } else {
         BADLY_HURT
-    })
+    }
 }
 
 /// `do_injury_roll_for_player` with the summed injury modifiers: two D6 and
@@ -1297,12 +1302,18 @@ pub fn injury_roll_dice<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, modifier: i32
 
 /// The part of `handle_injury` after the injury type (`evaluate_injury_context`): a knock-out
 /// or a casualty asks for the apothecary (DO_REQUEST) when the team has an apothecary type
-/// for the player: a zapped player has none. (`Option` is kept for the callers.)
-fn evaluated(pos: &Position, mut injury: Injury) -> Option<Injury> {
+/// for the player: a zapped player has none. (`Option` is kept for the callers: always `Some`,
+/// see [`evaluate`].)
+fn evaluated(pos: &Position, injury: Injury) -> Option<Injury> {
+    Some(evaluate(pos, injury))
+}
+
+/// [`evaluated`], total.
+fn evaluate(pos: &Position, mut injury: Injury) -> Injury {
     if injury.base == KNOCKED_OUT || injury.is_casualty() {
         injury.request = team_has_apothecary(pos, injury.defender) && !is_zapped(pos, injury.defender);
     }
-    Some(injury)
+    injury
 }
 
 /// `Player::is_zapped`.
@@ -1755,7 +1766,7 @@ pub fn handle_sabotaged<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slo
 /// his armour broken without a roll, Mighty Blow on the injury roll; `convertStunToKO` makes a
 /// STUNNED a KNOCKED_OUT, and such a knocked-out Ball & Chain player gets no apothecary; the
 /// attacker's injury modification then plays its `modify_injury` on him
-/// ([`block_injury_modification`], no armour modification fires without an armour roll).
+/// ([`block_injury_alternate`], no armour modification fires without an armour roll).
 /// `None`: an outcome or a pair that is not held: a chainsaw, an injury modification of the
 /// attacker that gives an alternate result ([`handle_block_modified`] holds it), a defender
 /// with Dwarfen Grit or a property that ignores the first armour break or prevents armour or
@@ -1787,11 +1798,12 @@ pub fn handle_block_modified<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender
     }
     // The attacker's injury modification (`modification_aware_handle_injury`): played here
     // when it gives no alternate context.
-    let modification = modification_or_refuse(&ctx.pos, attacker, itype::BLOCK)?;
+    // (Both always `Some` since m37.)
+    let modification = modification_or_refuse(&ctx.pos, attacker, itype::BLOCK).unwrap_or(None);
     let av = ctx.pos.av(defender) as i32;
     // `find_armor_modifiers`: nothing of the attacker against a defender who ignores the
     // armour modifiers of skills; his Mighty Blow then goes on the injury roll.
-    let ignores = ignores_skill_armour_modifiers(&ctx.pos, defender)?;
+    let ignores = ignores_skill_armour_modifiers(&ctx.pos, defender).unwrap_or(false);
     // `InjuryTypeBlock` REGULAR: the modifiers of a player of the other team only.
     let opponents = is_home_slot(attacker) != is_home_slot(defender);
     // The attacker's chainsaw is not allowed: it adds nothing, but his Claws do not apply
@@ -1886,36 +1898,21 @@ pub fn handle_block_modified<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender
     let d1 = ctx.dice.d6(RollKind::Injury);
     let d2 = ctx.dice.d6(RollKind::Injury);
     let total = d1 + d2 + injury_modifier;
-    let base = injury_with_casualty(ctx, defender, total)?;
+    let base = injury_or_casualty(ctx, defender, total);
     let injury = Injury { base, armor_broken: true, ..fallen };
     // (A modification here is a Ball & Chain defender's: the others went to
     // `block_with_modification`.) Its `modify_injury`, the alternate result with it, as
-    // `block_with_modification` plays it; one `injury_may_fire` does not know is refused.
+    // `block_with_modification` plays it. Only the modifications valid for a block reach here
+    // (`unused_modification` with `itype::BLOCK`; Dwarfen Grit is filtered out), and
+    // [`block_injury_alternate`] gives the others none.
     let mut modified = None;
     if let Some(m) = modification {
-        match m {
-            SkillId::Ram
-            | SkillId::DwarfenScourge
-            | SkillId::DwarvenScourge
-            | SkillId::Slayer
-            | SkillId::BrutalBlock
-            | SkillId::SavageMauling
-            | SkillId::OldPro
-            | SkillId::CrushingBlow
-            | SkillId::KrumpAndSmash
-            | SkillId::LoneFouler
-            | SkillId::MasterAssassin => {
-                let tz = acting_has_tacklezones(&ctx.pos);
-                modified = block_injury_modification(ctx, m, injury, total, injury_modifier, opponents, tz)?;
-            }
-            _ => return None,
-        }
+        debug_assert!(MODIFICATIONS.iter().any(|(s, t)| *s == m && t & itype::BLOCK != 0));
+        let tz = acting_has_tacklezones(&ctx.pos);
+        modified = block_injury_alternate(ctx, m, injury, total, injury_modifier, opponents, tz);
     }
-    let injury = evaluated_converting(&ctx.pos, injury, convert_stun, ball_and_chain)?;
-    let modified = match modified {
-        Some(alt) => Some(evaluated_converting(&ctx.pos, Injury { request: false, ..alt }, convert_stun, ball_and_chain)?),
-        None => None,
-    };
+    let injury = evaluate_converting(&ctx.pos, injury, convert_stun, ball_and_chain);
+    let modified = modified.map(|alt| evaluate_converting(&ctx.pos, Injury { request: false, ..alt }, convert_stun, ball_and_chain));
     Some((injury, modified))
 }
 
@@ -2063,27 +2060,26 @@ fn injury_of_total(p: &PlayerData, total: i32) -> Option<u32> {
 }
 
 /// `interpret_and_set_injury`: the injury of a total, the casualty roll for a casualty.
+/// (Always `Some`, see [`injury_or_casualty`].)
 fn injury_with_casualty<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, total: i32) -> Option<u32> {
+    Some(injury_or_casualty(ctx, defender, total))
+}
+
+/// [`injury_with_casualty`], total.
+fn injury_or_casualty<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, total: i32) -> u32 {
     match injury_of_total(&ctx.pos.players[defender as usize], total) {
-        Some(s) => Some(s),
-        None => casualty_roll(ctx, defender),
+        Some(s) => s,
+        None => casualty(ctx, defender),
     }
 }
 
 /// The value of the modification's own armour modifier (`skill_armour_modifiers`) and injury
 /// modifier (`skill_injury_modifiers`) against `defender`: the Scourges 2 against a Dwarf
-/// (`defender_is_dwarf`, by keyword), else 1. `None`: a keyword that is not held.
+/// (`defender_is_dwarf`, by keyword without case), else 1. Always `Some` since m37: "Dwarf" in
+/// any case is the official keyword, always held (as [`is_big_guy`]).
 fn skill_modifier(pos: &Position, m: SkillId, defender: Slot) -> Option<i32> {
-    if matches!(m, SkillId::DwarfenScourge | SkillId::DwarvenScourge) {
-        let p = &pos.players[defender as usize];
-        if p.keywords >> crate::state::keyword::DWARF & 1 == 1 {
-            return Some(2);
-        }
-        if p.keywords & crate::state::keyword::UNHELD != 0 {
-            return None;
-        }
-    }
-    Some(1)
+    let dwarf = pos.players[defender as usize].keywords >> crate::state::keyword::DWARF & 1 == 1;
+    Some(if dwarf && matches!(m, SkillId::DwarfenScourge | SkillId::DwarvenScourge) { 2 } else { 1 })
 }
 
 /// `modification_aware_handle_injury` for `InjuryTypeBlock` with the attacker's modification
@@ -2111,8 +2107,9 @@ fn skill_modifier(pos: &Position, m: SkillId, defender: Slot) -> Option<i32> {
 ///    injury dice re-rolled, **D6, D6**); the alternate's casualty dice;
 /// 6. `evaluate_injury_context` of both.
 ///
-/// `None`: Pro's availability or a keyword not held, the defender's Dwarfen Grit, an outcome
-/// not held.
+/// Since m37 `None` only for the defender's unused Dwarfen Grit after a broken armour without an
+/// alternate (the coach's choice; no bb2025 position or star has the skill, so the entry
+/// refuses a team with it).
 pub fn block_with_modification<D: Dice>(
     ctx: &mut Ctx<D>,
     attacker: Slot,
@@ -2134,7 +2131,7 @@ pub fn block_with_modification<D: Dice>(
             SkillId::OldPro => {
                 // `is_self_inflicted`: a team-mate hurt (a block is no lash-out).
                 let self_inflicted = !f.opponents;
-                if broken == self_inflicted && crate::reroll::pro_available(&ctx.pos, attacker)? {
+                if broken == self_inflicted && crate::reroll::pro_available(&ctx.pos, attacker) == Some(true) {
                     let first = (dice.0 < dice.1) != self_inflicted;
                     let forced = if self_inflicted { 1 } else { 6 };
                     let tried = if first { (forced, dice.1) } else { (dice.0, forced) };
@@ -2151,11 +2148,11 @@ pub fn block_with_modification<D: Dice>(
             {
                 let tried = match m {
                     SkillId::CrushingBlow => (!broken || mods.mighty_blow != 0) && tz,
-                    SkillId::Slayer => !broken && tz && is_big_guy(&ctx.pos.players[defender as usize])?,
+                    SkillId::Slayer => !broken && tz && is_big_guy(&ctx.pos.players[defender as usize]) == Some(true),
                     _ => !broken && tz,
                 };
                 if tried {
-                    let value = skill_modifier(&ctx.pos, m, defender)?;
+                    let value = skill_modifier(&ctx.pos, m, defender).unwrap_or(1);
                     let mut prepared = mods;
                     if m == SkillId::CrushingBlow && broken {
                         prepared.mighty_blow = 0;
@@ -2181,7 +2178,9 @@ pub fn block_with_modification<D: Dice>(
     if let Some((alt_dice, mut alt_mods)) = alternate {
         let alt_broken = block_armour(&f, alt_dice, &mut alt_mods);
         modified = Some(if alt_broken {
-            let base = injury_roll(ctx, defender, block_injury_modifier(&f, alt_mods))?;
+            let i1 = ctx.dice.d6(RollKind::Injury);
+            let i2 = ctx.dice.d6(RollKind::Injury);
+            let base = injury_or_casualty(ctx, defender, i1 + i2 + block_injury_modifier(&f, alt_mods));
             Injury { base, armor_broken: true, ..fallen }
         } else {
             fallen
@@ -2193,23 +2192,16 @@ pub fn block_with_modification<D: Dice>(
         let d1 = ctx.dice.d6(RollKind::Injury);
         let d2 = ctx.dice.d6(RollKind::Injury);
         let total = d1 + d2 + modifier;
-        let first = injury_of_total(&ctx.pos.players[defender as usize], total);
-        let base = match first {
-            Some(s) => s,
-            None => casualty_roll(ctx, defender)?,
-        };
+        let base = injury_or_casualty(ctx, defender, total);
         injury = Injury { base, armor_broken: true, ..fallen };
         // `modify_injury` (no armour modification of these fires on a broken armour, so the
         // context is a new one: the original's dice and modifiers).
         if modified.is_none() {
-            modified = block_injury_modification(ctx, m, injury, total, modifier, f.opponents, tz)?;
+            modified = block_injury_alternate(ctx, m, injury, total, modifier, f.opponents, tz);
         }
     }
-    let injury = evaluated_converting(&ctx.pos, injury, convert_stun, false)?;
-    let modified = match modified {
-        Some(alt) => Some(evaluated_converting(&ctx.pos, Injury { request: false, ..alt }, convert_stun, false)?),
-        None => None,
-    };
+    let injury = evaluate_converting(&ctx.pos, injury, convert_stun, false);
+    let modified = modified.map(|alt| evaluate_converting(&ctx.pos, Injury { request: false, ..alt }, convert_stun, false));
     Some((injury, modified))
 }
 
@@ -2218,9 +2210,9 @@ pub fn block_with_modification<D: Dice>(
 /// Brutal Block (opponents, not a casualty, the acting player with tacklezones, Slayer against
 /// a Big Guy: the modifier changes the injury, the casualty dice for a casualty) and Savage
 /// Mauling (not a casualty, or a team-mate with the acting player's tacklezones: the injury
-/// dice re-rolled, **D6, D6**, then the casualty dice). `Some(None)`: no alternate; `None`: a
-/// keyword or an outcome not held.
-fn block_injury_modification<D: Dice>(
+/// dice re-rolled, **D6, D6**, then the casualty dice). The alternate result, `None` when there
+/// is none (every case decided since m37: the keywords are held, see [`is_big_guy`]).
+fn block_injury_alternate<D: Dice>(
     ctx: &mut Ctx<D>,
     m: SkillId,
     injury: Injury,
@@ -2228,46 +2220,52 @@ fn block_injury_modification<D: Dice>(
     modifier: i32,
     opponents: bool,
     tz: bool,
-) -> Option<Option<Injury>> {
+) -> Option<Injury> {
     let defender = injury.defender;
     let casualty = injury.is_casualty();
     match m {
         SkillId::Ram | SkillId::DwarfenScourge | SkillId::DwarvenScourge | SkillId::Slayer | SkillId::BrutalBlock
             if opponents && !casualty && tz =>
         {
-            let big_guy = m != SkillId::Slayer || is_big_guy(&ctx.pos.players[defender as usize])?;
+            let big_guy = m != SkillId::Slayer || is_big_guy(&ctx.pos.players[defender as usize]) == Some(true);
             if big_guy {
-                let value = if m == SkillId::BrutalBlock { 1 } else { skill_modifier(&ctx.pos, m, defender)? };
+                let value = if m == SkillId::BrutalBlock { 1 } else { skill_modifier(&ctx.pos, m, defender).unwrap_or(1) };
                 let again = injury_of_total(&ctx.pos.players[defender as usize], total + value);
                 if again != Some(injury.base) {
-                    let alt_base = injury_with_casualty(ctx, defender, total + value)?;
-                    return Some(Some(Injury { base: alt_base, ..injury }));
+                    let alt_base = injury_or_casualty(ctx, defender, total + value);
+                    return Some(Injury { base: alt_base, ..injury });
                 }
             }
         }
         SkillId::SavageMauling if !casualty || (!opponents && tz) => {
             let n1 = ctx.dice.d6(RollKind::Injury);
             let n2 = ctx.dice.d6(RollKind::Injury);
-            let alt_base = injury_with_casualty(ctx, defender, n1 + n2 + modifier)?;
-            return Some(Some(Injury { base: alt_base, ..injury }));
+            let alt_base = injury_or_casualty(ctx, defender, n1 + n2 + modifier);
+            return Some(Injury { base: alt_base, ..injury });
         }
         _ => {}
     }
-    Some(None)
+    None
 }
 
 /// `evaluate_injury_context` with the defender's own properties: `convertStunToKO` makes a
 /// STUNNED a KNOCKED_OUT first; a knocked-out Ball & Chain player (`placedProneCausesInjuryRoll`)
 /// gets no apothecary.
-fn evaluated_converting(pos: &Position, mut injury: Injury, convert_stun: bool, ball_and_chain: bool) -> Option<Injury> {
+/// (Always `Some`, see [`evaluate_converting`].)
+fn evaluated_converting(pos: &Position, injury: Injury, convert_stun: bool, ball_and_chain: bool) -> Option<Injury> {
+    Some(evaluate_converting(pos, injury, convert_stun, ball_and_chain))
+}
+
+/// [`evaluated_converting`], total.
+fn evaluate_converting(pos: &Position, mut injury: Injury, convert_stun: bool, ball_and_chain: bool) -> Injury {
     if convert_stun && injury.base == STUNNED {
         injury.base = KNOCKED_OUT;
     }
-    let mut injury = evaluated(pos, injury)?;
+    let mut injury = evaluate(pos, injury);
     if ball_and_chain && injury.base == KNOCKED_OUT {
         injury.request = false;
     }
-    Some(injury)
+    injury
 }
 
 /// `handle_injury` for `InjuryTypeStab` / `InjuryTypeStabForSpp` with injury modifiers
@@ -3975,17 +3973,39 @@ mod tests {
         assert_eq!(unused_modification(&c.pos, P, itype::STAB), Some(None));
         with_skill(&mut c, SkillId::DwarfenGrit);
         assert_eq!(unused_modification(&c.pos, P, itype::BLOCK), Some(None));
+        // Two skills with a modification on one player: no bb2025 position or star has them
+        // (debug-asserted since m37). One of them used leaves the other.
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::DwarfenGrit);
         skills.insert(SkillId::BrutalBlock);
         c.pos.players[P as usize].set_skills(skills);
-        assert_eq!(unused_modification(&c.pos, P, itype::BLOCK), None);
+        c.pos.used[P as usize].insert(SkillId::DwarfenGrit);
+        assert_eq!(unused_modification(&c.pos, P, itype::BLOCK), Some(Some(SkillId::BrutalBlock)));
         assert_eq!(unused_modification(&c.pos, P, itype::OTHER), Some(None));
         // bb2025 Master Assassin and Toxin Connoisseur: the stab types only.
         with_skill(&mut c, SkillId::ToxinConnoisseur);
         assert_eq!(unused_modification(&c.pos, P, itype::STAB_FOR_SPP), Some(Some(SkillId::ToxinConnoisseur)));
         with_skill(&mut c, SkillId::MasterAssassin);
         assert_eq!(unused_modification(&c.pos, P, itype::STAB_FOR_SPP), Some(None));
+    }
+
+    /// `slayer_modification.rs` `defender_is_big_guy` and `injury_context_modification.rs`
+    /// `defender_is_dwarf`: the names compared without case, which are the official keywords
+    /// (`Keyword::for_name`), so a custom keyword that is not held never answers them (m37).
+    #[test]
+    fn big_guy_and_dwarf_are_official_keywords() {
+        use crate::state::keyword;
+        let mut c = ctx(&[], 8);
+        let p = &mut c.pos.players[P as usize];
+        p.keywords = keyword::UNHELD;
+        assert_eq!(is_big_guy(p), Some(false));
+        p.keywords |= 1 << keyword::BIG_GUY;
+        assert_eq!(is_big_guy(p), Some(true));
+        assert_eq!(skill_modifier(&c.pos, SkillId::DwarvenScourge, P), Some(1));
+        c.pos.players[P as usize].keywords = keyword::UNHELD | 1 << keyword::DWARF;
+        assert_eq!(skill_modifier(&c.pos, SkillId::DwarvenScourge, P), Some(2));
+        assert_eq!(skill_modifier(&c.pos, SkillId::DwarfenScourge, P), Some(2));
+        assert_eq!(skill_modifier(&c.pos, SkillId::Ram, P), Some(1));
     }
 
     /// The attacker's modification on a block injury (`modification_aware_handle_injury` with
@@ -5469,12 +5489,9 @@ mod tests {
         assert_eq!(foul(&[4, 5, 3, 4], &[]), (Some((STUNNED, true)), 4));
         assert_eq!(foul(&[4, 4], &[SkillId::DirtyPlayer]), (Some((PRONE, false)), 2));
         assert_eq!(foul(&[4, 5, 3, 4], &[SkillId::DirtyPlayer]), (Some((KNOCKED_OUT, true)), 4));
-        let mut c = game(&[], &[]);
-        c.pos.used[P as usize].insert(SkillId::IronHardSkin);
-        assert_eq!((handle_foul(&mut c, A, P, false), c.dice.main_calls()), (None, 0));
-        let mut c = game(&[], &[]);
-        c.pos.used[P as usize].insert(SkillId::IronHardSkin);
-        assert_eq!((handle_block(&mut c, A, P, ApothecaryMode::Defender), c.dice.main_calls()), (None, 0));
+        // (A used Iron Hard Skin: nothing marks it used, debug-asserted since m37.)
+        assert_eq!(ignores_skill_armour_modifiers(&game(&[], &[]).pos, P), Some(true));
+        assert_eq!(ignores_skill_armour_modifiers(&ctx(&[], 9).pos, P), Some(false));
     }
 
     /// `drop_player` tests of util_server_injury.rs: prone, not rooted, the acting player
