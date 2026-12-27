@@ -2896,10 +2896,22 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 l.skill_uses_all();
             }
         }
+        // StepRaidingParty (m34, the dialog rule): without a team-mate the RAIDING_PARTY player
+        // choice (the movable team-mates, or nobody); with one the square choice alone.
         StepId::RaidingParty => {
-            l.squares(act::RAIDING_PARTY_TARGET);
-            l.players(act::SELECT_PLAYER);
-            l.try_kind(act::SELECT_NONE, 0, 0);
+            use crate::steps::raiding_party::{find_players, PLAYER};
+            if e.p[PLAYER] == 0 {
+                let team = if acting == NO_SLOT { 0 } else { find_players(&ctx.pos, acting) };
+                let base = if ctx.pos.g.home_playing { 0 } else { TEAM_SLOTS };
+                for i in 0..TEAM_SLOTS {
+                    if team >> i & 1 != 0 {
+                        l.try_kind(act::SELECT_PLAYER, (base + i) as i16, 0);
+                    }
+                }
+                l.try_kind(act::SELECT_NONE, 0, 0);
+            } else {
+                l.squares(act::RAIDING_PARTY_TARGET);
+            }
         }
         StepId::InitPunt => {
             l.squares(act::PUNT);
@@ -2922,8 +2934,16 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                         l.try_kind(act::SAVAGERY_TARGET, slot as i16, 0);
                     }
                 }
+            } else if crate::steps::animal_savagery::primal_question(&ctx.pos, e) {
+                // (m34) The Primal Savagery question: the skill-use dialog of the lash-out
+                // skill, yes or no.
+                let slot = ctx.pos.acting.slot;
+                if let Some(Some(s)) = crate::reroll::only_skill_with(&ctx.pos, slot, prop::CAN_LASH_OUT_AGAINST_OPPONENTS) {
+                    l.try_kind(act::USE_SKILL, 0, s as i16);
+                    l.try_kind(act::USE_SKILL, 1, s as i16);
+                }
             } else {
-                l.skill_uses();
+                // (m34) The re-roll offer: the re-roll dialog alone.
                 l.rerolls();
             }
         }
@@ -3157,10 +3177,22 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             }
             l.ends();
         }
+        // StepWisdomOfTheWhiteDwarf (m34, the dialog rule): without a team-mate the WISDOM
+        // player choice (the team-mates in reach); with one the skill choice (the skills of
+        // the table he does not have).
         StepId::WisdomOfTheWhiteDwarf => {
-            l.players(act::SELECT_PLAYER);
-            for s in 0..SkillId::COUNT as i16 {
-                l.try_kind(act::SELECT_SKILL, s, 0);
+            use crate::steps::wisdom_of_the_white_dwarf as wisdom;
+            if e.p[wisdom::PLAYER] == 0 {
+                let set = wisdom::choice_players(&ctx.pos);
+                for slot in 0..SLOTS as u8 {
+                    if set >> slot & 1 != 0 {
+                        l.try_kind(act::SELECT_PLAYER, slot as i16, 0);
+                    }
+                }
+            } else {
+                for s in wisdom::choice_skills(&ctx.pos, e) {
+                    l.try_kind(act::SELECT_SKILL, s as i16, 0);
+                }
             }
         }
         StepId::EndTurn if crate::steps::end_turn::star_waiting(&ctx.pos, e).is_some() => {
@@ -3511,15 +3543,15 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 l.rerolls();
             }
         }
-        // StepRightStuff: the default answers and the skill re-rolls of the thrown player, whom
-        // `about` does not name (Halfling Luck, star slice); his skill uses of the skills that
-        // scatter him in a single direction (Swoop: USE_SKILL makes it the re-roll's source).
-        // (The dialog rule: the ends, SELECT_PLAYER and SELECT_NONE are gone; at the landing
-        // re-roll offer they were the recorded re-roll again. The thrown player's single-die
-        // skill and USE_SKILL, Swoop included, are real answers and stay listed.)
+        // StepRightStuff: the re-roll answers and the skill re-rolls of the thrown player, whom
+        // `about` does not name (Halfling Luck, star slice). (The dialog rule: the ends,
+        // SELECT_PLAYER and SELECT_NONE are gone; at the landing re-roll offer they were the
+        // recorded re-roll again.) (m34) The landing's dialog is the re-roll dialog (reRollModifierChoice: the re-roll
+        // answers and the skills it names as re-roll sources); its USE_SKILL answers, Swoop's
+        // included, are gone: no dialog of the step sends them (skill_dir 243 / star 209
+        // decisions; the agents never answered them).
         StepId::RightStuff => {
             l.rerolls();
-            l.skill_uses();
             let w = e.p[crate::steps::right_stuff::THROWN];
             if w > 0 && ((w - 1) as usize) < SLOTS {
                 let mut seen = SkillSet([0; 4]);
@@ -3530,10 +3562,6 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 }
                 for s in new_skills(&mut seen, ctx.pos.players[(w - 1) as usize].skills()) {
                     l.try_kind(act::USE_RE_ROLL, crate::reroll::named::skill(s) as i16, 0);
-                    if crate::props::skill_props(s).has(prop::TTM_SCATTERS_IN_SINGLE_DIRECTION) {
-                        l.try_kind(act::USE_SKILL, 0, s as i16);
-                        l.try_kind(act::USE_SKILL, 1, s as i16);
-                    }
                 }
             }
         }
@@ -3563,13 +3591,30 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         // BlockChainsaw (12-27, the merged engine's chainsaw re-roll offer): the re-roll dialog
         // only; the step re-runs on any command, so the catch-all listed ends, players and
         // skill uses there (star slice: 3 decisions).
-        StepId::GoForIt
-        | StepId::BreatheFire
+        // StepGoForIt (m34, the dialog rule): the skill that ignores the rush modifiers is the
+        // re-roll dialog's modifying skill while the offer is open (DialogReRollProperties: the
+        // client sends its use only, `sendUseSkill(skill, true)`), else its own skill-use
+        // dialog (yes or no, no re-roll answers); without it the re-roll dialog alone.
+        StepId::GoForIt => match crate::steps::go_for_it::dialog(&ctx.pos, e) {
+            (false, Some(s)) => {
+                l.try_kind(act::USE_SKILL, 0, s as i16);
+                l.try_kind(act::USE_SKILL, 1, s as i16);
+            }
+            (true, Some(s)) => {
+                l.rerolls();
+                l.try_kind(act::USE_SKILL, 1, s as i16);
+            }
+            (_, None) => l.rerolls(),
+        },
+        // UnchannelledFury (m34): its one wait is the re-roll dialog; the catch-all listed the
+        // skill uses its command takes as the recorded re-roll (star slice: 19 decisions).
+        StepId::BreatheFire
         | StepId::HypnoticGaze
         | StepId::PuntDirection
         | StepId::PuntDistance
         | StepId::Dauntless
-        | StepId::BlockChainsaw => {
+        | StepId::BlockChainsaw
+        | StepId::UnchannelledFury => {
             // StepDauntless waiting for the Indomitable question (status WAITING): the skill-use
             // dialog (star slice: 19 misses at 12-27); else the re-roll dialog.
             use crate::steps::dauntless::{STATE, STATUS_MASK, WAITING};
@@ -3579,13 +3624,53 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             } else {
                 l.rerolls();
             }
-            if e.step == StepId::GoForIt && acting != NO_SLOT && (acting as usize) < SLOTS {
-                for s in SkillBits(*ctx.pos.players[acting as usize].skills(), 0) {
-                    if crate::props::skill_props(s).has(prop::CAN_CHOOSE_TO_IGNORE_RUSH_MODIFIER_AFTER_ROLL) {
-                        l.try_kind(act::USE_SKILL, 0, s as i16);
-                        l.try_kind(act::USE_SKILL, 1, s as i16);
+        }
+        // The skill-dialog steps of the star players (m34, the dialog rule; the step takes
+        // any command, but the engine's dialog offers these only). AutoGazeZoat and BlackInk:
+        // the player choice of their targets, or nobody.
+        StepId::AutoGazeZoat | StepId::BlackInk => {
+            let set = if acting == NO_SLOT {
+                0
+            } else if step == StepId::AutoGazeZoat {
+                crate::steps::auto_gaze_zoat::targets(&ctx.pos, acting)
+            } else {
+                crate::steps::black_ink::targets(&ctx.pos, acting)
+            };
+            for slot in 0..SLOTS as u8 {
+                if set >> slot & 1 != 0 {
+                    l.try_kind(act::SELECT_PLAYER, slot as i16, 0);
+                }
+            }
+            l.try_kind(act::SELECT_NONE, 0, 0);
+        }
+        // BalefulHex: the player choice (its targets, or nobody), then the re-roll dialog.
+        StepId::BalefulHex => {
+            if crate::steps::baleful_hex::chosen(e) == NO_SLOT {
+                let set = if acting == NO_SLOT { 0 } else { crate::steps::baleful_hex::targets(&ctx.pos, acting) };
+                for slot in 0..SLOTS as u8 {
+                    if set >> slot & 1 != 0 {
+                        l.try_kind(act::SELECT_PLAYER, slot as i16, 0);
                     }
                 }
+                l.try_kind(act::SELECT_NONE, 0, 0);
+            } else {
+                l.rerolls();
+            }
+        }
+        // ThenIStartedBlastin: the re-roll dialog, or the target wait (the engine's candidates,
+        // and the end of the turn the client's menu sends).
+        StepId::ThenIStartedBlastin => {
+            use crate::steps::then_i_started_blastin::blastin;
+            if blastin::offer_wait(&ctx.pos, e) {
+                l.rerolls();
+            } else {
+                let set = blastin::target_candidates(&ctx.pos);
+                for slot in 0..SLOTS as u8 {
+                    if set >> slot & 1 != 0 {
+                        l.try_kind(act::SELECT_PLAYER, slot as i16, 0);
+                    }
+                }
+                l.try_kind(act::END_TURN, 0, 0);
             }
         }
         // StepMoveDodge (the dialog rule): the re-roll dialog (DialogReRollProperties: decline,
@@ -4340,9 +4425,9 @@ mod tests {
         assert_eq!(trial(&m, &ctx, code, &mut s), Trial::Accepted);
     }
 
-    /// StepRightStuff's re-roll dialog for a thrown player with Swoop: USE_SKILL Swoop (the
-    /// skill becomes the re-roll's source, `right_stuff::command`) is listed and taken (12-27,
-    /// the star lane's port).
+    /// StepRightStuff's re-roll dialog for a thrown player with Swoop (m34, the dialog rule):
+    /// the dialog names Swoop as a re-roll source (USE_RE_ROLL of the skill, listed); USE_SKILL
+    /// Swoop, which the step would take, is no answer of the dialog and is not listed.
     #[test]
     fn a_failed_landing_of_a_swooping_player_lists_his_swoop() {
         use crate::enums::ParamKey;
@@ -4380,10 +4465,11 @@ mod tests {
             })
             .expect("a failed landing");
         let m = Machine::at_decision(Stack::new(), e);
-        let code = Action::new(act::USE_SKILL, 1, SkillId::Swoop as i16);
-        assert!(listed(&m, &ctx).contains(&code));
-        let mut s = Box::new(Scratch::new());
-        assert_eq!(trial(&m, &ctx, code, &mut s), Trial::Accepted);
+        let list = listed(&m, &ctx);
+        assert!(!list.contains(&Action::new(act::USE_SKILL, 1, SkillId::Swoop as i16)));
+        assert!(list.iter().all(|a| a.kind != act::USE_SKILL));
+        let code = Action::new(act::USE_RE_ROLL, crate::reroll::named::skill(SkillId::Swoop) as i16, 0);
+        assert!(list.contains(&code));
     }
 
     /// StepTentacles waiting on the Tentacles player's re-roll offer (a failed roll in a

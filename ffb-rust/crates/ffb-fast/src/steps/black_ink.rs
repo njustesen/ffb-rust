@@ -40,8 +40,15 @@ pub const UNSET: &[&str] = &[];
 /// `find_adjacent_opponents`: a player of the other team next to the acting player who is
 /// standing or prone and not distracted.
 fn any_target(pos: &Position, acting: Slot) -> bool {
+    targets(pos, acting) != 0
+}
+
+/// The players of the BLACK_INK player choice ([`any_target`]'s players), a bit a slot: the
+/// legal list's dialog rule.
+pub fn targets(pos: &Position, acting: Slot) -> u64 {
     let at = pos.board.coord(acting);
     let home = is_home_slot(acting);
+    let mut out = 0u64;
     let mut s = 0;
     while s < SLOTS {
         let o = s as Slot;
@@ -54,10 +61,10 @@ fn any_target(pos: &Position, acting: Slot) -> bool {
             continue;
         }
         if pos.board.state(o).is_some_and(|ps| (ps.is_standing() || ps.is_prone()) && !ps.is_distracted()) {
-            return true;
+            out |= 1 << o;
         }
     }
-    false
+    out
 }
 
 /// `start` (`execute_step`), on copies: nothing changes when it is unported.

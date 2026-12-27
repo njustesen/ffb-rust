@@ -98,6 +98,25 @@ fn eligible(pos: &Position, acting: Slot) -> (u32, Slot) {
     (n, first)
 }
 
+/// The players of the BALEFUL_HEX player choice ([`eligible`]'s players), a bit a slot: the
+/// legal list's dialog rule.
+pub fn targets(pos: &Position, acting: Slot) -> u64 {
+    let at = pos.board.coord(acting);
+    if acting == NO_SLOT || !at.is_some() {
+        return 0;
+    }
+    let other_home = !pos.g.home_playing;
+    let mut out = 0u64;
+    for s in 0..SLOTS {
+        let o = s as Slot;
+        let c = pos.board.coord(o);
+        if is_home_slot(o) == other_home && c.is_some() && (c.x - at.x).abs() <= RANGE && (c.y - at.y).abs() <= RANGE {
+            out |= 1 << o;
+        }
+    }
+    out
+}
+
 /// bb2025 `StepBalefulHex.markActionUsed`.
 pub fn mark_action_used(pos: &mut Position, acting: Slot) {
     let flag = match pos.acting.action {

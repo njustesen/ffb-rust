@@ -213,6 +213,18 @@ fn sure_feet(pos: &crate::state::Position) -> Option<crate::enums::SkillId> {
     }
 }
 
+/// The dialog of a waiting step (the legal list's dialog rule): `(re-roll dialog, skill)`.
+/// The re-roll dialog (the re-rolled action RUSH with a source, the offer still open) lists
+/// the skill that ignores the rush modifiers as its modifying skill when it counts (the client
+/// sends only its use); without the re-roll dialog the skill's own dialog asks yes or no.
+pub fn dialog(pos: &crate::state::Position, e: &Entry) -> (bool, Option<crate::enums::SkillId>) {
+    let ignoring = if e.p[USING] == 0 && pos.acting.slot != NO_SLOT { ignoring_skill(pos, e.p[ROLL] as i32) } else { None };
+    let re_roll = reroll::action_of(e.p[RR], 0) == action::RUSH
+        && reroll::source_of(e.p[RR], 0) != source::NONE
+        && reroll::offer(pos, action::RUSH, false) == Offer::Asked;
+    (re_roll, ignoring)
+}
+
 /// The acting player's skill that ignores the rush modifiers after the roll (the first in skill
 /// order, unused by him and in the activation), when `roll` succeeds without modifiers.
 fn ignoring_skill(pos: &crate::state::Position, roll: i32) -> Option<crate::enums::SkillId> {

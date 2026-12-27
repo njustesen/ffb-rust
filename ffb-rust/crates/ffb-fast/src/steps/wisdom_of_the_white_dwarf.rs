@@ -72,6 +72,24 @@ fn wise_players(pos: &Position, acting: Slot, out: &mut [Slot; 24]) -> usize {
     n
 }
 
+/// The legal list's dialog rule: the players of the WISDOM player choice, a bit a slot.
+pub fn choice_players(pos: &Position) -> u64 {
+    let acting = pos.acting.slot;
+    if acting == NO_SLOT || !pos.board.coord(acting).is_some() {
+        return 0;
+    }
+    let mut found = [NO_SLOT; 24];
+    let n = wise_players(pos, acting, &mut found);
+    found[..n].iter().fold(0u64, |m, &s| m | 1 << s)
+}
+
+/// The legal list's dialog rule: the skills of the skill choice (those of `WISDOM_SKILLS`
+/// the chosen team-mate does not have).
+pub fn choice_skills<'a>(pos: &'a Position, e: &Entry) -> impl Iterator<Item = SkillId> + 'a {
+    let target = if e.p[PLAYER] > 0 { (e.p[PLAYER] - 1) as usize } else { usize::MAX };
+    WISDOM_SKILLS.iter().copied().filter(move |s| target < crate::board::SLOTS && !pos.players[target].has_skill(*s))
+}
+
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;

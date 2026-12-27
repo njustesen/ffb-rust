@@ -49,6 +49,10 @@ pub struct Offer {
     /// The players a player-choice dialog lists (SELECT_PLAYER, SHADOW_CHOICE, SAVAGERY_TARGET
     /// name one of them).
     pub players: Option<Vec<Slot>>,
+    /// The skills a re-roll dialog names (DialogReRollProperties' re-roll skill and modifying
+    /// skill): the client's buttons send their use (`sendUseSkill(skill, true)`), so USE_SKILL
+    /// is offered with `a` 1 and one of these skills only.
+    pub skills_yes: Option<Vec<u8>>,
 }
 
 const ENDS: Kinds = Kinds::of(&[act::END_PLAYER_ACTION, act::END_TURN]);
@@ -109,6 +113,7 @@ pub fn offer(gs: &GameState) -> Option<Offer> {
         None => variant.to_string(),
     };
     let mut players = None;
+    let mut skills_yes = None;
     let k = |l: &[u8]| Kinds::of(l);
     // The Java block roll dialog (bb2025 `DialogBlockRollPropertiesParameter`): the attacker's
     // dialog with the dice and the re-roll options when he chooses (positive dice count); when
@@ -172,7 +177,19 @@ pub fn offer(gs: &GameState) -> Option<Offer> {
         P::ReRollOffer { .. } if did == Some(DialogId::BLOCK_ROLL_PROPERTIES) => block_dialog(&mut name),
         P::ReRollOffer { action, .. } => {
             name = format!("{name} {action}");
-            RE_ROLL
+            // m34: the skills the re-roll dialog names (`skill`, `modifyingSkill`): the Java
+            // client's DialogReRollPropertiesHandler sends USE_SKILL(skill, true) for them.
+            let named: Vec<u8> = ["skill", "modifyingSkill"]
+                .iter()
+                .filter_map(|key| ffb_model::factory::skill_factory::SkillFactory::from_json_value_in(game.rules, json.get(*key)).ok().flatten())
+                .map(|s| s as u8)
+                .collect();
+            if named.is_empty() {
+                RE_ROLL
+            } else {
+                skills_yes = Some(named);
+                RE_ROLL.or(k(&[act::USE_SKILL]))
+            }
         }
         P::ReRollForTargets { .. } | P::BlockRollsForTargets { .. } => {
             k(&[act::RE_ROLL_FOR_TARGET, act::BLOCK_CHOICE_FOR_TARGET, act::BLOCK_CHOICE, act::ACKNOWLEDGE])
@@ -236,7 +253,7 @@ pub fn offer(gs: &GameState) -> Option<Offer> {
             }
         }
     };
-    Some(Offer { kinds, name, players })
+    Some(Offer { kinds, name, players, skills_yes })
 }
 
 /// Whether the fast code's action `a` is an answer the dialog offers: its kind is offered, and
@@ -244,6 +261,9 @@ pub fn offer(gs: &GameState) -> Option<Offer> {
 pub fn offers(o: &Offer, a: &ffb_fast::rules::Action) -> bool {
     if !o.kinds.has(a.kind) {
         return false;
+    }
+    if let (Some(s), act::USE_SKILL) = (&o.skills_yes, a.kind) {
+        return a.a == 1 && a.b >= 0 && s.contains(&(a.b as u8));
     }
     match (&o.players, a.kind) {
         (Some(p), act::SELECT_PLAYER | act::SAVAGERY_TARGET | act::TOUCHBACK) => p.contains(&(a.a as Slot)),

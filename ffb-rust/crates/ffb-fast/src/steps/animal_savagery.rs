@@ -296,6 +296,30 @@ pub(crate) fn choice_targets(pos: &Position, e: &Entry) -> Option<u64> {
     Some(targets(pos, e, pos.board.coord(slot)))
 }
 
+/// Whether the step waits at the Primal Savagery question (the skill-use dialog of the
+/// lash-out skill) rather than at its re-roll offer: no target list and no lash-out answer,
+/// the re-roll declined or no longer offered, and the question's conditions hold. Read by the
+/// legal list (the dialog rule).
+pub(crate) fn primal_question(pos: &Position, e: &Entry) -> bool {
+    if (e.p[END_TURN] >> IDS_SHIFT) & IDS_MASK != 0 || attack(e) != ATTACK_UNSET {
+        return false;
+    }
+    let slot = pos.acting.slot;
+    if slot == NO_SLOT || !pos.players[slot as usize].has_prop(prop::CAN_LASH_OUT_AGAINST_OPPONENTS) {
+        return false;
+    }
+    let w = e.p[END_TURN];
+    let at_offer = reroll::action_of(w, RR_SHIFT) == action::ANIMAL_SAVAGERY
+        && reroll::source_of(w, RR_SHIFT) != reroll::source::NONE
+        && reroll::offer(pos, action::ANIMAL_SAVAGERY, false) == Offer::Asked;
+    if at_offer {
+        return false;
+    }
+    let unused = matches!(reroll::only_skill_with(pos, slot, prop::CAN_LASH_OUT_AGAINST_OPPONENTS),
+        Some(Some(s)) if !pos.acting.used_skills.has(s) && !pos.used[slot as usize].has(s));
+    unused && adjacent_targets(pos, pos.board.coord(slot), !pos.g.home_playing) != 0
+}
+
 /// The failure branch of the hook: the targets among the team's
 /// players, then nobody (the action is cancelled), the one (he is lashed out at), or the
 /// choice.

@@ -114,7 +114,8 @@ fn find_squares(pos: &Position, slot: Slot, out: &mut [Coord; 8]) -> usize {
 }
 
 /// `find_players`: the team-mates that can be moved, in team order, as a bit each (team slot).
-fn find_players(pos: &Position, acting: Slot) -> u32 {
+/// The legal list's dialog rule reads it: the RAIDING_PARTY player choice offers them.
+pub fn find_players(pos: &Position, acting: Slot) -> u32 {
     let actor_at = pos.board.coord(acting);
     if !actor_at.is_some() {
         return 0;

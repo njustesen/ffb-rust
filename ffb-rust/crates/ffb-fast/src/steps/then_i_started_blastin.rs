@@ -149,6 +149,48 @@ pub mod blastin {
         fail(ctx, e, fx)
     }
 
+    /// Whether the step waits at its re-roll offer (the re-rolled action recorded, the acting
+    /// player's team playing) rather than for a target: the legal list's dialog rule.
+    pub fn offer_wait(pos: &Position, e: &Entry) -> bool {
+        let slot = pos.acting.slot;
+        reroll::action_of(e.p[RR], 0) == BLASTIN && slot != NO_SLOT && is_home_slot(slot) == pos.g.home_playing
+    }
+
+    /// The players the target wait offers, a bit a slot: the engine's `find_target_candidates`
+    /// (the client's `ThenIStartedBlastinLogicModule.isValidTarget`): standing players within
+    /// three steps of the acting player while his team plays (opponents only), else of the
+    /// defender (either team); never the acting player.
+    pub fn target_candidates(pos: &Position) -> u64 {
+        let acting = pos.acting.slot;
+        if acting == NO_SLOT {
+            return 0;
+        }
+        let first = is_home_slot(acting) == pos.g.home_playing;
+        let source = if first || pos.g.defender == NO_SLOT { acting } else { pos.g.defender };
+        let at = if (source as usize) < SLOTS { pos.board.coord(source) } else { Coord::NONE };
+        if !at.is_some() {
+            return 0;
+        }
+        let mut out = 0u64;
+        for s in 0..SLOTS {
+            let o = s as Slot;
+            if o == acting {
+                continue;
+            }
+            let c = pos.board.coord(o);
+            if !c.is_some() || c.distance_in_steps(at) > 3 {
+                continue;
+            }
+            if !pos.board.state(o).is_some_and(|st| st.base() == crate::pstate::STANDING) {
+                continue;
+            }
+            if is_home_slot(o) != is_home_slot(acting) || !first {
+                out |= 1 << o;
+            }
+        }
+        out
+    }
+
     /// `fail`: a 1 hits the acting player; otherwise the opponent picks another target.
     fn fail<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         if e.p[ROLL] == 1 {
