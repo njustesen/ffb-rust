@@ -39,9 +39,9 @@
 //! (`playerWasPushed`, `thrownPlayerHasBall` + 1, the re-roll state), [`PLAYER`] (`playerId`
 //! + 1 in bits 0 to 6; the last entering player + 1 in bits 7 to 13, [`LAST`]) and the
 //! entering players ([`ENTERED`], four words, a bit a slot). The engine keeps the entering
-//! players outside its JSON (`entering_square_ids`): [`HIDDEN`] is not compared with an engine
-//! step, and the bridge does not load a TrapDoor that would have to read it (a player on a trap
-//! door while the step's player is not resolved).
+//! players outside its JSON (`entering_square_ids`): the bridge loads them from the engine
+//! step's unsaved fields (m34) and compares them; [`HIDDEN`] names the bits the JSON itself
+//! does not show.
 
 use crate::board::{Slot, NO_SLOT, SLOTS};
 use crate::dice::{Dice, RollKind};

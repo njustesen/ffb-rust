@@ -939,7 +939,8 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
     };
     for (key, v) in obj {
         // `stepResult` is the same for every step that waits on the stack.
-        if key == "stepId" || key == "label" || key == "stepResult" || def.fields.iter().any(|f| f.json == key) {
+        // What the engine step holds outside its JSON (m34) is loaded apart (`load_unsaved`).
+        if key == "stepId" || key == "label" || key == "stepResult" || key == crate::stack_convert::UNSAVED || def.fields.iter().any(|f| f.json == key) {
             continue;
         }
         // A key the engine step writes and never reads.
@@ -1333,7 +1334,7 @@ fn load_multi_block(e: &mut Entry, obj: &serde_json::Map<String, Value>, map: &S
     let step = e.step;
     let only = |keys: &[&str]| -> Result<(), String> {
         for (k, v) in obj {
-            if k == "stepId" || k == "label" || k == "stepResult" || keys.contains(&k.as_str()) {
+            if k == "stepId" || k == "label" || k == "stepResult" || k == crate::stack_convert::UNSAVED || keys.contains(&k.as_str()) {
                 continue;
             }
             if !(v.is_null() || v == &Value::Bool(false) || v.as_array().is_some_and(Vec::is_empty) || v.as_object().is_some_and(|o| o.is_empty())) {
@@ -2347,6 +2348,7 @@ pub(crate) fn stack_view(
         loaded,
         pass_block: pass_block_states(&os),
         modified: modified_alternates(&os, map),
+        getting_even: getting_even_of(&os, map),
     })
 }
 
@@ -2376,38 +2378,146 @@ fn pass_block_states(os: &OracleStack) -> Result<Option<([i16; ffb_fast::board::
     Ok(found)
 }
 
+/// What the engine step holds outside its JSON (`stack_convert::UNSAVED`, m34), as the step's
+/// JSON carries it; `None` for a step that holds nothing there.
+fn unsaved_of(s: &OracleStep) -> Option<&serde_json::Map<String, Value>> {
+    s.json.get(crate::stack_convert::UNSAVED).and_then(Value::as_object)
+}
+
+/// m34: the fields the engine steps hold outside their JSON, loaded from the step's
+/// `UNSAVED` object (`GameState::step_stack_unsaved_json`), so nothing of them is skipped or
+/// inferred: EndSelecting `moveStart` (above bit 0 of the MOVE word), TakeRoot
+/// `oldPlayerState`, EndBomb `bombExploded`, BuyInducements' used gold, prayers bought and the
+/// Josef Bugman bought (from the teams' inducement sets), TrapDoor `enteringSquareIds`,
+/// LookIntoMyEyes `pushSelect`, ApothecaryMultiple `actingTeam`. (The getting-even players are
+/// read by [`getting_even_of`].) A step of these kinds without the object is refused.
+fn load_unsaved(s: &OracleStep, e: &mut Entry, map: &SlotMap) -> Result<(), String> {
+    let kinds = [
+        StepId::EndSelecting,
+        StepId::TakeRoot,
+        StepId::EndBomb,
+        StepId::BuyInducements,
+        StepId::TrapDoor,
+        StepId::LookIntoMyEyes,
+        StepId::ApothecaryMultiple,
+    ];
+    if !kinds.contains(&e.step) {
+        return Ok(());
+    }
+    let step = e.step;
+    let u = unsaved_of(s).ok_or_else(|| format!("{step:?}: no unsaved fields in the recording"))?;
+    let bad = |k: &str| format!("{step:?}.{}: {:?}", k, u.get(k));
+    let int = |k: &str| u.get(k).and_then(Value::as_i64).ok_or_else(|| bad(k));
+    let flag = |k: &str| u.get(k).and_then(Value::as_bool).ok_or_else(|| bad(k));
+    match step {
+        StepId::EndSelecting => {
+            use ffb_fast::steps::end_selecting::MOVE;
+            match u.get("moveStart") {
+                Some(Value::Null) => {}
+                Some(Value::Array(xy)) if xy.len() == 2 => {
+                    let (x, y) = (xy[0].as_i64().ok_or_else(|| bad("moveStart"))?, xy[1].as_i64().ok_or_else(|| bad("moveStart"))?);
+                    let c = ffb_fast::geom::Coord::new(x as i8, y as i8);
+                    if !c.is_on_pitch() || e.p[MOVE] >> 1 != 0 {
+                        return Err(bad("moveStart"));
+                    }
+                    e.p[MOVE] = (e.p[MOVE] & 1) | ((c.index() as i16 + 1) << 1);
+                }
+                _ => return Err(bad("moveStart")),
+            }
+        }
+        StepId::TakeRoot => {
+            if let Some(v) = u.get("oldPlayerState").filter(|v| !v.is_null()) {
+                let id = v.as_i64().ok_or_else(|| bad("oldPlayerState"))?;
+                e.p[ffb_fast::steps::take_root::OLD_BASE] = (id & 0xff) as i16 + 1;
+            }
+        }
+        StepId::EndBomb => {
+            use ffb_fast::steps::bomb_steps::end_bomb::{F_EXPLODED, FLAGS};
+            if flag("bombExploded")? {
+                e.p[FLAGS] |= F_EXPLODED;
+            }
+        }
+        StepId::BuyInducements => {
+            use ffb_fast::steps::buy_inducements::*;
+            let thousands = |k: &str| -> Result<i16, String> {
+                let g = int(k)?;
+                if g % 1000 != 0 {
+                    return Err(bad(k));
+                }
+                i16::try_from(g / 1000).map_err(|_| bad(k))
+            };
+            e.p[USED_HOME] = thousands("usedInducementGoldHome")?;
+            e.p[USED_AWAY] = thousands("usedInducementGoldAway")?;
+            let prayers = |k: &str| -> Result<i16, String> { int(k).ok().filter(|n| (0..=PRAYERS_MASK as i64).contains(n)).map(|n| n as i16).ok_or_else(|| bad(k)) };
+            e.p[PARALLEL] = (e.p[PARALLEL] & 1)
+                | prayers("prayersBoughtHome")? << PRAYERS_HOME_SHIFT
+                | prayers("prayersBoughtAway")? << PRAYERS_AWAY_SHIFT
+                | if flag("josefBugmanHome")? { JOSEF_HOME } else { 0 }
+                | if flag("josefBugmanAway")? { JOSEF_AWAY } else { 0 };
+        }
+        StepId::TrapDoor => {
+            use ffb_fast::steps::trap_door::{ENTERED, LAST, LAST_SHIFT, PLAYER};
+            let ids = u.get("enteringSquareIds").and_then(Value::as_array).ok_or_else(|| bad("enteringSquareIds"))?;
+            for id in ids {
+                let s = id.as_str().and_then(|i| map.slot(i)).ok_or_else(|| bad("enteringSquareIds"))? as usize;
+                e.p[ENTERED + s / 16] |= (1u16 << (s % 16)) as i16;
+                e.p[PLAYER] = (e.p[PLAYER] & !LAST) | ((s as i16 + 1) << LAST_SHIFT);
+            }
+        }
+        StepId::LookIntoMyEyes => {
+            use ffb_fast::steps::look_into_my_eyes::look_into_my_eyes::{F_PUSH_SELECT, FLAGS};
+            if flag("pushSelect")? {
+                e.p[FLAGS] |= F_PUSH_SELECT;
+            }
+        }
+        StepId::ApothecaryMultiple => {
+            use ffb_fast::steps::multi_block::apothecary_multiple::{ACTING, RESULTS};
+            match u.get("actingTeam") {
+                Some(Value::Bool(true)) => e.p[RESULTS + 1] |= ACTING,
+                Some(Value::Bool(false)) | Some(Value::Null) => e.p[RESULTS + 1] &= !ACTING,
+                _ => return Err(bad("actingTeam")),
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// m34: the players of a waiting ApothecaryMultiple's keyword question, in the engine's order
+/// (`gettingEvenResults`), each with the keywords offered to him (`availableKeywordsByPlayer`):
+/// the dialog names the first, the others wait behind him. Empty for any other step.
+fn getting_even_of(os: &OracleStack, map: &SlotMap) -> Result<Vec<(ffb_fast::board::Slot, u64)>, String> {
+    let Some(s) = os.current.as_ref().filter(|s| s.entry.step == StepId::ApothecaryMultiple) else { return Ok(Vec::new()) };
+    let u = unsaved_of(s).ok_or("ApothecaryMultiple: no unsaved fields in the recording")?;
+    let bad = || format!("ApothecaryMultiple: the getting-even players {:?}", u.get("gettingEvenResults"));
+    let by_player = u.get("availableKeywordsByPlayer").and_then(Value::as_object).ok_or_else(bad)?;
+    let mut out = Vec::new();
+    for id in u.get("gettingEvenResults").and_then(Value::as_array).ok_or_else(bad)? {
+        let id = id.as_str().ok_or_else(bad)?;
+        let slot = map.slot(id).ok_or_else(bad)?;
+        let mut keywords = 0u64;
+        for k in by_player.get(id).and_then(Value::as_array).ok_or_else(bad)? {
+            keywords |= 1u64 << k.as_str().and_then(|n| map.keyword(n)).ok_or_else(bad)?;
+        }
+        out.push((slot, keywords));
+    }
+    Ok(out)
+}
+
 fn loaded(os: &OracleStack, map: &SlotMap, pushback_locked: bool) -> Result<(Stack, Option<Entry>), String> {
     let mut stack = Stack::new();
     for s in os.steps.iter().rev() {
-        if !stack.push(load_payload(s, map)?) {
+        let mut e = load_payload(s, map)?;
+        load_unsaved(s, &mut e, map)?;
+        if !stack.push(e) {
             return Err("stack overflow".into());
         }
     }
     let mut current = os.current.as_ref().map(|s| load_payload(s, map)).transpose()?;
-    // `StepLookIntoMyEyes::push_select` has no JSON key: the end label tells the two pushers
-    // apart (`look_into_my_eyes::load_push_select`).
-    for e in stack.entries_mut().iter_mut().chain(current.iter_mut()) {
-        ffb_fast::steps::look_into_my_eyes::look_into_my_eyes::load_push_select(e);
+    if let (Some(s), Some(c)) = (os.current.as_ref(), current.as_mut()) {
+        load_unsaved(s, c, map)?;
     }
-    // `StepApothecaryMultiple::acting_team` has no JSON key: the MultiBlock sequence pushes the
-    // other team's step above the acting team's, so of two the upper is the other team's and a
-    // lone one (the other ran) the acting team's.
     let n = stack.len();
-    let apo: Vec<usize> = (0..n).filter(|&i| stack.entries()[i].step == StepId::ApothecaryMultiple).collect();
-    // A waiting one (12-26 apothecary dialog round) is the upper of two when the other is on
-    // the stack, else the lone one.
-    let current_apo = current.as_ref().is_some_and(|c| c.step == StepId::ApothecaryMultiple);
-    if apo.len() + current_apo as usize > 2 {
-        return Err("ApothecaryMultiple: acting team not known".into());
-    }
-    {
-        use ffb_fast::steps::multi_block::apothecary_multiple::{ACTING, RESULTS};
-        if let Some(&lower) = apo.first() {
-            stack.entries_mut()[lower].p[RESULTS + 1] |= ACTING;
-        } else if let Some(c) = current.as_mut().filter(|c| c.step == StepId::ApothecaryMultiple) {
-            c.p[RESULTS + 1] |= ACTING;
-        }
-    }
     // `StepGoForIt::ball_and_chain_gfi` has no JSON key: the steps that follow say which of the
     // generators' GoForIt steps an entry is.
     for i in 0..n {
@@ -2580,16 +2690,15 @@ pub(crate) fn dialog_loads(
         }
         StepId::ApothecaryMultiple => {
             use ffb_fast::steps::multi_block::apothecary_multiple::{load_keyword_question, ACTING, RESULTS};
-            // `acting_team` has no JSON key (the stack order gives it, `load_stack`); at the
-            // apothecaries question the engine's prompt names the step's team (m33).
+            // `acting_team` is loaded from the step's unsaved fields (m34, `load_unsaved`); at
+            // the apothecaries question the engine's prompt names the step's team, which must
+            // agree.
             if let Ok(Some(p)) = prompt {
                 if p.get("type").and_then(Value::as_str) == Some("useApothecaries") {
                     let team = p.get("team_id").and_then(Value::as_str).ok_or("ApothecaryMultiple: the prompt has no team")?;
                     let home = map.home_team(team).ok_or("ApothecaryMultiple: the prompt's team is not in the match")? != 0;
-                    if home == pos.g.home_playing {
-                        e.p[RESULTS + 1] |= ACTING;
-                    } else {
-                        e.p[RESULTS + 1] &= !ACTING;
+                    if (home == pos.g.home_playing) != (e.p[RESULTS + 1] & ACTING != 0) {
+                        return Err("ApothecaryMultiple: the apothecaries prompt's team is not the step's acting team".into());
                     }
                 }
             }
@@ -2606,6 +2715,33 @@ pub(crate) fn dialog_loads(
             }
         }
         _ => {}
+    }
+    Ok(())
+}
+
+/// m34: the keyword question's players (`StackView::getting_even`, the engine's whole
+/// `gettingEvenResults`): the first is the one the dialog names, which `dialog_loads` loaded;
+/// the others wait behind him (`apothecary_multiple::load_waiting_behind`). A waiting
+/// ApothecaryMultiple outside the question holds none.
+pub(crate) fn getting_even_loads(
+    getting_even: &Result<Vec<(ffb_fast::board::Slot, u64)>, String>,
+    pos: &ffb_fast::state::Position,
+    e: &mut Entry,
+) -> Result<(), String> {
+    use ffb_fast::steps::multi_block::apothecary_multiple::{keyword_question, load_waiting_behind, PH_KEYWORD_ASKED};
+    if e.step != StepId::ApothecaryMultiple {
+        return Ok(());
+    }
+    let list = getting_even.as_ref().map_err(Clone::clone)?;
+    if e.phase & PH_KEYWORD_ASKED == 0 {
+        return if list.is_empty() { Ok(()) } else { Err("ApothecaryMultiple: getting-even players outside the keyword question".into()) };
+    }
+    let Some((&first, behind)) = list.split_first() else { return Err("ApothecaryMultiple: the keyword question with no getting-even player".into()) };
+    if keyword_question(pos, e) != Some(first) {
+        return Err("ApothecaryMultiple: the dialog's player is not the first getting-even player".into());
+    }
+    if !load_waiting_behind(pos, e, behind) {
+        return Err("ApothecaryMultiple: the players waiting behind the keyword question do not load".into());
     }
     Ok(())
 }
@@ -2676,31 +2812,15 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
         }
         current.flags |= ffb_fast::machine::F_SELF_ON_STACK;
     }
-    // `StepBuyInducements` holds the gold the teams spent and the prayers they bought outside
-    // its JSON. At the first dialog both are 0; once both gold fields are set (the second
-    // dialog, or a first team that could afford nothing) the first team may have bought
-    // something. And the fast step's leave relies on empty inducement sets (it grants Bribery
-    // and Corruption into nothing and replaces no bought Josef Bugman).
-    if current.step == StepId::BuyInducements {
-        use ffb_fast::steps::buy_inducements::{PH_GOLD_AWAY, PH_GOLD_HOME};
-        if current.phase & (PH_GOLD_HOME | PH_GOLD_AWAY) == PH_GOLD_HOME | PH_GOLD_AWAY {
-            return Err("BuyInducements: the gold the first team spent is not in the stack JSON".into());
-        }
-        if view.inducements {
-            return Err("BuyInducements with an inducement in a team's set".into());
-        }
+    // `StepBuyInducements`: the gold the teams spent, the prayers they bought and a bought
+    // Josef Bugman are loaded (`load_unsaved`, m34). The fast step's leave relies on empty
+    // inducement sets (it grants Bribery and Corruption into nothing and holds the bought
+    // Josef Bugman in its own bits only), so a waiting step with an inducement in a team's set
+    // is not entered: a limit of the fast step, not a field the recording lacks.
+    if current.step == StepId::BuyInducements && view.inducements {
+        return Err("BuyInducements with an inducement in a team's set".into());
     }
-    // `StepTrapDoor::entering_square_ids` has no JSON key: a TrapDoor whose player is not
-    // resolved yet reads it when a player stands on a trap door (12-25 trap door round). With
-    // nobody on a trap door the players who enter one from here on are published again.
-    let reads_entering = |pos: &ffb_fast::state::Position| {
-        std::iter::once(&current)
-            .chain(stack.entries().iter())
-            .any(|e| e.step == StepId::TrapDoor && ffb_fast::steps::trap_door::reads_entering(pos, e))
-    };
-    if view.pos.as_ref().is_ok_and(reads_entering) {
-        return Err("TrapDoor: the entering players are not in the stack JSON".into());
-    }
+    // `StepTrapDoor::entering_square_ids` is loaded (`load_unsaved`, m34).
     // `StepInitFeeding::end_player_action` has no JSON key. The EndPlayerAction generator gives
     // it to the step, whose pusher has left the stack; `StepEndPassing` passes its own flag
     // (false for a hungry thrower), every other pusher `true`, so the stack does not say
@@ -2709,15 +2829,7 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
     if current.step == StepId::InitFeeding || stack.entries().iter().any(|e| e.step == StepId::InitFeeding) {
         return Err("InitFeeding.endPlayerAction is not in the stack JSON".into());
     }
-    // `StepEndBomb::bomb_exploded` has no JSON key: the ResolveBomb of its sequence publishes
-    // it. An EndBomb with no ResolveBomb above it on the stack (that step has run) cannot be
-    // loaded.
-    {
-        let es = stack.entries();
-        if es.iter().enumerate().any(|(i, e)| e.step == StepId::EndBomb && !es[i + 1..].iter().any(|x| x.step == StepId::ResolveBomb)) {
-            return Err("EndBomb.bombExploded is not in the stack JSON".into());
-        }
-    }
+    // `StepEndBomb::bomb_exploded` is loaded (`load_unsaved`, m34).
     // The two results of the apothecary's choice prompt are outside the step's JSON; the second
     // is loaded from the engine's dialog (`dialog_loads`, m33).
     // `StepPassBlock`'s window keeps the thrower's old player state (and, during a dump-off,
@@ -2740,11 +2852,7 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
     if view.pos.as_ref().is_ok_and(|pos| resolve_pass_unloadable(pos, &current, &stack)) {
         return Err("ResolvePass: an interception a pass blocker's pass published is not in the stack JSON".into());
     }
-    // `StepEndSelecting::move_start` has no JSON key: once InitSelecting has published it, an
-    // EndSelecting on the stack cannot be loaded.
-    if current.step != StepId::InitSelecting && stack.entries().iter().any(|e| e.step == StepId::EndSelecting) {
-        return Err("EndSelecting below a waiting step (moveStart has no JSON key)".into());
-    }
+    // `StepEndSelecting::move_start` is loaded (`load_unsaved`, m34).
     // `StepResetToMove::action` has no JSON key (the engine step writes no fields). Only the
     // Animal Savagery of its own sequence's activation sets it, and that runs after the first
     // step of the sequence has stopped waiting: below a waiting InitThrowTeamMate the one
@@ -2815,6 +2923,7 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
     // defender's die, `StepLookIntoMyEyes::awaiting_ack`, the keyword question.
     // And from the engine's prompt: the BlockRoll prompt half, the AllYouCanEat offer.
     dialog_loads(&view.dialog, &view.prompt, &pos, &mut current, map)?;
+    getting_even_loads(&sv.getting_even, &pos, &mut current)?;
     // `StepInitPunt::punt_to_crowd` has no JSON key. It is decided without a question for a
     // punter off the boundary; on it, a waiting step may wait for the answer or hold it (`false`,
     // at the square). A waiting InitPunt whose punter stands on the boundary is not entered.
@@ -2905,6 +3014,7 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
     // What only the engine's open dialog shows, as `enter_view` loads it.
     if let Some(a) = engine_current.as_mut() {
         dialog_loads(&view.dialog, &view.prompt, &want, a, map)?;
+        getting_even_loads(&sv.getting_even, &want, a)?;
     }
     // The squares matter only while a step holds a path (the payloads say which do).
     let want = sv.path.clone()?;
@@ -2912,41 +3022,14 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         return Err(format!("move stack: engine {:?} fast {:?}", want.as_slice(), f.ctx.path.as_slice()));
     }
     let (stack, _) = sv.loaded.as_ref().map_err(Clone::clone)?;
-    // What the engine's step JSON does not carry cannot be compared: `StepEndSelecting` holds
-    // `move_start` with no JSON key (the fast step keeps it above bit 0 of its MOVE word). It
-    // shows once a step between InitSelecting and EndSelecting waits (a re-roll offer of a
-    // negative trait).
+    // Every payload word is compared: what the engine steps hold outside their JSON is loaded
+    // from the recording (`load_unsaved`, m34), so no field is skipped.
     let seen = |e: &Entry| {
         let mut p = e.p;
         // `StepApothecaryMultiple` before its start: the results it reads (`read_view`).
         if e.step == StepId::ApothecaryMultiple {
             use ffb_fast::steps::multi_block::apothecary_multiple as am;
             p = am::read_view(&f.ctx.pos, e).p;
-        }
-        if e.step == StepId::EndSelecting {
-            p[ffb_fast::steps::end_selecting::MOVE] &= 1;
-        }
-        // `StepTakeRoot::old_player_state`: no JSON key either.
-        if e.step == StepId::TakeRoot {
-            p[ffb_fast::steps::take_root::OLD_BASE] = 0;
-        }
-        // `StepEndBomb::bomb_exploded` (published by the ResolveBomb above it) has no JSON key.
-        if e.step == StepId::EndBomb {
-            p[ffb_fast::steps::bomb_steps::end_bomb::FLAGS] &= !ffb_fast::steps::bomb_steps::end_bomb::F_EXPLODED;
-        }
-        // `StepBuyInducements`: the used gold, the prayers bought and the Josef Bugman bought
-        // have no JSON key (12-25 purchase round).
-        if e.step == StepId::BuyInducements {
-            use ffb_fast::steps::buy_inducements::{HIDDEN, PARALLEL, USED_AWAY, USED_HOME};
-            p[PARALLEL] &= !HIDDEN;
-            p[USED_HOME] = 0;
-            p[USED_AWAY] = 0;
-        }
-        // `StepTrapDoor::entering_square_ids` has no JSON key (12-25 trap door round).
-        if e.step == StepId::TrapDoor {
-            for (w, m) in ffb_fast::steps::trap_door::HIDDEN.iter().enumerate() {
-                p[w] &= !m;
-            }
         }
         p
     };
@@ -3479,17 +3562,66 @@ mod dialog_load_tests {
         dialog_loads(&Ok(None), &Ok(Some(json!({"type": "reRollOffer"}))), &pos, &mut e, &m).unwrap();
         assert_ne!(e.p[RR], 0);
         assert!(dialog_loads(&Ok(None), &Ok(None), &pos, &mut Entry::new(StepId::AllYouCanEat), &m).is_err());
-        // ApothecaryMultiple's acting team from the apothecaries prompt's team.
+        // ApothecaryMultiple's acting team (loaded from the unsaved fields, m34) must be the
+        // apothecaries prompt's team.
         use ffb_fast::steps::multi_block::apothecary_multiple::{ACTING, RESULTS};
         for (team, acting) in [("home", true), ("away", false)] {
+            let p = Ok(Some(json!({"type": "useApothecaries", "team_id": team, "player_ids": []})));
             let mut e = Entry::new(StepId::ApothecaryMultiple);
-            if !acting {
+            if acting {
                 e.p[RESULTS + 1] |= ACTING;
             }
-            let p = Ok(Some(json!({"type": "useApothecaries", "team_id": team, "player_ids": []})));
             dialog_loads(&Ok(None), &p, &pos, &mut e, &m).unwrap();
-            assert_eq!(e.p[RESULTS + 1] & ACTING != 0, acting, "{team}");
+            e.p[RESULTS + 1] ^= ACTING;
+            assert!(dialog_loads(&Ok(None), &p, &pos, &mut e, &m).is_err(), "{team}");
         }
+    }
+
+    /// m34: the fields the engine steps hold outside their JSON load from the step's unsaved
+    /// object; a step of those kinds without it is refused.
+    #[test]
+    fn the_unsaved_fields_load() {
+        use crate::stack_convert::UNSAVED;
+        let m = map();
+        let ld = |step: StepId, u: Value| -> Result<Entry, String> {
+            let mut j = serde_json::Map::new();
+            j.insert(UNSAVED.into(), u);
+            let s = OracleStep { entry: Entry::new(step), json: Value::Object(j) };
+            let mut e = s.entry;
+            load_unsaved(&s, &mut e, &m).map(|()| e)
+        };
+        use ffb_fast::steps::end_selecting::MOVE;
+        let e = ld(StepId::EndSelecting, json!({"moveStart": [5, 7]})).unwrap();
+        assert_eq!(e.p[MOVE] >> 1, ffb_fast::geom::Coord::new(5, 7).index() as i16 + 1);
+        assert_eq!(ld(StepId::EndSelecting, json!({"moveStart": null})).unwrap().p[MOVE], 0);
+        let e = ld(StepId::TakeRoot, json!({"oldPlayerState": ffb_fast::pstate::PRONE | 0x100})).unwrap();
+        assert_eq!(e.p[ffb_fast::steps::take_root::OLD_BASE], ffb_fast::pstate::PRONE as i16 + 1);
+        use ffb_fast::steps::bomb_steps::end_bomb::{F_EXPLODED, FLAGS};
+        assert_eq!(ld(StepId::EndBomb, json!({"bombExploded": true})).unwrap().p[FLAGS], F_EXPLODED);
+        use ffb_fast::steps::buy_inducements::*;
+        let e = ld(
+            StepId::BuyInducements,
+            json!({"usedInducementGoldHome": 130000, "usedInducementGoldAway": 0, "prayersBoughtHome": 2, "prayersBoughtAway": 1,
+                   "josefBugmanHome": false, "josefBugmanAway": true}),
+        )
+        .unwrap();
+        assert_eq!((e.p[USED_HOME], e.p[USED_AWAY]), (130, 0));
+        assert_eq!(e.p[PARALLEL], 2 << PRAYERS_HOME_SHIFT | 1 << PRAYERS_AWAY_SHIFT | JOSEF_AWAY);
+        assert!(ld(StepId::BuyInducements, json!({"usedInducementGoldHome": 130500})).is_err());
+        use ffb_fast::steps::trap_door::{ENTERED, LAST, LAST_SHIFT, PLAYER};
+        let e = ld(StepId::TrapDoor, json!({"enteringSquareIds": ["a0", "h1"]})).unwrap();
+        assert_eq!((e.p[ENTERED], e.p[ENTERED + 2]), (1 << 1, 1 << 8));
+        assert_eq!((e.p[PLAYER] & LAST) >> LAST_SHIFT, 2);
+        use ffb_fast::steps::look_into_my_eyes::look_into_my_eyes::F_PUSH_SELECT;
+        assert_eq!(ld(StepId::LookIntoMyEyes, json!({"pushSelect": true})).unwrap().p[0], F_PUSH_SELECT);
+        use ffb_fast::steps::multi_block::apothecary_multiple::{ACTING, RESULTS};
+        assert_eq!(ld(StepId::ApothecaryMultiple, json!({"actingTeam": true})).unwrap().p[RESULTS + 1], ACTING);
+        assert_eq!(ld(StepId::ApothecaryMultiple, json!({"actingTeam": null})).unwrap().p[RESULTS + 1], 0);
+        // No unsaved object: refused for these kinds, nothing for the others.
+        let bare = OracleStep { entry: Entry::new(StepId::TakeRoot), json: json!({}) };
+        assert!(load_unsaved(&bare, &mut bare.entry.clone(), &m).is_err());
+        let other = OracleStep { entry: Entry::new(StepId::GoForIt), json: json!({}) };
+        assert!(load_unsaved(&other, &mut other.entry.clone(), &m).is_ok());
     }
 
     /// Look Into My Eyes: the information dialog of the step sets PH_ACK; a re-roll dialog not.

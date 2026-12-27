@@ -38,6 +38,9 @@ pub(crate) struct StackView {
     /// `runner::modified_alternates`: `Scalars::modified` (the alternate results of injury
     /// modifications the StepSteadyFooting steps' contexts carry).
     pub modified: Result<[i32; 2], String>,
+    /// `runner::getting_even_of` (m34): a waiting ApothecaryMultiple's keyword-question players
+    /// and the keywords offered to each, in the engine's order.
+    pub getting_even: Result<Vec<(ffb_fast::board::Slot, u64)>, String>,
 }
 
 /// The engine at a decision, converted: what `runner::enter_view` and `runner::compare_view`

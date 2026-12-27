@@ -113,7 +113,7 @@ fn set_kind(e: &mut Entry, k: u8, on: bool) {
 }
 /// Bit 0: the step holds a move stack (the squares are `Ctx::path`). The bits above:
 /// `move_start`, 0 = none, else the pitch square's index + 1. The engine step's JSON has no
-/// key for `move_start`, so a loaded entry holds none.
+/// key for `move_start`; the bridge loads it from the step's unsaved fields (m34).
 pub const MOVE: usize = 3;
 /// `target_coordinate`: `Coord::pack` + 1, 0 = none.
 pub const TARGET: usize = 4;

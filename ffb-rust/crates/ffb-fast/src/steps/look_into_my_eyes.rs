@@ -84,12 +84,12 @@ pub mod init_look_into_my_eyes {
 /// Payload: the two flags and PUSH_SELECT ([`FLAGS`]), the end label ([`GOTO_ON_END`]), the
 /// re-roll state ([`RR`], the `reroll` convention with the step's own action list
 /// [`ACTION_NAMES`]); [`PH_ACK`] in `Entry::phase`. PUSH_SELECT and the dialog have no JSON key:
-/// the bridge reads PUSH_SELECT off the end label ([`load_push_select`]) and the dialog off the
-/// re-roll state and the used skill ([`waiting_in_dialog`]).
+/// the bridge loads PUSH_SELECT from the engine step's unsaved fields (m34) and the dialog from
+/// the engine's open dialog.
 pub mod look_into_my_eyes {
     use crate::board::NO_SLOT;
     use crate::dice::{Dice, RollKind};
-    use crate::enums::{ParamKey as K, PlayerAction, SkillId, StepId};
+    use crate::enums::{ParamKey as K, PlayerAction, SkillId};
     use crate::machine::{Flow, Fx, Param, Recv};
     use crate::props::prop;
     use crate::reroll::{self, mark_skill_used, Answered, Offer};
@@ -127,15 +127,6 @@ pub mod look_into_my_eyes {
 
     /// The roll: 2 or more (`roll > 1`).
     const MINIMUM_ROLL: i32 = 2;
-
-    /// PUSH_SELECT of a step loaded from JSON: the two pushers differ in the end label too.
-    /// StepEndSelecting pushes the sequence with PUSH_SELECT and no end label,
-    /// StepSelectBlitzTarget's special without PUSH_SELECT and its own label.
-    pub fn load_push_select(e: &mut Entry) {
-        if e.step == StepId::LookIntoMyEyes && e.p[GOTO_ON_END] == 0 {
-            e.p[FLAGS] |= F_PUSH_SELECT;
-        }
-    }
 
     /// Whether a waiting step loaded from JSON waits in the information dialog rather than for
     /// the answer to its re-roll offer. The offer is made only before the skill is marked used,
@@ -306,6 +297,7 @@ pub mod look_into_my_eyes {
     mod tests {
         use super::*;
         use crate::board::Slot;
+        use crate::enums::StepId;
         use crate::geom::{Coord, Path};
         use crate::props::PropSet;
         use crate::pstate::{PState, BIT_ACTIVE, PRONE, STANDING};
@@ -540,18 +532,6 @@ pub mod look_into_my_eyes {
             assert_eq!(reroll::source_of(e.p[RR], 0), reroll::source::TEAM);
             assert!(waiting_in_dialog(&c.pos, &e));
             assert!(pushed(&fx).is_empty());
-        }
-
-        /// PUSH_SELECT of a loaded step: StepEndSelecting's push has no end label.
-        #[test]
-        fn push_select_is_read_off_the_end_label() {
-            let mut e = Entry::new(StepId::LookIntoMyEyes);
-            load_push_select(&mut e);
-            assert_eq!(e.p[FLAGS] & F_PUSH_SELECT, F_PUSH_SELECT);
-            let mut e = Entry::new(StepId::LookIntoMyEyes);
-            set_param(&mut e, &Param { key: K::GotoLabelOnEnd, v: crate::enums::Label::END_SELECTING as i32 });
-            load_push_select(&mut e);
-            assert_eq!(e.p[FLAGS] & F_PUSH_SELECT, 0);
         }
     }
 }

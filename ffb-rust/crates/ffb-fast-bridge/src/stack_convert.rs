@@ -63,6 +63,12 @@ fn oracle_step(json: Value) -> Result<OracleStep, String> {
 /// current step is also the stack top (`GameState::step_stack_json`).
 pub type RawStack = (Option<Value>, Vec<Value>, bool);
 
+/// The key under which a step's JSON carries what the engine step holds outside its JSON
+/// (`GameState::step_stack_unsaved_json`, m34), when it holds anything. A BuyInducements entry
+/// also carries there whether each team's inducement set holds a bought Josef Bugman (game
+/// state, not a step field: `josefBugmanHome` / `josefBugmanAway`).
+pub const UNSAVED: &str = "rustUnsaved";
+
 pub fn raw_stack(gs: &GameState) -> RawStack {
     // A step writes the keys of an upstream revision only to data of that revision
     // (`loading_revision`); the fast core is the newest revision, so the stack is written as
@@ -70,7 +76,29 @@ pub fn raw_stack(gs: &GameState) -> RawStack {
     let _revision = ffb_model::model::server_revision::LoadingRevision::set(
         ffb_model::model::server_revision::ServerRevision::newest(),
     );
-    gs.step_stack_json()
+    let (mut current, mut steps, self_on_stack) = gs.step_stack_json();
+    let (current_unsaved, steps_unsaved) = gs.step_stack_unsaved_json();
+    let josef = |home: bool| {
+        let t = if home { &gs.game.turn_data_home } else { &gs.game.turn_data_away };
+        t.inducement_set.for_usage(ffb_model::inducement::usage::Usage::BUGMAN).is_some()
+    };
+    let buy = StepIdFactory::name_for(engine_id(StepId::BuyInducements));
+    let merge = |json: &mut Value, mut unsaved: serde_json::Map<String, Value>| {
+        if json.get("stepId").and_then(Value::as_str) == Some(buy) {
+            unsaved.insert("josefBugmanHome".into(), josef(true).into());
+            unsaved.insert("josefBugmanAway".into(), josef(false).into());
+        }
+        if let (false, Some(obj)) = (unsaved.is_empty(), json.as_object_mut()) {
+            obj.insert(UNSAVED.into(), Value::Object(unsaved));
+        }
+    };
+    if let (Some(c), Some(u)) = (current.as_mut(), current_unsaved) {
+        merge(c, u);
+    }
+    for (s, u) in steps.iter_mut().zip(steps_unsaved) {
+        merge(s, u);
+    }
+    (current, steps, self_on_stack)
 }
 
 pub fn oracle_stack(gs: &GameState) -> Result<OracleStack, String> {

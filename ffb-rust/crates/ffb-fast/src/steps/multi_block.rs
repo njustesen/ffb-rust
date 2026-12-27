@@ -1015,8 +1015,7 @@ pub mod block_roll_multiple {
 /// Payload: up to three results (`Injury::words` in words 0 and 1, 2 and 3, 4 and 5; 0 for
 /// none), with the result's apothecary status in bits 11 to 13 of its high word
 /// ([`apothecary_multiple::status`]); bit 15 of word 1: ACTING_TEAM. The engine step's JSON has
-/// no ACTING_TEAM: the bridge gives it to a loaded entry by its place (the lower of two is the
-/// acting team's; a waiting one is the upper when the other is below it). `Entry::phase`
+/// no ACTING_TEAM: the bridge loads it from the step's unsaved fields (m34). `Entry::phase`
 /// [`apothecary_multiple::PH_REGEN_DONE`]: the regeneration pass ran (the step holds its own
 /// team's results only, in the engine's order).
 pub mod apothecary_multiple {
@@ -1557,6 +1556,21 @@ pub mod apothecary_multiple {
         true
     }
 
+    /// m34: the players waiting behind the dialog's in the keyword question (the engine's
+    /// `gettingEvenResults` after the first, as the bridge reads them from the step's unsaved
+    /// fields), each with the keywords offered to him, after [`load_keyword_question`] loaded
+    /// the first. `false`: more than the step holds, or nobody offers a player's keywords.
+    pub fn load_waiting_behind(pos: &Position, e: &mut Entry, behind: &[(Slot, u64)]) -> bool {
+        if e.phase & PH_KEYWORD_ASKED == 0 || behind.len() + 1 > MAX {
+            return false;
+        }
+        for (k, &(player, keywords)) in behind.iter().enumerate() {
+            let Some(attacker) = offered_attacker(pos, player, keywords) else { return false };
+            put(e, k + 1, keyword_result(player, attacker), status::WAIT_FOR_GETTING_EVEN);
+        }
+        true
+    }
+
     /// CLIENT_KEYWORD_SELECTION (`a` the player, `b` the keyword): the answer to the keyword
     /// question of the first result waiting as WAIT_FOR_GETTING_EVEN, from that player. One
     /// GETTING_EVEN step for the keyword (the engine takes it from the command unchecked), then
@@ -1584,7 +1598,7 @@ pub mod apothecary_multiple {
     /// and the keywords it offers (the engine's `availableKeywordsMap`, computed as the step
     /// does when it applies the results: the attacker's keywords less the ones the player hates
     /// already). `None`: no keyword question. Read by the legal list and the decider.
-    pub(crate) fn keyword_question(pos: &Position, e: &Entry) -> Option<(Slot, u64)> {
+    pub fn keyword_question(pos: &Position, e: &Entry) -> Option<(Slot, u64)> {
         if e.phase & PH_KEYWORD_ASKED == 0 {
             return None;
         }
