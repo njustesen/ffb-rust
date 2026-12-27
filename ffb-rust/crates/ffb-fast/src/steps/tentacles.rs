@@ -69,6 +69,13 @@ pub const FIELDS: &[Field] = &[
 ];
 pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
 
+/// Whether the step waits for the answer to the Tentacles player's re-roll offer (TENTACLES
+/// recorded, `usingTentacles` kept), not for the Tentacles question: for the legal lists and the
+/// decider (the Tentacles player's coach answers; he is the game's defender then).
+pub fn offer_waiting(e: &Entry) -> bool {
+    reroll::action_of(e.p[RR], 0) == TENTACLES && e.p[USING] != 0
+}
+
 /// The offer of `ask_for_reroll_if_available_for(holder, "TENTACLES")` after a failed first
 /// roll. No skill re-rolls the action; the terms are an unused single-die skill of the holder,
 /// Pro (the acting player's only) and the team re-roll or the mascot, listed for a player of

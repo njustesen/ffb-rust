@@ -6,6 +6,130 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-27 The star and reach lanes' rounds merged on m29 (m30)
+
+Merged on top of m29 (`9ba356bdd`): `fast-core-ind` `05645d68c` (star lane: `reroll::other_choice`,
+the Right Stuff re-roll dialog for the thrown player's single-die skill and USE_SKILL, Swift as
+the Breeze without an option, the Ball & Chain player under the attacker's injury
+modification) and `fast-core-start` `44aff66e1` (reach lane: Look Into My Eyes, the Tentacles
+team re-roll).
+
+Checked by reading:
+- `injury.rs`: the star lane changed `handle_block_modified` only (the Ball & Chain path now
+  plays `block_injury_modification`, factored out of `block_with_modification`). m29's
+  `handle_chainsaw` / `handle_chainsaw_modified` (`ball_and_chain_props`, `chainsaw_type`) are
+  untouched and do not call it. No overlap.
+- `init_selecting.rs`: Look Into My Eyes joins the special declarations in `activate` and
+  `execute_step`. It reaches neither the parked thrower's CLIENT_PASS arm nor
+  `find_passing_distance`.
+- `steps/mod.rs`: ACKNOWLEDGE is now also let through to StepLookIntoMyEyes, next to m28's PASS
+  at InitSelecting. The two gates are independent.
+
+Fixed (legal lists and decider only, no step behaviour changed):
+- **Look Into My Eyes.**
+  - New list arm `StepId::LookIntoMyEyes`: ACKNOWLEDGE alone at the information dialog
+    (`PH_ACK`), the re-roll answers at the offer.
+  - The declaration `PlayerAction::LookIntoMyEyes` is in `DECLARABLE`, for players with the
+    skill (`skill_action_skill`).
+  - Prompt kind: ReRoll at the offer, Other at the dialog. Decider: the playing coach (as
+    before).
+- **The Tentacles re-roll offer.**
+  - New `tentacles::offer_waiting(e)`. The list holds the re-roll answers only (no
+    SHADOW_CHOICE).
+  - The decider is the Tentacles player's coach (`owner(pos.g.defender)`); the prompt is a
+    ReRoll about him.
+- **RightStuff.** USE_SKILL no / yes of the thrown player's skills with
+  `TTM_SCATTERS_IN_SINGLE_DIRECTION` (Swoop). His single-die skill's USE_RE_ROLL was already
+  listed.
+- **Jump.** No new wait; the default arm covers it.
+
+Tests:
+- `legal.rs`: `a_failed_landing_of_a_swooping_player_lists_his_swoop`,
+  `the_tentacles_re_roll_offer_lists_the_re_roll_answers`,
+  `look_into_my_eyes_lists_its_offer_its_dialog_and_its_declaration`.
+- `legal/prompt.rs`: `the_tentacles_and_look_into_my_eyes_offers_go_to_their_coach`.
+- Totals: ffb-fast 1,479 passed, 4 ignored (+ 3 source checks); ffb-fast-bridge 101 passed,
+  6 ignored (+ 2 source checks); ffb-fast-start and ffb-fast-io 9 passed, 1 ignored.
+
+Conversion key `955629022686dde5`, unchanged. Each set ran with `--ledger --cache
+D:/ffb_fast/cache2 --threads 5 --agent both` and the m29 flags. Result: 0 differences and 0
+panics in every set (`D:/ffb_fast/runs/m30_<set>`).
+
+| set | games | OUTs m29 | OUTs m30 |
+|---|---|---|---|
+| full | 13,612 | 0 | 0 |
+| bias | 492 | 0 | 0 |
+| skill_dir | 862 | 0 | 0 |
+| options | 1,000 | 0 | 0 |
+| star | 6,560 | 9 | 0 |
+| inducement | 200 | 1 | 1 |
+| inducement_same | 20 | 1 | 1 |
+| forced | 720 | 2 | 0 |
+| forced2 | 760 | 8 | 4 |
+| options2 | 280 | 5 | 4 |
+
+The forced PassBlock old-state OUTs did not come back in forced. The one PassBlock OUT left is
+in forced2.
+
+The remaining OUTs (`FFB_FAST_OUT_DETAIL=1`, `m30_forced2_detail`, `m30_options2_detail`):
+
+- **forced2:**
+  - TrapDoor, seed 46653, decision 425 (`mascot [8, 0]`).
+  - Tentacles, seed 46408, decision 37 (PASS_BLOCK; mascot, single-die skill or Pro). The same
+    game later hits the PassBlock old-state OUT.
+  - EndPassing on `UseReRoll true`, seed 46064, decision 337.
+- **options2:**
+  - ThrowARock on UseInducement, seed 47042 decision 68 and seed 47057 decision 36.
+  - ApothecaryMultiple on Acknowledge (Getting Even), seed 47048 decision 140, then its
+    `availableKeywordsMap` re-entry in the same game.
+- **inducement:** TrapDoor, seed 40607 (the mascot branch).
+- **inducement_same:** TrapDoor, seed 40710 (the mascot branch).
+
+Ledger (`m30_ledger.tsv`):
+- steps 168 / 178 (was 166)
+- skills 152 / 176
+- options 102 / 103
+- stars 63 / 63
+- inducements 16 / 17
+- prayers 16 / 16
+- kick-off results 11 / 11
+- prompts never native: 0 of 88
+
+Other checks:
+- **Stand-alone full matrix** (`m30_standalone_full`): 13,612 games, 0 differences, 0 OUTs,
+  0 panics, 123 stops.
+- **`--cache-confirm` on inducement_same**: 20 confirmed, 0 mismatches.
+- **`--legal` on skill_dir** (live, `m30_legal_skill_dir`): 655,604 decisions, sound refused 0,
+  sound unported 7. One agent miss: the old Fumblerooskie at InitSelecting (declared).
+  DECIDER: 5 mismatches, the documented MoveDodge Arm Bar ones. BLOCKDICE: 12,867 checks,
+  0 mismatches. All the same as m29.
+- **`--legal-oracle` on skill_dir** (`m30_oracle_skill_dir`): 655,160 checks, 655,153 equal,
+  0 missing, extra unported 7.
+- **`--legal` on forced and forced2** (live, extra; skill_dir does not reach the new waits):
+  - The Tentacles re-roll offer: 1 decider check, 0 mismatches. The agent's answer there is
+    the unported mascot branch (the Tentacles OUT).
+  - No StepLookIntoMyEyes wait came up live. The declaration was never missed.
+  - forced: 1 agent miss (the parked Treacherous thrower's PASS at InitSelecting (declared),
+    not listed since m28), 0 decider mismatches.
+  - forced2 shows old gaps outside this merge: decider 132 (Prayer at StartGame, BlockRoll
+    defender's die), misses at Apothecary, DwarfenWisdom and Fumblerooskie.
+- **Decider live check on `k1_scope.txt`** (`m30_decider_scope`, 400 games): 308,488 checks,
+  0 mismatches; BLOCKDICE 6,036, 0 mismatches; 0 differences.
+- **Engine self-play** (`m30_selfplay`, 720 games): 0 position differences, 0 out of sync,
+  0 class A, 697 over, 22 class B. The other game, goblin v snotling 61087, is the same as in
+  m29.
+
+Speed (×2, lineman v lineman, seeds 1-20, ×100, `--verify-fastpath`):
+
+| run | apply_mean | engine alone_mean | ratio |
+|---|---|---|---|
+| 1 | 122.6 ns | 60.2 µs | 491 |
+| 2 | 114.7 ns | 56.9 µs | 496 |
+
+- FASTPATH 87.5 %, 0 mismatches.
+- Sizes unchanged: Position 4,520, Machine 3,368, Ctx 4,648.
+- These figures were taken on a quieter machine than m29's (263 ns / 118 µs).
+
 ## 12-27 The reach, star and legal lanes merged into fast-core (m29)
 
 Merged on top of m28 (`99727e8ac`): `fast-core-start` (Catch of the Day, Blast It, Star of the

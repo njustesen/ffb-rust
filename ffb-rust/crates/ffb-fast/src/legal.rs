@@ -1366,6 +1366,8 @@ const DECLARABLE: &[PlayerAction] = &[
     PlayerAction::KickEmBlock,
     PlayerAction::ViciousVines,
     PlayerAction::MultipleBlock,
+    // Look Into My Eyes (12-27, reach lane's port): its skill declaration, tried.
+    PlayerAction::LookIntoMyEyes,
 ];
 
 /// The declarations that have a composite form with a target player: `Some(true)` when the
@@ -1494,6 +1496,7 @@ fn skill_action_skill(a: PlayerAction) -> Option<SkillId> {
         PlayerAction::KickEmBlock => SkillId::KickEmWhileTheyReDown,
         PlayerAction::ViciousVines => SkillId::ViciousVines,
         PlayerAction::MultipleBlock => SkillId::MultipleBlock,
+        PlayerAction::LookIntoMyEyes => SkillId::LookIntoMyEyes,
         _ => return None,
     })
 }
@@ -2158,6 +2161,9 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 l.overflow = true;
             }
         }
+        // The Tentacles player's re-roll offer after a failed roll (`tentacles::offer_waiting`):
+        // the re-roll answers only (the dialog names the Tentacles player, the game's defender).
+        StepId::Tentacles if crate::steps::tentacles::offer_waiting(e) => l.rerolls(),
         StepId::Shadowing | StepId::Tentacles => {
             // The player choice (SHADOW_CHOICE, `b` 0 Shadowing, 1 Tentacles): nobody or a
             // player of the other team next to the square left.
@@ -2547,8 +2553,19 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         StepId::PenaltyShootout => {
             l.try_kind(act::ACKNOWLEDGE, 0, 0);
         }
+        // StepLookIntoMyEyes: the information dialog ("you may continue your action") takes the
+        // acknowledgement (the step goes on with any command; the dialog sends ACKNOWLEDGE);
+        // the re-roll offer after a failed roll takes the re-roll answers.
+        StepId::LookIntoMyEyes => {
+            if e.phase & crate::steps::look_into_my_eyes::look_into_my_eyes::PH_ACK != 0 {
+                l.try_kind(act::ACKNOWLEDGE, 0, 0);
+            } else {
+                l.rerolls();
+            }
+        }
         // StepRightStuff: the default answers and the skill re-rolls of the thrown player, whom
-        // `about` does not name (Halfling Luck, star slice).
+        // `about` does not name (Halfling Luck, star slice); his skill uses of the skills that
+        // scatter him in a single direction (Swoop: USE_SKILL makes it the re-roll's source).
         StepId::RightStuff => {
             l.rerolls();
             l.skill_uses();
@@ -2565,6 +2582,10 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 }
                 for s in new_skills(&mut seen, ctx.pos.players[(w - 1) as usize].skills()) {
                     l.try_kind(act::USE_RE_ROLL, crate::reroll::named::skill(s) as i16, 0);
+                    if crate::props::skill_props(s).has(prop::TTM_SCATTERS_IN_SINGLE_DIRECTION) {
+                        l.try_kind(act::USE_SKILL, 0, s as i16);
+                        l.try_kind(act::USE_SKILL, 1, s as i16);
+                    }
                 }
             }
         }
@@ -2898,6 +2919,149 @@ mod tests {
         assert!(listed(&m, &ctx).contains(&code));
         let mut s = Box::new(Scratch::new());
         assert_eq!(trial(&m, &ctx, code, &mut s), Trial::Accepted);
+    }
+
+    /// StepRightStuff's re-roll dialog for a thrown player with Swoop: USE_SKILL Swoop (the
+    /// skill becomes the re-roll's source, `right_stuff::command`) is listed and taken (12-27,
+    /// the star lane's port).
+    #[test]
+    fn a_failed_landing_of_a_swooping_player_lists_his_swoop() {
+        use crate::enums::ParamKey;
+        use crate::machine::Param;
+        use crate::pstate::{PState, BIT_ACTIVE, IN_THE_AIR, MOVING, STANDING};
+        use crate::steps::right_stuff;
+        let mut pos = two_players();
+        pos.board.set_coord(0, Coord::new(4, 6));
+        pos.board.set_state(0, PState(MOVING | BIT_ACTIVE));
+        pos.board.set_coord(1, Coord::new(6, 6));
+        pos.board.set_state(1, PState(IN_THE_AIR | BIT_ACTIVE));
+        pos.acting.slot = 0;
+        pos.g.thrower = 0;
+        pos.turn[0].rerolls = 1;
+        let mut skills = SkillSet([0; 4]);
+        skills.insert(SkillId::Swoop);
+        pos.players[1] = crate::state::PlayerData::new([6, 3, 3, 4, 8], skills, crate::props::PropSet::EMPTY);
+        let mut e = Entry::new(StepId::RightStuff);
+        right_stuff::init_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: crate::enums::Label::END_THROW_TEAM_MATE as i32 });
+        right_stuff::init_param(&mut e, &Param { key: ParamKey::IsKickedPlayer, v: 0 });
+        for (key, v) in [
+            (ParamKey::ThrownPlayerId, 1),
+            (ParamKey::ThrownPlayerHasBall, 0),
+            (ParamKey::PassResultParam, 0),
+            (ParamKey::OldDefenderState, (STANDING | BIT_ACTIVE) as i32),
+        ] {
+            right_stuff::set_param(&mut e, &Param { key, v });
+        }
+        let (e, ctx) = (1..200u64)
+            .find_map(|seed| {
+                let mut c = Ctx { pos, dice: SeededDice::new(seed), path: crate::geom::Path::EMPTY };
+                let mut e2 = e;
+                let mut fx = Box::new(Fx::new());
+                (right_stuff::start(&mut c, &mut e2, &mut fx) == crate::machine::Flow::Continue).then_some((e2, c))
+            })
+            .expect("a failed landing");
+        let m = Machine::at_decision(Stack::new(), e);
+        let code = Action::new(act::USE_SKILL, 1, SkillId::Swoop as i16);
+        assert!(listed(&m, &ctx).contains(&code));
+        let mut s = Box::new(Scratch::new());
+        assert_eq!(trial(&m, &ctx, code, &mut s), Trial::Accepted);
+    }
+
+    /// StepTentacles waiting on the Tentacles player's re-roll offer (a failed roll in a
+    /// pass-block window, his team holding a re-roll): the re-roll answers are listed, the
+    /// Tentacles question's SHADOW_CHOICE is not (12-27, the reach lane's port).
+    #[test]
+    fn the_tentacles_re_roll_offer_lists_the_re_roll_answers() {
+        use crate::enums::{Label, ParamKey};
+        use crate::machine::{Flow, Param};
+        use crate::pstate::{PState, BIT_ACTIVE, STANDING};
+        use crate::steps::tentacles;
+        let mut pos = Position::blank();
+        pos.board.set_coord(3, Coord::new(6, 5));
+        pos.board.set_state(3, PState(STANDING | BIT_ACTIVE));
+        pos.acting.slot = 3;
+        pos.acting.action = Some(PlayerAction::Move);
+        pos.acting.set_flag(crate::state::ap::DODGING, true);
+        pos.board.set_coord(40, Coord::new(5, 4));
+        pos.board.set_state(40, PState(STANDING));
+        let mut skills = SkillSet([0; 4]);
+        skills.insert(SkillId::Tentacles);
+        pos.players[40].set_skills(skills);
+        pos.players[40].stats[crate::state::stat::ST] = 3;
+        pos.players[3].stats[crate::state::stat::ST] = 3;
+        pos.g.defender = 41;
+        pos.g.home_playing = true;
+        pos.g.turn_mode = crate::enums::TurnMode::PassBlock;
+        pos.turn[1].rerolls = 1;
+        let mut e = Entry::new(StepId::Tentacles);
+        tentacles::set_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: Label::END_MOVING as i32 });
+        tentacles::set_param(&mut e, &Param { key: ParamKey::CoordinateFrom, v: Coord::new(5, 5).pack() as i32 });
+        let choose = Action::new(act::SHADOW_CHOICE, 40, 1);
+        let (e, ctx) = (1..200u64)
+            .find_map(|seed| {
+                let mut c = Ctx { pos, dice: SeededDice::new(seed), path: crate::geom::Path::EMPTY };
+                let mut e2 = e;
+                let mut fx = Box::new(Fx::new());
+                (tentacles::command(&mut c, &mut e2, &choose, &mut fx) == Flow::Continue).then_some((e2, c))
+            })
+            .expect("a failed Tentacles roll");
+        assert!(tentacles::offer_waiting(&e));
+        let m = Machine::at_decision(Stack::new(), e);
+        let list = listed(&m, &ctx);
+        assert!(list.contains(&Action::new(act::DECLINE_RE_ROLL, 0, 0)), "{list:?}");
+        assert!(list.contains(&Action::new(act::USE_RE_ROLL, 0, 0)), "{list:?}");
+        assert!(list.iter().all(|a| matches!(a.kind, act::DECLINE_RE_ROLL | act::USE_RE_ROLL)), "{list:?}");
+        let mut s = Box::new(Scratch::new());
+        for a in list {
+            assert_eq!(trial(&m, &ctx, a, &mut s), Trial::Accepted, "{a:?}");
+        }
+    }
+
+    /// StepLookIntoMyEyes: a failed roll with a team re-roll waits on the offer (the re-roll
+    /// answers listed, no ACKNOWLEDGE); declined, the information dialog waits and lists
+    /// ACKNOWLEDGE alone. The declaration is listed for a player with the skill (12-27, the
+    /// reach lane's port).
+    #[test]
+    fn look_into_my_eyes_lists_its_offer_its_dialog_and_its_declaration() {
+        use crate::machine::{Flow, Fx};
+        use crate::pstate::{PState, BIT_ACTIVE, STANDING};
+        use crate::steps::look_into_my_eyes::look_into_my_eyes as lime;
+        let mut pos = two_players();
+        let mut skills = SkillSet([0; 4]);
+        skills.insert(SkillId::LookIntoMyEyes);
+        pos.players[0].set_skills(skills);
+        // The declaration at the selection.
+        let (m, ctx) = at(StepId::InitSelecting, pos);
+        assert!(listed(&m, &ctx).contains(&Action::new(act::ACTIVATE, 0, PlayerAction::LookIntoMyEyes as i16)));
+        // The ball carrier next to him.
+        pos.board.set_coord(32, Coord::new(11, 7));
+        pos.board.set_state(32, PState(STANDING | BIT_ACTIVE));
+        pos.g.ball = Coord::new(11, 7);
+        pos.g.ball_in_play = true;
+        pos.acting.slot = 0;
+        pos.acting.action = Some(PlayerAction::Move);
+        pos.g.defender = 32;
+        pos.turn[0].rerolls = 1;
+        let (e, ctx) = (1..400u64)
+            .find_map(|seed| {
+                let mut c = Ctx { pos, dice: SeededDice::new(seed), path: crate::geom::Path::EMPTY };
+                let mut e2 = Entry::new(StepId::LookIntoMyEyes);
+                let mut fx = Box::new(Fx::new());
+                (lime::start(&mut c, &mut e2, &mut fx) == Flow::Continue && e2.phase & lime::PH_ACK == 0).then_some((e2, c))
+            })
+            .expect("a failed roll with the offer");
+        let m = Machine::at_decision(Stack::new(), e);
+        let list = listed(&m, &ctx);
+        assert!(list.contains(&Action::new(act::DECLINE_RE_ROLL, 0, 0)), "{list:?}");
+        assert!(list.iter().all(|a| matches!(a.kind, act::DECLINE_RE_ROLL | act::USE_RE_ROLL)), "{list:?}");
+        // Declined: the dialog.
+        let mut c = ctx;
+        let mut e2 = e;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(lime::command(&mut c, &mut e2, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Continue);
+        assert_eq!(e2.phase & lime::PH_ACK, lime::PH_ACK);
+        let m = Machine::at_decision(Stack::new(), e2);
+        assert_eq!(listed(&m, &c), [Action::new(act::ACKNOWLEDGE, 0, 0)]);
     }
 
     /// A chain of three pushes: the player the fourth push moves stands four squares from the

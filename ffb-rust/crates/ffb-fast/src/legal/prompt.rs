@@ -291,6 +291,9 @@ pub fn decider(m: &Machine<Action>, pos: &Position) -> bool {
             use crate::steps::end_game::mvp::{HOME_CHOICES, HOME_MVPS};
             e.p[HOME_MVPS] == 0 || e.p[HOME_CHOICES] < e.p[HOME_MVPS]
         }
+        // The Tentacles player's re-roll offer: his coach (the dialog names him; he is the
+        // game's defender while the step waits).
+        StepId::Tentacles if crate::steps::tentacles::offer_waiting(e) => owner(pos, pos.g.defender).unwrap_or(!home),
         // The other coach's player choices: the shadower, the tentacles player, the diving
         // tackler, Pick-me-up's players, and the Trickster question (the blocked player's
         // skill; his move and the pick-up choice after it are the playing coach's).
@@ -427,6 +430,10 @@ fn kind_of(e: &Entry, pos: &Position) -> PromptKind {
         S::Followup => PromptKind::FollowUp,
         S::Intercept => PromptKind::Interception,
         S::Apothecary | S::ApothecaryMultiple => PromptKind::Apothecary,
+        // The Tentacles re-roll offer and Look Into My Eyes' re-roll offer (its information
+        // dialog is `Other`).
+        S::Tentacles if crate::steps::tentacles::offer_waiting(e) => PromptKind::ReRoll,
+        S::LookIntoMyEyes if e.phase & crate::steps::look_into_my_eyes::look_into_my_eyes::PH_ACK == 0 => PromptKind::ReRoll,
         S::EndTurn if crate::steps::end_turn::star_waiting(pos, e).is_some() => PromptKind::SkillUse,
         S::Bribes | S::EndTurn => PromptKind::Bribe,
         S::Mvp => PromptKind::Mvp,
@@ -477,6 +484,8 @@ fn subject_of(e: &Entry, pos: &Position, k: PromptKind) -> Slot {
         // The apothecaries dialog may name several players: the first of the step's results.
         StepId::ApothecaryMultiple => crate::steps::multi_block::apothecary_multiple::result(e, 0).map_or(NO_SLOT, |i| i.defender),
         StepId::EndTurn if k == PromptKind::SkillUse => crate::steps::end_turn::star_waiting(pos, e).unwrap_or(NO_SLOT),
+        // The Tentacles re-roll offer is about the Tentacles player (the game's defender).
+        StepId::Tentacles if k == PromptKind::ReRoll => pos.g.defender,
         StepId::Pass | StepId::HailMaryPass => {
             if pos.g.thrower != NO_SLOT {
                 pos.g.thrower
@@ -797,6 +806,40 @@ mod tests {
                 let (m, c) = at(Entry::new(step), two(home));
                 assert_eq!(decider(&m, &c.pos), !home, "{step:?}");
             }
+        }
+    }
+
+    /// The Tentacles player's re-roll offer (`tentacles::offer_waiting`) is his coach's, a
+    /// re-roll about him; Look Into My Eyes' offer is a re-roll of the playing coach, its
+    /// information dialog an `Other` of the playing coach.
+    #[test]
+    fn the_tentacles_and_look_into_my_eyes_offers_go_to_their_coach() {
+        use crate::steps::look_into_my_eyes::look_into_my_eyes::PH_ACK;
+        use crate::steps::tentacles::{RR, USING};
+        for home in [true, false] {
+            let mut pos = two(home);
+            let (mover, holder) = if home { (0u8, 32u8) } else { (32, 0) };
+            pos.acting.slot = mover;
+            pos.g.defender = holder;
+            let mut rr = 0i16;
+            crate::reroll::set_action(&mut rr, 0, 1);
+            crate::reroll::set_source(&mut rr, 0, crate::reroll::source::TEAM);
+            let offer = Entry::new(StepId::Tentacles).with(USING, 1).with(RR, rr);
+            assert!(crate::steps::tentacles::offer_waiting(&offer));
+            let (m, c) = at(offer, pos);
+            assert_eq!(decider(&m, &c.pos), !home);
+            let p = prompt(&m, &c);
+            assert_eq!((p.kind, p.subject), (PromptKind::ReRoll, holder));
+            // The question itself: the other coach, a skill use.
+            let (m, c) = at(Entry::new(StepId::Tentacles), pos);
+            assert!(!crate::steps::tentacles::offer_waiting(&Entry::new(StepId::Tentacles)));
+            assert_eq!((decider(&m, &c.pos), prompt(&m, &c).kind), (!home, PromptKind::SkillUse));
+            let (m, c) = at(Entry::new(StepId::LookIntoMyEyes), pos);
+            assert_eq!((decider(&m, &c.pos), prompt(&m, &c).kind), (home, PromptKind::ReRoll));
+            let mut dialog = Entry::new(StepId::LookIntoMyEyes);
+            dialog.phase = PH_ACK;
+            let (m, c) = at(dialog, pos);
+            assert_eq!((decider(&m, &c.pos), prompt(&m, &c).kind), (home, PromptKind::Other));
         }
     }
 
