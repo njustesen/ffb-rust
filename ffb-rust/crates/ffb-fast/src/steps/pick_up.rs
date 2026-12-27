@@ -258,8 +258,8 @@ fn pick_up<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secu
 /// Trickster), other than Secure the Ball: his re-roll skill is `find_player_reroll_source`
 /// (Sure Hands, of REGULAR usage: used or not), used at once (no die, no prompt) and the
 /// pick-up rolled again; else `ask_for_re_roll_modifier_choice_for` him: his unused single-die
-/// skill, the team re-roll and the mascot of the re-roll team (`team_offer_any`; Pro is the
-/// acting player's only). The rolled-again pick-up comes back through [`pick_up`].
+/// skill, the team re-roll and the mascot of the re-roll team (`reroll::other_choice`; Pro is
+/// the acting player's only). The rolled-again pick-up comes back through [`pick_up`].
 fn rescue_other<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secure: bool) -> Flow {
     if secure {
         return Flow::Unported;
@@ -283,14 +283,10 @@ fn rescue_other<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8,
         e.p[STATE] = (e.p[STATE] | USED) & !ROLL_MASK;
         return pick_up(ctx, e, fx, slot, secure);
     }
-    let single = match reroll::unused_single_die_skill(pos, slot) {
-        Ok(s) => s,
-        Err(()) => return Flow::Unported,
-    };
-    let asked = match reroll::team_offer_any(pos, slot) {
-        Offer::Asked => true,
-        Offer::None => single.is_some(),
-        Offer::Unknown => return Flow::Unported,
+    let asked = match reroll::other_choice(pos, slot) {
+        Choice::Asked(_) => true,
+        Choice::None => false,
+        Choice::Unknown => return Flow::Unported,
     };
     if !asked {
         return fail_pick_up(e, fx, false);
@@ -358,13 +354,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             if other != slot && other != NO_SLOT && !secure && pos.g.named_re_roll == reroll::named::NONE {
                 // The dialog of a picker who is not the acting player (`rescue_other`): the team
                 // re-roll when listed, else his single-die skill, named here for `use_team`.
-                match reroll::team_offer_any(pos, other) {
-                    Offer::Asked => {}
-                    Offer::None => match reroll::unused_single_die_skill(pos, other) {
-                        Ok(Some(s)) => ctx.pos.g.named_re_roll = reroll::named::skill(s),
-                        _ => return Flow::Unported,
-                    },
-                    Offer::Unknown => return Flow::Unported,
+                match reroll::other_choice(pos, other) {
+                    Choice::Asked(Bare::Team) => {}
+                    Choice::Asked(Bare::Skill(s)) => ctx.pos.g.named_re_roll = reroll::named::skill(s),
+                    _ => return Flow::Unported,
                 }
                 reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::TEAM);
                 return start(ctx, e, fx);

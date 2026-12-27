@@ -37,8 +37,9 @@
 //! Unported, with the free modifiers optional: two free skills to ask about (their order in the
 //! player's list is not held), several skills with Pogo's property, a jumper who cancels
 //! Prehensile Tail (by the skill only when selected), a Diving Tackle an opponent could declare
-//! on a failed roll. Always: a player with Consummate Professional or a skill that ignores the
-//! jump modifiers after the roll (the rescue options), a successful roll an eligible Diving Tackle player could answer (the
+//! on a failed roll. Always: a failed roll of a player with Consummate Professional, or one the
+//! unused skill that ignores the jump modifiers after the roll (Swift as the Breeze) would save
+//! (the rescue options; without an option that skill changes nothing), a successful roll an eligible Diving Tackle player could answer (the
 //! opposing coach's choice), an offer `reroll::offer_with` does not decide or that only a
 //! single-die skill raises (the offered skill is not held), a player choice, and a re-roll
 //! answer while no jump re-roll is under way. A skill answer that does not name the pending
@@ -348,10 +349,15 @@ fn leap<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool) -> Fl
         fx.publish(ParamKey::Jumped, 1);
         return Flow::Next;
     }
-    // The rescue options are not held.
+    // The rescue options (`find_options_1121`) are not held: Consummate Professional, or an
+    // option of the after-roll modifier-ignoring skill (Swift as the Breeze).
     let p = &pos.players[slot as usize];
-    if p.has_skill(SkillId::ConsummateProfessional) || p.has_prop(prop::CAN_CHOOSE_TO_IGNORE_JUMP_MODIFIER_AFTER_ROLL) {
+    if p.has_skill(SkillId::ConsummateProfessional) {
         return Flow::Unported;
+    }
+    match ignore_after_roll_option(pos, e, ignore, minimum) {
+        Some(false) => {}
+        _ => return Flow::Unported,
     }
     set_status(e, FAILURE);
     if ignore {
@@ -404,6 +410,30 @@ fn leap<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool) -> Fl
         }
     }
     handle_failure(pos, e, fx)
+}
+
+/// Whether `find_options_1121` holds an option of the after-roll modifier-ignoring skill (Swift
+/// as the Breeze, `canChooseToIgnoreJumpModifierAfterRoll`) for the failed kept roll, the player
+/// without Consummate Professional (the only other non-free candidate): none with the declared
+/// Bounding Leap in use or a declined free skill (no options then); else the skill, unused in his
+/// own set and the activation's, lowers the minimum (to `max(2, AG)`, `minimum_roll` with it)
+/// below `minimum`, and the roll succeeds against that. (`modifierChoiceOffered` is false on
+/// every ported path.) `None`: not decided here (several such skills, or one of REGULAR usage,
+/// which would be a free skill).
+fn ignore_after_roll_option(pos: &Position, e: &Entry, ignore: bool, minimum: i32) -> Option<bool> {
+    let slot = pos.acting.slot;
+    let skill = match reroll::only_skill_with(pos, slot, prop::CAN_CHOOSE_TO_IGNORE_JUMP_MODIFIER_AFTER_ROLL)? {
+        None => return Some(false),
+        Some(s) => s,
+    };
+    if !reroll::tracked(skill) {
+        return None;
+    }
+    if ignore || e.p[DECLINED] != 0 || pos.used[slot as usize].has(skill) || pos.acting.used_skills.has(skill) {
+        return Some(false);
+    }
+    let without = (pos.players[slot as usize].stats[stat::AG] as i32).max(2);
+    Some(without < minimum && reroll::skill_roll_successful((e.p[ROLL] & ROLL_MASK) as i32, without))
 }
 
 /// `handle_failure`.
@@ -598,6 +628,36 @@ mod tests {
         let mut fx = Box::new(Fx::new());
         let mut e = entry();
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Goto(Label::STEADY_FOOTING));
+    }
+
+    /// step_jump.rs `leap_1121` with Swift as the Breeze (`find_options_1121`): a failed roll
+    /// that would not succeed against `max(2, AG)` either (a 1, or a 2 for AG3) has no option, so
+    /// the skill changes nothing (the plain re-roll offer, else the fall); a roll it would save
+    /// (a 3 with a tackle zone, 4+) is the modifier choice, not held; a used skill offers nothing.
+    #[test]
+    fn swift_as_the_breeze_without_an_option_changes_nothing() {
+        let swift = |dice: &'static [i32], rerolls: i8, tz: bool| {
+            let mut c = jumper(dice, rerolls);
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::Leap);
+            skills.insert(SkillId::SwiftAsTheBreeze);
+            c.pos.players[J as usize] = PlayerData::new([6, 3, 3, 4, 8], skills, PropSet::EMPTY);
+            if tz {
+                c.pos.board.set_coord(OPP, Coord::new(8, 6));
+                c.pos.board.set_state(OPP, PState(STANDING));
+            }
+            c
+        };
+        assert!(swift(&[], 0, false).pos.players[J as usize].has_prop(prop::CAN_CHOOSE_TO_IGNORE_JUMP_MODIFIER_AFTER_ROLL));
+        let mut c = swift(&[1], 0, true);
+        assert_eq!(start(&mut c, &mut entry(), &mut Box::new(Fx::new())), Flow::Goto(Label::STEADY_FOOTING));
+        let mut c = swift(&[2], 1, false);
+        assert_eq!(start(&mut c, &mut entry(), &mut Box::new(Fx::new())), Flow::Continue);
+        let mut c = swift(&[3], 0, true);
+        assert_eq!(start(&mut c, &mut entry(), &mut Box::new(Fx::new())), Flow::Unported);
+        let mut c = swift(&[3], 0, true);
+        c.pos.used[J as usize].insert(SkillId::SwiftAsTheBreeze);
+        assert_eq!(start(&mut c, &mut entry(), &mut Box::new(Fx::new())), Flow::Goto(Label::STEADY_FOOTING));
     }
 
     /// `failure_goes_to_failure_label`, `failure_roll_gt_1_publishes_coordinate_from`,
