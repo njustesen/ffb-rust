@@ -62,6 +62,7 @@ pub mod assign_touchdowns {
 
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
         if ctx.pos.g.end_unheld {
+            debug_assert!(false, "a conceded or admin-mode game is refused at entry (entry::class_c)");
             return Flow::Unported;
         }
         Flow::Next
@@ -106,6 +107,7 @@ pub mod penalty_shootout {
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
         let g = &ctx.pos.g;
         if g.end_unheld {
+            debug_assert!(false, "a conceded or admin-mode game is refused at entry (entry::class_c)");
             return Flow::Unported;
         }
         if !(g.half > 2 && g.score[0] == g.score[1]) {
@@ -304,6 +306,7 @@ pub mod dedicated_fans {
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
         let g = &ctx.pos.g;
         if g.end_unheld {
+            debug_assert!(false, "a conceded or admin-mode game is refused at entry (entry::class_c)");
             return Flow::Unported;
         }
         let home_total = g.score[0] + g.penalty_score[0] as i16;
@@ -332,6 +335,7 @@ pub mod player_loss {
 
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
         if ctx.pos.g.end_unheld {
+            debug_assert!(false, "a conceded or admin-mode game is refused at entry (entry::class_c)");
             return Flow::Unported;
         }
         Flow::Next
@@ -352,6 +356,7 @@ pub mod end_game {
 
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
         if ctx.pos.g.end_unheld {
+            debug_assert!(false, "a conceded or admin-mode game is refused at entry (entry::class_c)");
             return Flow::Unported;
         }
         ctx.pos.g.status = crate::enums::GameStatus::Finished;
@@ -527,9 +532,9 @@ mod tests {
         c.pos.g.penalty_score = [2, 3];
         assert_eq!(dedicated_fans::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
         assert_eq!(c.dice.calls, 4);
-        // A concession rolls a d3: not held.
+        // A concession rolls a d3: not held (refused at entry, m37).
         c.pos.g.end_unheld = true;
-        assert_eq!(dedicated_fans::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        crate::entry::assert_refused_at_entry(Flow::Unported, || dedicated_fans::start(&mut c, &mut e, &mut Fx::new()));
     }
 
     /// step_penalty_shootout.rs `no_overtime_no_change`, `no_tie_no_shootout`,

@@ -29,6 +29,13 @@
 //!   StepEndFeeding's pass continuation is not reached this way, m37 probe).
 //! - `kickemblitz` (m37): a Kick 'em while they're down! player activated to blitz declares
 //!   KICK_EM_BLITZ (the GUI's declaration), whose block StepEndBlocking ends.
+//! - `targetbnc` (m37): a player activated to move, block or blitz next to an opposing Ball &
+//!   Chain player who is a legal block target declares, on that player, the first of Breathe
+//!   Fire, Projectile Vomit, Stab and Block the prompt offers him (the agents seldom pick the
+//!   Fanatic), so the Ball & Chain defender's injury branches are reached.
+//! - `feed` (m37): a Blood Lust player offered the FEED choice (the agents decline it) names the
+//!   first victim offered, so StepInitFeeding's bite is reached (and, after a pass that leaves
+//!   the action open, StepEndFeeding's pass continuation).
 //!
 //! This file is not part of the cache keys: the games it changes are named by their option,
 //! whose [`VERSION`] moves when a rewrite changes.
@@ -53,6 +60,8 @@ pub mod force {
     pub const STANDUP: u32 = 32;
     pub const TAKEROOT_PASS: u32 = 64;
     pub const KICKEM_BLITZ: u32 = 128;
+    pub const TARGET_BNC: u32 = 256;
+    pub const FEED: u32 = 512;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -83,6 +92,8 @@ pub fn forces(spec: &GameSpec) -> u32 {
                 "standup" => force::STANDUP,
                 "takerootpass" => force::TAKEROOT_PASS,
                 "kickemblitz" => force::KICKEM_BLITZ,
+                "targetbnc" => force::TARGET_BNC,
+                "feed" => force::FEED,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
             };
         }
@@ -125,6 +136,22 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
         {
             if let Some(t) = &d.knockout_reserve_inducement {
                 return EngineAction::UseInducement { inducement_type: Some(t.clone()), card_id: None, player_ids: vec![player_id.clone()] };
+            }
+        }
+    }
+    // The FEED choice of a Blood Lust player (the agents decline it): the first victim offered.
+    if f & force::FEED != 0 {
+        if let Some(AgentPrompt::PlayerChoice { eligible_players, reason, .. }) = gs.current_prompt() {
+            // (`StepInitFeeding::handle_command` reads `SelectPlayer` only.)
+            if reason == "FEED" && !eligible_players.is_empty() {
+                return EngineAction::SelectPlayer { player_id: eligible_players[0].clone() };
+            }
+        }
+    }
+    if f & force::TARGET_BNC != 0 {
+        if let EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Move | PlayerActionChoice::Block | PlayerActionChoice::Blitz, .. } = &a {
+            if let Some(forced) = target_ball_and_chain(gs, player_id) {
+                return forced;
             }
         }
     }
@@ -219,6 +246,30 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
         }
         other => other,
     }
+}
+
+/// `targetbnc`: the declaration on an adjacent opposing Ball & Chain player who is a legal block
+/// target of `player_id` (the first such in the engine's target order), with the first of Breathe
+/// Fire, Projectile Vomit, Stab and Block the activation prompt offers him.
+fn target_ball_and_chain(gs: &GameState, player_id: &str) -> Option<EngineAction> {
+    use ffb_engine::legal_actions::{legal_block_targets, TeamSide};
+    use ffb_model::enums::PlayerAction as PA;
+    let Some(AgentPrompt::ActivatePlayer { eligible_players }) = gs.current_prompt() else { return None };
+    let offered = &eligible_players.iter().find(|(id, _)| id == player_id)?.1;
+    let side = if gs.game.home_playing { TeamSide::Home } else { TeamSide::Away };
+    let target = legal_block_targets(&gs.game, player_id, side)
+        .into_iter()
+        .find(|t| gs.game.player(t).is_some_and(|p| p.has_skill(ffb_model::enums::SkillId::BallAndChain)))?;
+    let choice = [
+        (PA::BreatheFire, PlayerActionChoice::BreatheFire),
+        (PA::ProjectileVomit, PlayerActionChoice::ProjectileVomit),
+        (PA::Stab, PlayerActionChoice::Stab),
+        (PA::Block, PlayerActionChoice::Block),
+    ]
+    .into_iter()
+    .find(|(pa, _)| offered.contains(pa))?
+    .1;
+    Some(EngineAction::ActivatePlayer { player_id: player_id.to_string(), player_action: choice, block_defender_id: Some(target) })
 }
 
 /// The first player Dwarfen Wisdom took off the pitch who is not back on his square: the

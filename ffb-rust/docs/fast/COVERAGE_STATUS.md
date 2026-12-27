@@ -154,6 +154,43 @@ Plan for the rest of m37:
   (the engine's `bloodlust_action_pushes_move_sequence_and_resets_has_passed` and
   `bloodlust_move_restores_the_move_squares`); m37s_bloodlust from cache_m37s 16 → 0 OUTs,
   0 differences. After merging origin/fast-core-start the table is 855 sites, early stop 29.
+- **injury.rs: Ball & Chain and convertStunToKO for every injury helper** (`handle_injury`: a
+  type whose failed armour places prone breaks a Ball & Chain defender's armour first; the type's
+  own `armour_roll` decides whether that skips the dice). No armour dice: the dodge fall (Arm
+  Bar on the injury), the team-mate throw hit for SPP (Lethal Flight on the injury), the KTM
+  fumble, the crowd push / trap door / crowd landing, Breathe Fire, the bomb. The armour rolled as
+  anyone's (types that call `do_armor_roll` unconditionally): the block on a prone or stunned
+  player, Sabotaged, Projectile Vomit, the stab and the spiked ball, Blastin'. Every result goes
+  through `evaluated_converting` (STUNNED → KO, even a held one; a knocked-out Ball & Chain player
+  gets no apothecary); the foul refuses only when an injury modification can fire. Left as
+  refusals, class c with a `debug_assert!` (`injury::unfielded_props`): IGNORE_FIRST_ARMOUR_BREAK,
+  PREVENT_ARMOUR_MODIFICATIONS, PREVENT_DAMAGING_INJURY_MODIFICATIONS (no bb2025 skill, roster or
+  star has them; Lucky Charm is a bb2016 card and not in the bb2025 prayer table), and Dwarfen
+  Grit (in `dropped_skills` of every bb2025 star). Unit tests per helper
+  (`a_block_on_a_prone_or_stunned_player` and the Ball & Chain cases of the dodge, TTM hit, KTM,
+  sabotage, stab, spiked ball, crowd push, trap door, Blastin', Breathe Fire tests).
+- **The team-mate throw family's (b) rows**: the Always Hungry escape offer is ported
+  (`reroll::other_offer` for the thrown player; unit test
+  `a_thrown_players_own_re_roll_skill_shapes_the_escape_offer`); `use_skill(Swoop)` and the
+  `other_choice` Unknown arm are (a); the crowd landing, the landing injury and Right Stuff's
+  landing are `debug_assert!`s (only the class-c properties are left in their helpers); Right
+  Stuff's Consummate Professional is a class-c row. Left (b): Swoop in the kick-off Blitz turn
+  mode, `change_acting_player` at the Swoop take-off and `change_player_action` at the throw
+  (both for the Wisdom of the White Dwarf grant removal; I'll Carry You is in Grak's bb2025
+  `dropped_skills`, not fielded). Table 855 → 849 sites, early
+  stop 29 → 30 kinds (AlwaysHungry). New set `D:/ffb_fast/runs_legal/matchups/m37t_bnc.txt`
+  (goblin fanatics v goblin / snotling / chaos dwarf, seeds 937401-937460, `--coverage-bias 1`),
+  recorded into `D:/ffb_fast/cache_m37t` (key 7a72d555): 120 of 120 games, 0 differences.
+  Probe counts there (debug build, removed after): Ball & Chain bomb 14, dodge fall with Arm Bar
+  2, vomit 1; the escape offer by team re-roll 10, by the thrown player's single-die skill 0. The
+  crowd push, block on the ground, sabotage, stab, foul, Breathe Fire, KTM and TTM-hit Ball &
+  Chain branches were not reached by random play (unit tests only).
+- **Merged origin/fast-core-start (651f0bd5a)**, table 843 sites, early stop 30. Then the dead
+  re-roll arms of the negative-trait and star-skill steps (bone_head, chomp, foul_appearance,
+  breathe_fire, projectile_vomit, getting_even, trap_door): `Offer::Unknown` and
+  `Answered::Unknown` are never produced (`reroll::ask` / `other_offer` / `team_offer` /
+  `use_source_of` are total), so their arms are `debug_assert!`s with the natural answer (the
+  failure / no offer). Table 843 → 831 sites, early stop 30 → 32 (BoneHead, FoulAppearance).
 
 ### Lane S, round 3 (the block and move families classified; branch fast-core-start)
 

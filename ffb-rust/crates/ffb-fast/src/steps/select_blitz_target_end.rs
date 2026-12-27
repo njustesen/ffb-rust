@@ -21,7 +21,6 @@ use crate::enums::{ParamKey, PlayerAction};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
 use crate::rules::Ctx;
-use crate::select::change_player_action;
 use crate::seqs;
 use crate::stack::Entry;
 use crate::state::{ap, ts};
@@ -64,6 +63,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 return Flow::Unported;
             }
             if slot != NO_SLOT && pos.players[slot as usize].has_prop(prop::REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION) {
+                debug_assert!(false, "Squig Rage is refused at entry (entry::class_c)");
                 return Flow::Unported;
             }
             let stalling = pos.g.stalling;
@@ -71,6 +71,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 pos.g.stalling = false;
             }
             if change_player_action_to_none(pos).is_err() {
+                debug_assert!(false, "a Squig Rage retire, refused at entry (entry::class_c)");
                 pos.g.stalling = stalling;
                 return Flow::Unported;
             }
@@ -82,8 +83,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             if pos.acting.flag(ap::SUFFERING_BLOOD_LUST) && e.p[BLOODLUST_ACTION] != 0 {
                 return Flow::Unported;
             }
-            if slot != NO_SLOT && change_player_action(pos, slot, PlayerAction::BlitzMove, false).is_err() {
-                return Flow::Unported;
+            if slot != NO_SLOT {
+                crate::select::change_player_action_held(pos, slot, PlayerAction::BlitzMove, false);
             }
             if t.selected != NO_SLOT {
                 pos.folded_blitz_target = t.selected;
@@ -93,8 +94,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             Flow::Next
         }
         ts::SKIPPED => {
-            if slot != NO_SLOT && change_player_action(pos, slot, PlayerAction::BlitzMove, false).is_err() {
-                return Flow::Unported;
+            if slot != NO_SLOT {
+                crate::select::change_player_action_held(pos, slot, PlayerAction::BlitzMove, false);
             }
             pos.set_blitz_used(true);
             pos.acting.set_flag(ap::HAS_MOVED, true);

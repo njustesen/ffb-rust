@@ -1431,13 +1431,14 @@ pub(crate) mod tests {
             assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Repeat);
             assert_eq!((e.p[MODE], fx.pushed().len(), r.c.dice.calls), (mode::SCATTER_BALL, 0, 0));
         }
-        // A player the fast core does not hold the stab of (Ball & Chain).
+        // A Ball & Chain player under the ball (m37: held, `injury::handle_spiked_ball`): his
+        // armour rolled as anyone's, the step goes on.
         let mut r = rig(1);
         r.c.pos.g.options = opt::SPIKED_BALL;
         r.c.pos.g.ball = at;
         place(&mut r.c.pos, HOME, at, STANDING);
         grant(&mut r.c.pos, HOME, prop::PLACED_PRONE_CAUSES_INJURY_ROLL);
-        assert_eq!(start(&mut r.c, &mut step(mode::FAILED_CATCH), &mut Box::new(Fx::new())), Flow::Unported);
+        assert_ne!(start(&mut r.c, &mut step(mode::FAILED_CATCH), &mut Box::new(Fx::new())), Flow::Unported);
     }
 
     /// `a_loose_ball_catch_re_roll_is_asked_from_the_switch_on`: with a team re-roll the step

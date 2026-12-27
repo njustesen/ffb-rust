@@ -7,8 +7,8 @@
 //! action changes to it and goes on with the Move sequence, `hasFouled` cleared (12-25 tenth
 //! run).
 //!
-//! Unported: the Blood Lust continuation without an acting player, or with an action change
-//! `change_player_action` does not hold.
+//! Unported: the Blood Lust continuation without an acting player. (The action changes are
+//! held since m37: `select::change_player_action_held`.)
 //!
 //! Payload: the flags and the Blood Lust action (discriminant + 1, 0 = none).
 
@@ -19,7 +19,6 @@ use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::is_next_move_possible;
 use crate::props::prop;
 use crate::rules::Ctx;
-use crate::select::change_player_action;
 use crate::seqs;
 use crate::stack::Entry;
 use crate::state::ap;
@@ -50,9 +49,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // Blood Lust: the action the player changed to, the Move sequence, `hasFouled` cleared.
     if pos.acting.flag(ap::SUFFERING_BLOOD_LUST) && e.p[BLOODLUST_ACTION] != 0 {
         let action = PlayerAction::from_u8((e.p[BLOODLUST_ACTION] - 1) as u8);
-        if slot == NO_SLOT || change_player_action(pos, slot, action, false).is_err() {
+        if slot == NO_SLOT {
             return Flow::Unported;
         }
+        crate::select::change_player_action_held(pos, slot, action, false);
         seqs::move_(
             fx,
             &seqs::MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: crate::geom::Coord::NONE, bloodlust_action: None },
@@ -63,9 +63,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let end_turn = e.p[FLAGS] & F_END_TURN != 0;
     if !end_turn && on_pitch && pos.players[slot as usize].has_prop(prop::CAN_MOVE_AFTER_FOUL) && is_next_move_possible(pos, false) {
         seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false });
-        if change_player_action(pos, slot, PlayerAction::Move, false).is_err() {
-            return Flow::Unported;
-        }
+        crate::select::change_player_action_held(pos, slot, PlayerAction::Move, false);
         pos.acting.set_flag(ap::STANDING_UP, false);
         pos.acting.set_flag(ap::MOVE_AFTER_FOUL, true);
         return Flow::Next;

@@ -315,6 +315,10 @@ def parse_file(rel, text):
                 owner = f
         ln = line_of(off)
         site = Site(rel, owner, kind, ln, condition(code_lines, ln), context_comment(raw_lines, ln))
+        # (m37) A class-c site the entry refuses (`entry::class_c`): a `debug_assert!` whose
+        # message says "refused at entry" within the six lines above the site (or on its line).
+        window = "\n".join(raw_lines[max(0, ln - 7) : ln])
+        site.asserted = "debug_assert" in window and "refused at entry" in window
         sites.append(site)
         if owner is not None:
             owner.sites.append(site)
@@ -328,6 +332,7 @@ class Site:
         self.cls = "unclassified"
         self.rule = ""
         self.key = None  # the parameter key a `recv` site guards
+        self.asserted = False  # a class-c site behind a "refused at entry" debug_assert
 
     @property
     def fn_name(self):
@@ -537,6 +542,8 @@ def _has(s, *words):
 
 
 CLASS_RULES = [
+    ("c", "a gate the entry refuses (`entry::class_c`), debug-asserted at the site",
+     lambda s: s.asserted),
     ("a", "dispatch: unported step kind (machine checks `ported` first)",
      lambda s: s.path == "src/steps/mod.rs" and s.fn_name in ("start", "command_bare") and s.cond.startswith("_ =>")),
     ("d", "dispatch: action kind another step reads",
@@ -646,7 +653,8 @@ def analyse():
     per_step = {}
     for sid, roots in step_start.items():
         cl = closure(roots, edges, by_id)
-        ss = [s for f in cl for s in f.sites]
+        # A class-c site the entry refuses (asserted) cannot be reached: it does not block.
+        ss = [s for f in cl for s in f.sites if not (s.cls == "c" and s.asserted)]
         pushed = set()
         for f in cl:
             pushed |= f.steps
@@ -685,11 +693,14 @@ def render(fns, sites, per_step, clean, early):
     w("can occur in bb2025 and is not ported, (c) not bb2025 / not fielded, (d) a command refused")
     w("at the decision; `unclassified` = no rule of the script matched yet (to be read by hand).")
     w("The class is the script's rule (`CLASS_RULES`), named in the per-site table.")
+    w("A class-c site marked `(asserted)` sits behind a `debug_assert!` that its gate was")
+    w("\"refused at entry\" (`entry::class_c`, which every game start and every bridge entry")
+    w("checks): no game reaches it, and it does not block the early-stop set.")
     w("")
     tot = len(sites)
     w("## Totals")
     w("")
-    w(f"{tot} sites.")
+    w(f"{tot} sites; {sum(1 for s in sites if s.cls == 'c' and s.asserted)} class-c sites asserted at entry.")
     w("")
     classes = ["a", "b", "c", "d", "unclassified"]
     phases = ["post-die", "decision", "other"]
@@ -795,7 +806,8 @@ def render(fns, sites, per_step, clean, early):
     for s in sorted(sites, key=lambda s: (s.path, s.line)):
         cond = s.cond.replace("|", "\\|").replace("`", "'")
         why = s.rule[6:] if s.rule.startswith("hand: ") else ""
-        w(f"| {s.path} | {s.fn_name} | {s.line} | {s.kind} | {s.phase} | {s.form} | {s.cls} | `{cond}` | {why.replace('|', '/')} |")
+        cls = s.cls + (" (asserted)" if s.cls == "c" and s.asserted else "")
+        w(f"| {s.path} | {s.fn_name} | {s.line} | {s.kind} | {s.phase} | {s.form} | {cls} | `{cond}` | {why.replace('|', '/')} |")
     w("")
     return "\n".join(L)
 

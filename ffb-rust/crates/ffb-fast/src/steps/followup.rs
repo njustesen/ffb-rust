@@ -110,6 +110,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, answered: Opti
         // (`is_block_action_forced_by_squig_rage`); without the Squig Rage skill it is never
         // forced. The Squig Rage roll is not held.
         if a.has_prop(prop::MOVES_RANDOMLY) && a.has_prop(prop::REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION) {
+            debug_assert!(false, "Squig Rage is refused at entry (entry::class_c)");
             return Flow::Unported;
         }
         // The engine finds Fend and Taunt by the property lists of all editions; only the
@@ -604,7 +605,9 @@ mod tests {
         skills.insert(SkillId::SquigRage);
         raging.pos.players[ATT as usize].set_skills(skills);
         assert!(raging.pos.players[ATT as usize].has_prop(prop::REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION));
-        let mut cases = vec![raging];
+        // (m37) Squig Rage is refused at entry: the site is asserted.
+        crate::entry::assert_refused_at_entry((Flow::Unported, vec![]), || run(&mut raging, &mut step()));
+        let mut cases = vec![];
         // (class a) A MULTIPLE_BLOCK attacker, which cannot reach the step, does not follow up.
         let mut multiple = game();
         multiple.pos.acting.action = Some(PlayerAction::MultipleBlock);

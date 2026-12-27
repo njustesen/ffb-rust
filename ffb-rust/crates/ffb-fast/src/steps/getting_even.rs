@@ -78,12 +78,17 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     if rerolled {
         match reroll::source_of(e.p[RR], 0) {
             source::NONE => return Flow::Next,
-            source::TEAM => match reroll::use_team(pos, &mut ctx.dice, slot) {
-                Some(true) => {}
-                Some(false) => return Flow::Next,
-                None => return Flow::Unported,
-            },
-            _ => return Flow::Unported,
+            source::TEAM => {
+                if !reroll::use_team_held(pos, &mut ctx.dice, slot) {
+                    return Flow::Next;
+                }
+            }
+            // (a) The step offers "TRR" only (a single-die skill raises no offer here: the
+            // offer below refuses first), so the source field holds NONE or TEAM.
+            _ => {
+                debug_assert!(false, "getting even: a re-roll source the step never records");
+                return Flow::Unported;
+            }
         }
     }
     let roll = ctx.dice.d6(RollKind::Other);
@@ -105,11 +110,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     if has_unused_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
         return Flow::Unported;
     }
-    let pro = if pos.is_active_team(slot) && pos.acting.slot == slot { reroll::pro_available(pos, slot) } else { Some(false) };
-    let Some(pro) = pro else { return Flow::Unported };
-    match team_offer_any(pos, slot) {
-        Offer::None if !pro => Flow::Next,
-        Offer::Unknown => Flow::Unported,
+    let pro = pos.is_active_team(slot) && pos.acting.slot == slot && reroll::pro_held(pos, slot);
+    let offer = team_offer_any(pos, slot);
+    debug_assert!(offer != Offer::Unknown, "reroll::team_offer is total since m37");
+    match offer {
+        Offer::None | Offer::Unknown if !pro => Flow::Next,
         _ => {
             // With the Team Mascot too the step records "TRR": an accept that names the mascot
             // spends it in `reroll::use_team` (the command's source first).

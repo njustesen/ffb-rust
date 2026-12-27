@@ -58,8 +58,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     }
     let end = Flow::Goto(Label::from_u8(e.p[GOTO_ON_END] as u8));
     let re_rolled = match reroll::answered(&mut ctx.pos, &mut ctx.dice, e.p[RR], 0, action::CHOMP) {
-        Answered::Unknown => return Flow::Unported,
-        Answered::Failed => return end,
+        // (a): Unknown is never produced since m37 (`use_source_of` is total).
+        r @ (Answered::Failed | Answered::Unknown) => {
+            debug_assert!(r != Answered::Unknown, "an undecided re-roll");
+            return end;
+        }
         Answered::ReRoll => true,
         Answered::First => false,
     };
@@ -79,9 +82,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         return end;
     }
     match reroll::ask(&ctx.pos, &mut e.p[RR], 0, action::CHOMP) {
-        Offer::Unknown => Flow::Unported,
         Offer::Asked => Flow::Continue,
-        Offer::None => end,
+        o => {
+            debug_assert!(o == Offer::None, "reroll::ask is total since m37");
+            end
+        }
     }
 }
 

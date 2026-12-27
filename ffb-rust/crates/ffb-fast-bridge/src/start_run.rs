@@ -622,6 +622,64 @@ mod tests {
         assert!(checked > 300, "{checked}");
     }
 
+    /// (m37) The class-c refusal at entry (`ffb_fast::entry::class_c`) refuses no game of the
+    /// comparison sets: every matchup line of the eleven sets (`D:/ffb_fast/runs/matchups`;
+    /// a missing file is skipped), every roster drafted, and every star hired by each squad
+    /// that may hire it, with the line's options, pass it.
+    #[test]
+    fn no_game_of_the_sets_is_refused_at_entry() {
+        teams_dir();
+        const SETS: [&str; 11] =
+            ["skill", "skill_dir", "star", "cross", "mirror", "forced", "forced2", "forced3", "options", "options2", "inducement"];
+        let mut lines: Vec<(String, String, Vec<(String, String)>)> = Vec::new();
+        for set in SETS {
+            let path = format!("D:/ffb_fast/runs/matchups/{set}.txt");
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                eprintln!("skipped {path}");
+                continue;
+            };
+            for line in text.lines() {
+                let line = line.split('#').next().unwrap_or("");
+                let mut w: Vec<&str> = line.split_whitespace().collect();
+                if w.is_empty() {
+                    continue;
+                }
+                let mut opts = Vec::new();
+                if let Some(o) = w.last().and_then(|x| x.strip_prefix("opts=")) {
+                    opts = GameSpec::parse_opts(o).unwrap();
+                    w.pop();
+                }
+                lines.push((w[0].to_string(), w[1].to_string(), opts));
+            }
+        }
+        let drafted: Vec<String> = ffb_fast_start::data25::ROSTERS.iter().map(|r| r.id.to_string()).collect();
+        for (i, n) in drafted.iter().enumerate() {
+            lines.push((n.clone(), drafted[(i + 3) % drafted.len()].clone(), Vec::new()));
+        }
+        let names = matrix_names();
+        for s in ffb_fast_start::data25::STARS.iter() {
+            for e in s.eligible {
+                if names.iter().any(|n| n == e) {
+                    lines.push((format!("{e}+{}", s.id), "human".to_string(), Vec::new()));
+                }
+            }
+        }
+        let mut refused = Vec::new();
+        for (h, a, opts) in &lines {
+            let job = GameSpec { home: Side::parse(h).unwrap(), away: Side::parse(a).unwrap(), opts: opts.clone() };
+            let mut options: Vec<(&str, &str)> = ffb_parity::harness_api::BASELINE_SETUP_OPTIONS.to_vec();
+            options.extend(opts.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+            let home = standalone_team(&job, &job.home, "home").unwrap_or_else(|e| panic!("{h}: {e}"));
+            let away = standalone_team(&job, &job.away, "away").unwrap_or_else(|e| panic!("{a}: {e}"));
+            let built = build(&home, &away, &Options::new(&options)).unwrap_or_else(|e| panic!("{h} v {a}: {e}"));
+            if let Some(why) = ffb_fast::entry::class_c(&built.pos) {
+                refused.push(format!("{h} v {a} {opts:?}: {why}"));
+            }
+        }
+        assert!(lines.len() > 300, "{}", lines.len());
+        assert!(refused.is_empty(), "{} of {} refused: {refused:?}", refused.len(), lines.len());
+    }
+
     /// Every star, hired by each squad that may hire it (a team file of data/teams or a skill
     /// squad), against a starred or plain side: the built position is the bridge's; and one
     /// starred game from the start. (`jobs::side_team` sets `FFB_HOME_STAR` / `FFB_AWAY_STAR`

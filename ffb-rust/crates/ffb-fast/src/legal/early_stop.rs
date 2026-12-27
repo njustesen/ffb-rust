@@ -13,10 +13,16 @@ use crate::enums::StepId;
 pub const fn early_stop(step: StepId) -> bool {
     matches!(
         step,
-        StepId::Bombardier
+        StepId::AlwaysHungry
+        | StepId::Bombardier
+        | StepId::BoneHead
         | StepId::CoinChoice
+        | StepId::DedicatedFans
         | StepId::DivingTackle
         | StepId::EatTeamMate
+        | StepId::EjectPlayer
+        | StepId::EndGame
+        | StepId::FoulAppearance
         | StepId::GotoLabel
         | StepId::Horns
         | StepId::InitActivation
@@ -24,17 +30,22 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::InitInducement
         | StepId::InitLookIntoMyEyes
         | StepId::InitPunt
+        | StepId::InitScatterPlayer
         | StepId::InitStartGame
+        | StepId::InitThrowTeamMate
         | StepId::KickoffAnimation
         | StepId::KickoffResultRoll
         | StepId::KickoffScatterRollAskAfter
         | StepId::NextStep
+        | StepId::PenaltyShootout
         | StepId::PettyCash
         | StepId::PickMeUp
         | StepId::PlaceCarriedPlayer
+        | StepId::PlayerLoss
         | StepId::ReallyStupid
         | StepId::ResetFumblerooskie
         | StepId::ResetToMove
+        | StepId::RightStuff
         | StepId::SetDefender
         | StepId::ThrowTeamMate
         | StepId::Touchback

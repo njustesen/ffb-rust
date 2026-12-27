@@ -120,9 +120,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // The re-roll answer first (the skill mark below does not change what it reads), so that an
     // undecided source changes nothing.
     match reroll::answered(&mut ctx.pos, &mut ctx.dice, e.p[RR], 0, action::BREATHE_FIRE) {
-        Answered::Unknown => return Flow::Unported,
         Answered::ReRoll => set_status(e, status::NONE),
-        Answered::Failed | Answered::First => {}
+        // (a): Unknown is never produced since m37 (`use_source_of` is total).
+        r @ (Answered::Failed | Answered::First | Answered::Unknown) => debug_assert!(r != Answered::Unknown, "an undecided re-roll"),
     }
     reroll::mark_skill_used(&mut ctx.pos, slot, SkillId::BreatheFire);
     if status_of(e) == status::NONE {
@@ -138,9 +138,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             return Flow::Next;
         }
         match reroll::ask(&ctx.pos, &mut e.p[RR], 0, action::BREATHE_FIRE) {
-            Offer::Unknown => return Flow::Unported,
             Offer::Asked => return Flow::Continue,
-            Offer::None => {}
+            o => debug_assert!(o == Offer::None, "reroll::ask is total since m37"),
         }
     }
     match status_of(e) {

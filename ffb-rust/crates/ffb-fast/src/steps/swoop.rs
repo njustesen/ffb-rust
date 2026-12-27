@@ -138,8 +138,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 ///
 /// `Unported`: no pass square on a throw scatter (the engine publishes without moving him); a
 /// kick-off Blitz turn mode (the engine's blitz turn state, which the fast core does not hold,
-/// changes its acting player too); an acting-player change `acting::change_acting_player` does
-/// not hold; a square already chosen (only an unrelated command reaches it in the engine).
+/// changes its acting player too); a square already chosen (only an unrelated command reaches it
+/// in the engine).
 fn take_off<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let thrown = (e.p[THROWN] - 1) as Slot;
     // (a): the take-off runs once, from the skill answer; the chosen square comes after it,
@@ -153,9 +153,10 @@ fn take_off<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
         pos.move_squares.clear();
         pos.board.set_coord(thrown, pass);
-        if change_acting_player(pos, thrown, PlayerAction::Swoop, false).is_err() {
-            return Flow::Unported;
-        }
+        // (m37, class a) Total: its one refusal, the Wisdom grant's removal, cannot happen (a
+        // table with the grant knows the table without it, `acting::cleanup_granted_skills_on_deselect`).
+        let changed = change_acting_player(pos, thrown, PlayerAction::Swoop, false);
+        debug_assert!(changed.is_ok(), "change_acting_player refused");
         if e.p[FLAGS] & F_HAS_BALL != 0 {
             pos.g.ball = pass;
         }

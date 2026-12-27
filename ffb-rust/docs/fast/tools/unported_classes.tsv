@@ -3,16 +3,19 @@
 # A row applies to every site of that file and function whose condition holds the substring.
 # Classes: a impossible by construction, b engine rule that can occur in bb2025 (to port),
 # c not bb2025 / not fielded (refuse at entry), d command refused at the decision.
-src/acting.rs	cleanup_granted_skills_on_deselect	wisdom enhancement removal	b	Wisdom of the White Dwarf: the players table cannot take the enhancement back (a table a raise or another grant led to)
-src/steps/end_turn.rs	refresh_players_for_turn_start	wisdom of the white dwarf removal	b	Wisdom of the White Dwarf removal at the turn start, the same table limit
+# m37 lane T: the Wisdom of the White Dwarf grant's removal is held (a table with the grant always
+# knows the table without it: players::derive, TableX::build_wisdom, the bridge's tables), so
+# acting::change_acting_player and select::change_player_action refuse nothing: their sites in
+# acting.rs, end_turn.rs refresh_players_for_turn_start, swoop take_off, init_throw_team_mate and
+# the callers of select::change_player_action_held are debug asserts (a).
 src/steps/end_turn.rs	refresh_players_for_turn_start	baleful hex removal	b	Baleful Hex: a player who has to miss a turn is not made active again (removal not ported)
-src/injury.rs	update_state_dependent_properties	partner at a knock-out or casualty	c	m37 (12-27): the state-dependent properties of a partner (reducesLonerRollIfPartnerIsHurt: Two for One, a bb2020 star skill) when a player goes to a box; refuse at entry (skill Two for One), as the end_turn row
-src/injury.rs	apply	partner at a knock-out or casualty	c	m37 (12-27): the same (Two for One)
-src/injury.rs	regenerate	partner at a regeneration	c	m37 (12-27): the same at a regeneration (Two for One)
+src/injury.rs	update_state_dependent_properties	partner at a knock-out or casualty	c	m37: the partner of Two for One (reducesLonerRollIfPartnerIsHurt, a bb2020 star skill) when a player goes to a box: refused at entry
+src/injury.rs	apply	partner at a knock-out or casualty	c	m37: the same (Two for One), refused at entry
+src/injury.rs	regenerate	partner at a regeneration	c	m37: the same (Two for One) at a regeneration, refused at entry
 src/injury.rs	drop_player	ball and chain placed prone	b	Ball & Chain placed prone: its injury roll path that handle_ball_and_chain does not decide
 src/injury.rs	stun_player	ball and chain stunned	b	Ball & Chain stunned: the same
 src/select.rs	is_considered_stalling	stalling route search in a kick-off return	b	the stalling test's route search in a kick-off return (home half as the field)
-src/select.rs	staller_check	pick-up partners	b	the stalling test of a player who can carry a partner
+src/select.rs	staller_check	pick-up partners	c	m37: the stalling test of a player who can carry a partner (I'll Carry You / canCarryPartner, dropped from Grak in bb2025): refused at entry
 src/select.rs	is_considered_stalling	squig rage carrier stalling	c	Squig Rage: no bb2025 position or star has it (ffb-fast-start data25.rs), so the entry refuses a team with it
 src/init_selecting.rs	grant_enhancement	a tracked skill enhancement the table does not hold	b	a tracked skill enhancement the players table does not hold
 src/steps/end_feeding.rs	remove_tracked_effects	a tracked skill enhancement in a table a raise led to	b	tracked enhancement removal in a table a raise led to
@@ -190,14 +193,22 @@ src/steps/mod.rs	set_param	opaque_receiver	a	a parameter delivered to an unporte
 #   alone has its property; the thrower never throws himself). Test: a_single_skill_has_each_ttm_property.
 #   After the helper lane (reroll.rs total): the Offer::Unknown / Answered::Unknown / use_team None arms of
 #   throw_team_mate, always_hungry, right_stuff, swoop and init_scatter_player are debug asserts too.
-src/steps/always_hungry.rs	start	{ return Flow::Unported;	b	the thrown player's Pro or unused single-die re-roll skill shapes the escape re-roll dialog (step_always_hungry.rs ask_for_reroll for the thrown player): not ported
+#   After the injury.rs port (Ball & Chain for every injury helper): the injury None arms of
+#   init_scatter_player to_crowd / handle_landing and right_stuff start are debug asserts (class c: only
+#   Dwarfen Grit or a property no bb2025 player has, injury::unfielded_props, is left); right_stuff's
+#   use_skill(Swoop) and other_choice Unknown arms are debug asserts (a); always_hungry's escape offer
+#   is ported (reroll::other_offer).
+#   m37 round 3, Ball & Chain reach (debug probe in injury::ball_and_chain_props, bnc + bnc2 =
+#   360 games, harnessForce=targetbnc aims Block / Stab / Vomit / Breathe Fire at an opposing B&C):
+#   handle_fall 10, stab 3, vomit 11; breathe fire, crowd push, sabotage and the TTM hit 0; the
+#   escape offer 36 (all team re-roll, 0 by the thrown player's single-die skill). Believed
+#   impossible: a prone / stunned block on a B&C player (placed prone is an injury roll, STUNNED a
+#   KO); but a foul on one IS reached: debug self-play f1 goblin v snotling seed 61099 stops at
+#   StepReferee's JD-002 wait (an armour broken without a roll, F_NO_ARMOUR_ROLL), so some path
+#   leaves a B&C player prone: not yet found. Kick Team-Mate is dead in bb2025.
+src/steps/init_feeding.rs	run	drop_player	a	m37: the bitten victim dropped: drop_player refuses only a Ball & Chain player, and no thrall or opponent of strength 3 or less has Ball & Chain in bb2025 (debug-asserted)
 src/steps/end_throw_team_mate.rs	start	move_due_to_bloodlust	c	not fielded: a team-mate thrower who suffers Blood Lust (no bb2025 position or star has Blood Lust with Throw Team-Mate or Kick Team-Mate, and both are traits no advancement gives); entry gate: a player with Blood Lust and Throw Team-Mate / Kick Team-Mate
-src/steps/init_scatter_player.rs	start	None => return Flow::Unported,	c	not fielded: a negative swoopDistance game option (the swoop branch's only None since the helper lane); entry gate swoopDistance < 0
+src/steps/init_scatter_player.rs	start	negative swoopDistance option is refused	c	not fielded: a negative swoopDistance game option (the swoop branch's only None since the helper lane); entry gate swoopDistance < 0
 src/steps/init_scatter_player.rs	bullseye_command	reduction_undecided	d	a Bullseye answer with no reduction or re-roll question open: the lists do not offer it
-src/steps/init_scatter_player.rs	to_crowd	handle_ttm_crowd	b	helper: injury::handle_ttm_crowd undecided (injury.rs lane)
-src/steps/init_scatter_player.rs	handle_landing	injury else	b	helper: injury::handle_ttm_hit / handle_ttm_hit_for_spp undecided (injury.rs lane)
-src/steps/init_throw_team_mate.rs	execute	change_player_action	b	helper: select::change_player_action refusals (select.rs lane)
-src/steps/right_stuff.rs	start	None => return Flow::Unported,	b	helper: reroll::use_skill (Swoop) undecided (reroll.rs)
-src/steps/right_stuff.rs	start	landed else	b	helper: injury::handle_ttm_landing / handle_ktm_fumble undecided (injury.rs lane)
+src/steps/right_stuff.rs	start	ConsummateProfessional	c	not fielded: Consummate Professional is dropped from every bb2025 star (data/star_players/bb2025.json) and in no roster; entry gate: skill Consummate Professional
 src/steps/swoop.rs	take_off	TurnMode::Blitz	b	Swoop in the kick-off Blitz turn mode: the engine's blitz turn state changes its acting player too, not held (the bomb blitz modes have no team-mate throw; the pass square is always set)
-src/steps/swoop.rs	take_off	change_acting_player	b	helper: acting::change_acting_player refusals (acting.rs)

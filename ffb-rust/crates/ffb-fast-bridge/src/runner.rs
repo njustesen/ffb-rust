@@ -551,6 +551,9 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
         Some("stabForSpp") => kind::STAB_FOR_SPP,
         // The Quick Bite, mode QUICK_BITE (the round trip refuses another).
         Some("quickBite") => kind::QUICK_BITE,
+        // The bite of a feeding player (`StepInitFeeding`), mode FEEDING (the round trip refuses
+        // another).
+        Some("bitten") => kind::BITTEN,
         // The vomit, mode DEFENDER or ATTACKER (checked below).
         Some("projectileVomit") => kind::PROJECTILE_VOMIT,
         // The fire, mode DEFENDER or ATTACKER (checked below). The "for SPP" type is not made.
@@ -2917,6 +2920,10 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
         return Err("a coach has the setting dodgeBlock".into());
     }
     let mut pos = view.pos.clone()?;
+    // (m37) The single refusal at entry for class (c) (`ffb_fast::entry`).
+    if let Some(why) = ffb_fast::entry::class_c(&pos) {
+        return Err(format!("refused at entry (class c): {why}"));
+    }
     // The alternate results the StepSteadyFooting contexts carry (`Scalars::modified`).
     pos.g.modified = sv.modified.clone()?;
     // `StepPushback::pushback_stack` (no JSON key) while a pushback square is locked: the one

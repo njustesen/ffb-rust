@@ -51,6 +51,15 @@ pub fn change_player_action(pos: &mut Position, slot: Slot, action: PlayerAction
     update_move_squares(pos, jumping)
 }
 
+/// [`change_player_action`], which refuses nothing since m37 (`acting::change_acting_player`
+/// holds the Wisdom grant's removal, `moves::update_move_squares` never refuses): for the
+/// callers, which no longer have a refusal to answer. (The `Result` of
+/// [`change_player_action`] stays for the callers that keep it.)
+pub fn change_player_action_held(pos: &mut Position, slot: Slot, action: PlayerAction, jumping: bool) {
+    let r = change_player_action(pos, slot, action, jumping);
+    debug_assert!(r.is_ok(), "change_player_action refused");
+}
+
 /// [`change_player_action`] for a caller that goes on to
 /// [`apply_moving_activation_updates`] with a moving action, having touched neither the acting
 /// player's slot nor the move squares in between: the acting-player change, and of the move
@@ -94,6 +103,7 @@ pub fn is_considered_stalling(pos: &Position, slot: Slot) -> Result<bool, Unport
         return Ok(false);
     }
     if p.has_prop(prop::REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION) {
+        debug_assert!(false, "Squig Rage is refused at entry (entry::class_c)");
         return Err(Unported("squig rage carrier stalling"));
     }
     if adjacent_with_tacklezones(pos, !is_home_slot(slot), pos.board.coord(slot)) > 0 {
@@ -240,6 +250,7 @@ pub fn check_for_staller(pos: &mut Position) -> Result<(), Unported> {
 fn staller_check(pos: &mut Position) -> Result<(), Unported> {
     let slot = pos.acting.slot;
     if slot != NO_SLOT && pos.players[slot as usize].has_prop(prop::CAN_CARRY_PARTNER) {
+        debug_assert!(false, "I'll Carry You is refused at entry (entry::class_c)");
         return Err(Unported("pick-up partners"));
     }
     if pos.g.options & opt::ENABLE_STALLING_CHECK == 0 || pos.g.stalling {

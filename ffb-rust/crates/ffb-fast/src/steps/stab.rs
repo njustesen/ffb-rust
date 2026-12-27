@@ -68,6 +68,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             || pos.players[slot as usize].has_skill(crate::enums::SkillId::ToxinConnoisseur)
             || pos.players[slot as usize].has_skill(crate::enums::SkillId::MasterAssassin));
     if furious_unfielded {
+        debug_assert!(false, "a Furious Outburst stab for SPP or with an alternate result is refused at entry (entry::class_c)");
         return Flow::Unported;
     }
     let Some((mut injury, alternate)) = handle_stab_modified(ctx, slot, defender) else { return Flow::Unported };
@@ -244,13 +245,14 @@ mod tests {
         assert_eq!(published_context(&fx).injury.kind, kind::STAB_FOR_SPP);
     }
 
-    /// The stabs that are not held, no die drawn: an injury modification of the attacker (Master
-    /// Assassin), a defender who is not plain, another label. (A Sneaky Pair is held,
-    /// `injury::handle_stab_modified`.)
+    /// A Ball & Chain defender (m37) is held by `injury::handle_stab_modified`: the stab rolls
+    /// his armour as anyone's (`InjuryTypeStab` calls `do_armor_roll` unconditionally).
     #[test]
-    fn the_stabs_not_held_are_unported() {
-        let (flow, _, rolls) = stab(&[], 8, &[SkillId::IronHardSkin, SkillId::BallAndChain]);
-        assert_eq!((flow, rolls), (Flow::Unported, 0));
+    fn a_ball_and_chain_defender_is_stabbed() {
+        // (m37: a Ball & Chain defender is held, `injury::handle_stab_modified`: his armour is
+        // rolled, 3 + 3 holds.)
+        let (flow, _, rolls) = stab(&[3, 3], 8, &[SkillId::IronHardSkin, SkillId::BallAndChain]);
+        assert!(flow != Flow::Unported && rolls == 2);
         // (Two modifications on one player: no bb2025 position or star has them, m37
         // `injury::unused_modification`.)
     }
@@ -345,7 +347,8 @@ mod tests {
             c.pos.players[3].set_skills(skills);
             let mut e = using();
             set_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: Label::NEXT as i32 });
-            assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Unported);
+            // (m37) Refused at entry (a Furious Outburst player with one of them): asserted.
+            crate::entry::assert_refused_at_entry(Flow::Unported, || start(&mut c, &mut e, &mut Box::new(Fx::new())));
             assert_eq!(c.dice.1, 0);
         }
     }

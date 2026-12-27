@@ -883,6 +883,23 @@ pub fn use_team<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot) -> Option
     }
 }
 
+/// [`use_team`] for the callers that hold its totality (m37, class a): `true` when the re-roll
+/// is spent and works.
+#[inline]
+pub fn use_team_held<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot) -> bool {
+    let used = use_team(pos, dice, slot);
+    debug_assert!(used.is_some(), "reroll::use_team is total since m37");
+    used == Some(true)
+}
+
+/// [`pro_available`] for the callers that hold its totality (m37, class a).
+#[inline]
+pub fn pro_held(pos: &Position, slot: Slot) -> bool {
+    let pro = pro_available(pos, slot);
+    debug_assert!(pro.is_some(), "reroll::pro_available is total since m37");
+    pro == Some(true)
+}
+
 /// `use_reroll` with the source the command named (a [`named`] value, not NONE). A use always
 /// names its player (`use_reroll(game, source, player_id)`), and the bridge lets only valid
 /// names through (`named::valid`): the other answers are debug-asserted, no re-roll.

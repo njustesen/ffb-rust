@@ -454,9 +454,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             if slot == NO_SLOT {
                 return execute_step(pos, e, fx, NO_PLAYER, false);
             }
-            if change_player_action(pos, slot, PlayerAction::MultipleBlock, false).is_err() {
-                return Flow::Unported;
-            }
+            crate::select::change_player_action_held(pos, slot, PlayerAction::MultipleBlock, false);
             e.p[DISPATCH] = dispatch_word(PlayerAction::MultipleBlock);
             let flow = execute_step(pos, e, fx, NO_PLAYER, false);
             if flow == Flow::Unported {
@@ -485,8 +483,8 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             if !limits::allows(pos, slot, Some(pass_action)) {
                 return Flow::Continue;
             }
-            if pass_action == PlayerAction::Pass && change_player_action(pos, slot, PlayerAction::Pass, false).is_err() {
-                return Flow::Unported;
+            if pass_action == PlayerAction::Pass {
+                crate::select::change_player_action_held(pos, slot, PlayerAction::Pass, false);
             }
             fx.publish(ParamKey::DispatchPlayerAction, pass_action as i32);
             // `PassRangeService::ignores_client_pass` (after the change: the action read is the
@@ -554,6 +552,7 @@ fn deselect(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let p = &pos.players[slot as usize];
     if p.has_prop(prop::CAN_CARRY_PARTNER) {
+        debug_assert!(false, "I'll Carry You is refused at entry (entry::class_c)");
         return Flow::Unported;
     }
     // `has_active_enhancement(canAvoidDodging)`: the one such enhancement the fast core holds is
@@ -615,9 +614,7 @@ fn activate_block(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, de
         return Flow::Continue;
     }
     declare_pass_state(pos, slot, PlayerAction::Block);
-    if change_player_action(pos, slot, PlayerAction::Block, false).is_err() {
-        return Flow::Unported;
-    }
+    crate::select::change_player_action_held(pos, slot, PlayerAction::Block, false);
     e.p[FORCE_GOTO] = 1;
     e.p[DISPATCH] = dispatch_word(PlayerAction::Block);
     if defender == NO_PLAYER {
@@ -641,9 +638,7 @@ fn activate_block(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, de
 /// (USE_ALTERNATE_LABEL). (The selectable gate and the once-per-turn limit ran in the caller.)
 fn activate_special_block(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared: PlayerAction, defender: i16) -> Flow {
     declare_pass_state(pos, slot, declared);
-    if change_player_action(pos, slot, declared, false).is_err() {
-        return Flow::Unported;
-    }
+    crate::select::change_player_action_held(pos, slot, declared, false);
     e.p[FORCE_GOTO] = 1;
     e.p[DISPATCH] = dispatch_word(PlayerAction::Block);
     if apply_moving_activation_updates(pos, slot, declared).is_err() || check_for_staller(pos).is_err() {
@@ -701,7 +696,8 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
     // for the targets (`act::MULTI_BLOCK`).
     if declared == PlayerAction::MultipleBlock {
         pos.g.original_bombardier = NO_SLOT;
-        if change_player_action(pos, slot, PlayerAction::MultipleBlock, false).is_err() || check_for_staller(pos).is_err() {
+        crate::select::change_player_action_held(pos, slot, PlayerAction::MultipleBlock, false);
+        if check_for_staller(pos).is_err() {
             return Flow::Unported;
         }
         return execute_step(pos, e, fx, NO_PLAYER, false);
@@ -721,9 +717,7 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
             | PlayerAction::ThenIStartedBlastin
     ) {
         pos.g.original_bombardier = NO_SLOT;
-        if change_player_action(pos, slot, PlayerAction::Move, false).is_err() {
-            return Flow::Unported;
-        }
+        crate::select::change_player_action_held(pos, slot, PlayerAction::Move, false);
         e.p[DISPATCH] = dispatch_word(declared);
         e.p[FORCE_GOTO] = 1;
         if check_for_staller(pos).is_err() {
@@ -734,9 +728,7 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
     // TREACHEROUS: the same with the action PASS_MOVE (the client's CLIENT_ACTING_PLAYER(PASS_MOVE)).
     if declared == PlayerAction::Treacherous {
         pos.g.original_bombardier = NO_SLOT;
-        if change_player_action(pos, slot, PlayerAction::PassMove, false).is_err() {
-            return Flow::Unported;
-        }
+        crate::select::change_player_action_held(pos, slot, PlayerAction::PassMove, false);
         e.p[DISPATCH] = dispatch_word(declared);
         e.p[FORCE_GOTO] = 1;
         if check_for_staller(pos).is_err() {
@@ -795,7 +787,8 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
             return Flow::Unported;
         }
         declare_pass_state(pos, slot, PlayerAction::Gaze);
-        if change_player_action(pos, slot, PlayerAction::GazeMove, false).is_err() || check_for_staller(pos).is_err() {
+        crate::select::change_player_action_held(pos, slot, PlayerAction::GazeMove, false);
+        if check_for_staller(pos).is_err() {
             return Flow::Unported;
         }
         pos.g.stalling = false;
@@ -851,9 +844,7 @@ fn activate_with_target(
             PlayerAction::HandOver => PlayerAction::HandOverMove,
             _ => return Flow::Unported,
         };
-        if change_player_action(pos, slot, first, false).is_err() {
-            return Flow::Unported;
-        }
+        crate::select::change_player_action_held(pos, slot, first, false);
     }
     if declared == PlayerAction::Foul {
         return match declare_foul(pos, e, slot) {
@@ -922,9 +913,9 @@ fn activate_skill_move(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slo
             declare_pass_state(pos, slot, PlayerAction::Move);
             // The move squares of this change and of the skill are written again by the moving
             // updates below; the stalling check in between reads no move square.
-            if change_player_action_before_moving_updates(pos, slot, PlayerAction::Move, false).is_err() {
-                return Flow::Unported;
-            }
+            // (m37, class a) Refuses nothing (`select::change_player_action_held`).
+            let changed = change_player_action_before_moving_updates(pos, slot, PlayerAction::Move, false);
+            debug_assert!(changed.is_ok(), "change_player_action refused");
             e.p[FORCE_GOTO] = 0;
             e.p[DISPATCH] = NO_ACTION;
             if avoid_dodging(pos, slot).is_err()
@@ -946,8 +937,8 @@ fn activate_skill_move(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slo
             if !(0..crate::board::SLOTS as i16).contains(&target) {
                 return Flow::Unported;
             }
-            if change_player_action(pos, slot, PlayerAction::PassMove, false).is_err()
-                || declare_targetless(pos, e, slot, PlayerAction::Pass).is_err()
+            crate::select::change_player_action_held(pos, slot, PlayerAction::PassMove, false);
+            if declare_targetless(pos, e, slot, PlayerAction::Pass).is_err()
                 || gain_hail_mary(pos, slot).is_err()
             {
                 return Flow::Unported;
