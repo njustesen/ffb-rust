@@ -14,7 +14,7 @@
 //! when `PH_STATE` / `PH_OLD` of `Entry::phase` are set), his coordinate (held with
 //! `PH_COORDINATE`), the flags, the thrown player (slot + 1).
 
-use crate::board::{Slot, NO_SLOT, SLOTS};
+use crate::board::Slot;
 use crate::dice::Dice;
 use crate::enums::ParamKey;
 use crate::geom::Coord;
@@ -22,8 +22,8 @@ use crate::machine::{Flow, Fx, Param, Recv};
 use crate::rules::Ctx;
 use crate::seqs;
 use crate::stack::Entry;
-use crate::steps::block_ball_and_chain::state_word;
-use crate::steps::{Field, FieldKind, NO_PLAYER};
+use crate::steps::throw_team_mate::{player_word, state_word_of};
+use crate::steps::{Field, FieldKind};
 
 pub const THROWN_STATE: usize = 0;
 pub const OLD_STATE: usize = 1;
@@ -83,35 +83,23 @@ pub fn start<D: Dice>(_ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
         ParamKey::ThrownPlayerId | ParamKey::KickedPlayerId => {
-            e.p[THROWN] = if p.v == NO_PLAYER as i32 || p.v == NO_SLOT as i32 {
-                0
-            } else if p.v >= 0 && p.v < SLOTS as i32 {
-                p.v as i16 + 1
-            } else {
-                return Recv::Unknown;
-            };
+            e.p[THROWN] = player_word(p.v);
             Recv::Consumed
         }
         ParamKey::ThrownPlayerHasBall | ParamKey::KickedPlayerHasBall => {
             flag(e, F_HAS_BALL, p.v != 0);
             Recv::Consumed
         }
-        ParamKey::ThrownPlayerState | ParamKey::KickedPlayerState => match state_word(p.v) {
-            Some(w) => {
-                e.p[THROWN_STATE] = w;
-                e.phase |= PH_STATE;
-                Recv::Consumed
-            }
-            None => Recv::Unknown,
-        },
-        ParamKey::OldDefenderState => match state_word(p.v) {
-            Some(w) => {
-                e.p[OLD_STATE] = w;
-                e.phase |= PH_OLD;
-                Recv::Pass
-            }
-            None => Recv::Unknown,
-        },
+        ParamKey::ThrownPlayerState | ParamKey::KickedPlayerState => {
+            e.p[THROWN_STATE] = state_word_of(p.v);
+            e.phase |= PH_STATE;
+            Recv::Consumed
+        }
+        ParamKey::OldDefenderState => {
+            e.p[OLD_STATE] = state_word_of(p.v);
+            e.phase |= PH_OLD;
+            Recv::Pass
+        }
         ParamKey::ThrownPlayerCoordinate | ParamKey::KickedPlayerCoordinate => {
             let c = Coord::unpack(p.v as i16);
             if c.is_none() {

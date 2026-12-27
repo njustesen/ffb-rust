@@ -33,7 +33,7 @@
 //! `PH_OLD` is set), the thrown player (slot + 1), the flags, and the roll state as
 //! `pick_up`: the kept roll, re-roll used, awaiting rescue, the re-roll state.
 
-use crate::board::{Slot, NO_SLOT, SLOTS};
+use crate::board::{Slot, NO_SLOT};
 use crate::dice::{Dice, RollKind};
 use crate::enums::{Label, ParamKey, SkillId};
 use crate::geom::Coord;
@@ -46,10 +46,10 @@ use crate::reroll::{self, action, skill_roll_successful, source, Bare, Choice, O
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
 use crate::state::stat;
-use crate::steps::block_ball_and_chain::state_word;
 use crate::steps::catch_scatter_throw_in::mode as catch_mode;
 use crate::steps::end_feeding::check_touchdown;
-use crate::steps::{Field, FieldKind, NO_PLAYER};
+use crate::steps::throw_team_mate::{pass_result_of, player_word, state_word_of};
+use crate::steps::{Field, FieldKind};
 
 pub const GOTO_ON_SUCCESS: usize = 0;
 pub const OLD_STATE: usize = 1;
@@ -150,16 +150,22 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let used = e.p[STATE] & USED == 0
             && match src {
                 source::NONE => false,
-                source::TEAM => match reroll::use_team(pos, &mut ctx.dice, thrown) {
-                    Some(used) => used,
-                    None => return Flow::Unported,
-                },
+                // (a): `use_team` is total since m37.
+                source::TEAM => {
+                    let used = reroll::use_team(pos, &mut ctx.dice, thrown);
+                    debug_assert!(used.is_some(), "use_team undecided");
+                    used.unwrap_or(false)
+                }
                 // `use_pro_or_skill_re_roll`, the skill branch (the source names the skill).
                 SWOOP => match reroll::use_skill(pos, &mut ctx.dice, thrown, SkillId::Swoop) {
                     Some(used) => used,
                     None => return Flow::Unported,
                 },
-                _ => return Flow::Unported,
+                // (a): the step records only the team re-roll and Swoop.
+                _ => {
+                    debug_assert!(false, "a Right Stuff re-roll source the step never records");
+                    false
+                }
             };
         if used {
             e.p[STATE] = (e.p[STATE] | USED) & !ROLL_MASK;
@@ -202,9 +208,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // A swooping player (no modifier option): his Swoop is the re-roll, used at once (the
         // engine's REPEAT through `execute_step`).
         if e.p[STATE] & USED == 0 && e.p[FLAGS] & F_USING_SWOOP != 0 && p.has_prop(prop::TTM_SCATTERS_IN_SINGLE_DIRECTION) {
-            if reroll::only_skill_with(pos, thrown, prop::TTM_SCATTERS_IN_SINGLE_DIRECTION) != Some(Some(SkillId::Swoop)) {
-                return Flow::Unported;
-            }
+            // (a): Swoop alone has the property, no temporary grant gives it
+            // (`init_scatter_player::a_single_skill_has_each_ttm_property`).
+            debug_assert!(
+                reroll::only_skill_with(pos, thrown, prop::TTM_SCATTERS_IN_SINGLE_DIRECTION) == Some(Some(SkillId::Swoop)),
+                "another skill scatters a thrown player in a single direction"
+            );
             reroll::set_source(&mut e.p[STATE], RR_SHIFT, SWOOP);
             e.p[STATE] |= AWAITING;
             return start(ctx, e, fx);
@@ -216,9 +225,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // SINGLE_DIE_PER_ACTIVATION): for the thrown player it shapes nothing.
         // His unused single-die skill is the dialog's skill (`reroll::other_choice`).
         if e.p[STATE] & USED == 0 {
-            if thrown == pos.acting.slot || reroll::pro_available(pos, thrown) != Some(false) {
-                return Flow::Unported;
-            }
+            // (a): the thrown player is the acting one only after a Swoop take-off, and then
+            // he is swooping with the property: the branch above. A thrown player who is not
+            // acting has no Pro to offer (`pro_available`: the acting player only).
+            debug_assert!(
+                thrown != pos.acting.slot && reroll::pro_available(pos, thrown) == Some(false),
+                "a Right Stuff dialog of the acting player"
+            );
             let asked = if reroll::has_unused_skill_with(pos, thrown, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
                 match reroll::other_choice(pos, thrown) {
                     Choice::Unknown => return Flow::Unported,
@@ -226,11 +239,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                     Choice::None => false,
                 }
             } else {
-                match reroll::team_offer(pos, thrown) {
-                    Offer::Unknown => return Flow::Unported,
-                    Offer::Asked => true,
-                    Offer::None => false,
-                }
+                let offer = reroll::team_offer(pos, thrown);
+                debug_assert!(offer != Offer::Unknown, "an undecided offer");
+                offer == Offer::Asked
             };
             if asked {
                 e.p[STATE] |= AWAITING;
@@ -313,30 +324,16 @@ pub fn init_param(e: &mut Entry, p: &Param) {
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
         ParamKey::ThrownPlayerHasBall => e.p[FLAGS] = e.p[FLAGS] & !HAS_BALL_MASK | (1 + (p.v != 0) as i16),
-        ParamKey::ThrownPlayerId => {
-            e.p[THROWN] = if p.v == NO_PLAYER as i32 {
-                0
-            } else if p.v >= 0 && p.v < SLOTS as i32 {
-                p.v as i16 + 1
-            } else {
-                return Recv::Unknown;
-            }
-        }
+        ParamKey::ThrownPlayerId => e.p[THROWN] = player_word(p.v),
         ParamKey::DropThrownPlayer => flag(e, F_DROP, p.v != 0),
+        // The `PassOutcome` discriminant: 0 complete, 1 inaccurate, 2 fumble.
         ParamKey::PassResultParam => {
-            // The `PassOutcome` discriminant: 0 complete, 1 inaccurate, 2 fumble.
-            if !(0..=2).contains(&p.v) {
-                return Recv::Unknown;
-            }
-            e.p[FLAGS] = e.p[FLAGS] & !RESULT_MASK | (p.v as i16 + 1) << RESULT_SHIFT;
+            e.p[FLAGS] = e.p[FLAGS] & !RESULT_MASK | (pass_result_of(p.v) as i16 + 1) << RESULT_SHIFT;
         }
-        ParamKey::OldDefenderState => match state_word(p.v) {
-            Some(w) => {
-                e.p[OLD_STATE] = w;
-                e.phase |= PH_OLD;
-            }
-            None => return Recv::Unknown,
-        },
+        ParamKey::OldDefenderState => {
+            e.p[OLD_STATE] = state_word_of(p.v);
+            e.phase |= PH_OLD;
+        }
         ParamKey::UsingSwoop => flag(e, F_USING_SWOOP, p.v != 0),
         _ => {}
     }

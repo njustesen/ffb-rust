@@ -26,7 +26,7 @@
 //! Payload: the two labels, the thrown player (slot + 1, 0 = none), `is_kicked`, the re-roll
 //! state (`reroll` payload convention, shift 0).
 
-use crate::board::{Slot, NO_SLOT, SLOTS};
+use crate::board::{Slot, NO_SLOT};
 use crate::dice::{Dice, RollKind};
 use crate::enums::{Label, ParamKey, SkillId};
 use crate::machine::{Flow, Fx, Param, Recv};
@@ -37,7 +37,7 @@ use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
 use crate::state::{td, Position};
 use crate::steps::throw_team_mate::result_value;
-use crate::steps::{Field, FieldKind, NO_PLAYER};
+use crate::steps::{Field, FieldKind};
 
 pub const GOTO_ON_FAILURE: usize = 0;
 pub const GOTO_ON_SUCCESS: usize = 1;
@@ -76,12 +76,19 @@ fn unused_eat_skill(pos: &Position, thrower: Slot) -> (Option<SkillId>, bool) {
     (first, false)
 }
 
-/// The answered re-roll of a roll of `slot`: spent or not; `None` is not decided here.
-fn spend<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, slot: Slot) -> Option<bool> {
+/// The answered re-roll of a roll of `slot`: spent or not. (a): the step records the team
+/// re-roll only (or none, after a decline), and `use_team` is total since m37.
+fn spend<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, slot: Slot) -> bool {
     match reroll::source_of(e.p[RR], 0) {
-        source::NONE => Some(false),
-        source::TEAM => reroll::use_team(&mut ctx.pos, &mut ctx.dice, slot),
-        _ => None,
+        source::TEAM => {
+            let used = reroll::use_team(&mut ctx.pos, &mut ctx.dice, slot);
+            debug_assert!(used.is_some(), "use_team undecided");
+            used.unwrap_or(false)
+        }
+        src => {
+            debug_assert!(src == source::NONE, "a source Always Hungry never records");
+            false
+        }
     }
 }
 
@@ -96,9 +103,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     let (unused, second) = unused_eat_skill(&ctx.pos, thrower);
-    if second {
-        return Flow::Unported;
-    }
+    // (a): Always Hungry alone has the property
+    // (`init_scatter_player::a_single_skill_has_each_ttm_property`).
+    debug_assert!(!second, "two skills might eat the player to throw");
     let mut do_always_hungry = unused.is_some();
     let mut do_escape = ctx.pos.players[thrower as usize].has_prop(prop::MIGHT_EAT_PLAYER_TO_THROW) && !do_always_hungry;
     if do_always_hungry {
@@ -106,13 +113,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         ctx.pos.active_turn().set_flag(used, true);
         let rerolling = reroll::action_of(e.p[RR], 0) == action::ALWAYS_HUNGRY;
         if rerolling {
-            match spend(ctx, e, thrower) {
-                Some(true) => {}
-                Some(false) => {
-                    do_escape = true;
-                    do_always_hungry = false;
-                }
-                None => return Flow::Unported,
+            if !spend(ctx, e, thrower) {
+                do_escape = true;
+                do_always_hungry = false;
             }
         }
         if do_always_hungry {
@@ -122,14 +125,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             }
             do_escape = true;
             if !rerolling {
-                match reroll::offer(&ctx.pos, action::ALWAYS_HUNGRY, false) {
-                    Offer::Unknown => return Flow::Unported,
-                    Offer::Asked => {
-                        reroll::set_action(&mut e.p[RR], 0, action::ALWAYS_HUNGRY);
-                        reroll::set_source(&mut e.p[RR], 0, source::TEAM);
-                        return Flow::Continue;
-                    }
-                    Offer::None => {}
+                let offer = reroll::offer(&ctx.pos, action::ALWAYS_HUNGRY, false);
+                debug_assert!(offer != Offer::Unknown, "an undecided offer");
+                if offer == Offer::Asked {
+                    reroll::set_action(&mut e.p[RR], 0, action::ALWAYS_HUNGRY);
+                    reroll::set_source(&mut e.p[RR], 0, source::TEAM);
+                    return Flow::Continue;
                 }
             }
         }
@@ -142,10 +143,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let rerolling = reroll::action_of(e.p[RR], 0) == action::ESCAPE;
     if rerolling {
-        match spend(ctx, e, thrown) {
-            Some(true) => {}
-            Some(false) => return Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8)),
-            None => return Flow::Unported,
+        if !spend(ctx, e, thrown) {
+            return Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8));
         }
     }
     let roll = ctx.dice.d6(RollKind::Other);
@@ -155,20 +154,19 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     if !rerolling {
         let p = &ctx.pos.players[thrown as usize];
-        if thrown == thrower
-            || p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
+        // (a): InitThrowTeamMate takes a team-mate, never the thrower himself.
+        debug_assert!(thrown != thrower, "a thrower who throws himself");
+        if p.has_prop(prop::CAN_REROLL_ONCE_PER_TURN)
             || reroll::has_unused_skill_with(&ctx.pos, thrown, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
         {
             return Flow::Unported;
         }
-        match reroll::team_offer(&ctx.pos, thrown) {
-            Offer::Unknown => return Flow::Unported,
-            Offer::Asked => {
-                reroll::set_action(&mut e.p[RR], 0, action::ESCAPE);
-                reroll::set_source(&mut e.p[RR], 0, source::TEAM);
-                return Flow::Continue;
-            }
-            Offer::None => {}
+        let offer = reroll::team_offer(&ctx.pos, thrown);
+        debug_assert!(offer != Offer::Unknown, "an undecided offer");
+        if offer == Offer::Asked {
+            reroll::set_action(&mut e.p[RR], 0, action::ESCAPE);
+            reroll::set_source(&mut e.p[RR], 0, source::TEAM);
+            return Flow::Continue;
         }
     }
     Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8))
@@ -193,15 +191,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
         ParamKey::GotoLabelOnFailure => e.p[GOTO_ON_FAILURE] = p.v as i16,
         ParamKey::GotoLabelOnSuccess => e.p[GOTO_ON_SUCCESS] = p.v as i16,
-        ParamKey::ThrownPlayerId => {
-            e.p[THROWN] = if p.v == NO_PLAYER as i32 {
-                0
-            } else if p.v >= 0 && p.v < SLOTS as i32 {
-                p.v as i16 + 1
-            } else {
-                return Recv::Unknown;
-            }
-        }
+        ParamKey::ThrownPlayerId => e.p[THROWN] = crate::steps::throw_team_mate::player_word(p.v),
         ParamKey::IsKickedPlayer => e.p[KICKED] = (p.v != 0) as i16,
         _ => {}
     }

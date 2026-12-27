@@ -167,8 +167,11 @@ pub mod look_into_my_eyes {
         let re_rolling = reroll::action_of(e.p[RR], 0) == LOOK_INTO_MY_EYES;
         if re_rolling {
             match reroll::answered(pos, dice, e.p[RR], 0, LOOK_INTO_MY_EYES) {
-                Answered::Unknown => return Flow::Unported,
-                Answered::Failed => return leave(pos, e, fx, true, false, false),
+                // (a): Unknown is never produced since m37 (`use_source_of` is total).
+                r @ (Answered::Failed | Answered::Unknown) => {
+                    debug_assert!(r != Answered::Unknown, "an undecided re-roll");
+                    return leave(pos, e, fx, true, false, false);
+                }
                 Answered::ReRoll | Answered::First => {}
             }
         }
@@ -186,13 +189,13 @@ pub mod look_into_my_eyes {
         }
         if !re_rolling {
             match reroll::offer_with(pos, false) {
-                Offer::Unknown => return Flow::Unported,
                 Offer::Asked => {
                     reroll::set_action(&mut e.p[RR], 0, LOOK_INTO_MY_EYES);
                     reroll::set_source(&mut e.p[RR], 0, reroll::source::TEAM);
                     return Flow::Continue;
                 }
-                Offer::None => {}
+                // (a): Unknown is never produced since m37 (every offer is decided).
+                o @ (Offer::None | Offer::Unknown) => debug_assert!(o != Offer::Unknown, "an undecided offer"),
             }
         }
         leave(pos, e, fx, true, false, false)

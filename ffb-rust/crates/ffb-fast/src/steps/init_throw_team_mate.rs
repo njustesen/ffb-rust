@@ -24,7 +24,7 @@ use crate::pstate::{PState, PICKED_UP, STANDING};
 use crate::rules::{act, Action, Ctx};
 use crate::select::change_player_action;
 use crate::stack::Entry;
-use crate::steps::{Field, FieldKind, NO_PLAYER};
+use crate::steps::{Field, FieldKind};
 
 pub const GOTO_ON_END: usize = 0;
 /// `thrown_player_id`: slot + 1, 0 = none.
@@ -109,10 +109,10 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let from = if thrower == NO_SLOT { Coord::NONE } else { pos.board.coord(thrower) };
         return if ttm_distance(from, target).is_some() { Flow::Next } else { Flow::Continue };
     }
-    // (The engine changes the action of a player with an empty id.)
-    if thrower == NO_SLOT {
-        return Flow::Unported;
-    }
+    // (a): the sequence is built for the acting player (InitSelecting's ThrowTeamMate /
+    // KickTeamMate activation), so the thrower is set. (The engine would change the action of a
+    // player with an empty id: nothing for an absent player.)
+    debug_assert!(thrower != NO_SLOT, "a team-mate throw without a thrower");
     pos.g.defender = thrown;
     let old = pos.board.state(thrown).unwrap_or(PState(STANDING));
     let state = old.change_base(PICKED_UP);
@@ -120,7 +120,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let coord = pos.board.coord(thrown);
     let has_ball = coord.is_some() && pos.g.ball == coord && !pos.g.ball_moving;
     let action = if e.p[FLAGS] & F_KICKED != 0 { PlayerAction::KickTeamMate } else { PlayerAction::ThrowTeamMate };
-    if change_player_action(pos, thrower, action, false).is_err() {
+    if thrower != NO_SLOT && change_player_action(pos, thrower, action, false).is_err() {
         return Flow::Unported;
     }
     fx.publish(ParamKey::ThrownPlayerId, thrown as i32);
@@ -136,15 +136,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
         ParamKey::GotoLabelOnEnd => e.p[GOTO_ON_END] = p.v as i16,
         ParamKey::TargetCoordinate => set_target(e, Coord::unpack(p.v as i16)),
-        ParamKey::ThrownPlayerId => {
-            e.p[THROWN] = if p.v == NO_PLAYER as i32 {
-                0
-            } else if p.v >= 0 && p.v < SLOTS as i32 {
-                p.v as i16 + 1
-            } else {
-                return Recv::Unknown;
-            }
-        }
+        ParamKey::ThrownPlayerId => e.p[THROWN] = crate::steps::throw_team_mate::player_word(p.v),
         ParamKey::IsKickedPlayer => e.p[FLAGS] = e.p[FLAGS] & !F_KICKED | if p.v != 0 { F_KICKED } else { 0 },
         _ => {}
     }
@@ -159,6 +151,7 @@ mod tests {
     use crate::geom::Path;
     use crate::pstate::{BIT_ACTIVE, MOVING};
     use crate::state::Position;
+    use crate::steps::NO_PLAYER;
 
     const THROWER: Slot = 1;
     const MATE: Slot = 2;

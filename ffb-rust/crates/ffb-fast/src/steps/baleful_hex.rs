@@ -187,8 +187,9 @@ fn execute<D: Dice>(pos: &mut Position, e: &mut Entry, dice: &mut D) -> Flow {
     let re_rolling = reroll::action_of(e.p[RR], 0) == BALEFUL_HEX;
     if re_rolling {
         match reroll::answered(pos, dice, e.p[RR], 0, BALEFUL_HEX) {
-            Answered::Unknown => return Flow::Unported,
-            Answered::Failed => {
+            // (a): Unknown is never produced since m37 (`use_source_of` is total).
+            r @ (Answered::Failed | Answered::Unknown) => {
+                debug_assert!(r != Answered::Unknown, "an undecided re-roll");
                 mark_skill_used(pos, acting, skill);
                 return Flow::Next;
             }
@@ -215,13 +216,13 @@ fn execute<D: Dice>(pos: &mut Position, e: &mut Entry, dice: &mut D) -> Flow {
     }
     if !re_rolling {
         match reroll::offer_with(pos, false) {
-            Offer::Unknown => return Flow::Unported,
             Offer::Asked => {
                 reroll::set_action(&mut e.p[RR], 0, BALEFUL_HEX);
                 reroll::set_source(&mut e.p[RR], 0, reroll::source::TEAM);
                 return Flow::Continue;
             }
-            Offer::None => {}
+            // (a): Unknown is never produced since m37 (every offer is decided).
+            o @ (Offer::None | Offer::Unknown) => debug_assert!(o != Offer::Unknown, "an undecided offer"),
         }
     }
     mark_skill_used(pos, acting, skill);

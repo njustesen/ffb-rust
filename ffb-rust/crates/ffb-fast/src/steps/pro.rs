@@ -72,8 +72,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 let s = pos.board.state(slot).unwrap_or(state);
                 pos.board.set_state(slot, s.change_used_pro(false));
             }
-            Some(false) => do_roll = false,
-            None => return Flow::Unported,
+            // (a): `use_team` is total since m37.
+            r @ (Some(false) | None) => {
+                debug_assert!(r.is_some(), "use_team undecided");
+                do_roll = false
+            }
         }
     }
     if do_roll {
@@ -89,13 +92,16 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             return Flow::Unported;
         }
         match reroll::offer_with(pos, false) {
-            Offer::Unknown => return Flow::Unported,
             Offer::Asked => {
                 e.p[RR] = OLD_PRO;
                 reroll::set_source(&mut e.p[RR], 0, source::TEAM);
                 return Flow::Continue;
             }
-            Offer::None => return Flow::Next,
+            // (a): Unknown is never produced since m37 (every offer is decided).
+            o @ (Offer::None | Offer::Unknown) => {
+                debug_assert!(o != Offer::Unknown, "an undecided offer");
+                return Flow::Next;
+            }
         }
     }
     fx.publish(ParamKey::SuccessfulPro, successful as i32);

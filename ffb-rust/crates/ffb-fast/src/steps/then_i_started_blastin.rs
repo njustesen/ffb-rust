@@ -137,13 +137,13 @@ pub mod blastin {
         }
         if !re_rolling {
             match reroll::offer_with(&ctx.pos, false) {
-                Offer::Unknown => return Flow::Unported,
                 Offer::Asked => {
                     reroll::set_action(&mut e.p[RR], 0, BLASTIN);
                     reroll::set_source(&mut e.p[RR], 0, reroll::source::TEAM);
                     return Flow::Continue;
                 }
-                Offer::None => {}
+                // (a): Unknown is never produced since m37 (every offer is decided).
+                o @ (Offer::None | Offer::Unknown) => debug_assert!(o != Offer::Unknown, "an undecided offer"),
             }
         }
         fail(ctx, e, fx)

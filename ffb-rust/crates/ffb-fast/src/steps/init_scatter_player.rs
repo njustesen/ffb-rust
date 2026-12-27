@@ -15,9 +15,13 @@
 //! answer the dialog does not take (another skill, a used Bullseye, a thrower without one) leaves
 //! the step waiting unchanged.
 //!
-//! Unported, each at its branch: more than one skill with Bullseye's property, a throw
-//! scatter that starts off the pitch, a Bullseye answer with nothing to answer (or outside a
-//! throw scatter); a crowd injury `injury::handle_ttm_crowd` does not hold
+//! Impossible by construction (m37 class (a): debug builds assert, release builds go on as the
+//! engine does): more than one skill with Bullseye's property, a throw scatter that starts off
+//! the pitch, a swoop of a player who is not acting, a parameter value no fast publisher gives.
+//!
+//! Unported, each at its branch: a Bullseye answer with nothing to answer (or outside a
+//! throw scatter); a negative `swoopDistance` option (not fielded: m37 entry refusal); a
+//! crowd injury `injury::handle_ttm_crowd` does not hold
 //! (after the scatter dice); a hit player or outcome `injury::handle_ttm_hit` (or, for a hit
 //! that counts for star player points, Lethal Flight or a kick by a Violent Innovator,
 //! `injury::handle_ttm_hit_for_spp`, 12-26) does not hold.
@@ -28,7 +32,7 @@
 //! direction and re-roll state, the thrown player (slot + 1) with the scatter start, and the
 //! scatter count with `reRolling`, the scatter end and the Swoop result.
 
-use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
+use crate::board::{is_home_slot, Slot, NO_SLOT};
 use crate::dice::Dice;
 use crate::enums::{ApothecaryMode, ParamKey, SkillId};
 use crate::state::Position;
@@ -51,7 +55,8 @@ use crate::state::opt;
 use crate::steps::block_ball_and_chain::{state_word, word_state};
 use crate::steps::catch_scatter_throw_in::DIRECTIONS;
 use crate::steps::dispatch_scatter_player::usable_in;
-use crate::steps::{Field, FieldKind, NO_PLAYER};
+use crate::steps::throw_team_mate::{pass_result_of, player_word, state_word_of};
+use crate::steps::{Field, FieldKind};
 
 pub const THROWN_STATE: usize = 0;
 pub const OLD_STATE: usize = 1;
@@ -154,6 +159,14 @@ fn set_scatter_to(e: &mut Entry, c: Coord) {
     e.p[SCATTER_COUNT] = e.p[SCATTER_COUNT] & !(SQ9_MASK << TO_SHIFT) | w << TO_SHIFT;
 }
 
+/// The state word of a state `change_base` made from a state word: (a), `change_base` keeps
+/// only bits a state word holds.
+fn in_the_air_word(up: PState) -> i16 {
+    let w = state_word(up.0 as i32);
+    debug_assert!(w.is_some(), "change_base left a bit no state word holds");
+    w.unwrap_or(0)
+}
+
 fn direction_of(e: &Entry) -> Option<Dir> {
     match (e.p[FLAGS] & DIR_MASK) >> DIR_SHIFT {
         0 => None,
@@ -170,9 +183,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let state = word_state(e.p[THROWN_STATE]);
         if state.base() == PICKED_UP {
             let up = state.change_base(IN_THE_AIR);
-            // (`change_base` yields only bits a state word holds.)
-            let Some(w) = state_word(up.0 as i32) else { return Flow::Unported };
-            e.p[THROWN_STATE] = w;
+            e.p[THROWN_STATE] = in_the_air_word(up);
             ctx.pos.board.set_state(thrown, up);
         }
     }
@@ -195,9 +206,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
     } else if throw_scatter {
         match scatter_thrown_player(ctx, e, start) {
-            Some(Some(scatter)) => scatter,
-            Some(None) => return Flow::Continue,
-            None => return Flow::Unported,
+            Some(scatter) => scatter,
+            None => return Flow::Continue,
         }
     } else {
         // `scatter_player` without the throw scatter: one square.
@@ -253,21 +263,24 @@ fn reduction_undecided(e: &Entry, bullseye: Option<SkillId>) -> bool {
 /// `coordinateTo`) with the acting player's Bullseye unused is offered the re-roll (its square a
 /// move square when it is on the pitch), and the answer takes it as it is or rolls it again.
 ///
-/// `Some(Some((end, in_bounds)))`: the scatter; `Some(None)`: the step waits; `None`: unported
-/// (a start off the pitch, more than one skill with Bullseye's property), before any die.
-fn scatter_thrown_player<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, start: Coord) -> Option<Option<(Coord, bool)>> {
-    let bullseye = thrower_bullseye(&ctx.pos).ok()?;
+/// `Some((end, in_bounds))`: the scatter; `None`: the step waits.
+fn scatter_thrown_player<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, start: Coord) -> Option<(Coord, bool)> {
+    // (a): only Bullseye has the property, and no temporary grant gives it
+    // (`a_single_skill_has_each_ttm_property`).
+    let bullseye = thrower_bullseye(&ctx.pos);
+    debug_assert!(bullseye.is_ok(), "two skills skip the scatter on a superb throw");
+    let bullseye = bullseye.unwrap_or(None);
     let mut from = scatter_from(e);
     if from.is_none() {
         from = start;
     }
-    if !from.is_on_pitch() {
-        return None;
-    }
+    // (a): the start is the pass square (InitThrowTeamMate takes a square of the pitch in range)
+    // or the thrown player's square, both on the pitch.
+    debug_assert!(from.is_on_pitch(), "a throw scatter from off the pitch");
     set_scatter_from(e, from);
     if reduction_undecided(e, bullseye) {
         ctx.pos.move_squares.add(MoveSq { c: from, dodge: 0, gfi: 0 });
-        return Some(None);
+        return None;
     }
     let scatters = if bullseye_choice(e) == 2 { REDUCED_THROW_SCATTERS } else { THROW_SCATTERS };
     let mut in_bounds = true;
@@ -283,7 +296,7 @@ fn scatter_thrown_player<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, start: Coord)
             if end.is_on_pitch() {
                 ctx.pos.move_squares.add(MoveSq { c: end, dodge: 0, gfi: 0 });
             }
-            return Some(None);
+            return None;
         }
         in_bounds = end.is_on_pitch();
         if in_bounds {
@@ -293,7 +306,7 @@ fn scatter_thrown_player<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, start: Coord)
         set_scatter_to(e, Coord::NONE);
         e.p[SCATTER_COUNT] += 1;
     }
-    Some(Some((from, in_bounds)))
+    Some((from, in_bounds))
 }
 
 /// `handle_bullseye` (CLIENT_USE_SKILL): the reduction answer while it is undecided and no roll
@@ -306,7 +319,11 @@ fn bullseye_command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &m
         // No Bullseye: no dialog of this step offers the skill, or the thrower lacks it
         // (`is_offered` / `has_unused`): the engine waits on unchanged.
         Ok(None) => return Flow::Continue,
-        Err(()) => return Flow::Unported,
+        // (a): see `scatter_thrown_player`.
+        Err(()) => {
+            debug_assert!(false, "two skills skip the scatter on a superb throw");
+            return Flow::Continue;
+        }
     };
     // Another skill than the offered Bullseye (the only skill with its property), or a used
     // Bullseye: `is_offered` / `has_unused` fail, the engine waits on unchanged.
@@ -348,16 +365,21 @@ fn bullseye_command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &m
 /// `reroll::use_team` grants, else keeps the result. Then the player is in the air.
 ///
 /// `Some(Some((end, in_bounds)))`: the scatter; `Some(None)`: the step waits for the re-roll
-/// answer; `None`: unported (a thrown player who is not the acting player, a re-roll use or an
-/// offer not decided here, a negative `swoopDistance`).
+/// answer; `None`: unported (a negative `swoopDistance`, class c).
 fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, thrown: Slot, start: Coord) -> Option<Option<(Coord, bool)>> {
-    if ctx.pos.acting.slot != thrown {
-        return None;
-    }
+    // (a): StepSwoop's take-off made the thrown player the acting player (SWOOP) before it
+    // published the direction this branch runs on.
+    debug_assert!(ctx.pos.acting.slot == thrown, "a swoop of a player who is not acting");
+    // (a): `use_team` is total since m37.
     let do_roll = e.p[FLAGS] & F_RE_ROLLED == 0
-        || (e.p[FLAGS] & F_SOURCE_TEAM != 0 && reroll::use_team(&mut ctx.pos, &mut ctx.dice, thrown)?);
+        || (e.p[FLAGS] & F_SOURCE_TEAM != 0 && {
+            let used = reroll::use_team(&mut ctx.pos, &mut ctx.dice, thrown);
+            debug_assert!(used.is_some(), "use_team undecided");
+            used.unwrap_or(false)
+        });
     if do_roll || e.p[SCATTER_COUNT] & SR_HELD == 0 {
-        let dir = direction_of(e)?;
+        // (a): the caller runs this branch only with a direction.
+        let dir = direction_of(e).unwrap_or(Dir::North);
         let fixed = ctx.pos.g.swoop_distance;
         if fixed < 0 {
             return None;
@@ -379,19 +401,17 @@ fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, thrown: Slot, start: Coord) -
         e.p[SCATTER_COUNT] = e.p[SCATTER_COUNT] & !(SR_HELD | SR_OUT) | SR_HELD | if in_bounds { 0 } else { SR_OUT };
         if fixed == 0 && e.p[FLAGS] & F_RE_ROLLED == 0 {
             // SWOOP_DISTANCE is a passive re-roll action: no Pro.
-            match reroll::offer_passive(pos) {
-                Offer::Unknown => return None,
-                Offer::Asked => {
-                    e.p[FLAGS] |= F_RE_ROLLED | F_SOURCE_TEAM;
-                    return Some(None);
-                }
-                Offer::None => {}
+            let offer = reroll::offer_passive(pos);
+            debug_assert!(offer != Offer::Unknown, "an undecided offer");
+            if offer == Offer::Asked {
+                e.p[FLAGS] |= F_RE_ROLLED | F_SOURCE_TEAM;
+                return Some(None);
             }
         }
     }
     if e.phase & PH_STATE != 0 {
         let up = word_state(e.p[THROWN_STATE]).change_base(IN_THE_AIR);
-        e.p[THROWN_STATE] = state_word(up.0 as i32)?;
+        e.p[THROWN_STATE] = in_the_air_word(up);
         ctx.pos.board.set_state(thrown, up);
     }
     Some(Some((Coord::unpack(e.p[COORDINATE]), e.p[SCATTER_COUNT] & SR_OUT == 0)))
@@ -509,13 +529,7 @@ fn handle_landing<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, thrown:
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
         ParamKey::ThrownPlayerId | ParamKey::KickedPlayerId => {
-            e.p[THROWN] = if p.v == NO_PLAYER as i32 {
-                0
-            } else if p.v >= 0 && p.v < SLOTS as i32 {
-                p.v as i16 + 1
-            } else {
-                return Recv::Unknown;
-            }
+            e.p[THROWN] = player_word(p.v);
         }
         ParamKey::ThrownPlayerHasBall | ParamKey::KickedPlayerHasBall => flag(e, F_HAS_BALL, p.v != 0),
         ParamKey::ThrownPlayerCoordinate | ParamKey::KickedPlayerCoordinate => {
@@ -528,40 +542,33 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
                 e.phase |= PH_COORDINATE;
             }
         }
-        ParamKey::ThrownPlayerState | ParamKey::KickedPlayerState => match state_word(p.v) {
-            Some(w) => {
-                e.p[THROWN_STATE] = w;
-                e.phase |= PH_STATE;
-            }
-            None => return Recv::Unknown,
-        },
+        ParamKey::ThrownPlayerState | ParamKey::KickedPlayerState => {
+            e.p[THROWN_STATE] = state_word_of(p.v);
+            e.phase |= PH_STATE;
+        }
         ParamKey::ThrowScatter => flag(e, F_THROW_SCATTER, p.v != 0),
         ParamKey::IsKickedPlayer => flag(e, F_KICKED, p.v != 0),
-        // The swoop direction (`Dir as i32`, the engine's order), from StepSwoop.
+        // The swoop direction (`Dir as i32`, the engine's order), from StepSwoop: (a), its
+        // publishers give a `Dir`.
         ParamKey::Direction => {
-            if !(0..8).contains(&p.v) {
-                return Recv::Unknown;
+            if (0..8).contains(&p.v) {
+                e.p[FLAGS] = e.p[FLAGS] & !DIR_MASK | (p.v as i16 + 1) << DIR_SHIFT;
+            } else {
+                crate::steps::throw_team_mate::bad_value("a direction no fast publisher gives");
             }
-            e.p[FLAGS] = e.p[FLAGS] & !DIR_MASK | (p.v as i16 + 1) << DIR_SHIFT;
         }
         ParamKey::UsingBullseye => {
             e.p[FLAGS] = e.p[FLAGS] & !BULLSEYE_MASK | (1 + (p.v != 0) as i16) << BULLSEYE_SHIFT;
         }
+        // The `PassOutcome` discriminant: 0 complete, 1 inaccurate, 2 fumble.
         ParamKey::PassResultParam => {
-            // The `PassOutcome` discriminant: 0 complete, 1 inaccurate, 2 fumble.
-            if !(0..=2).contains(&p.v) {
-                return Recv::Unknown;
-            }
-            e.p[FLAGS] = e.p[FLAGS] & !RESULT_MASK | (p.v as i16 + 1) << RESULT_SHIFT;
+            e.p[FLAGS] = e.p[FLAGS] & !RESULT_MASK | (pass_result_of(p.v) as i16 + 1) << RESULT_SHIFT;
         }
         ParamKey::UsingSwoop => flag(e, F_USING_SWOOP, p.v != 0),
-        ParamKey::OldDefenderState => match state_word(p.v) {
-            Some(w) => {
-                e.p[OLD_STATE] = w;
-                e.phase |= PH_OLD;
-            }
-            None => return Recv::Unknown,
-        },
+        ParamKey::OldDefenderState => {
+            e.p[OLD_STATE] = state_word_of(p.v);
+            e.phase |= PH_OLD;
+        }
         ParamKey::IsCarriedPlayer => flag(e, F_CARRIED, p.v != 0),
         _ => {}
     }
@@ -1032,8 +1039,20 @@ mod tests {
         assert_eq!(sq9_word(Coord::NONE), Some(0));
         assert_eq!(sq9_word(Coord::new(27, 0)), None);
         assert_eq!(word_sq9(0), Coord::NONE);
-        let mut e = step(true);
-        assert_eq!(give(&mut e, ParamKey::Direction, 8), Recv::Unknown);
+    }
+
+    /// m37 class (a): each team-mate throw property is held by one skill alone, so a player
+    /// with it has exactly that skill (no temporary grant gives these properties).
+    #[test]
+    fn a_single_skill_has_each_ttm_property() {
+        for (property, skill) in [
+            (prop::CAN_SKIP_TTM_SCATTER_ON_SUPERB_THROW, SkillId::Bullseye),
+            (prop::TTM_SCATTERS_IN_SINGLE_DIRECTION, SkillId::Swoop),
+            (prop::MIGHT_EAT_PLAYER_TO_THROW, SkillId::AlwaysHungry),
+        ] {
+            let holders: Vec<SkillId> = SkillId::ALL.iter().copied().filter(|&s| crate::props::skill_props(s).has(property)).collect();
+            assert_eq!(holders, vec![skill], "property {}", property.0);
+        }
     }
 
     /// `kicked_player_aliases_work`, `set_using_swoop_accepted`,

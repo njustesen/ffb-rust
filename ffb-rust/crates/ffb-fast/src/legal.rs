@@ -1169,6 +1169,48 @@ impl<D: Dice + Clone> Lister<'_, D> {
         }
     }
 
+    /// PUSH_TO of StepPushback naming `t`, the free squares by class (m37, direct arm).
+    /// `pushback::command` reads a free pitch square that is not `from` (the pushed player's)
+    /// only through `push_player`: whether the ball is moving and lies there (`on_ball`, the
+    /// class), the ball at rest on `from` going along, and `update_move_squares` (total). Then
+    /// the pops of the stack (their squares are the stack's), the parameters (the player ids
+    /// and `on_ball`), Apothecary in crowd-push mode and StepFollowup, whose way to a wait
+    /// (the Fend, Taunt or follow-up dialog) reads the attacker, the defender's skills and
+    /// state and its own fields, never a square. So when a class's trial stops at
+    /// StepFollowup without a die, every square of the class stops there too (accepted: a
+    /// player moved). Other trials (no class verdict yet, an occupied square, `from`) are run;
+    /// debug builds and the oracle try every square itself.
+    fn push_square(&mut self, t: Coord, from: Option<Coord>, class: &mut [Option<Trial>; 2]) {
+        let a = Action::new(act::PUSH_TO, t.pack(), 0);
+        let pos = &self.ctx.pos;
+        let free = self.direct && from.is_some_and(|f| f != t) && t.is_on_pitch() && pos.board.player_at(t) == NO_SLOT;
+        if !free {
+            self.try_(a);
+            return;
+        }
+        let k = (pos.g.ball_moving && pos.g.ball == t) as usize;
+        if let Some(known) = class[k] {
+            self.put_alike(a, known);
+            return;
+        }
+        let Some(code) = encode(&a) else { return };
+        let rolled = self.s.rolled;
+        self.buf.trials += 1;
+        let (tr, at_followup) = trial_and(self.m, self.ctx, a, self.s, |m2| m2.current().is_some_and(|e| e.step == StepId::Followup));
+        match tr {
+            Trial::Accepted => {
+                if !self.buf.push(code) {
+                    self.overflow = true;
+                }
+            }
+            Trial::Refused => {}
+            Trial::Unported => self.buf.unported += 1,
+        }
+        if at_followup && self.s.rolled == rolled && tr == Trial::Accepted {
+            class[k] = Some(tr);
+        }
+    }
+
     /// The move codes of the acting player (`kind` MOVE or BLITZ_MOVE). The first steps the
     /// step takes are found first: at StepInitMoving in a regular turn the move squares it
     /// computes (`moves::update_move_squares`; a rooted or held player has none), elsewhere
@@ -2528,10 +2570,24 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             }
         }
         StepId::Pushback => {
-            l.squares_near(act::PUSH_TO, acting_at, 3);
+            // The squares within three of the attacker ([`Lister::squares_near`]'s order), the
+            // free ones by class ([`Lister::push_square`]).
+            let waiting = crate::steps::pushback::waiting_player(&ctx.pos, e);
+            let from = waiting.map(|(_, at)| at);
+            let mut class: [Option<Trial>; 2] = [None, None];
+            if acting_at.is_on_pitch() {
+                for dx in -3..=3i8 {
+                    for dy in -3..=3i8 {
+                        let t = acting_at.add(dx, dy);
+                        if t.is_on_pitch() && t != acting_at {
+                            l.push_square(t, from, &mut class);
+                        }
+                    }
+                }
+            }
             // A long chain: the player the coming push moves can stand three squares away,
             // so the squares next to him reach past the ring above (full matrix, 1 miss).
-            if let Some((_, at)) = crate::steps::pushback::waiting_player(&ctx.pos, e) {
+            if let Some((_, at)) = waiting {
                 for dx in -1..=1i8 {
                     for dy in -1..=1i8 {
                         let t = at.add(dx, dy);
@@ -4124,6 +4180,46 @@ mod tests {
         let l = listed(&Machine::at_decision(Stack::new(), e2), &ctx);
         assert!(l.contains(&Action::new(act::PUSH_TO, Coord::new(7, 5).pack(), 0)), "{l:?}");
         assert!(l.iter().all(|a| a.kind == act::PUSH_TO), "{l:?}");
+    }
+
+    /// StepPushback with StepFollowup below (m37): the free squares by class
+    /// (`Lister::push_square`) list what one trial a square lists, with one trial a class.
+    #[test]
+    fn the_free_push_squares_by_class_list_what_their_trials_list() {
+        use crate::geom::Dir;
+        use crate::machine::{Fx, Param};
+        use crate::pstate::{PState, BIT_ACTIVE, MOVING, STANDING};
+        use crate::steps::pushback;
+        let mut pos = Position::blank();
+        pos.g.home_playing = true;
+        pos.acting.slot = 1;
+        pos.acting.action = Some(PlayerAction::Block);
+        pos.g.defender = 40;
+        pos.board.set_coord(1, Coord::new(5, 5));
+        pos.board.set_state(1, PState(MOVING | BIT_ACTIVE));
+        pos.board.set_coord(40, Coord::new(6, 5));
+        pos.board.set_state(40, PState(STANDING | BIT_ACTIVE));
+        pos.board.set_coord(41, Coord::new(7, 6));
+        pos.board.set_state(41, PState(STANDING | BIT_ACTIVE));
+        let mut e = Entry::new(StepId::Pushback);
+        let square = pushback::square_word(Coord::new(6, 5), Dir::East, true, false, false);
+        pushback::set_param(&mut e, &Param { key: crate::enums::ParamKey::StartingPushbackSquare, v: square as i32 });
+        pushback::set_param(&mut e, &Param { key: crate::enums::ParamKey::OldDefenderState, v: (STANDING | BIT_ACTIVE) as i32 });
+        let mut ctx = Ctx { pos, dice: SeededDice::new(1), path: crate::geom::Path::EMPTY };
+        assert_eq!(pushback::start(&mut ctx, &mut e, &mut Box::new(Fx::new())), crate::machine::Flow::Continue);
+        let mut below = Stack::new();
+        assert!(below.push(Entry::new(StepId::Followup)));
+        let m = Machine::at_decision(below, e);
+        let l = listed(&m, &ctx);
+        assert_eq!(l, oracle_list(&m, &ctx));
+        assert!(l.contains(&Action::new(act::PUSH_TO, Coord::new(7, 5).pack(), 0)), "{l:?}");
+        // Every free square within three of the attacker: the 48 squares around him less the
+        // defender's and the occupied one.
+        assert_eq!(l.iter().filter(|a| a.kind == act::PUSH_TO).count(), 48 - 2, "{l:?}");
+        let mut buf = Box::new(LegalBuf::new());
+        let mut s = Box::new(Scratch::new());
+        let _ = legal(&m, &ctx, &mut buf, &mut s);
+        assert!(buf.trials < 10, "{} trials", buf.trials);
     }
 
     /// StepSelectBlitzTarget, the dialog rule: the target names the acting player or an

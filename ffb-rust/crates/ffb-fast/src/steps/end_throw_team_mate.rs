@@ -13,7 +13,7 @@
 //! when `PH_COORDINATE` of `Entry::phase` is set), the flags with the thrown player (slot + 1)
 //! above them, the Blood Lust action (discriminant + 1).
 
-use crate::board::{Slot, NO_SLOT, SLOTS};
+use crate::board::{Slot, NO_SLOT};
 use crate::dice::Dice;
 use crate::enums::{ParamKey, PlayerAction};
 use crate::geom::Coord;
@@ -22,8 +22,8 @@ use crate::rules::Ctx;
 use crate::seqs;
 use crate::stack::Entry;
 use crate::state::ap;
-use crate::steps::block_ball_and_chain::state_word;
-use crate::steps::{Field, FieldKind, NONE, NO_PLAYER};
+use crate::steps::throw_team_mate::{player_word, state_word_of};
+use crate::steps::{Field, FieldKind, NONE};
 
 pub const THROWN_STATE: usize = 0;
 pub const OLD_STATE: usize = 1;
@@ -115,31 +115,21 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             }
         }
         ParamKey::ThrownPlayerId => {
-            let w = if p.v == NO_PLAYER as i32 {
-                0
-            } else if p.v >= 0 && p.v < SLOTS as i32 {
-                p.v as i16 + 1
-            } else {
-                return Recv::Unknown;
-            };
+            let w = player_word(p.v);
             e.p[FLAGS] = e.p[FLAGS] & !THROWN_MASK | w << THROWN_SHIFT;
         }
-        ParamKey::ThrownPlayerState => match state_word(p.v) {
-            Some(w) => e.p[THROWN_STATE] = w,
-            None => return Recv::Unknown,
-        },
-        ParamKey::OldDefenderState => match state_word(p.v) {
-            Some(w) => e.p[OLD_STATE] = w,
-            None => return Recv::Unknown,
-        },
+        ParamKey::ThrownPlayerState => e.p[THROWN_STATE] = state_word_of(p.v),
+        ParamKey::OldDefenderState => e.p[OLD_STATE] = state_word_of(p.v),
+        // (a): the publishers (BloodLust, the activation) give an action or NONE.
         ParamKey::BloodLustAction => {
-            if p.v == NONE as i32 {
-                e.p[BLOODLUST_ACTION] = 0;
-            } else if p.v >= 0 && (p.v as usize) < PlayerAction::COUNT {
-                e.p[BLOODLUST_ACTION] = p.v as i16 + 1;
+            e.p[BLOODLUST_ACTION] = if p.v >= 0 && (p.v as usize) < PlayerAction::COUNT {
+                p.v as i16 + 1
             } else {
-                return Recv::Unknown;
-            }
+                if p.v != NONE as i32 {
+                    crate::steps::throw_team_mate::bad_value("a Blood Lust action no fast publisher gives");
+                }
+                0
+            };
         }
         _ => return Recv::Pass,
     }

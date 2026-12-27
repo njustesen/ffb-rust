@@ -188,9 +188,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return failure(ctx, e, fx);
     }
     match reroll::answered(pos, &mut ctx.dice, e.p[END_TURN], RR_SHIFT, action::ANIMAL_SAVAGERY) {
-        Answered::Unknown => return Flow::Unported,
         // The failure branch (also after a source that did not work, which was spent).
-        Answered::Failed => return failure(ctx, e, fx),
+        // (a): Unknown is never produced since m37 (`use_source_of` is total).
+        r @ (Answered::Failed | Answered::Unknown) => {
+            debug_assert!(r != Answered::Unknown, "an undecided re-roll");
+            return failure(ctx, e, fx);
+        }
         Answered::ReRoll => {}
         // `acting_skill_used`: the activation's set or the player's own.
         Answered::First => {
@@ -211,8 +214,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     match reroll::ask(pos, &mut e.p[END_TURN], RR_SHIFT, action::ANIMAL_SAVAGERY) {
         Offer::Asked => Flow::Continue,
-        Offer::Unknown => Flow::Unported,
-        Offer::None => failure(ctx, e, fx),
+        // (a): Unknown is never produced since m37 (every offer is decided).
+        o @ (Offer::None | Offer::Unknown) => {
+            debug_assert!(o != Offer::Unknown, "an undecided offer");
+            failure(ctx, e, fx)
+        }
     }
 }
 

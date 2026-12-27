@@ -24,7 +24,7 @@
 //! `coordinateTo` (held with `PH_TO`).
 
 use crate::acting::change_acting_player;
-use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
+use crate::board::{is_home_slot, Slot, NO_SLOT};
 use crate::dice::{Dice, RollKind};
 use crate::enums::{ParamKey, PlayerAction, SkillId, TurnMode};
 use crate::geom::{Coord, Dir};
@@ -34,9 +34,10 @@ use crate::reroll::{self, Offer};
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
 use crate::state::{MoveSq, PlayerData};
-use crate::steps::block_ball_and_chain::{state_word, word_state};
+use crate::steps::block_ball_and_chain::word_state;
 use crate::steps::pushback::{DIRS, DIR_NAMES};
-use crate::steps::{Field, FieldKind, NO_PLAYER};
+use crate::steps::throw_team_mate::{pass_result_of, player_word, state_word_of};
+use crate::steps::{Field, FieldKind};
 
 /// `thrown_player_id`: slot + 1, 0 = none.
 pub const THROWN: usize = 0;
@@ -141,9 +142,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 /// not hold; a square already chosen (only an unrelated command reaches it in the engine).
 fn take_off<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let thrown = (e.p[THROWN] - 1) as Slot;
-    if e.phase & PH_TO != 0 {
-        return Flow::Unported;
-    }
+    // (a): the take-off runs once, from the skill answer; the chosen square comes after it,
+    // through `command`, which does not run `start` again.
+    debug_assert!(e.phase & PH_TO == 0, "a swoop take-off after the square was chosen");
     let pos = &mut ctx.pos;
     if e.p[FLAGS] & F_THROW_SCATTER != 0 {
         let pass = pos.g.pass_coordinate;
@@ -219,11 +220,12 @@ fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Unported;
     }
     if e.p[FLAGS] & F_RE_ROLLED != 0 {
-        let used = e.p[FLAGS] & F_SOURCE_TEAM != 0
-            && match reroll::use_team(pos, &mut ctx.dice, player) {
-                Some(used) => used,
-                None => return Flow::Unported,
-            };
+        // (a): `use_team` is total since m37.
+        let used = e.p[FLAGS] & F_SOURCE_TEAM != 0 && {
+            let used = reroll::use_team(pos, &mut ctx.dice, player);
+            debug_assert!(used.is_some(), "use_team undecided");
+            used.unwrap_or(false)
+        };
         if !used {
             return fly(fx, direction_of(e).unwrap_or(Dir::East));
         }
@@ -256,13 +258,11 @@ fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     if e.p[FLAGS] & F_RE_ROLLED == 0 {
         // SWOOP_DIRECTION is a passive re-roll action: no Pro.
-        match reroll::offer_passive(pos) {
-            Offer::Unknown => return Flow::Unported,
-            Offer::Asked => {
-                e.p[FLAGS] |= F_SOURCE_TEAM;
-                return Flow::Continue;
-            }
-            Offer::None => {}
+        let offer = reroll::offer_passive(pos);
+        debug_assert!(offer != Offer::Unknown, "an undecided offer");
+        if offer == Offer::Asked {
+            e.p[FLAGS] |= F_SOURCE_TEAM;
+            return Flow::Continue;
         }
     }
     fly(fx, dir)
@@ -320,15 +320,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
 /// `set_parameter`; nothing is consumed.
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
-        ParamKey::ThrownPlayerId => {
-            e.p[THROWN] = if p.v == NO_PLAYER as i32 {
-                0
-            } else if p.v >= 0 && p.v < SLOTS as i32 {
-                p.v as i16 + 1
-            } else {
-                return Recv::Unknown;
-            }
-        }
+        ParamKey::ThrownPlayerId => e.p[THROWN] = player_word(p.v),
         ParamKey::ThrownPlayerHasBall => e.p[FLAGS] = e.p[FLAGS] & !F_HAS_BALL | if p.v != 0 { F_HAS_BALL } else { 0 },
         ParamKey::ThrowScatter => e.p[FLAGS] = e.p[FLAGS] & !F_THROW_SCATTER | if p.v != 0 { F_THROW_SCATTER } else { 0 },
         ParamKey::ThrownPlayerCoordinate => {
@@ -341,19 +333,13 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
                 e.phase |= PH_COORDINATE;
             }
         }
-        ParamKey::ThrownPlayerState => match state_word(p.v) {
-            Some(w) => {
-                e.p[THROWN_STATE] = w;
-                e.phase |= PH_STATE;
-            }
-            None => return Recv::Unknown,
-        },
+        ParamKey::ThrownPlayerState => {
+            e.p[THROWN_STATE] = state_word_of(p.v);
+            e.phase |= PH_STATE;
+        }
+        // The `PassOutcome` discriminant: 0 complete, 1 inaccurate, 2 fumble.
         ParamKey::PassResultParam => {
-            // The `PassOutcome` discriminant: 0 complete, 1 inaccurate, 2 fumble.
-            if !(0..=2).contains(&p.v) {
-                return Recv::Unknown;
-            }
-            e.p[FLAGS] = e.p[FLAGS] & !RESULT_MASK | (p.v as i16 + 1) << RESULT_SHIFT;
+            e.p[FLAGS] = e.p[FLAGS] & !RESULT_MASK | (pass_result_of(p.v) as i16 + 1) << RESULT_SHIFT;
         }
         ParamKey::GotoLabelOnFallDown => {}
         ParamKey::CoordinateFrom => {
@@ -366,14 +352,15 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
                 e.phase |= PH_FROM;
             }
         }
-        // The engine's parameter always carries a square.
+        // The engine's parameter always carries a square: (a), so do the fast publishers.
         ParamKey::CoordinateTo => {
             let c = Coord::unpack(p.v as i16);
             if c.is_none() {
-                return Recv::Unknown;
+                crate::steps::throw_team_mate::bad_value("a COORDINATE_TO without a square");
+            } else {
+                e.p[TO] = c.pack();
+                e.phase |= PH_TO;
             }
-            e.p[TO] = c.pack();
-            e.phase |= PH_TO;
         }
         _ => {}
     }
