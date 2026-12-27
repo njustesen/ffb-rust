@@ -608,10 +608,27 @@ fn selfplay_game(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledg
             let action = player.act(&g);
             let mut fast_halt = None;
             if let Some(f) = fast.as_mut() {
+                // FFB_ESP_DUMP (read once): the machine before the action is kept only then.
+                static ESP_DUMP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                let pre = if *ESP_DUMP.get_or_init(|| std::env::var_os("FFB_ESP_DUMP").is_some()) { Some(f.m) } else { None };
                 match action_of(&action, mp) {
                     Some(a) => match f.m.apply::<Rules>(&mut f.ctx, a, &mut fx) {
                         Halt::Decision => {}
                         h => {
+                            if let Some(pre) = &pre {
+                                eprintln!(
+                                    "ESP_DUMP {name} seed {seed} decision {d} halt {h:?} action {a:?}\n pre current {:?}\n pre stack {:?}",
+                                    pre.current(),
+                                    pre.stack.entries()
+                                );
+                                eprintln!(
+                                    "ESP_DUMP after\n current {:?}\n stack {:?}\n acting {:?}\n g {:?}",
+                                    f.m.current(),
+                                    f.m.stack.entries(),
+                                    f.ctx.pos.acting,
+                                    f.ctx.pos.g
+                                );
+                            }
                             fast_halt = Some(h);
                             fast = None;
                         }

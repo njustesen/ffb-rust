@@ -694,8 +694,12 @@ fn main() {
             }
             // F13: the legal-action differential at every decision (`legal_probe.rs`); its
             // report is written to `legal.txt` under `--out`.
-            "--legal" | "--legal-oracle" | "--legal-timing" => {
+            "--legal" | "--legal-oracle" | "--legal-timing" | "--legal-dialog" => {
                 ffb_fast_bridge::legal_probe::enable();
+                // The dialog audit (live games): off-dialog codes and answers per step.
+                if args[i] == "--legal-dialog" {
+                    ffb_fast_bridge::legal_probe::enable_dialog();
+                }
                 if args[i] == "--legal-oracle" {
                     ffb_fast_bridge::legal_probe::enable_oracle();
                 }

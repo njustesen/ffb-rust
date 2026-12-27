@@ -622,6 +622,42 @@ fn divers(pos: &Position, center: Coord, columns: (i8, i8)) -> [i16; 2] {
     n
 }
 
+/// The players the open catch choice offers (the engine's PlayerChoice of the diving catch):
+/// `Some(set of slots)` while the step waits in ASK_ACTIVE / ASK_PASSIVE: the asked team's
+/// divers next to the ball (bomb) and the player under it when he is theirs; `None` at its
+/// other waits. Read by the legal list.
+pub(crate) fn choice_candidates(pos: &Position, e: &Entry) -> Option<u64> {
+    let step_phase = e.p[PHASE] & PHASE_MASK;
+    if step_phase != phase::ASK_ACTIVE && step_phase != phase::ASK_PASSIVE {
+        return None;
+    }
+    let home = if step_phase == phase::ASK_ACTIVE { pos.g.home_playing } else { !pos.g.home_playing };
+    let ball = if is_bomb_mode(e.p[MODE]) { pos.g.bomb } else { pos.g.ball };
+    let mut set = 0u64;
+    if ball.is_none() {
+        return Some(set);
+    }
+    let columns = scatter_columns(pos);
+    for c in ball.neighbours() {
+        if !in_bounds(columns, c) {
+            continue;
+        }
+        let o = pos.board.player_at(c);
+        if o != NO_SLOT
+            && is_home_slot(o) == home
+            && pos.players[o as usize].has_prop(prop::CAN_ATTEMPT_CATCH_IN_ADJACENT_SQUARES)
+            && pos.board.state(o).is_some_and(|s| s.is_standing() && !s.is_distracted())
+        {
+            set |= 1 << o;
+        }
+    }
+    let direct = pos.board.player_at(ball);
+    if direct != NO_SLOT && is_home_slot(direct) == home {
+        set |= 1 << direct;
+    }
+    Some(set)
+}
+
 /// What `ask_for_diving_catch` leaves the step with.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Ask {

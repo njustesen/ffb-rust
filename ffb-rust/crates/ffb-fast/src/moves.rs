@@ -234,26 +234,45 @@ fn has_eligible_tackler(pos: &Position, from: Coord, to: Coord, tackle: Prop) ->
         return false;
     }
     for c in from.neighbours() {
-        if !c.is_on_pitch() {
-            continue;
+        if c.is_on_pitch() && is_eligible_tackler(pos, a, c, to, leaving_only, tackle) {
+            return true;
         }
-        let s = pos.board.player_at(c);
-        if s == NO_SLOT || is_home_slot(s) == is_home_slot(a) {
-            continue;
-        }
-        let Some(st) = pos.board.state(s) else { continue };
-        if !st.has_tacklezones() || !pos.players[s as usize].has_prop(tackle) {
-            continue;
-        }
-        if s == pos.g.thrower || (pos.g.turn_mode == TurnMode::DumpOff && s == pos.g.defender) {
-            continue;
-        }
-        if st.is_pinned() || (leaving_only && c.is_adjacent(to)) {
-            continue;
-        }
-        return true;
     }
     false
+}
+
+/// Whether the player on `c` (a square next to the square left) is one of
+/// `find_eligible_diving_tacklers` for the mover `a`: see [`has_eligible_diving_tackler`].
+fn is_eligible_tackler(pos: &Position, a: Slot, c: Coord, to: Coord, leaving_only: bool, tackle: Prop) -> bool {
+    let s = pos.board.player_at(c);
+    if s == NO_SLOT || is_home_slot(s) == is_home_slot(a) {
+        return false;
+    }
+    let Some(st) = pos.board.state(s) else { return false };
+    if !st.has_tacklezones() || !pos.players[s as usize].has_prop(tackle) {
+        return false;
+    }
+    if s == pos.g.thrower || (pos.g.turn_mode == TurnMode::DumpOff && s == pos.g.defender) {
+        return false;
+    }
+    !(st.is_pinned() || (leaving_only && c.is_adjacent(to)))
+}
+
+/// The players of `find_eligible_diving_tacklers(game, from, to, ..)` as a set of slots: the
+/// players the Diving Tackle PlayerChoice offers (read by the legal list).
+pub fn eligible_diving_tacklers(pos: &Position, from: Coord, to: Coord) -> u64 {
+    let a = pos.acting.slot;
+    let mut set = 0u64;
+    if a == NO_SLOT {
+        return set;
+    }
+    let leaving_only = pos.g.options & opt::DIVING_TACKLE_LEAVING_TZ_ONLY != 0;
+    for c in from.neighbours() {
+        if c.is_on_pitch() && is_eligible_tackler(pos, a, c, to, leaving_only, prop::CAN_ATTEMPT_TO_TACKLE_DODGING_PLAYER) {
+            set |= 1 << pos.board.player_at(c);
+        }
+    }
+    set
 }
 
 /// bb2025 `AgilityMechanic.minimumRollDodgePreview` for the acting player stepping `from` →

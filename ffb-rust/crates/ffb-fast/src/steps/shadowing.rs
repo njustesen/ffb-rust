@@ -74,6 +74,25 @@ pub(crate) fn failed_roll_stands(pos: &Position, shadower: Slot) -> bool {
         && team_offer_any(pos, shadower) == Offer::None
 }
 
+/// Whether `s`, a player next to the square left, is one the Shadowing question offers for the
+/// mover `slot`: an opposing player with tackle zones able to move, with Shadowing, not the
+/// thrower (nor, during a dump-off, the defender), with movement left to shadow with. The
+/// eligible players of the engine's `PlayerChoice` (also read by the legal list).
+pub(crate) fn is_shadower(pos: &Position, slot: Slot, s: Slot) -> bool {
+    if s == NO_SLOT || slot == NO_SLOT || is_home_slot(s) == is_home_slot(slot) {
+        return false;
+    }
+    let able = pos.board.state(s).is_some_and(|st| st.has_tacklezones() && st.is_able_to_move());
+    if !able || !pos.players[s as usize].has_skill(SkillId::Shadowing) {
+        return false;
+    }
+    if s == pos.g.thrower || (pos.g.turn_mode == TurnMode::DumpOff && s == pos.g.defender) {
+        return false;
+    }
+    // Once per point of movement: `movement_with_modifiers() > shadowing_count`.
+    pos.ma(s) as i32 > pos.shadowing_count(s) as i32
+}
+
 /// `handle_command`: the answer to the Shadowing question (`PlayerChoice` of mode SHADOWING),
 /// then the hook again with `using_shadowing` answered.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
@@ -138,28 +157,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         // `find_adjacent_opposing_players_with_skill(.., SHADOWING, true)`, less the thrower
         // and, during a dump-off, the acting player and the defender.
         let from = word_sq(e.p[FROM]);
-        let dump_off = pos.g.turn_mode == TurnMode::DumpOff;
         for c in from.neighbours() {
-            if !c.is_on_pitch() {
-                continue;
+            if c.is_on_pitch() && is_shadower(pos, slot, pos.board.player_at(c)) {
+                // A shadower: the question to the other coach.
+                return Flow::Continue;
             }
-            let s = pos.board.player_at(c);
-            if s == NO_SLOT || is_home_slot(s) == is_home_slot(slot) {
-                continue;
-            }
-            let able = pos.board.state(s).is_some_and(|st| st.has_tacklezones() && st.is_able_to_move());
-            if !able || !pos.players[s as usize].has_skill(SkillId::Shadowing) {
-                continue;
-            }
-            if s == pos.g.thrower || (dump_off && s == pos.g.defender) {
-                continue;
-            }
-            // Once per point of movement: `movement_with_modifiers() > shadowing_count`.
-            if pos.ma(s) as i32 <= pos.shadowing_count(s) as i32 {
-                continue;
-            }
-            // A shadower: the question to the other coach.
-            return Flow::Continue;
         }
         e.phase |= NOT_USED;
     }

@@ -327,6 +327,12 @@ fn fail_pick_up(e: &Entry, fx: &mut Fx, prevent_pickup: bool) -> Flow {
     }
 }
 
+/// Whether the step waits at the re-roll offer of a failed pick-up (not at the pick-up choice).
+/// Read by the legal list.
+pub(crate) fn re_roll_wait(e: &Entry) -> bool {
+    e.p[STATE] & AWAITING != 0 && reroll::action_of(e.p[STATE], RR_SHIFT) == action::PICK_UP
+}
+
 /// `handle_command_1121`: the answer to the re-roll prompt.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     // CLIENT_PICK_UP_CHOICE sets `attemptPickUp`; the step runs again (a recorded source stays).

@@ -83,6 +83,17 @@ fn holder_offer(pos: &Position, holder: Slot) -> Offer {
     reroll::other_offer(pos, holder)
 }
 
+/// Whether `s`, a player next to the square left, is one the Tentacles question offers for the
+/// mover `slot`: an opposing player with tackle zones and Tentacles. The eligible players of
+/// the engine's `PlayerChoice` (also read by the legal list).
+pub(crate) fn is_holder(pos: &crate::state::Position, slot: Slot, s: Slot) -> bool {
+    s != NO_SLOT
+        && slot != NO_SLOT
+        && is_home_slot(s) != is_home_slot(slot)
+        && pos.board.state(s).is_some_and(|st| st.has_tacklezones())
+        && pos.players[s as usize].has_skill(SkillId::Tentacles)
+}
+
 /// `handle_command`: the answer to the Tentacles question (`PlayerChoice` of mode TENTACLES) or
 /// to the re-roll offer, then the hook with `using_tentacles` answered.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
@@ -199,15 +210,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
             // `find_adjacent_opposing_players_with_skill(.., TENTACLES, false)`
             let from = crate::steps::word_sq(e.p[FROM]);
             for c in from.neighbours() {
-                if !c.is_on_pitch() {
-                    continue;
-                }
-                let s = pos.board.player_at(c);
-                if s != NO_SLOT
-                    && is_home_slot(s) != is_home_slot(slot)
-                    && pos.board.state(s).is_some_and(|st| st.has_tacklezones())
-                    && pos.players[s as usize].has_skill(SkillId::Tentacles)
-                {
+                if c.is_on_pitch() && is_holder(pos, slot, pos.board.player_at(c)) {
                     // The question to the other coach.
                     return Flow::Continue;
                 }

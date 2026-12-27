@@ -394,7 +394,7 @@ pub(crate) fn is_blitzing(a: Option<PlayerAction>) -> bool {
 
 /// What `execute_step` comes to with an empty stack of pushes and a starting square.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Outcome {
+pub enum Outcome {
     Unported,
     /// The Stand Firm question is open.
     AskStandFirm,
@@ -420,7 +420,7 @@ enum Outcome {
 /// The hooks of `execute_step` for the player on the starting square (the game's defender, or
 /// the player a chain push reaches): Take Root and Monstrous Mouth (priority 1), Stand Firm
 /// (2), Side Step (4), Grab (5). The answer maps are updated as the hooks update them.
-fn hooks(pos: &Position, e: &mut Entry) -> Outcome {
+pub fn hooks(pos: &Position, e: &mut Entry) -> Outcome {
     let word = e.p[STARTING_SQUARE];
     if word == 0 {
         return Outcome::Unported;

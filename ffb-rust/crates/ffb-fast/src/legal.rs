@@ -1610,6 +1610,56 @@ fn new_skills(seen: &mut SkillSet, skills: &SkillSet) -> SkillBits {
     SkillBits(new, 0)
 }
 
+/// The players the blitz target dialog lets the client name (`SelectBlitzTargetLogicModule`):
+/// the acting player (ends the move) and the opposing players on the pitch who can be blocked
+/// (`BlockLogicExtension.isValidBlitzTarget`). The client's further condition, a path to the
+/// target, is not checked (an unreachable target makes the blitz end without a block).
+fn blitz_targets(pos: &Position) -> u64 {
+    let slot = pos.acting.slot;
+    if slot == NO_SLOT || slot as usize >= SLOTS {
+        return 0;
+    }
+    let mut mask = 1u64 << slot;
+    for t in 0..SLOTS as u8 {
+        if is_home_slot(t) != is_home_slot(slot) && on_pitch(pos, t) && pos.board.state(t).is_some_and(|s| s.can_be_blocked()) {
+            mask |= 1 << t;
+        }
+    }
+    mask
+}
+
+/// The players StepMoveDodge's Arm Bar choice lists (`fail_dodge`): the opponents of the dodger
+/// next to the square left, with tackle zones, able to move, with the Arm Bar property, not the
+/// thrower; none once the choice is made. Bit `slot` of the mask.
+fn arm_bar_players(pos: &Position, e: &crate::stack::Entry) -> u64 {
+    use crate::steps::move_dodge::{ARM_BAR_CHOICE, ARM_BAR_MASK, FROM, ROLL};
+    let slot = pos.acting.slot;
+    if slot == NO_SLOT || e.p[ROLL] & (ARM_BAR_CHOICE | ARM_BAR_MASK) != 0 || e.p[FROM] == 0 {
+        return 0;
+    }
+    let from = crate::steps::word_sq(e.p[FROM]);
+    if from.is_none() {
+        return 0;
+    }
+    let opp_home = !is_home_slot(slot);
+    let mut mask = 0u64;
+    for c in from.neighbours() {
+        if !c.is_on_pitch() {
+            continue;
+        }
+        let s = pos.board.player_at(c);
+        if s != NO_SLOT
+            && is_home_slot(s) == opp_home
+            && s != pos.g.thrower
+            && pos.board.state(s).is_some_and(|st| st.has_tacklezones() && st.is_able_to_move())
+            && pos.players[s as usize].has_prop(prop::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_DODGE)
+        {
+            mask |= 1 << s;
+        }
+    }
+    mask
+}
+
 /// `UseSkill { Fumblerooskie, true }` changes the position (`init_moving::fumblerooskie`): a
 /// moving action, the ball held by the acting player, not dropped yet.
 fn fumblerooskie_drops(pos: &Position) -> bool {
@@ -1767,6 +1817,20 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 }
             }
         }
+        // StepPushback (the dialog rule): with a Stand Firm, Side Step or Grab question open
+        // (`pushback::hooks` asks) the wait is that skill's dialog, USE_SKILL only (a PUSH_TO
+        // there skips the question and pushes to the square named); else the push squares.
+        StepId::Pushback if {
+            let mut probe = *e;
+            use crate::steps::pushback::{hooks, Outcome};
+            matches!(hooks(&ctx.pos, &mut probe), Outcome::AskStandFirm | Outcome::AskSideStep | Outcome::AskGrab)
+        } => {
+            if direct {
+                l.skill_uses_by(|_, _| true);
+            } else {
+                l.skill_uses();
+            }
+        }
         StepId::Pushback => {
             l.squares_near(act::PUSH_TO, acting_at, 3);
             // A long chain: the player the coming push moves can stand three squares away,
@@ -1792,11 +1856,17 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 l.skill_uses();
             }
         }
+        // StepFollowup (the dialog rule): while the defender's Fend or Taunt question is open
+        // (`prompt::followup_question`, the decider's test) the wait is that skill's dialog,
+        // USE_SKILL only (a FOLLOWUP there would be the defender's coach choosing the
+        // attacker's follow-up); else the attacker's follow-up dialog, FOLLOWUP only (a USE_SKILL
+        // there files an answer for a question nobody asked).
         StepId::Followup => {
-            l.yes_no(act::FOLLOWUP);
-            // `followup::command` reads the skill of USE_SKILL only for Fend and Taunt: the
-            // answers naming another skill share one trial each.
-            if direct {
+            if !prompt::followup_question(&ctx.pos, e) {
+                l.yes_no(act::FOLLOWUP);
+            } else if direct {
+                // `followup::command` reads the skill of USE_SKILL only for Fend and Taunt: the
+                // answers naming another skill share one trial each.
                 l.skill_uses_by(|s, _| !matches!(s, SkillId::Fend | SkillId::Taunt));
             } else {
                 l.skill_uses();
@@ -1819,7 +1889,18 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             }
         }
         StepId::Kickoff => l.squares(act::KICK_BALL),
-        StepId::Touchback => l.players(act::TOUCHBACK),
+        // StepTouchback (the dialog rule): the receiving coach clicks one of his players on the
+        // pitch with tackle zones (`TouchbackLogicModule`), not an opponent or a fallen player.
+        StepId::Touchback => {
+            for slot in 0..SLOTS as u8 {
+                if on_pitch(&ctx.pos, slot)
+                    && is_home_slot(slot) != ctx.pos.g.home_playing
+                    && ctx.pos.board.state(slot).is_some_and(|s| s.has_tacklezones())
+                {
+                    l.try_kind(act::TOUCHBACK, slot as i16, 0);
+                }
+            }
+        }
         StepId::CoinChoice => l.yes_no(act::COIN_CHOICE),
         StepId::ReceiveChoice => l.yes_no(act::RECEIVE_CHOICE),
         // StepInitFouling takes END_TURN and END_PLAYER_ACTION only (`init_fouling::command`;
@@ -1841,11 +1922,31 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                     l.skip(Action::new(act::BLOCK, slot as i16, 0));
                 }
             }
-            l.players(act::SELECT_PLAYER);
+            // The dialog rule: the client sends the target for the acting player himself (the
+            // end of the move) or a valid blitz target (`SelectBlitzTargetLogicModule`), not for
+            // a team-mate or a fallen opponent.
+            let targets = blitz_targets(&ctx.pos);
+            for slot in 0..SLOTS as u8 {
+                if targets & 1 << slot != 0 {
+                    l.try_kind(act::SELECT_PLAYER, slot as i16, 0);
+                }
+            }
             l.skip(Action::new(act::SELECT_NONE, 0, 0));
             l.skip(Action::new(act::END_PLAYER_ACTION, 0, 0));
             l.try_kind(act::END_TURN, 0, 0);
             l.skill_uses_by(|_, answer| answer == 0);
+        }
+        StepId::SelectBlitzTarget => {
+            l.players(act::BLOCK);
+            let targets = blitz_targets(&ctx.pos);
+            for slot in 0..SLOTS as u8 {
+                if targets & 1 << slot != 0 {
+                    l.try_kind(act::SELECT_PLAYER, slot as i16, 0);
+                }
+            }
+            l.try_kind(act::SELECT_NONE, 0, 0);
+            l.ends();
+            l.skill_uses();
         }
         // StepInitBlocking (`init_blocking::command`): BLOCK names the defender (the acting
         // player himself is turned away), the ends set their flags; SELECT_PLAYER and USE_SKILL
@@ -1880,7 +1981,7 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 }
             }
         }
-        StepId::SelectBlitzTarget | StepId::InitBlocking | StepId::InitFouling => {
+        StepId::InitBlocking | StepId::InitFouling => {
             l.players(act::BLOCK);
             l.players(act::SELECT_PLAYER);
             l.try_kind(act::SELECT_NONE, 0, 0);
@@ -2027,13 +2128,23 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             l.rerolls();
         }
         StepId::PickUp => {
-            l.yes_no(act::PICK_UP_CHOICE);
+            // The dialog rule: at the re-roll offer of a failed pick-up the re-roll answers
+            // only (the step takes a pick-up choice there too, but no dialog offers it).
+            if !crate::steps::pick_up::re_roll_wait(e) {
+                l.yes_no(act::PICK_UP_CHOICE);
+            }
             l.rerolls();
         }
         StepId::Trickster => {
-            l.squares_near(act::TRICKSTER_MOVE, acting_at, 3);
-            l.yes_no(act::PICK_UP_CHOICE);
-            if direct {
+            // The dialog rule: three dialogs, told apart by the step's own words (the step
+            // takes the other answers at each, as the engine does, but no dialog offers them).
+            use crate::steps::trickster::{wait, WAIT_PICK_UP, WAIT_SQUARE};
+            let w = wait(e);
+            if w == WAIT_SQUARE {
+                l.squares_near(act::TRICKSTER_MOVE, acting_at, 3);
+            } else if w == WAIT_PICK_UP {
+                l.yes_no(act::PICK_UP_CHOICE);
+            } else if direct {
                 // `trickster::command` reads USE_SKILL's answer, not the skill it names: one
                 // trial per answer stands for every skill (the oracle tries each).
                 l.skill_uses_any_name();
@@ -2051,8 +2162,16 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             l.rerolls();
         }
         StepId::PlaceBall => {
-            l.squares(act::PLACE_BALL_SQUARE);
-            l.skill_uses_all();
+            // The dialog rule: the Safe Pair of Hands question (ASK) is a skill dialog, the
+            // square choice (SELECT) the square dialog; the step reads its phase word.
+            use crate::steps::place_ball::{ASK, PHASE, SELECT};
+            let phase = e.p[PHASE];
+            if phase != ASK {
+                l.squares(act::PLACE_BALL_SQUARE);
+            }
+            if phase != SELECT {
+                l.skill_uses_all();
+            }
         }
         StepId::RaidingParty => {
             l.squares(act::RAIDING_PARTY_TARGET);
@@ -2070,9 +2189,20 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             l.rerolls();
         }
         StepId::AnimalSavagery => {
-            l.players(act::SAVAGERY_TARGET);
-            l.skill_uses();
-            l.rerolls();
+            // The dialog rule: while the step holds a target list (the engine's PlayerChoice
+            // of mode ANIMAL_SAVAGERY) its targets only; at its other waits (the re-roll
+            // offer, the Primal Savagery question) the re-roll and skill answers, no target
+            // (the step would take one, as the engine does, but no dialog offers it).
+            if let Some(targets) = crate::steps::animal_savagery::choice_targets(&ctx.pos, e) {
+                for slot in 0..SLOTS as u8 {
+                    if targets >> slot & 1 != 0 {
+                        l.try_kind(act::SAVAGERY_TARGET, slot as i16, 0);
+                    }
+                }
+            } else {
+                l.skill_uses();
+                l.rerolls();
+            }
         }
         // The purchases (an iterator in the design, L10): not enumerated.
         StepId::Setup => {
@@ -2164,13 +2294,81 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         // The Tentacles player's re-roll offer after a failed roll (`tentacles::offer_waiting`):
         // the re-roll answers only (the dialog names the Tentacles player, the game's defender).
         StepId::Tentacles if crate::steps::tentacles::offer_waiting(e) => l.rerolls(),
+        StepId::CatchScatterThrowIn if crate::steps::catch_scatter_throw_in::choice_candidates(&ctx.pos, e).is_some() => {
+            // The dialog rule: the open catch choice (the engine's PlayerChoice of the diving
+            // catch) offers the asked team's candidates or nobody.
+            let set = crate::steps::catch_scatter_throw_in::choice_candidates(&ctx.pos, e).unwrap_or(0);
+            l.try_kind(act::SELECT_NONE, 0, 0);
+            for slot in 0..SLOTS as u8 {
+                if set >> slot & 1 != 0 {
+                    l.try_kind(act::SELECT_PLAYER, slot as i16, 0);
+                }
+            }
+        }
+        StepId::SteadyFooting => {
+            // The dialog rule: with the re-roll offer open (the re-rolled action STEADY_FOOTING
+            // and the team re-roll recorded) the re-roll dialog: the re-roll answers only; else
+            // the skill-use question.
+            use crate::steps::steady_footing::{ANSWER, RR_ACTION, RR_SOURCE};
+            let w = e.p[ANSWER];
+            l.rerolls();
+            if !(w & RR_ACTION != 0 && w & RR_SOURCE != 0) {
+                l.skill_uses();
+            }
+        }
+        StepId::EndBlocking => {
+            // As every other wait, but the player answer (the Pile Driver choice) names a
+            // knocked-down player only, as the engine's PlayerChoice of mode PILE_DRIVER does.
+            l.rerolls();
+            l.skill_uses();
+            let set = crate::steps::end_blocking::pile_driver_candidates(e);
+            for slot in 0..SLOTS as u8 {
+                if set >> slot & 1 != 0 {
+                    l.try_kind(act::SELECT_PLAYER, slot as i16, 0);
+                }
+            }
+            l.try_kind(act::SELECT_NONE, 0, 0);
+            l.ends();
+        }
+        StepId::DivingTackle => {
+            // The dialog rule: the engine's PlayerChoice of mode DIVING_TACKLE offers the
+            // eligible diving tacklers (`find_eligible_diving_tacklers`) or nobody.
+            use crate::steps::diving_tackle::{FROM, TO};
+            l.try_kind(act::SELECT_NONE, 0, 0);
+            if e.p[FROM] != 0 {
+                let from = crate::steps::word_sq(e.p[FROM]);
+                let to = if e.p[TO] == 0 { from } else { crate::steps::word_sq(e.p[TO]) };
+                let set = crate::moves::eligible_diving_tacklers(&ctx.pos, from, to);
+                for slot in 0..SLOTS as u8 {
+                    if set >> slot & 1 != 0 {
+                        l.try_kind(act::SELECT_PLAYER, slot as i16, 0);
+                    }
+                }
+            }
+        }
         StepId::Shadowing | StepId::Tentacles => {
             // The player choice (SHADOW_CHOICE, `b` 0 Shadowing, 1 Tentacles): nobody or a
-            // player of the other team next to the square left.
-            let b = (step == StepId::Tentacles) as i16;
+            // player of the other team next to the square left. The dialog rule: only the
+            // players the engine's PlayerChoice offers (the steps' own search; the step takes
+            // any player, as the engine does). The oracle keeps the same filter (a dialog rule,
+            // not a direct-list shortcut).
+            let tentacles = step == StepId::Tentacles;
+            let b = tentacles as i16;
             l.try_kind(act::SHADOW_CHOICE, crate::steps::NO_PLAYER, b);
+            let from_word = if tentacles { e.p[crate::steps::tentacles::FROM] } else { e.p[crate::steps::shadowing::FROM] };
+            let from = crate::steps::word_sq(from_word);
             for slot in 0..SLOTS as u8 {
-                if on_pitch(&ctx.pos, slot) && acting != NO_SLOT && is_home_slot(slot) != is_home_slot(acting) {
+                if !(on_pitch(&ctx.pos, slot) && acting != NO_SLOT && is_home_slot(slot) != is_home_slot(acting)) {
+                    continue;
+                }
+                let offered = from_word != 0
+                    && ctx.pos.board.coord(slot).is_adjacent(from)
+                    && if tentacles {
+                        crate::steps::tentacles::is_holder(&ctx.pos, acting, slot)
+                    } else {
+                        crate::steps::shadowing::is_shadower(&ctx.pos, acting, slot)
+                    };
+                if offered {
                     l.try_kind(act::SHADOW_CHOICE, slot as i16, b);
                 }
             }
@@ -2389,14 +2587,14 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             }
         }
         StepId::Bribes => {
-            // The argue / bribe answers naming nobody or one player (`slot + 1`).
-            for kind in [act::ARGUE_THE_CALL, act::USE_BRIBE] {
-                l.try_kind(kind, 0, 0);
-                for slot in 0..SLOTS as i16 {
-                    if ctx.pos.board.state(slot as u8).is_some() {
-                        l.try_kind(kind, slot + 1, 0);
-                    }
-                }
+            // The argue / bribe answers naming nobody or the fouler (`slot + 1`). The dialog
+            // rule: the argue question while the argue is unanswered, else the bribe question
+            // (the step takes either answer at either wait, as the engine does); the dialog
+            // names the fouler only (any other player is the step's "no", which 0 is).
+            let kind = if crate::steps::bribes::state_of(e).argue_choice.is_none() { act::ARGUE_THE_CALL } else { act::USE_BRIBE };
+            l.try_kind(kind, 0, 0);
+            if acting != NO_SLOT {
+                l.try_kind(kind, acting as i16 + 1, 0);
             }
         }
         // The Kick question of the kick-off scatter (before the roll, StepKickoffScatterRoll;
@@ -2566,12 +2764,12 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         // StepRightStuff: the default answers and the skill re-rolls of the thrown player, whom
         // `about` does not name (Halfling Luck, star slice); his skill uses of the skills that
         // scatter him in a single direction (Swoop: USE_SKILL makes it the re-roll's source).
+        // (The dialog rule: the ends, SELECT_PLAYER and SELECT_NONE are gone; at the landing
+        // re-roll offer they were the recorded re-roll again. The thrown player's single-die
+        // skill and USE_SKILL, Swoop included, are real answers and stay listed.)
         StepId::RightStuff => {
             l.rerolls();
             l.skill_uses();
-            l.players(act::SELECT_PLAYER);
-            l.try_kind(act::SELECT_NONE, 0, 0);
-            l.ends();
             let w = e.p[crate::steps::right_stuff::THROWN];
             if w > 0 && ((w - 1) as usize) < SLOTS {
                 let mut seen = SkillSet([0; 4]);
@@ -2587,6 +2785,67 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                         l.try_kind(act::USE_SKILL, 1, s as i16);
                     }
                 }
+            }
+        }
+        // StepPass (the dialog rule): three waits. The team re-roll offer (the re-rolled
+        // action PASS with a source recorded) is the re-roll dialog: the re-roll answers only.
+        // The Pass skill question (`pass_skill_offer`, no re-rolled action yet) and the Safe
+        // Pass question are skill dialogs: USE_SKILL only (a re-roll answer there would decline
+        // or use a re-roll nobody offered). StepHailMaryPass has the same three waits.
+        StepId::Pass | StepId::HailMaryPass => {
+            use crate::reroll::{action, action_of, source, source_of};
+            let rr = if e.step == StepId::Pass {
+                e.p[crate::steps::pass_steps::pass::RR]
+            } else {
+                e.p[crate::steps::pass_steps::hail_mary_pass::RR]
+            };
+            if action_of(rr, 0) == action::PASS && source_of(rr, 0) != source::NONE {
+                l.rerolls();
+            } else {
+                l.skill_uses();
+            }
+        }
+        // The steps whose one wait is the re-roll dialog (DialogReRollProperties: decline, the
+        // sources it lists): the re-roll answers only. Their commands treat any other command
+        // as the use of the recorded source (`_ => execute_step`), so the ends, a player or a
+        // skill answer were duplicates of the re-roll no dialog sends. StepGoForIt's dialog
+        // lists the skill that ignores the rush modifiers too (USE_SKILL of that skill).
+        StepId::GoForIt | StepId::BreatheFire | StepId::HypnoticGaze | StepId::PuntDirection | StepId::PuntDistance | StepId::Dauntless => {
+            l.rerolls();
+            if e.step == StepId::GoForIt && acting != NO_SLOT && (acting as usize) < SLOTS {
+                for s in SkillBits(*ctx.pos.players[acting as usize].skills(), 0) {
+                    if crate::props::skill_props(s).has(prop::CAN_CHOOSE_TO_IGNORE_RUSH_MODIFIER_AFTER_ROLL) {
+                        l.try_kind(act::USE_SKILL, 0, s as i16);
+                        l.try_kind(act::USE_SKILL, 1, s as i16);
+                    }
+                }
+            }
+        }
+        // StepMoveDodge (the dialog rule): the re-roll dialog (DialogReRollProperties: decline,
+        // accept) and, with two or more opposing Arm Bar players next to the square left, the
+        // other coach's ARM_BAR player choice (DialogPlayerChoice of those players, at most one,
+        // none allowed). The step takes either answer at either wait (a SELECT_NONE at the
+        // offer declines it and cancels the Arm Bar; SELECT_PLAYER names anybody): only the
+        // dialog's answers are listed. Where the payload cannot tell a declined offer's Arm Bar
+        // wait from the offer (`prompt::arm_bar_wait` false), the list holds both dialogs'
+        // answers (`docs/fast/SEARCH_API.md`, Known gaps).
+        StepId::MoveDodge => {
+            let arm_bar = arm_bar_players(&ctx.pos, e);
+            let choice = arm_bar.count_ones() >= 2;
+            let only_choice = choice && prompt::arm_bar_wait(&ctx.pos, e);
+            if !only_choice {
+                l.rerolls();
+            }
+            if choice {
+                for slot in 0..SLOTS as u8 {
+                    if arm_bar & 1 << slot != 0 {
+                        l.try_kind(act::SELECT_PLAYER, slot as i16, 0);
+                    }
+                }
+                // The empty choice is the Arm Bar dialog's "nobody"; at the ambiguous wait it
+                // stays listed, since the agents give it there when the wait is the choice
+                // (skill set: 5 answers).
+                l.try_kind(act::SELECT_NONE, 0, 0);
             }
         }
         // The re-roll and skill-use prompts and every other waiting step: the answers their
@@ -2818,6 +3077,15 @@ mod tests {
         buf.as_slice().iter().map(|&c| decode(c, &buf)).collect()
     }
 
+    /// The trial oracle's list at `m`.
+    fn oracle_list(m: &Machine<Action>, ctx: &Ctx<SeededDice>) -> Vec<Action> {
+        let mut buf = Box::new(LegalBuf::new());
+        let mut s = Box::new(Scratch::new());
+        s.oracle = true;
+        assert_eq!(legal(m, ctx, &mut buf, &mut s), Status::Listed);
+        buf.as_slice().iter().map(|&c| decode(c, &buf)).collect()
+    }
+
     /// A player holding a Wisdom of the White Dwarf enhancement while nobody acts: a MOVE given
     /// up at once takes it away (`cleanup_granted_skills_on_deselect`), so it is listed; without
     /// the enhancement it changes nothing and is not (round 5, star slice).
@@ -2843,6 +3111,401 @@ mod tests {
         assert!(list.contains(&move_0));
         // The bare keg does not deselect him: it changes nothing and is not listed.
         assert!(!list.contains(&Action::new(act::ACTIVATE, 0, PlayerAction::ThrowKeg as i16)));
+    }
+
+    /// StepMoveDodge, the dialog rule: a failed dodge away from two opposing Arm Bar players.
+    /// With a team re-roll open the wait is the re-roll dialog (or, after a decline, the Arm
+    /// Bar choice the payload cannot tell from it): the re-roll answers, the two Arm Bar
+    /// players and nobody (the choice's answers), never anybody else. With no re-roll open the
+    /// wait is the Arm Bar choice alone: the two players and nobody, no re-roll answer. One
+    /// Arm Bar player: no choice, the re-roll answers only.
+    #[test]
+    fn a_failed_dodge_lists_the_dialogs_answers_only() {
+        use crate::props::PropSet;
+        use crate::pstate::{PState, BIT_ACTIVE, STANDING};
+        use crate::steps::move_dodge;
+        let base = |arm_bars: &[(u8, Coord)], re_roll: bool| {
+            let mut pos = Position::blank();
+            pos.g.home_playing = true;
+            pos.board.set_coord(3, Coord::new(6, 5));
+            pos.board.set_state(3, PState(STANDING | BIT_ACTIVE));
+            pos.players[3] = crate::state::PlayerData::new([6, 3, 3, 4, 9], SkillSet([0; 4]), PropSet::EMPTY);
+            pos.acting.slot = 3;
+            pos.acting.action = Some(PlayerAction::Move);
+            pos.acting.set_flag(crate::state::ap::DODGING, true);
+            if re_roll {
+                pos.turn[0].rerolls = 1;
+            } else {
+                pos.active_turn().set_flag(crate::state::td::REROLL_USED, true);
+            }
+            // A player of the other team next to the square left without Arm Bar.
+            pos.board.set_coord(45, Coord::new(5, 6));
+            pos.board.set_state(45, PState(STANDING | BIT_ACTIVE));
+            for &(slot, at) in arm_bars {
+                let mut skills = SkillSet([0; 4]);
+                skills.insert(SkillId::ArmBar);
+                pos.board.set_coord(slot, at);
+                pos.board.set_state(slot, PState(STANDING | BIT_ACTIVE));
+                pos.players[slot as usize] = crate::state::PlayerData::new([6, 3, 3, 4, 9], skills, PropSet::EMPTY);
+            }
+            let mut e = Entry::new(StepId::MoveDodge);
+            for (key, v) in [
+                (crate::enums::ParamKey::GotoLabelOnFailure, crate::enums::Label::STEADY_FOOTING as i32),
+                (crate::enums::ParamKey::CoordinateFrom, Coord::new(5, 5).pack() as i32),
+                (crate::enums::ParamKey::CoordinateTo, Coord::new(6, 5).pack() as i32),
+            ] {
+                move_dodge::set_param(&mut e, &crate::machine::Param { key, v });
+            }
+            // A seed whose dodge fails: the step waits.
+            (1..400u64)
+                .find_map(|seed| {
+                    let mut c = Ctx { pos, dice: SeededDice::new(seed), path: crate::geom::Path::EMPTY };
+                    let mut e2 = e;
+                    let mut fx = Box::new(Fx::new());
+                    (move_dodge::start(&mut c, &mut e2, &mut fx) == crate::machine::Flow::Continue).then(|| (Machine::at_decision(Stack::new(), e2), c))
+                })
+                .expect("a failed dodge that waits")
+        };
+        let two = [(40u8, Coord::new(4, 5)), (41, Coord::new(4, 4))];
+        let kinds = |l: &[Action], k: u8| l.iter().filter(|a| a.kind == k).count();
+        let sel = |l: &[Action], s: i16| l.contains(&Action::new(act::SELECT_PLAYER, s, 0));
+        // The re-roll offer (or a declined offer's Arm Bar choice).
+        let (m, ctx) = base(&two, true);
+        assert!(!prompt::arm_bar_wait(&ctx.pos, m.current().unwrap()));
+        let l = listed(&m, &ctx);
+        // (The decline is not listed: it leads to the Arm Bar wait, whose payload is the
+        // offer's, so the trial sees no change.)
+        assert!(l.contains(&Action::new(act::USE_RE_ROLL, 0, 0)), "{l:?}");
+        assert!(sel(&l, 40) && sel(&l, 41), "{l:?}");
+        assert_eq!(kinds(&l, act::SELECT_PLAYER), 2, "{l:?}");
+        assert_eq!(kinds(&l, act::SELECT_NONE), 1, "{l:?}");
+        // The Arm Bar choice alone.
+        let (m, ctx) = base(&two, false);
+        assert!(prompt::arm_bar_wait(&ctx.pos, m.current().unwrap()));
+        let l = listed(&m, &ctx);
+        assert!(sel(&l, 40) && sel(&l, 41) && l.contains(&Action::new(act::SELECT_NONE, 0, 0)), "{l:?}");
+        assert_eq!(kinds(&l, act::SELECT_PLAYER), 2, "{l:?}");
+        assert_eq!(kinds(&l, act::DECLINE_RE_ROLL) + kinds(&l, act::USE_RE_ROLL), 0, "{l:?}");
+        // One Arm Bar player: the re-roll dialog only.
+        let (m, ctx) = base(&two[..1], true);
+        let l = listed(&m, &ctx);
+        assert!(l.iter().all(|a| matches!(a.kind, act::DECLINE_RE_ROLL | act::USE_RE_ROLL)) && !l.is_empty(), "{l:?}");
+    }
+
+    /// StepPushback, the dialog rule: with the defender's Stand Firm question open the list is
+    /// the skill answers only (a PUSH_TO there would skip the question); once declined, the
+    /// push squares (and no skill answer).
+    #[test]
+    fn a_push_with_the_stand_firm_question_open_lists_the_answers_only() {
+        use crate::geom::Dir;
+        use crate::machine::{Fx, Param};
+        use crate::pstate::{PState, BIT_ACTIVE, MOVING, STANDING};
+        use crate::steps::pushback;
+        let mut pos = Position::blank();
+        pos.g.home_playing = true;
+        pos.acting.slot = 1;
+        pos.acting.action = Some(PlayerAction::Block);
+        pos.g.defender = 40;
+        pos.board.set_coord(1, Coord::new(5, 5));
+        pos.board.set_state(1, PState(MOVING | BIT_ACTIVE));
+        pos.board.set_coord(40, Coord::new(6, 5));
+        pos.board.set_state(40, PState(STANDING | BIT_ACTIVE));
+        let mut skills = SkillSet([0; 4]);
+        skills.insert(SkillId::StandFirm);
+        pos.players[40].set_skills(skills);
+        let mut e = Entry::new(StepId::Pushback);
+        let square = pushback::square_word(Coord::new(6, 5), Dir::East, true, false, false);
+        pushback::set_param(&mut e, &Param { key: crate::enums::ParamKey::StartingPushbackSquare, v: square as i32 });
+        pushback::set_param(&mut e, &Param { key: crate::enums::ParamKey::OldDefenderState, v: (STANDING | BIT_ACTIVE) as i32 });
+        let mut ctx = Ctx { pos, dice: SeededDice::new(1), path: crate::geom::Path::EMPTY };
+        assert_eq!(pushback::start(&mut ctx, &mut e, &mut Box::new(Fx::new())), crate::machine::Flow::Continue);
+        let m = Machine::at_decision(Stack::new(), e);
+        let l = listed(&m, &ctx);
+        assert!(!l.is_empty() && l.iter().all(|a| a.kind == act::USE_SKILL), "{l:?}");
+        assert!(l.contains(&Action::new(act::USE_SKILL, 0, SkillId::StandFirm as i16)), "{l:?}");
+        // Declined: the squares.
+        let mut e2 = e;
+        let flow = pushback::command(&mut ctx, &mut e2, &Action::new(act::USE_SKILL, 0, SkillId::StandFirm as i16), &mut Box::new(Fx::new()));
+        assert_eq!(flow, crate::machine::Flow::Continue);
+        let l = listed(&Machine::at_decision(Stack::new(), e2), &ctx);
+        assert!(l.contains(&Action::new(act::PUSH_TO, Coord::new(7, 5).pack(), 0)), "{l:?}");
+        assert!(l.iter().all(|a| a.kind == act::PUSH_TO), "{l:?}");
+    }
+
+    /// StepSelectBlitzTarget, the dialog rule: the target names the acting player or an
+    /// opponent who can be blocked; never a team-mate or a fallen opponent.
+    #[test]
+    fn a_blitz_target_names_the_blitzer_or_a_standing_opponent() {
+        use crate::pstate::{PState, BIT_ACTIVE, PRONE, STANDING};
+        let mut pos = two_players();
+        pos.acting.slot = 0;
+        pos.acting.action = Some(PlayerAction::Blitz);
+        for (slot, x, st) in [(2u8, 9i8, STANDING), (40, 12, STANDING), (41, 14, PRONE)] {
+            pos.board.set_coord(slot, Coord::new(x, 7));
+            pos.board.set_state(slot, PState(st | BIT_ACTIVE));
+        }
+        let (m, ctx) = at(StepId::SelectBlitzTarget, pos);
+        let targets = blitz_targets(&ctx.pos);
+        assert!(targets & 1 << 0 != 0 && targets & 1 << 40 != 0);
+        assert!(targets & 1 << 2 == 0 && targets & 1 << 41 == 0);
+        for direct in [true, false] {
+            let l = if direct { listed(&m, &ctx) } else { oracle_list(&m, &ctx) };
+            for a in l.iter().filter(|a| a.kind == act::SELECT_PLAYER) {
+                assert!(targets & 1 << a.a != 0, "{a:?} (direct {direct})");
+            }
+        }
+    }
+
+    /// A standing, active player at `c` with `skill`.
+    fn place_with(pos: &mut Position, slot: u8, c: Coord, skill: Option<SkillId>) {
+        use crate::pstate::{PState, BIT_ACTIVE, STANDING};
+        pos.board.set_coord(slot, c);
+        pos.board.set_state(slot, PState(STANDING | BIT_ACTIVE));
+        pos.players[slot as usize].stats[crate::state::stat::MA] = 6;
+        pos.players[slot as usize].stats[crate::state::stat::ST] = 3;
+        let mut skills = SkillSet([0; 4]);
+        if let Some(s) = skill {
+            skills.insert(s);
+        }
+        pos.players[slot as usize].set_skills(skills);
+    }
+
+    /// The mover (slot 3) stepped from (5,5) to (6,5); next to (5,5): 40 with `skill`, 41
+    /// without it; 42 with `skill` far away.
+    fn left_square(skill: SkillId) -> Position {
+        use crate::pstate::{PState, BIT_ACTIVE, MOVING};
+        let mut pos = Position::blank();
+        pos.g.home_playing = true;
+        place_with(&mut pos, 3, Coord::new(6, 5), None);
+        pos.board.set_state(3, PState(MOVING | BIT_ACTIVE));
+        pos.acting.slot = 3;
+        pos.acting.action = Some(PlayerAction::Move);
+        place_with(&mut pos, 40, Coord::new(4, 5), Some(skill));
+        place_with(&mut pos, 41, Coord::new(5, 4), None);
+        place_with(&mut pos, 42, Coord::new(12, 10), Some(skill));
+        pos
+    }
+
+    /// StepShadowing and StepTentacles, the dialog rule: the player choice names nobody or a
+    /// player the engine's PlayerChoice offers (next to the square left, with the skill),
+    /// never another opponent (the step would take him).
+    #[test]
+    fn the_shadowing_and_tentacles_choices_name_the_offered_players_only() {
+        use crate::machine::Param;
+        use crate::steps::{shadowing, tentacles, NO_PLAYER};
+        for (step, skill) in [(StepId::Shadowing, SkillId::Shadowing), (StepId::Tentacles, SkillId::Tentacles)] {
+            let pos = left_square(skill);
+            let mut e = Entry::new(step);
+            let from = Param { key: crate::enums::ParamKey::CoordinateFrom, v: Coord::new(5, 5).pack() as i32 };
+            if step == StepId::Shadowing {
+                shadowing::set_param(&mut e, &from);
+            } else {
+                tentacles::set_param(&mut e, &from);
+            }
+            // The offered players: 40 only (41 lacks the skill, 42 is not next to the square).
+            let offered = |s: u8| {
+                if step == StepId::Shadowing {
+                    shadowing::is_shadower(&pos, 3, s)
+                } else {
+                    tentacles::is_holder(&pos, 3, s)
+                }
+            };
+            assert!(offered(40) && !offered(41), "{step:?}");
+            let ctx = Ctx { pos, dice: SeededDice::new(3), path: crate::geom::Path::EMPTY };
+            let m = Machine::at_decision(Stack::new(), e);
+            for direct in [true, false] {
+                let l = if direct { listed(&m, &ctx) } else { oracle_list(&m, &ctx) };
+                let b = (step == StepId::Tentacles) as i16;
+                assert!(l.contains(&Action::new(act::SHADOW_CHOICE, NO_PLAYER, b)), "{step:?} {l:?}");
+                // (40 is listed when his answer plays on this bare position; the dice and the
+                // move squares decide that, not the filter.)
+                assert!(l.iter().all(|a| a.kind == act::SHADOW_CHOICE && (a.a == NO_PLAYER || a.a == 40)), "{step:?} {l:?}");
+            }
+        }
+    }
+
+    /// StepDivingTackle, the dialog rule: nobody or an eligible diving tackler.
+    #[test]
+    fn the_diving_tackle_choice_names_an_eligible_tackler_only() {
+        use crate::enums::{Label, ParamKey};
+        use crate::machine::Param;
+        use crate::steps::diving_tackle;
+        let pos = left_square(SkillId::DivingTackle);
+        assert_eq!(crate::moves::eligible_diving_tacklers(&pos, Coord::new(5, 5), Coord::new(6, 5)), 1 << 40);
+        let mut e = Entry::new(StepId::DivingTackle);
+        for (key, v) in [
+            (ParamKey::GotoLabelOnSuccess, Label::RETRY_DODGE as i32),
+            (ParamKey::CoordinateFrom, Coord::new(5, 5).pack() as i32),
+            (ParamKey::CoordinateTo, Coord::new(6, 5).pack() as i32),
+            (ParamKey::DodgeRoll, 3),
+        ] {
+            diving_tackle::set_param(&mut e, &Param { key, v });
+        }
+        let ctx = Ctx { pos, dice: SeededDice::new(3), path: crate::geom::Path::EMPTY };
+        let l = listed(&Machine::at_decision(Stack::new(), e), &ctx);
+        assert!(l.contains(&Action::new(act::SELECT_NONE, 0, 0)), "{l:?}");
+        assert!(l.contains(&Action::new(act::SELECT_PLAYER, 40, 0)), "{l:?}");
+        assert!(l.iter().all(|a| a.kind == act::SELECT_NONE || a == &Action::new(act::SELECT_PLAYER, 40, 0)), "{l:?}");
+    }
+
+    /// StepAnimalSavagery, the dialog rule: while the step holds a target list its targets
+    /// only; at its other waits no target.
+    #[test]
+    fn the_savagery_target_is_one_of_the_step_targets() {
+        use crate::steps::animal_savagery::{choice_targets, ATTACK_SHIFT, END_TURN, IDS_SHIFT};
+        let mut pos = Position::blank();
+        pos.g.home_playing = true;
+        pos.g.options |= crate::state::opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION;
+        place_with(&mut pos, 1, Coord::new(5, 5), Some(SkillId::AnimalSavagery));
+        pos.acting.slot = 1;
+        pos.acting.action = Some(PlayerAction::Block);
+        place_with(&mut pos, 2, Coord::new(5, 6), None);
+        place_with(&mut pos, 4, Coord::new(6, 6), None);
+        place_with(&mut pos, 5, Coord::new(12, 12), None);
+        place_with(&mut pos, 40, Coord::new(4, 5), None);
+        let mut e = Entry::new(StepId::AnimalSavagery);
+        e.p[END_TURN] = 2 << IDS_SHIFT | 1 << ATTACK_SHIFT;
+        assert_eq!(choice_targets(&pos, &e), Some(1 << 2 | 1 << 4));
+        let ctx = Ctx { pos, dice: SeededDice::new(3), path: crate::geom::Path::EMPTY };
+        let l = listed(&Machine::at_decision(Stack::new(), e), &ctx);
+        assert!(l.iter().all(|a| a.kind == act::SAVAGERY_TARGET && (a.a == 2 || a.a == 4)), "{l:?}");
+        // No target list (the re-roll offer, the Primal Savagery question): no target.
+        let e = Entry::new(StepId::AnimalSavagery);
+        assert_eq!(choice_targets(&ctx.pos, &e), None);
+        let l = listed(&Machine::at_decision(Stack::new(), e), &ctx);
+        assert!(l.iter().all(|a| a.kind != act::SAVAGERY_TARGET), "{l:?}");
+    }
+
+    /// StepBribes, the dialog rule: the argue question while the argue is unanswered, else the
+    /// bribe question; each names nobody or the fouler.
+    #[test]
+    fn the_argue_and_bribe_questions_are_told_apart() {
+        use crate::steps::bribes;
+        let mut pos = Position::blank();
+        pos.g.home_playing = true;
+        pos.g.options |= crate::state::opt::ARGUE_THE_CALL;
+        place_with(&mut pos, 1, Coord::new(5, 5), None);
+        place_with(&mut pos, 2, Coord::new(8, 5), None);
+        pos.acting.slot = 1;
+        pos.acting.action = Some(PlayerAction::Foul);
+        pos.turn[0].bribes = 1;
+        pos.turn[0].bribes_used = 0;
+        let ctx = Ctx { pos, dice: SeededDice::new(3), path: crate::geom::Path::EMPTY };
+        let e = Entry::new(StepId::Bribes);
+        let l = listed(&Machine::at_decision(Stack::new(), e), &ctx);
+        assert!(l.iter().all(|a| a.kind == act::ARGUE_THE_CALL && (a.a == 0 || a.a == 2)), "{l:?}");
+        let mut e = Entry::new(StepId::Bribes);
+        let mut s = bribes::state_of(&e);
+        s.argue_choice = Some(false);
+        bribes::store(&mut e, &s);
+        let l = listed(&Machine::at_decision(Stack::new(), e), &ctx);
+        assert!(l.iter().all(|a| a.kind == act::USE_BRIBE && (a.a == 0 || a.a == 2)), "{l:?}");
+    }
+
+    /// StepTouchback, the dialog rule: the receiving team's standing players on the pitch.
+    #[test]
+    fn a_touchback_names_a_receiving_player_with_tackle_zones() {
+        use crate::pstate::{PState, PRONE};
+        let mut pos = Position::blank();
+        pos.g.home_playing = true;
+        // The away team receives: 40 stands, 41 is prone; home 2 stands.
+        place_with(&mut pos, 40, Coord::new(20, 5), None);
+        place_with(&mut pos, 41, Coord::new(20, 7), None);
+        pos.board.set_state(41, PState(PRONE));
+        place_with(&mut pos, 2, Coord::new(5, 5), None);
+        let (m, ctx) = at(StepId::Touchback, pos);
+        let l = listed(&m, &ctx);
+        assert!(l.iter().all(|a| a.kind != act::TOUCHBACK || a.a == 40), "{l:?}");
+    }
+
+    /// The dialog rule at the steps whose waits share a list: StepPlaceBall's phase, the
+    /// Trickster's three dialogs, StepPickUp's re-roll offer.
+    #[test]
+    fn steps_with_several_dialogs_list_the_open_dialogs_answers() {
+        use crate::reroll::{action, set_action};
+        use crate::steps::{pick_up, place_ball, trickster};
+        let pos = two_players();
+        // PlaceBall: the skill question (ASK) lists no square; the square choice no skill.
+        let mut e = Entry::new(StepId::PlaceBall);
+        e.p[place_ball::PHASE] = place_ball::ASK;
+        let ctx = Ctx { pos, dice: SeededDice::new(3), path: crate::geom::Path::EMPTY };
+        let l = listed(&Machine::at_decision(Stack::new(), e), &ctx);
+        assert!(l.iter().all(|a| a.kind != act::PLACE_BALL_SQUARE), "{l:?}");
+        e.p[place_ball::PHASE] = place_ball::SELECT;
+        let l = listed(&Machine::at_decision(Stack::new(), e), &ctx);
+        assert!(l.iter().all(|a| a.kind != act::USE_SKILL), "{l:?}");
+        // Trickster: the skill question lists no square and no pick-up choice.
+        let e = Entry::new(StepId::Trickster);
+        assert_eq!(trickster::wait(&e), trickster::WAIT_SKILL);
+        let l = listed(&Machine::at_decision(Stack::new(), e), &ctx);
+        assert!(l.iter().all(|a| a.kind != act::TRICKSTER_MOVE && a.kind != act::PICK_UP_CHOICE), "{l:?}");
+        // PickUp: the re-roll offer lists no pick-up choice.
+        let mut e = Entry::new(StepId::PickUp);
+        e.p[pick_up::STATE] = 1 << 4;
+        set_action(&mut e.p[pick_up::STATE], pick_up::RR_SHIFT, action::PICK_UP);
+        assert!(pick_up::re_roll_wait(&e));
+        let l = listed(&Machine::at_decision(Stack::new(), e), &ctx);
+        assert!(l.iter().all(|a| a.kind != act::PICK_UP_CHOICE), "{l:?}");
+    }
+
+    /// StepFollowup, the dialog rule: with the defender's Fend question open the skill
+    /// answers, no follow-up answer; without it no skill answer.
+    #[test]
+    fn the_follow_up_lists_the_fend_question_or_the_follow_up() {
+        let mut pos = Position::blank();
+        pos.g.home_playing = true;
+        place_with(&mut pos, 1, Coord::new(5, 5), None);
+        pos.acting.slot = 1;
+        pos.acting.action = Some(PlayerAction::Block);
+        place_with(&mut pos, 40, Coord::new(7, 5), Some(SkillId::Fend));
+        pos.g.defender = 40;
+        let (m, ctx) = at(StepId::Followup, pos);
+        assert!(prompt::followup_question(&ctx.pos, m.current().unwrap()));
+        let l = listed(&m, &ctx);
+        assert!(l.iter().all(|a| a.kind != act::FOLLOWUP), "{l:?}");
+        let mut pos = ctx.pos;
+        pos.players[40].set_skills(SkillSet([0; 4]));
+        let (m, ctx) = at(StepId::Followup, pos);
+        assert!(!prompt::followup_question(&ctx.pos, m.current().unwrap()));
+        let l = listed(&m, &ctx);
+        assert!(l.iter().all(|a| a.kind != act::USE_SKILL), "{l:?}");
+    }
+
+    /// StepGoForIt, the dialog rule: a failed rush with a team re-roll lists the re-roll
+    /// answers only (no end, no player, no skill answer of a skill the dialog does not list).
+    #[test]
+    fn a_failed_rush_lists_the_re_roll_answers_only() {
+        use crate::machine::{Fx, Param};
+        use crate::pstate::{PState, BIT_ACTIVE, STANDING};
+        use crate::steps::go_for_it;
+        let mut pos = Position::blank();
+        pos.g.home_playing = true;
+        pos.turn[0].rerolls = 2;
+        pos.board.set_coord(3, Coord::new(5, 5));
+        pos.board.set_state(3, PState(STANDING | BIT_ACTIVE));
+        pos.players[3].stats[crate::state::stat::MA] = 6;
+        let mut skills = SkillSet([0; 4]);
+        skills.insert(SkillId::Block);
+        pos.players[3].set_skills(skills);
+        pos.board.set_coord(40, Coord::new(9, 9));
+        pos.board.set_state(40, PState(STANDING | BIT_ACTIVE));
+        pos.acting.slot = 3;
+        pos.acting.action = Some(PlayerAction::Move);
+        pos.acting.set_flag(crate::state::ap::GOES_FOR_IT, true);
+        pos.acting.current_move = 7;
+        let mut e = Entry::new(StepId::GoForIt);
+        go_for_it::set_param(&mut e, &Param { key: crate::enums::ParamKey::GotoLabelOnFailure, v: crate::enums::Label::STEADY_FOOTING as i32 });
+        let (m, ctx) = (1..400u64)
+            .find_map(|seed| {
+                let mut c = Ctx { pos, dice: SeededDice::new(seed), path: crate::geom::Path::EMPTY };
+                let mut e2 = e;
+                (go_for_it::start(&mut c, &mut e2, &mut Box::new(Fx::new())) == crate::machine::Flow::Continue).then(|| (Machine::at_decision(Stack::new(), e2), c))
+            })
+            .expect("a failed rush that waits");
+        let l = listed(&m, &ctx);
+        assert!(l.contains(&Action::new(act::DECLINE_RE_ROLL, 0, 0)) && l.contains(&Action::new(act::USE_RE_ROLL, 0, 0)), "{l:?}");
+        assert!(l.iter().all(|a| matches!(a.kind, act::DECLINE_RE_ROLL | act::USE_RE_ROLL)), "{l:?}");
+        assert_eq!(oracle_list(&m, &ctx).len(), l.len());
     }
 
     /// Savage Blow at StepBlockRoll: every non-empty set of the three dice, indexes increasing

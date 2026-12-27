@@ -196,13 +196,24 @@ fn block_re_roll_open(pos: &Position, e: &Entry) -> bool {
         && crate::reroll::has_unused_skill_with(pos, slot, crate::props::prop::CAN_REROLL_SINGLE_BOTH_DOWN)
 }
 
+/// Whether StepFollowup waits on the defender's Fend or Taunt question (a skill he has and has
+/// not answered) rather than on the attacker's follow-up choice.
+pub(crate) fn followup_question(pos: &Position, e: &Entry) -> bool {
+    use crate::steps::followup::{USING_FEND, USING_TAUNT};
+    let d = pos.g.defender;
+    d != NO_SLOT
+        && (d as usize) < SLOTS
+        && (pos.players[d as usize].has_skill(SkillId::Fend) && e.p[USING_FEND] == 0
+            || pos.players[d as usize].has_skill(SkillId::Taunt) && e.p[USING_TAUNT] == 0)
+}
+
 /// StepMoveDodge waits on the Arm Bar choice (`fail_dodge` with several opposing Arm Bar
 /// players next to the square left, no choice made yet), not on the re-roll offer. The payload
 /// is the same in both waits once the offer is declined (DODGE re-rolled, no source); the two
 /// are told apart where the offer cannot be the wait: a re-roll was used, or no re-roll offer
 /// is open (`reroll::offer` from this position). A declined offer with a re-roll still open
 /// stays the acting coach's (`docs/fast/SEARCH_API.md`, Known gaps).
-fn arm_bar_wait(pos: &Position, e: &Entry) -> bool {
+pub(crate) fn arm_bar_wait(pos: &Position, e: &Entry) -> bool {
     use crate::steps::move_dodge::{ARM_BAR_CHOICE, ARM_BAR_MASK, FROM, OFFERED, RE_ROLL_USED, ROLL};
     let slot = pos.acting.slot;
     if slot == NO_SLOT || e.p[ROLL] & (ARM_BAR_CHOICE | ARM_BAR_MASK) != 0 || e.p[FROM] == 0 {
@@ -302,13 +313,8 @@ pub fn decider(m: &Machine<Action>, pos: &Position) -> bool {
         // The defender's skills in a block: Fend and Taunt at the follow-up (asked before the
         // attacker's choice), Dodge, the dump-off.
         StepId::Followup => {
-            use crate::steps::followup::{USING_FEND, USING_TAUNT};
             let d = pos.g.defender;
-            let asks = d != NO_SLOT
-                && (d as usize) < SLOTS
-                && (pos.players[d as usize].has_skill(SkillId::Fend) && e.p[USING_FEND] == 0
-                    || pos.players[d as usize].has_skill(SkillId::Taunt) && e.p[USING_TAUNT] == 0);
-            if asks {
+            if followup_question(pos, e) {
                 owner(pos, d).unwrap_or(home)
             } else {
                 home

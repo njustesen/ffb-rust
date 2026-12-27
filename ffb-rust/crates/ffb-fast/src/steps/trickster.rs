@@ -135,6 +135,21 @@ fn tri(e: &Entry, shift: u8) -> i16 {
     (e.p[FLAGS] >> shift) & 3
 }
 
+/// Which of the step's three dialogs waits (read by the legal list): [`WAIT_SKILL`] the
+/// skill-use question, [`WAIT_SQUARE`] the square, [`WAIT_PICK_UP`] the pick-up choice.
+pub(crate) fn wait(e: &Entry) -> u8 {
+    if e.p[STATUS] == SKILL_CHOICE_YES {
+        WAIT_PICK_UP
+    } else if tri(e, USING_SHIFT) == YES {
+        WAIT_SQUARE
+    } else {
+        WAIT_SKILL
+    }
+}
+pub(crate) const WAIT_SKILL: u8 = 0;
+pub(crate) const WAIT_SQUARE: u8 = 1;
+pub(crate) const WAIT_PICK_UP: u8 = 2;
+
 fn set_tri(e: &mut Entry, shift: u8, v: i16) {
     e.p[FLAGS] = (e.p[FLAGS] & !(3 << shift)) | (v << shift);
 }

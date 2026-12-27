@@ -25,7 +25,9 @@
 //!   MOVE, SECURE_THE_BALL, MAXIMUM_CARNAGE, THE_FLASHING_BLADE (12-25: its skill marked used,
 //!   then it moves on as MOVE like a blitzer), MULTIPLE_BLOCK, the Putrid Regurgitation ones,
 //!   VICIOUS_VINES (12-26: its `canBlockOverDistance` skill marked used first) and KICK_EM_BLOCK
-//!   (12-26: the early end takes the BLOCKED states back);
+//!   (12-26: the early end takes the BLOCKED states back), and the move parts of a Ball & Chain
+//!   player's declared action (HAND_OVER_MOVE, PASS_MOVE, FOUL_MOVE, THROW_TEAM_MATE_MOVE,
+//!   KICK_TEAM_MATE_MOVE, GAZE_MOVE, PUNT_MOVE: 12-27, they end as a plain block);
 //! - (12-26: ALLOW_SECOND_BLOCK_ACTION is held: after the Ball & Chain move, an attacker with
 //!   tackle zones next to a blockable opponent blocks again, see `rest`.) (A stab, a chainsaw,
 //!   a vomit or a fire: no blitz moves on after it; a Frenzy block after a stab is a stab again, after a vomit, a fire or a chomp a plain
@@ -163,6 +165,18 @@ fn knocked(e: &Entry) -> [u8; KNOCKED_MAX] {
     list
 }
 
+/// The players the Pile Driver choice offers (the engine's PlayerChoice of mode PILE_DRIVER:
+/// the knocked-down players), a set of slots. Read by the legal list.
+pub(crate) fn pile_driver_candidates(e: &Entry) -> u64 {
+    let mut set = 0u64;
+    for s in knocked(e) {
+        if s != 0 && ((s - 1) as usize) < SLOTS {
+            set |= 1 << (s - 1);
+        }
+    }
+    set
+}
+
 fn set_knocked(e: &mut Entry, list: [u8; KNOCKED_MAX]) {
     let mut w = 0;
     while w < KNOCKED_MAX / 2 {
@@ -233,6 +247,16 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, pile_target: Slot)
                 | Some(PlayerAction::Chainsaw)
                 | Some(PlayerAction::Chomp)
                 | Some(PlayerAction::Move)
+                // The move part of a declared action of a Ball & Chain player, whose collision
+                // is a block (goblin v snotling seed 61085 d179, HAND_OVER_MOVE): only a MOVE
+                // goes on, so these end as a plain block does (the engine's generic end).
+                | Some(PlayerAction::HandOverMove)
+                | Some(PlayerAction::PassMove)
+                | Some(PlayerAction::FoulMove)
+                | Some(PlayerAction::ThrowTeamMateMove)
+                | Some(PlayerAction::KickTeamMateMove)
+                | Some(PlayerAction::GazeMove)
+                | Some(PlayerAction::PuntMove)
                 | Some(PlayerAction::SecureTheBall)
                 | Some(PlayerAction::MaximumCarnage)
                 | Some(PlayerAction::PutridRegurgitationBlock)
@@ -1302,6 +1326,23 @@ mod tests {
         assert_eq!(flow, Flow::Next);
         assert_eq!(pushed, end_seq(false, false));
         assert_eq!((c.pos.g.defender, c.pos.g.last_defender), (NO_SLOT, NO_SLOT));
+    }
+
+    /// The block of a Ball & Chain player in the move part of another declared action
+    /// (goblin v snotling seed 61085 d179: HAND_OVER_MOVE, the engine's self-play): only a MOVE
+    /// goes on, so it ends as a plain block, with a move left too; the action stays.
+    #[test]
+    fn a_ball_and_chain_hand_over_move_block_ends() {
+        for action in [PlayerAction::HandOverMove, PlayerAction::PassMove, PlayerAction::FoulMove, PlayerAction::GazeMove] {
+            let mut c = game();
+            c.pos.acting.action = Some(action);
+            c.pos.acting.current_move = 2;
+            let (flow, pushed) = run(&mut c, &mut step());
+            assert_eq!(flow, Flow::Next, "{action:?}");
+            assert_eq!(pushed, end_seq(false, false), "{action:?}");
+            assert_eq!(c.pos.acting.action, Some(action));
+            assert_eq!((c.pos.g.defender, c.pos.g.last_defender), (NO_SLOT, NO_SLOT));
+        }
     }
 
     /// `execute_step` "ignoresDefenderStumblesResultForFirstBlock": after a regular block the
