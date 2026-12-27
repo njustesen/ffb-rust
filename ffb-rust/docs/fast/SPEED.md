@@ -9,6 +9,70 @@ runs on the same code, so read the ratios and the per-kind rows, not the absolut
 Executables (kept under `D:/ffb_fast/runs_start/`): `p1_bench_A.exe` is m31 as merged,
 `p1_bench_F.exe` is the kept state. `B` to `E` are the intermediate builds named below.
 
+## State at m34 (12-27, exe `D:/ffb_fast/m34.exe`)
+
+The m34 build (fast-core after the merge of `origin/fast-core-start`, the `unsaved_json` loads
+and the m34 legal arms). No other run of mine was going, and no build. The machine was not
+fully idle: Windows showed 13-20 % CPU from other processes (about 2-3 of the 16 logical
+CPUs), which shows most at 8 and 16 threads. Each figure was measured three times, back to back.
+The table gives the mean and, in brackets, the lowest and highest of the three runs. Sizes:
+Position 3,496 B, Machine 3,368 B, Ctx 3,624 B (m33: 4,520 / 3,368 / 4,648; the merged
+used-skill compaction).
+
+Two decision mixes:
+- **engine-agent mix**: `--speed`. The engine's random agent plays the game, and the fast core
+  applies the same commands. The existing engine is timed on the same decisions in the same run
+  (`alone_mean`). lineman v lineman seeds 1-20 `--reps 100`; k1_scope = `human_search` mirror
+  seeds 64001-64200 `--reps 10`.
+- **listed-code self-play**: `--selfplay --kinds 1`. The fast core plays alone: `legal()`, a
+  guided random pick from the list, then apply. lineman seeds 1-20 `--reps 100` (run 3 was
+  repeated because something else loaded the machine during it; the disturbed run is
+  `m34_sp_lineman_3`, kept apart); k1_scope.txt (200 games) `--reps 10`.
+
+| measure (one thread unless said) | lineman v lineman | k1_scope |
+|---|---|---|
+| apply, engine-agent mix, hot (`apply_mean`) | 119.6 ns [119.2-120.2] | 137.7 ns [137.4-137.9] |
+| apply, listed-code self-play, hot (`apply_hot_ns`) | 343 ns [342-344] | 364 ns [363-365] |
+| copy (`--speed` / self-play `copy_ns`) | 41.1 ns [39.3-42.5] / 129 ns [126-134] | 42.1 ns [41.1-42.7] / 132 ns [129-136] |
+| hash (hot, `hash_ns`) | 222 ns [221-222] | 232 ns [232-233] |
+| `legal()` (hot, `legal_hot_ns`) | 4,907 ns [4,899-4,921] | 8,335 ns [8,321-8,347] |
+| decisions per game, engine-agent mix | 944.3 | 982.6 |
+| decisions per game, listed-code self-play | 236.9 | 222.9 |
+| existing engine, ns per decision, same run (`alone_mean`) | 60,698 [60,249-61,484] | 64,462 [64,335-64,657] |
+| **ratio** existing engine / fast apply (engine-agent mix) | **507.4** [505.3-511.6] | **468.2** [466.5-469.3] |
+| games/s, stepping alone, engine-agent mix (1e9 / (apply × decisions per game)) | 8,852 [8,810-8,884] | 7,391 [7,380-7,407] |
+| games/s, existing engine, same decisions | 17.45 [17.22-17.58] | 15.79 [15.74-15.82] |
+| games/s, stepping alone, self-play (from `apply_hot` × decisions per game) | 12,307 | 12,326 |
+| games/s, stepping + `legal()` + pick, self-play (`SELFPLAY-SPEED`) | 484.9 [481.0-490.9] | 354.5 [354.4-354.7] |
+| ns per self-play decision (start + legal + pick + apply) | 8,706 [8,599-8,776] | 12,654 [12,648-12,659] |
+| self-play decisions/s, 1 thread (lineman, `--scaling`, `--reps 50`) | 114,655 [114,203-115,164], eff. 1.00 | |
+| 2 threads | 203,333 [200,374-207,953], eff. 0.89 [0.87-0.91] | |
+| 4 threads | 390,733 [362,889-409,891], eff. 0.85 [0.79-0.89] | |
+| 8 threads (8 physical cores) | 655,530 [641,311-673,850], eff. 0.71 [0.70-0.73] | |
+| 16 threads (16 logical) | 909,105 [869,683-971,505], eff. 0.49 [0.47-0.53] | |
+
+Reading it:
+- On the same decisions, the fast core applies a command **about 470-510 times faster** than the
+  existing Rust engine (`ffb-engine`), and plays about 8,900 / 7,400 games a second against
+  17 / 16. Java was not run (never allowed in this lane), so there is no figure against Java
+  here.
+- A self-play decision with its list costs 8.7 µs (lineman) and 12.7 µs (k1_scope). That is
+  still 7.0× and 5.1× less than one step of the existing engine, which makes no list. `legal()`
+  is 56 % / 66 % of a self-play decision. The apply is 4 % / 3 %.
+- The self-play apply (343 ns) costs more than the engine-agent mix's apply (120 ns) because the
+  mixes differ: the random agent's list picks are mostly blocks, setups and block dice. The
+  engine agent's game is mostly Move and EndPlayerAction, which the fast paths cover (87.5 %).
+- Scaling: close to linear up to 4 threads (0.85-0.89). At 8 threads 0.71, and at 16 threads
+  0.49: the SMT siblings share a core, and the other processes took 2-3 logical CPUs. At 16
+  threads that is still 0.91 million decisions/s, about 3,840 lineman games a second.
+- Parity of the same build: `--verify-fastpath` 0 mismatches on lineman (18,885 decisions,
+  87.5 % fast path), the nurgle_sk mirror (9,548, 82.6 %) and the star games (108,986, 6.9 %).
+  On the star games `unconfirmed=1` (the stalled game's last decision has no next decision);
+  m34pre gives the same.
+
+Outputs: `D:/ffb_fast/runs/m34_sp_lineman_{1,2,3b}`, `m34_sp_k1_{1,2,3}`,
+`m34_scaling_{1,2,3}` (selfplay.txt); `--speed` printed only.
+
 ## Baseline (m31, exe A)
 
 `fast-bench --speed --verify-fastpath --reps 100`; sizes: Position 4,520 B, Machine 3,368 B, Ctx

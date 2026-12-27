@@ -6,6 +6,182 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-27 Nothing skipped, nothing inferred, no off-dialog code (m34)
+
+The third certification re-record. Exe `D:/ffb_fast/m34.exe` (frozen after the last build).
+Commits on fast-core:
+- `6cb880413`: the merge of `origin/fast-core-start`;
+- `ffe455631`: ffb-engine, the granted exception, in a commit of its own;
+- `b441056d8`: the bridge and the fast loads;
+- `bd1c20866`: the legal arms.
+
+What changed:
+- **ffb-engine (`ffe455631`, 8 files, +78 lines, behaviour-neutral).**
+  - Seven steps write the fields they kept only in struct fields into `unsaved_json`:
+    - EndSelecting `moveStart`;
+    - TakeRoot `oldPlayerState`;
+    - EndBomb `bombExploded`;
+    - BuyInducements `usedInducementGoldHome/Away` and `prayersBoughtHome/Away`;
+    - TrapDoor `enteringSquareIds`;
+    - LookIntoMyEyes `pushSelect`;
+    - ApothecaryMultiple `actingTeam`, `gettingEvenResults` and `availableKeywordsByPlayer`.
+  - `DriverGameState::step_stack_unsaved_json()` is a read-only accessor. It returns the current
+    step's map and the stack's maps.
+  - Josef Bugman needed no engine field: the bridge reads it from the game state (turn data
+    `inducement_set`, `Usage::BUGMAN`), as `josefBugmanHome/Away`.
+  - Neutrality:
+    - `json_fields` is unchanged, so no hash, save or compared output changes.
+    - The only reader of `unsaved_json` is `reload_from_json`'s carry into `init_unsaved_json`,
+      which is a no-op for these seven steps.
+    - `cargo test -p ffb-engine`: 9,008 passed, 0 failed, 16 ignored.
+    - `ffb-parity --bench --bench-harness --tier 3` (bb2025 human v orc and dark_elf v dwarf,
+      seeds 1-40 each) was run with the exe before and the exe after (HEAD~ built in a
+      separate target dir). The logs and events are byte-identical (`diff -r -q` empty). The
+      bench mode starts no JVM.
+- **Recorded and loaded** (`b441056d8`).
+  - `stack_convert.rs` stores the unsaved maps under `rustUnsaved`. `view.rs` carries
+    `StackView.getting_even`.
+  - `runner.rs` loads them: `load_unsaved`, `unsaved_of`, `getting_even_loads`, and
+    `multi_block::load_waiting_behind`.
+  - Gone:
+    - the five `compare_view` skips: EndSelecting MOVE, TakeRoot `OLD_BASE`, EndBomb
+      `F_EXPLODED`, BuyInducements `HIDDEN` / `USED_*`, TrapDoor `HIDDEN`;
+    - the three inferences: the LookIntoMyEyes push select from the end label
+      (`load_push_select` removed), ApothecaryMultiple ACTING from the stack order, and the
+      players waiting behind the keyword question;
+    - four `enter_view` refusals: a waiting EndBomb, a waiting second team at BuyInducements,
+      a waiting TrapDoor with players still to enter, and the stack-order ApothecaryMultiple.
+  - Kept: "BuyInducements with an inducement in a team's set". No set reaches it (0 OUTs).
+  - Test: `runner::the_unsaved_fields_load`.
+- **The legal arms** (`bd1c20866`, task 3; details in LEGAL_ACTIONS.md "m34").
+  - GoForIt, UnchannelledFury, AnimalSavagery, RightStuff, AutoGazeZoat, BlackInk,
+    BalefulHex, ThenIStartedBlastin, RaidingParty and WisdomOfTheWhiteDwarf now list what the
+    Java client can send at their dialog.
+  - The dialog probe reads the re-roll dialog's `skill` / `modifyingSkill`
+    (`DialogReRollPropertiesHandler` sends `sendUseSkill(skill, true)` for those).
+- **Keys.** The conversion key is unchanged: `2a7ecf0131a1b9ef` (it became that at the merge;
+  m33 had `955629022686dde5`). Every slow key changed, because the engine crate changed:
+
+  | sets | m33 slow key | m34 slow key |
+  |---|---|---|
+  | full, options | `da9db1a414f989c7` | `158e6b20c8bd4166` |
+  | skill_dir, star | `3e7a493c445b352a` | `c37f59316bac66bc` |
+  | bias | `d66dacfe8a0c11f1` | `7a72d55535d52f9f` |
+  | forced | `3f0dd72b4059acc1` | `07dc3769f6482f93` |
+  | inducement, forced2, options2, forced3 | `919676a56ca3ef01` | `4151eb96526d72ac` |
+  | inducement_same | `b2ad74d345c2f073` | `bbf5e6161f289a42` |
+- **Sizes**: Position 3,496 B, Machine 3,368 B, Ctx 3,624 B. They are smaller than m33's
+  4,520 / 4,648 because of the merged used-skill compaction. The layout is unchanged by m34.
+- **Tests** (debug and release):
+  - ffb-fast 1,514 passed, 6 ignored, plus 3 source checks;
+  - ffb-fast-bridge 109 passed, 6 ignored, plus 2 source checks;
+  - ffb-fast-io and ffb-fast-start 10 passed, 1 ignored.
+
+Before the edits, the merge alone was verified on the old keys (`m34pre.exe`). All eleven sets
+were equal to m33, 100 % reconverted, 0 recorded.
+
+Re-record, once (`--diff --ledger --cache D:/ffb_fast/cache2 --threads 12 --agent both`, the m33
+flags per set, `D:/ffb_fast/runs/m34r_<set>`): every game a miss, recorded, 0 failed.
+
+| set | games | decisions | differences | panics | OUTs | stops | wall |
+|---|---|---|---|---|---|---|---|
+| full | 13,612 | 10,310,090 | 0 | 0 | 0 | 123 | 1,221 s |
+| bias | 492 | 339,903 | 0 | 0 | 0 | 8 | 39 s |
+| skill_dir | 862 | 655,604 | 0 | 0 | 0 | 38 | 72 s |
+| options | 1,000 | 762,361 | 0 | 0 | 0 | 8 | 78 s |
+| star | 6,560 | 4,994,937 | 0 | 0 | 0 | 68 | 790 s |
+| inducement | 200 | 149,218 | 0 | 0 | 0 | 20 | 22 s |
+| inducement_same | 20 | 14,177 | 0 | 0 | 0 | 0 | 2.2 s |
+| forced | 720 | 497,443 | 0 | 0 | 0 | 8 | 59 s |
+| forced2 | 760 | 534,282 | 0 | 0 | 0 | 15 | 75 s |
+| options2 | 280 | 228,187 | 0 | 0 | 0 | 22 | 29 s |
+| forced3 | 460 | 328,688 | 0 | 0 | 0 | 14 | 40 s |
+
+Nothing is skipped or inferred in `compare_view` any more. Games, decisions and stops are the
+same as m33.
+
+Ledger (`m34_ledger_all`): identical to `m33_ledger_all` line for line, apart from the run list:
+- steps 168 / 178, skills 167 / 176, options 102 / 103;
+- stars 63 / 63, inducements 16 / 17, prayers 16 / 16, kick-off results 11 / 11;
+- prompts never native 0 / 88, reports never native 2 / 126.
+
+Other checks (final build):
+- **Stand-alone full matrix** (`m34_standalone_full`, `--cache-only`): 13,612 games, 0
+  differences, 0 OUTs, 0 panics, 123 stops. Every game was a hit (key `158e6b20c8bd4166`).
+  Wall 54 s.
+- **`--cache-confirm`**: 0 mismatches.
+  - bias: 492 / 492 confirmed (key `7a72d55535d52f9f`).
+  - inducement_same: 20 / 20 confirmed (key `bbf5e6161f289a42`).
+- **`--legal`**: equal to m33 in every column except `sound_ok`. The off-dialog codes are no
+  longer listed, so `sound_ok` is lower.
+
+  | set | agent miss | sound refused | sound unported | bad code | sound_ok (m33) |
+  |---|---|---|---|---|---|
+  | skill_dir (live) | 0 | 0 | 7 | 0 | 223,128,549 (223,131,355) |
+  | forced (live) | 0 | 0 | 0 | 0 | 191,569,167 (191,572,040) |
+  | forced2 (live) | 0 | 0 | 608 | 0 | 215,267,770 (215,271,581) |
+  | full (cache, 100 % hits) | 0 | 0 | 161 | 0 | 3,628,221,775 (3,628,271,201) |
+
+  The full run took 661 s.
+- **`--legal-oracle` skill_dir** (`m34_oracle_skill_dir`, live): 655,160 checks, 655,153
+  equal, 0 missing, 0 extra refused, 7 extra unported (PassMove HAND_OFF). This is the same as
+  m33.
+- **`--legal-dialog`** (live):
+  - **0 off-dialog rows** on k1_scope, skill_dir and star slice 300. In m33 there were 0, 1
+    (RightStuff 243) and 13 rows (290 decisions).
+  - The scripted agent's own off-dialog answers are unchanged (star300 19 InitMoving,
+    skill_dir 34, scope 5): HAND_OFF at InitMoving and gaze at a kick-off return, which no
+    client sends.
+  - The decider mismatches are the post-decline BlockRoll ones, as in m33.
+- **Engine self-play** (`--legal-engine-selfplay --no-cache --agent random`): identical to m33.
+  0 differences, 0 out of sync.
+  - a: 151,930 decisions, 720 over.
+  - b: 153,699 decisions, 719 over, plus 1 JD-002 stop (62083).
+  - c: 152,579 decisions, 719 over, plus 1 JD-002 stop (63086).
+  - "No engine inverse": 2,591 / 2,589 / 2,632.
+- **`--speed --verify-fastpath`**: 0 differences and 0 mismatches.
+  - lineman: 18,885 decisions, 87.5 % fast path.
+  - nurgle_sk mirror: 9,548 decisions, 82.6 %.
+  - star games: 108,986 decisions, 6.9 %. `unconfirmed=1` here, which m34pre also shows: the
+    stalled game's last decision has nothing after it.
+
+  Timings are in SPEED.md "State at m34". Apply 119.6 ns on lineman, 507× faster than the
+  existing engine on the same decisions.
+
+**The 4 star games where "the engine has no prompt and the game is not finished"** (traced; all
+the same shape):
+
+| matchup | seed | decision |
+|---|---|---|
+| necromantic+star.gretchen_w_chter v snotling+star.ripper_bolgrot | 587 | 437 |
+| black_orc+star.morg_n_thorg v chaos_troll+star.bilerot_vomitflesh | 2311 | 717 |
+| chaos_troll+star.grashnak_blackhoof v snotling+star.morg_n_thorg | 5643 | 466 (after a declined TRR) |
+| nurgle+star.guffle_pusmaw v goblin+star.morg_n_thorg | 7296 | 547 |
+
+- A star with Bullseye (Morg 'n' Thorg / Ripper Bolgrot) throws a team-mate. The engine raises
+  a SkillUse prompt "Bullseye".
+- The engine's random agent answers `UseSkill { skill_id: Block, use_skill: true }`, the wrong
+  skill. This is the same "UseSkill Block" fallback behind the Juggernaut / SafePass /
+  Saboteur / Kick stalls.
+- The step takes the mismatched answer and the stack runs empty with no prompt. The fast core
+  does exactly the same (0 differences).
+- Cause: the random agent. It is not in JAVA_DEFECTS.md. A real client sends USE_SKILL for the
+  skill named in the dialog only. One point is reported as a suspected robustness gap of the
+  existing engine and not fixed: its step accepts a USE_SKILL for another skill and ends with
+  an empty stack.
+
+Open:
+- The Rust engine's BlockRoll decline does not show the dialog again. This is m33's suspected
+  defect, unchanged. It is the source of the decider mismatches.
+- The random agent's wrong-skill answers (`UseSkill Block` to Juggernaut, SafePass, Saboteur,
+  Kick and Bullseye prompts). They cause the 123 stops on full and the 4 no-prompt star games,
+  and they cut what those games cover. This is an agent fix (answer with the prompt's skill)
+  and needs another re-record, because the agent is in the slow key.
+- The one kept refusal, BuyInducements with an inducement in a team's set: it would need the
+  set's per-inducement use in the recording. No set reaches it.
+- The zero-native ledger rows are unchanged from m32/m33 (10 steps, 9 skills, 1 option,
+  1 inducement, 2 reports).
+
 ## 12-27 The engine's prompt in every recording, the masks removed (m33)
 
 The second certification re-record. The recording changes went in together (commit

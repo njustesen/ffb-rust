@@ -975,9 +975,34 @@ Not merged here; each needs an arm (or a check that the default arm lists exactl
 - [ ] **Star of the Show**: its answer (skill use or choice, per the lane's step).
 - [ ] **Blast It**: its target / use answers.
 - [ ] **The jump dialog**: the jump's square / confirmation answers (and its re-roll).
-- [ ] **RightStuff / Swoop** (the star lane's rework): the re-roll dialog for a thrown player's
-      single-die skill and USE_SKILL incl. Swoop are real answers there; drop only pure
-      duplicates (this round's RightStuff arm is the merge point).
+- [x] **RightStuff / Swoop** (m34): the RIGHT_STUFF dialog is a `DialogReRollProperties`;
+      the client sends USE_RE_ROLL (team re-roll, or a named re-roll skill of the thrown player)
+      and never USE_SKILL there. The arm lists the re-rolls plus the thrown player's named
+      re-roll skills; `skill_uses()` and USE_SKILL Swoop are gone (test
+      `a_failed_landing_of_a_swooping_player_lists_his_swoop`, rewritten).
+
+### m34: the last off-dialog rows (12-27)
+
+What the Java client can send was read off `DialogReRollPropertiesHandler`: a re-roll dialog
+answers with `sendUseReRoll`, except its `reRollSkill` (JSON `skill`) and `modifyingSkill`
+buttons, which send `sendUseSkill(skill, true)`. The dialog probe now reads those two keys
+(`legal_dialog.rs`, `Offer::skills_yes`): a USE_SKILL is on-dialog only as a yes for a skill the
+dialog names. The arms changed in `legal.rs`:
+
+| step | before | now |
+|---|---|---|
+| GoForIt | re-rolls plus USE_SKILL of the rush skill always | `go_for_it::dialog`: a skill-only question lists USE_SKILL 0/1; a re-roll dialog with a modifying skill lists the re-rolls plus USE_SKILL(1, skill); else the re-rolls |
+| UnchannelledFury | re-rolls plus USE_SKILL | the re-rolls only |
+| AnimalSavagery | USE_SKILL at the re-roll offer; re-rolls and players at the Primal Savagery question | `primal_question`: USE_SKILL 0/1 of the lash-out skill; else the re-rolls only |
+| AutoGazeZoat, BlackInk | the targets, ends | the targets plus SELECT_NONE |
+| BalefulHex | players and re-rolls together | the targets plus SELECT_NONE before a player is chosen; the re-rolls after |
+| ThenIStartedBlastin | targets and re-rolls together | the re-rolls at the re-roll wait (`offer_wait`); else the targets plus END_TURN |
+| RaidingParty | players and squares together | no player yet: the players plus SELECT_NONE; then the squares only |
+| WisdomOfTheWhiteDwarf | players and skills together | the players, or the skills (SELECT_SKILL) once a player is chosen |
+| RightStuff | re-rolls, USE_SKILL incl. Swoop | the re-rolls plus the thrown player's named re-roll skills |
+
+Result (`m34_dialog_*`, live): 0 off-dialog rows on k1_scope, skill_dir and star slice 300.
+`--legal` still has 0 agent misses and 0 sound refused on skill_dir, forced, forced2 and full.
 
 ### Verification on the final code (exe `n2_final.exe`, 12-27)
 
