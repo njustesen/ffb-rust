@@ -9,6 +9,27 @@ runs on the same code, so read the ratios and the per-kind rows, not the absolut
 Executables (kept under `D:/ffb_fast/runs_start/`): `p1_bench_A.exe` is m31 as merged,
 `p1_bench_F.exe` is the kept state. `B` to `E` are the intermediate builds named below.
 
+## m37 round 1 (12-27): what early stop could give, no speed change yet
+
+Round 1 of m37 inventoried the unported sites (COVERAGE_STATUS "m37",
+[UNPORTED_SITES.md](UNPORTED_SITES.md)); `legal()` is unchanged, so the m36 figures below stand
+and nothing was re-timed. The ceiling of stopping every trial at its first die, from round 5's
+probe (ns after the die per rolled code) and the m36 lineman self-play kinds (rolled codes per
+decision, share of decisions):
+
+| kind | after-die ns per rolled code | rolled per decision | share | ns per decision |
+|---|---|---|---|---|
+| InitMoving (jump routes) | 1,168 | 4.8 | 6.1 % | 342 |
+| BlockRoll (re-roll codes) | 712 | 1.1 | 37.8 % | 296 |
+| InitSelecting (declared) | 1,937 | 9.1 | 1.5 % | 264 |
+| the rest | | | | < 100 |
+
+About 0.9-1.0 µs of lineman's 4.5 µs (quiet machine), so early stop alone gives about 3.5 µs,
+not the 3 µs target: InitBlocking draws its die after 34 steps, Pushback's 49 trials draw none,
+and the select list has no trials. For k1_scope the team-mate throw's 53.6 rolled trials a
+decision (InitThrowTeamMate, 41-44 % of its `legal()`) are the larger share. Which sites block
+early stop, family by family, and the plan: COVERAGE_STATUS "m37".
+
 ## State at m36 (12-27, exe `D:/ffb_fast/m36.exe`, the certification build; round 6)
 
 m35 plus the move part of the other actions in the fast path (`a6442862a`, COVERAGE_STATUS

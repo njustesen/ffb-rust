@@ -6,6 +6,95 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-27 The unported sites, inventoried (m37, in progress)
+
+Goal of m37: remove the reason `legal()` cannot stop a trial at its first die (SPEED.md round 5
+item 1): the `Flow::Unported` and refusal sites a trial can still reach after the die. Round 1
+(commit `33cd57eaa`) did step 1 of the task, the inventory; nothing in the engine's behaviour or
+in `legal()` changed, so m36 stays the certified build and no set was re-run.
+
+- **`docs/fast/tools/unported_sites.py`** (`python -I`, reads `crates/ffb-fast/src` only) writes
+  [UNPORTED_SITES.md](UNPORTED_SITES.md) and the generated `src/legal/early_stop.rs`; `--check`
+  fails when either is stale; `--step K` lists a kind's blocking sites, `--family K1,K2,..` the
+  union for a group of kinds, `--path K FILE LINE` the call chain from a kind's start to a site.
+  - A site: a produced `Flow::Unported` (820), `Recv::Unknown` (141) or `Unported("..")` error
+    (21), outside comments and `#[cfg(test)]` items: **982**.
+  - Phase, from a call graph of the crate (names resolved conservatively; the dispatch macros and
+    the driver are boundaries, a parameter to a pushed step counts at that step): **655
+    post-die** (reachable from a step's `start` / `set_param` / `init_param`: they decide whether
+    a trial may stop at its die), **326 decision** (only from a `command`: the trial's own
+    command), 1 other.
+  - Form: 265 of the post-die sites only answer a helper's `None` / `Err` / `Unknown` (they go when
+    the helper is made total); 36 "undecided" helpers are listed (reroll, injury, players,
+    block_roll, jump, pass_steps, ...).
+  - Class: rules plus `docs/fast/tools/unported_classes.tsv` (hand rows). So far a 44, b 84,
+    c 0, d 216, **unclassified 638** (576 of them post-die). The (d) rows are the decision
+    refusals of action kinds a step does not read; (b) rows name a skill / property or a re-roll
+    offer the fast core does not decide, or carry a hand reason. Every other row still needs its
+    engine step read; the script leaves it unclassified rather than guess.
+  - Per step kind: the sites of its start closure and the kinds it pushes. **Early-stop set: 24
+    kinds** (clean, pushing only clean kinds): the pregame and kick-off helpers, GotoLabel,
+    InitActivation, Horns, SetDefender, PickMeUp, ... None of the kinds a block, move, pass or
+    the end of an action runs is in it.
+  - No ported kind pushes an unported kind (the Kick Team-Mate chain is never pushed).
+- **`tests/unported_sites.rs`**: the per-file counts of the source must equal the table's "Sites
+  per file", so a site added or removed without regenerating the table fails the build's tests.
+- **`tests/source_checks.rs`** now blanks each `#[cfg(test)]` item instead of cutting a file at
+  the first one: init_selecting.rs, go_for_it.rs, end_feeding.rs, injury.rs, select.rs,
+  players.rs, board.rs, machine.rs, legal.rs and bomb_steps.rs had code after a test-only item
+  that the heap/format check never read. It reads it now; no violation.
+- Tests (debug): ffb-fast 1,515 passed (one new: the early-stop kinds are ported), 6 ignored,
+  3 + 2 source checks.
+
+What blocks early stop, by family (`--family`, unique sites of the kinds' start closures):
+
+| family (kinds) | sites | own / helper | recv |
+|---|---|---|---|
+| block: BlockRoll .. EndBlocking + the injury chain (18 kinds) | 139 | 81 / 58 | 25 |
+| move: Move, MoveDodge, GoForIt, Jump, PickUp, .. EndMoving + the injury chain (19) | 131 | 80 / 51 | 21 |
+| end of an action / turn: EndSelecting, EndFeeding, EndTurn, InitSelecting, .. (10) | 55 | 41 / 14 | 12 |
+| team-mate throw: ThrowTeamMate .. EndThrowTeamMate + the injury chain (16) | 116 | 63 / 53 | 36 |
+
+(The team-mate throw family matters for k1_scope: InitThrowTeamMate is 41-44 % of its `legal()`,
+53.6 rolled trials a decision, SPEED.md round 5.)
+
+The injury chain (HandleDropPlayerContext, SteadyFooting, Apothecary, CatchScatterThrowIn,
+PlaceBall, FallDown, GettingEven, injury.rs) is about 50 of the block and move rows. A trial
+stops early only when every entry still on its stack is in the set, and the steps that end an
+action (EndMoving, EndBlocking, EndFeeding, EndSelecting, EndTurn) are on the stack of every
+block and move trial and push nearly every other kind (the "pushes" column of the table): so the
+three families together, about 280 post-die sites, are the first unit that pays. (A finer rule,
+which entries can still run before the next decision, could shrink the unit; it needs a proof
+that no goto skips the step that waits, so the plan starts with the plain rule.)
+
+How much early stop can give (from SPEED.md round 5's probe and the m36 lineman self-play kinds,
+not re-measured; ns after the die per rolled code × rolled codes per decision × the kind's share
+of decisions): InitMoving's jump trials 1,168 × 4.8 × 6.1 % = 0.34 µs a decision, BlockRoll's
+re-roll trials 712 × 1.1 × 37.8 % = 0.30, InitSelecting's declared trials 1,937 × 9.1 × 1.5 % =
+0.26, the rest under 0.1 together: about 0.9-1.0 µs of lineman's 4.5 µs `legal()` (quiet
+machine). Early stop alone would bring lineman to about 3.5 µs, not under 3: InitBlocking (34
+steps before its die), Pushback (49 trials, no die) and the select list are pre-die work that
+early stop does not touch.
+
+Plan for the rest of m37:
+1. Make the undecided helpers total, largest callers first (`reroll.rs` offers and uses,
+   `injury.rs` `block_with_modification`, `players.rs` `derive` / `temp::apply`,
+   `select::change_player_action`, `moves::update_move_squares`): each port is from the
+   engine's mechanic, with unit tests from its tests; their 265 helper sites then go with them.
+2. Read the remaining post-die sites of the three families against the engine steps and class
+   them in `unported_classes.tsv`; (a): debug_assert + the engine's behaviour (no panic in
+   release); (b): port, and add a forced matchup or position so the path is reached in a
+   comparison; (c): one refusal at conversion / game start.
+3. The 141 `recv` sites: a per-key list of the fast publishers (a script option) to show which
+   values can arrive; a receiver whose every publisher fits is (a).
+4. Use the table: a trial rule set (like `UpToThrow`) whose `Steps::tail` answers
+   `Tail::Decision` once a die was drawn and every remaining entry is `early_stop` (no forwarded
+   command; only for plain `trial`, not the throw snapshot or the trials that look at the stopped
+   machine); debug builds also run the full trial and assert the same verdict; `--legal-oracle`
+   keeps running every trial to the end.
+5. For lineman under 3 µs, the pre-die work too: InitBlocking's 34 steps before BlockRoll, the
+   Pushback trials (direct list from the pushback squares).
+
 ## 12-27 The certification build (m36)
 
 The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit
