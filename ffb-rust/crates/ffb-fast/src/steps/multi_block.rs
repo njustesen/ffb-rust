@@ -24,9 +24,10 @@
 //! StepDoubleStrength, the re-roll commands of StepBlockRollMultiple (Hatred is listed there by
 //! `PlayerData::hatred_of` against the game's defender; a keyword that is not held leaves it
 //! undecided), and of StepApothecaryMultiple a failed Regeneration roll a re-roll or an
-//! inducement could be offered for, a Bretonnian Pastries offer, a keyword question, two Getting
-//! Even pushes, a raise with a choice. (Its Regeneration roll, the apothecaries dialog, the
-//! apothecary's roll and the choice between two casualty results are ported, 12-26.)
+//! inducement could be offered for, a Bretonnian Pastries offer, two Getting Even pushes, one
+//! player with two Getting Even results, a raise with a choice. (Its Regeneration roll, the
+//! apothecaries dialog, the apothecary's roll and the choice between two casualty results are
+//! ported, 12-26; the keyword question of Getting Even, 12-27.)
 
 use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
 use crate::dice::{Dice, RollKind};
@@ -1092,6 +1093,11 @@ pub mod apothecary_multiple {
     /// `Entry::phase`: `regenerationFailedResults != null`, the regeneration pass has run (the
     /// JSON key `injuryResultsRegenerationFailed` is present).
     pub const PH_REGEN_DONE: u8 = 1;
+    /// `Entry::phase`: the results are applied and the step waits in the keyword question of
+    /// Getting Even (the engine's `injuryResults` is then empty, its getting-even list written
+    /// as the entries of that empty list, its keyword map under index -1: the JSON shows no
+    /// result, so the bridge compares none).
+    pub const PH_KEYWORD_ASKED: u8 = 2;
 
     /// The apothecary status of a result as the step changes it.
     pub mod status {
@@ -1105,6 +1111,10 @@ pub mod apothecary_multiple {
         /// The casualty regenerated (NO_APOTHECARY, the player a RESERVE): the engine keeps it
         /// in `regenerated_results`, written after the others.
         pub const REGENERATED: i16 = 6;
+        /// After the results are applied: the serious injury whose player is asked which of
+        /// several keywords to get even with (the engine's `gettingEvenResults`, whose step
+        /// JSON shows none of it: [`PH_KEYWORD_ASKED`](super::PH_KEYWORD_ASKED)).
+        pub const WAIT_FOR_GETTING_EVEN: i16 = 7;
     }
 
     /// The status of result `i`.
@@ -1228,8 +1238,14 @@ pub mod apothecary_multiple {
     /// again; at the choice between two casualty results a decline keeps the first), the
     /// dialog's decline (`Action::Acknowledge`: every casualty waiting goes without). Any other
     /// command is not ported (the regeneration re-roll answers and the inducements: no such
-    /// offer is made here; the keyword and position answers: the step hands back before).
+    /// offer is made here; the position answer: the step hands back before). The keyword
+    /// answer: [`keyword_answer`].
     pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+        // In the keyword question only its answer is ported (any other command runs the
+        // engine's step again on its emptied list).
+        if e.phase & PH_KEYWORD_ASKED != 0 {
+            return if a.kind == act::KEYWORD_SELECTION { keyword_answer(e, a, fx) } else { Flow::Unported };
+        }
         let home = team_home(&ctx.pos, e);
         match a.kind {
             act::USE_APOTHECARY => {
@@ -1413,7 +1429,12 @@ pub mod apothecary_multiple {
             }
         }
         let mut pushes = 0;
-        for &(defender, keywords) in &even[..ne] {
+        let mut asked = 0usize;
+        for (k, &(defender, keywords)) in even[..ne].iter().enumerate() {
+            // One player twice (the engine keys its lists by player): not held.
+            if keywords != 0 && even[..k].iter().any(|g| g.0 == defender && g.1 != 0) {
+                return Flow::Unported;
+            }
             match keywords.count_ones() {
                 0 => {}
                 1 => {
@@ -1423,8 +1444,16 @@ pub mod apothecary_multiple {
                     }
                     fx.push(&[crate::steps::getting_even::entry(defender, keywords.trailing_zeros() as u8)]);
                 }
-                // The keyword question.
-                _ => return Flow::Unported,
+                // The keyword question (`checkGettingEven`), after the raise below: the result
+                // waits as WAIT_FOR_GETTING_EVEN.
+                _ => {
+                    let Some(i) = (0..n).find(|&i| status_of(e, i) != status::REGENERATED && result(e, i).is_some_and(|r| r.defender == defender && r.base == SERIOUS_INJURY)) else {
+                        return Flow::Unported;
+                    };
+                    let r = result(e, i).unwrap_or(Injury::FALL);
+                    put(e, i, r, status::WAIT_FOR_GETTING_EVEN);
+                    asked += 1;
+                }
             }
         }
         for &(_, raising) in &dead[..nd] {
@@ -1442,6 +1471,29 @@ pub mod apothecary_multiple {
                 // The position question.
                 _ => return Flow::Unported,
             }
+        }
+        if asked > 0 {
+            e.phase |= PH_KEYWORD_ASKED;
+            return Flow::Continue;
+        }
+        Flow::Next
+    }
+
+    /// CLIENT_KEYWORD_SELECTION (`a` the player, `b` the keyword): the answer to the keyword
+    /// question of the first result waiting as WAIT_FOR_GETTING_EVEN, from that player. One
+    /// GETTING_EVEN step for the keyword (the engine takes it from the command unchecked), then
+    /// the next question (`checkGettingEven`) or the next step. Another player's answer (the
+    /// engine then runs the step again) is not ported.
+    fn keyword_answer(e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+        let Some(i) = (0..MAX).find(|&i| status_of(e, i) == status::WAIT_FOR_GETTING_EVEN) else { return Flow::Unported };
+        let Some(r) = result(e, i) else { return Flow::Unported };
+        if e.phase & PH_KEYWORD_ASKED == 0 || a.a != r.defender as i16 || a.b < 0 || a.b as usize >= keyword::COUNT {
+            return Flow::Unported;
+        }
+        fx.push(&[crate::steps::getting_even::entry(r.defender, a.b as u8)]);
+        put(e, i, r, status::DO_NOT_USE_APOTHECARY);
+        if (0..MAX).any(|i| status_of(e, i) == status::WAIT_FOR_GETTING_EVEN) {
+            return Flow::Continue;
         }
         Flow::Next
     }
@@ -1983,6 +2035,47 @@ mod tests {
         let (mut c, mut e) = casualties(&[], &[(D1, SERIOUS_INJURY, true)], 0);
         assert_eq!(apothecary_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
         assert_eq!(c.pos.board.state(D1).map(|s| s.base()), Some(SERIOUS_INJURY));
+    }
+
+    /// step_apothecary_multiple.rs `a_multi_block_serious_injury_asks_which_keyword_to_get_even_with`
+    /// (engine self-play options2 goblin v undead seed 47048: the declined apothecaries, then
+    /// the question): a serious injury by an attacker with several keywords the player can get
+    /// even with waits in the keyword question (the results applied first); the answer of that
+    /// player pushes the GETTING_EVEN step of the keyword and ends the step. Another player's
+    /// answer, or another command in the question, is not ported; one keyword needs no question.
+    #[test]
+    fn a_serious_injury_asks_which_keyword_to_get_even_with() {
+        use crate::pstate::{BADLY_HURT, SERIOUS_INJURY};
+        use crate::state::{keyword, opt};
+        use apothecary_multiple::{status, status_of, PH_KEYWORD_ASKED};
+        let asked = |keywords: u64| {
+            let (mut c, mut e) = casualties(&[], &[(D1, SERIOUS_INJURY, true), (D2, BADLY_HURT, true)], 1);
+            c.pos.g.options |= opt::ENABLE_GETTING_EVEN;
+            c.pos.players[ATT as usize].get_even = keywords;
+            assert_eq!(apothecary_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+            let mut fx = Fx::new();
+            let flow = apothecary_multiple::command(&mut c, &mut e, &Action::new(act::ACKNOWLEDGE, 0, 0), &mut fx);
+            (c, e, fx, flow)
+        };
+        let (human, undead) = (17u8, 40u8);
+        let (mut c, mut e, fx, flow) = asked(1 << human | 1 << undead);
+        assert_eq!(flow, Flow::Continue);
+        assert!(fx.pushed().is_empty());
+        assert_ne!(e.phase & PH_KEYWORD_ASKED, 0);
+        assert_eq!(status_of(&e, 0), status::WAIT_FOR_GETTING_EVEN);
+        assert_eq!(c.pos.board.state(D1).map(|s| s.base()), Some(SERIOUS_INJURY));
+        assert_eq!(c.pos.board.state(D2).map(|s| s.base()), Some(BADLY_HURT));
+        let answer = |s: Slot, k: u8| Action::new(act::KEYWORD_SELECTION, s as i16, k as i16);
+        for wrong in [answer(D2, human), Action::new(act::ACKNOWLEDGE, 0, 0), Action::new(act::KEYWORD_SELECTION, D1 as i16, keyword::COUNT as i16)] {
+            assert_eq!(apothecary_multiple::command(&mut c, &mut e.clone(), &wrong, &mut Fx::new()), Flow::Unported, "{wrong:?}");
+        }
+        let mut fx = Fx::new();
+        assert_eq!(apothecary_multiple::command(&mut c, &mut e, &answer(D1, undead), &mut fx), Flow::Next);
+        assert_eq!(fx.pushed(), &[crate::steps::getting_even::entry(D1, undead)]);
+        // One keyword: its step at once.
+        let (_, e, fx, flow) = asked(1 << human);
+        assert_eq!((flow, e.phase & PH_KEYWORD_ASKED), (Flow::Next, 0));
+        assert_eq!(fx.pushed(), &[crate::steps::getting_even::entry(D1, human)]);
     }
 
     /// step_apothecary_multiple.rs `a_knocked_out_or_badly_hurt_defender_is_cured_without_a_choice`
