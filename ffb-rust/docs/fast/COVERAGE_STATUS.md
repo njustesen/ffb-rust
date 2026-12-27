@@ -13,9 +13,38 @@ file changed). Details, numbers and what is left: `LEGAL_ACTIONS.md`, "Round q1"
 differences and 0 refused codes on every run; misses 0 on skill_dir / forced / forced2 /
 k1_scope / star slice with `--legal`, 5 on skill_dir under the dialog rule (the scripted
 agent's gaze at a kick-off return, which no client sends); player sets past slot 20 encoded
-(DwarfenWisdom 640/640); class B in self-play set c 8 → 3, all of them the intercepted bomb's
-turn mode (suspected engine defect). The list costs no more than before (28,631 vs 30,832
+(DwarfenWisdom 640/640); class B in self-play set c 8 → 3 → 0 (the last ones: the bomb turn
+that never ends, below). The list costs no more than before (28,631 vs 30,832
 ns/decision on k1_scope self-play).
+
+### Suspected engine defects
+
+- **The bomb turn that never ends (Java defect, reproduced faithfully by the Rust engine).**
+  Reproduce: engine self-play (`--legal-engine-selfplay --agent random`), goblin v snotling
+  seed 61101 (set a, `f1_matchups18.txt`) with a build before the q1 follow-up (q1_f); also
+  61085, 61119, 61320 (set a), 62117 (set b), 63118, 63305, 63319 (set c). Sequence:
+  1. A bomb is thrown; `StepBombardier` (BombardierBehaviour bb2025, lines 35-51) sets
+     BOMB_HOME / BOMB_AWAY.
+  2. It is intercepted (StepIntercept bb2025 lines 153-154 and 176-178: INTERCEPTION and back,
+     so the last turn mode reads INTERCEPTION) or caught. `StepEndBomb` (mixed, lines 148-160)
+     hands the bomb to the catcher in a new Pass sequence and clears the thrower
+     (`setThrowerId(null)`).
+  3. The catcher's coach sends CLIENT_ACTING_PLAYER with no player (END_PLAYER_ACTION) at that
+     `StepInitPassing` (mixed, lines 154-162). The step sets `fEndPlayerAction`, but
+     `executeStep` returns at once (lines 182-184: no thrower).
+  4. The next CLIENT_PASS (lines 120-140) sets a thrower. `executeStep` then takes the
+     END_PLAYER_ACTION branch (lines 193-195) and jumps to END_PASSING.
+  5. `StepEndPassing` (bb2025, lines 156-163): an END_PLAYER_ACTION of a THROW_BOMB player
+     pushes the EndPlayerAction sequence alone. The Bomb sequence, and with it StepEndBomb's
+     turn-mode reset (lines 90-99), is never pushed.
+
+  So the turn mode stays BOMB_* with nobody acting. The next END_TURN, deselect, foul or blitz
+  declaration then empties the stack in both engines. Java does the same, so this is not a
+  Rust-engine defect against Java. The trigger is a command the Java client never sends:
+  `TurnMode.allowEndPlayerAction()` is false in a bomb turn, `BombLogicModule` has no
+  END_MOVE, and its `endTurn` sends nothing. Since round q1 the legal lists hold no end in a
+  bomb turn, at StepInitSelecting and at StepInitPassing. With that build the self-play class
+  B count went 4 / 1 / 3 → 0 / 0 / 0 on sets a / b / c. Nothing changed in ffb-engine.
 
 ## 12-27 The third lane merge and the dialog rule on m30 (m31)
 

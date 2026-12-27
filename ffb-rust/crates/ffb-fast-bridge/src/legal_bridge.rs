@@ -545,6 +545,22 @@ fn selfplay_game(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledg
                             crate::legal_probe::describe(&a)
                         );
                         trail.push_back(format!("{step:?} {} acting {}", crate::legal_probe::describe(&a), f.ctx.pos.acting.slot));
+                        // FFB_ESP_TRAIL (read once): every code played, with the turn mode and
+                        // the fast machine as the code meets it, on stderr.
+                        static ESP_TRAIL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                        if *ESP_TRAIL.get_or_init(|| std::env::var_os("FFB_ESP_TRAIL").is_some()) {
+                            eprintln!(
+                                "TRAIL {seed} d {d} {step:?} {} acting {} | at {:?} tm {:?} last {:?} thrower {} home_playing {} engine {:?}",
+                                crate::legal_probe::describe(&a),
+                                f.ctx.pos.acting.slot,
+                                f.m.current().map(|e| e.step),
+                                f.ctx.pos.g.turn_mode,
+                                f.ctx.pos.g.last_turn_mode,
+                                f.ctx.pos.g.thrower,
+                                f.ctx.pos.g.home_playing,
+                                ea
+                            );
+                        }
                         if trail.len() > 6 {
                             trail.pop_front();
                         }

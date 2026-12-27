@@ -893,9 +893,7 @@ Unit tests: `the_shadowing_and_tentacles_choices_name_the_offered_players_only`,
 
 ### Left as documented (no change)
 
-- **Weather Mage**: SELECT_WEATHER lists every weather. The rolled options are not kept between
-  the roll and the choice (no Position or payload word holds them), so the list cannot narrow
-  them without new state.
+- **Weather Mage**: closed in round q1 (the sum in payload word 0, see "Round q1").
 - **SelectBlitzTarget reachability**: the client sends a target only with a path to it. The
   fast core has no cheap path test at that wait: the route search (`routes.rs`) runs per list
   for the MOVE codes, not at SelectBlitzTarget, and a full search per target costs about a
@@ -1110,8 +1108,6 @@ InitSelecting (declared) 124,169 → 115,575 ns. `--speed --verify-fastpath`: 9,
   scripted agent take it; the client cannot send it (`KickoffReturnLogicModule`: MOVE and
   END_MOVE only). Misses by the dialog rule, kept so (listing it would bring back the class B
   stalls above).
-- **Weather Mage**: every weather listed; the dialog offers the sum's ±2 neighbours only and
-  the fast step keeps no sum (a `weather_mage.rs` payload word would close it).
 - **Self-play capped games** (set c: goblin v snotling 63098, black_orc v dark_elf 63556): both
   engines circle at BlockRoll on the attacker's re-roll / the defender's die union (a fast
   DECLINE changes nothing): the BlockRoll defender's-die bit of the other lane closes it.
@@ -1123,14 +1119,27 @@ InitSelecting (declared) 124,169 → 115,575 ns. `--speed --verify-fastpath`: 9,
 - **61100** (set a): the agent's own ArgueTheCall { the fouler } after a foul; both engines
   stall after it (fast Empty, the engine without a prompt). Probably the same foul wait; not
   traced further.
-- **Class B left: the intercepted bomb** (set a 4, b 1, c 3; every one): after a bomb is
-  intercepted and thrown on (Intercept, InitPassing END_PLAYER_ACTION, InitPassing PASS), the
-  turn mode stays BOMB_HOME / BOMB_AWAY (last INTERCEPTION) while the selection goes on with
-  nobody acting; the next END_TURN, deselect or foul declaration empties the stack in both
-  engines (positions equal before; the engine has no prompt after). **Suspected engine
-  defect**: the turn mode is not restored after the re-thrown bomb resolves. Not fixed here
-  (engine read-only); the list cannot avoid it (the client in its BOMB state with nobody acting
-  offers nothing at all).
+- **Class B (q1_b: set a 4, b 1, c 3) closed in the follow-up**: the bomb catcher's
+  END_PLAYER_ACTION at StepInitPassing in a bomb turn. Java and the Rust engine take it, then
+  skip StepEndBomb, and the BOMB_* turn mode outlives the bomb (COVERAGE_STATUS, "Suspected
+  engine defects", has the Java sequence). The client never sends it, so the list no longer
+  holds the ends at StepInitPassing in a bomb turn. Self-play with that build: class B 0 / 0 / 0
+  on sets a / b / c.
+
+### Follow-up (12-27)
+
+- **Weather Mage**: `weather_mage.rs` keeps the rolled sum in payload word 0 (`SUM`). That is
+  a free word of the step's entry, so no Position byte. The differential's step comparison
+  masks the word (`runner.rs`: the engine step has no fields). The list holds what the dialog
+  offers: the acknowledgement for a single option, otherwise the weathers of the sum and its
+  ±2 neighbours. With the sum not known (a stack converted from the engine at that wait) it
+  still lists every answer. Sets that reach the step: forced (320 decisions) and forced2
+  (1,519).
+- **The last full-matrix miss** (HAND_OFF at InitMoving, a Blood Lust vampire): the receiver
+  stood ten squares away; the step takes any slot, the client (`canPlayerGetHandOver`) only an
+  adjacent team-mate with tackle zones while the thrower holds the ball. It is an agent command
+  outside the dialog. The list now uses the client's rule in both forms (`hand_off_target`), so
+  that miss stays, by the dialog rule.
 
 ## Known gaps
 
@@ -1169,10 +1178,9 @@ InitSelecting (declared) 124,169 → 115,575 ns. `--speed --verify-fastpath`: 9,
   (the design's iterator, L10). Self-play answers BUY_NOTHING.
 - **MVP** three nominations of many eligible players overflow (`CAP` 16,384); the largest
   listed is 14,892 codes. A search should treat MVP as a chance-like node, not branch on it.
-- **Weather mage**: SELECT_WEATHER lists every weather; the weather options are not kept
-  between the roll and the choice, so the list cannot narrow them (the Java dialog offers the
-  weathers of the sum and sum ±1, ±2 only; closing it needs the sum kept in a `weather_mage.rs`
-  payload word, a step edit).
+- **Weather mage**: narrowed to the dialog's weathers since the q1 follow-up, but only where
+  the fast step rolled the sum itself. A stack converted from the engine at that wait lists
+  every weather.
 - **Trickster** answers can circle (see self-play).
 
 ## Tests

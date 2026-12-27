@@ -1593,11 +1593,26 @@ fn move_only_turn(pos: &Position) -> bool {
     matches!(pos.g.turn_mode, crate::enums::TurnMode::KickoffReturn | crate::enums::TurnMode::PassBlock)
 }
 
+/// `HandOverLogicModule.canPlayerGetHandOver` for a HAND_OVER_MOVE player at StepInitMoving:
+/// the ball in his hands, a team-mate next to him with tackle zones (the HAND_OVER form, which
+/// may name an opponent, is played at StepInitSelecting's dispatch, not here). The step itself
+/// takes any slot (full matrix: one Blood Lust vampire's hand-off ten squares away, an agent
+/// command no client sends).
+fn hand_off_target(pos: &Position, acting: Slot, slot: Slot) -> bool {
+    slot != acting
+        && on_pitch(pos, slot)
+        && is_home_slot(slot) == is_home_slot(acting)
+        && crate::select::has_ball(pos, acting)
+        && pos.board.coord(slot).is_adjacent(pos.board.coord(acting))
+        && pos.board.state(slot).is_some_and(|s| s.has_tacklezones())
+}
+
 /// The dialog rule (12-27): in a bomb turn (a caught bomb that must be thrown on) the client's
-/// BOMB state (`BombLogicModule`) has no END_MOVE (`isEndTurnActionAvailable`: not in a bomb
-/// turn) and its `endTurn` sends nothing, so a declared bomb catcher is offered neither the
-/// deselect nor the end of the turn. The engine takes both and then stalls with nobody acting
-/// (engine self-play set c: 3 of 8 class B, the deselected catcher of an intercepted bomb).
+/// BOMB state (`BombLogicModule`) has no END_MOVE (`TurnMode.allowEndPlayerAction` and
+/// `isEndTurnActionAvailable`: not in a bomb turn) and its `endTurn` sends nothing, so the bomb
+/// catcher is offered neither the deselect nor the end of the turn, at StepInitSelecting nor at
+/// StepInitPassing. The engine takes both, as Java does, and keeps the BOMB_* turn mode for the
+/// rest of the turn (COVERAGE_STATUS, suspected engine defects).
 #[inline]
 fn bomb_turn(pos: &Position) -> bool {
     use crate::enums::TurnMode as T;
@@ -2070,7 +2085,7 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             }
             if acting != NO_SLOT && ctx.pos.acting.action == Some(PlayerAction::HandOverMove) {
                 for slot in 0..SLOTS as u8 {
-                    if slot != acting && on_pitch(&ctx.pos, slot) && ctx.pos.board.coord(slot).is_adjacent(acting_at) {
+                    if hand_off_target(&ctx.pos, acting, slot) {
                         l.put_kind(act::HAND_OFF, slot as i16, 0);
                     }
                 }
@@ -2095,7 +2110,7 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             }
             if ctx.pos.acting.action == Some(PlayerAction::HandOverMove) && acting != NO_SLOT {
                 for slot in 0..SLOTS as u8 {
-                    if slot != acting && on_pitch(&ctx.pos, slot) && ctx.pos.board.coord(slot).is_adjacent(acting_at) {
+                    if hand_off_target(&ctx.pos, acting, slot) {
                         l.try_kind(act::HAND_OFF, slot as i16, 0);
                     }
                 }
@@ -2417,8 +2432,13 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             // The ends: with a thrower set they end the throw (an action the step plays); without
             // one they only set their flag in the payload and the step waits on (taken while
             // the flag is not set yet: the payload changes; a second time changes nothing).
+            // In a bomb turn the client's BOMB state sends neither (`TurnMode.allowEndPlayerAction`
+            // is false, `BombLogicModule` has no end turn): an END_PLAYER_ACTION of the bomb
+            // catcher there takes the bomb sequence's end without StepEndBomb (Java
+            // StepEndPassing), and the turn mode stays BOMB_* for the rest of the turn.
             use crate::steps::init_passing::{FLAGS, F_END_PLAYER_ACTION, F_END_TURN, TARGET};
-            if e.p[TARGET] != 0 {
+            if bomb_turn(pos) {
+            } else if e.p[TARGET] != 0 {
                 l.ends();
             } else {
                 let ready = pos.g.thrower != NO_SLOT && pos.g.thrower_action.is_some();
@@ -2442,7 +2462,9 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         }
         StepId::InitPassing => {
             l.squares(act::PASS);
-            l.ends();
+            if !bomb_turn(&ctx.pos) {
+                l.ends();
+            }
         }
         StepId::Apothecary => {
             // `apothecary::command` plays USE_APOTHECARY and KEYWORD_SELECTION for the injured
@@ -3034,14 +3056,27 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 l.try_kind(act::USE_INDUCEMENT, t, 0);
             }
         }
-        // The Weather Mage: a weather (the step takes any; the rolled options are not kept in
-        // the fast state, so every weather is listed) or the acknowledgement.
-        StepId::WeatherMage => {
-            l.try_kind(act::ACKNOWLEDGE, 0, 0);
-            for w in 0..crate::enums::Weather::COUNT as i16 {
-                l.try_kind(act::SELECT_WEATHER, w, 0);
+        // StepWeatherMage (the dialog rule, 12-27): one option is the information dialog (the
+        // acknowledgement); more, the weather dialog with the weathers of the sum and its ±2
+        // neighbours. With the sum not known (a stack converted from the engine) every answer.
+        StepId::WeatherMage => match crate::steps::weather_mage::offered(e) {
+            Some((_, 1)) => {
+                l.try_kind(act::ACKNOWLEDGE, 0, 0);
             }
-        }
+            Some((set, _)) => {
+                for w in 0..crate::enums::Weather::COUNT as i16 {
+                    if set & 1 << w != 0 {
+                        l.try_kind(act::SELECT_WEATHER, w, 0);
+                    }
+                }
+            }
+            None => {
+                l.try_kind(act::ACKNOWLEDGE, 0, 0);
+                for w in 0..crate::enums::Weather::COUNT as i16 {
+                    l.try_kind(act::SELECT_WEATHER, w, 0);
+                }
+            }
+        },
         // The wizard: a spell on a square (the home team's frame), or the acknowledgement.
         StepId::Wizard => {
             l.try_kind(act::ACKNOWLEDGE, 0, 0);
@@ -4914,14 +4949,29 @@ mod tests {
         assert_eq!(encode(&Action::new(act::WIZARD_SPELL, 1, Coord::NONE.pack())), None);
     }
 
-    /// StepWeatherMage: the acknowledgement and every weather (the rolled options are not
-    /// kept), all accepted.
+    /// StepWeatherMage: with the sum not known the acknowledgement and every weather, all
+    /// accepted; with the sum, the dialog's answers only (the weathers of sum ±2, or the
+    /// acknowledgement of a single option).
     #[test]
     fn a_weather_mage_lists_every_weather_and_the_acknowledgement() {
+        use crate::enums::Weather;
+        use crate::steps::weather_mage::SUM;
         let (m, ctx) = at(StepId::WeatherMage, two_players());
         let list = checked(&m, &ctx, true);
         assert!(list.contains(&Action::new(act::ACKNOWLEDGE, 0, 0)));
-        assert_eq!(list.iter().filter(|a| a.kind == act::SELECT_WEATHER).count(), crate::enums::Weather::COUNT);
+        assert_eq!(list.iter().filter(|a| a.kind == act::SELECT_WEATHER).count(), Weather::COUNT);
+        let mut e = Entry::new(StepId::WeatherMage);
+        e.p[SUM] = 2;
+        let list = checked(&Machine::at_decision(Stack::new(), e), &ctx, true);
+        let want: Vec<Action> = [Weather::Nice, Weather::VerySunny, Weather::SwelteringHeat]
+            .iter()
+            .map(|&w| Action::new(act::SELECT_WEATHER, w as i16, 0))
+            .collect();
+        assert_eq!(list.len(), 3, "{list:?}");
+        assert!(want.iter().all(|a| list.contains(a)), "{list:?}");
+        e.p[SUM] = 7;
+        let list = checked(&Machine::at_decision(Stack::new(), e), &ctx, true);
+        assert_eq!(list, vec![Action::new(act::ACKNOWLEDGE, 0, 0)]);
     }
 
     /// StepInitInducement in a phase: the acknowledgement and the inducement types the step

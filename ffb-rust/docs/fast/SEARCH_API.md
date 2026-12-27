@@ -305,7 +305,7 @@ the three engine self-play sets; their numbers for this round are in `COVERAGE_S
 
 - Wider: the BlockRoll defender's die while an attacker's re-roll is open, the MoveDodge Arm
   Bar choice after a declined re-roll (one fast state for two dialogs; see below), Weather Mage
-  (every weather), RightStuff's USE_SKILL (kept: the star lane's real answers), a PASS_MOVE
+  on a converted stack (every weather), RightStuff's USE_SKILL (kept: the star lane's real answers), a PASS_MOVE
   thrower's pass to a team-mate while suffering Animosity (the animosity condition is not read).
 - Narrower: a blitz target reachable only by a jump (the reach rule is the walk alone, MA + 1
   or + 2 with Sprint, `blitz_reach`); the purchase (Unsupported); a player set of five or more
@@ -350,12 +350,10 @@ another thread keeps its hash).
 
 - *Not* a promise that every code is a rules-legal play. Where the dialog itself offers
   something the rules would not, the list follows the dialog:
-  - **Weather Mage**: SELECT_WEATHER lists every weather. The Java dialog
-    (`DialogSelectWeatherParameter`) offers only the weathers of the 2D6 sum and sum ±1, ±2;
-    the fast step does not keep the sum (`weather_mage.rs`: no payload, the engine step has no
-    field either). Closing it needs one payload word in `weather_mage.rs` (the sum, set in
-    `start`), a step edit outside this lane, and it touches the conversion of a recorded entry
-    (12-27: unchanged, reported).
+  - **Weather Mage** (closed in the q1 follow-up): `weather_mage.rs` keeps the 2D6 sum in
+    payload word 0. The list holds the dialog's weathers (sum, ±1, ±2) or the acknowledgement
+    of a single option. A stack converted from the engine at that wait has no sum and still
+    lists every answer.
   - **SelectBlitzTarget** (12-27): the blitzer and the opposing players who can be blocked and
     are next to him or reachable on foot (`canBeBlitzed`; a target only a jump reaches is left
     out).

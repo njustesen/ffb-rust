@@ -11,7 +11,9 @@
 //!
 //! Not carried: the roll and result reports, the dialogs.
 //!
-//! Payload: none (the engine step has no fields).
+//! Payload: [`SUM`], the rolled sum (2..12), for the legal list only (the dialog offers the
+//! weathers of the sum and its ±2 neighbours). The engine step has no fields: a stack converted
+//! from the engine holds 0 there (sum unknown), and the differential's comparison masks the word.
 
 use crate::dice::{Dice, RollKind};
 use crate::enums::Weather;
@@ -23,6 +25,28 @@ use crate::steps::Field;
 use crate::enums::StepId;
 
 pub const FIELDS: &[Field] = &[];
+
+/// The rolled sum (2..12); 0 = not known (a stack converted from the engine).
+pub const SUM: usize = 0;
+
+/// The weathers the dialog offers for the sum in `e` (bit per `Weather`), and their count;
+/// `None` when the sum is not known.
+pub fn offered(e: &Entry) -> Option<(u8, usize)> {
+    let sum = e.p[SUM] as i32;
+    if !(2..=12).contains(&sum) {
+        return None;
+    }
+    let mut seen = 0u8;
+    let mut n = 0;
+    for modifier in [0, 1, -1, 2, -2] {
+        let w = for_roll((sum + modifier).clamp(2, 12));
+        if seen & 1 << w as u8 == 0 {
+            seen |= 1 << w as u8;
+            n += 1;
+        }
+    }
+    Some((seen, n))
+}
 pub const UNSET: &[&str] = &[];
 
 /// `getStepStack().push(new StepWeatherMage(gameState))` of `StepInitInducement`.
@@ -64,9 +88,10 @@ pub fn options(sum: i32) -> (usize, Weather) {
 }
 
 /// `start` (`execute_step`).
-pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     use_mage(&mut ctx.pos);
     let sum = ctx.dice.d6(RollKind::Weather) + ctx.dice.d6(RollKind::Weather);
+    e.p[SUM] = sum as i16;
     let (n, first) = options(sum);
     if n == 1 {
         // `replace_weather_with_report` when it differs (WEATHER_MAGE_STAYS: set directly).
@@ -135,8 +160,14 @@ mod tests {
             let mut c = game(seed);
             let mut d = SeededDice::new(seed);
             let sum = d.d6(RollKind::Weather) + d.d6(RollKind::Weather);
-            assert_eq!(start(&mut c, &mut Entry::new(StepId::WeatherMage), &mut Fx::new()), Flow::Continue);
+            let mut e = Entry::new(StepId::WeatherMage);
+            assert_eq!(offered(&e), None);
+            assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
             assert_eq!((c.dice.calls, c.pos.turn[0].inducements & ind::WEATHER), (2, 0));
+            // The sum is kept for the list: the dialog's weathers, as many as the options.
+            let (set, n) = offered(&e).unwrap();
+            assert_eq!((e.p[SUM] as i32, n, set.count_ones() as usize), (sum, options(sum).0, options(sum).0));
+            assert_ne!(set & 1 << options(sum).1 as u8, 0);
             let single = options(sum).0 == 1;
             assert_eq!(c.pos.g.weather, if single { Weather::Nice } else { Weather::Blizzard }, "{seed}");
             seen[single as usize] = true;
