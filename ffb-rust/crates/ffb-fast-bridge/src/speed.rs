@@ -405,7 +405,7 @@ fn tick_ns() -> f64 {
 
 /// The engine alone: nanoseconds of `apply` per decision.
 fn engine_pass(seed: u64, home: &str, away: &str, agent: AgentKind) -> (Vec<u64>, u64) {
-    let mut g = new_oracle_game(seed, home, away);
+    let mut g = game_of(seed, home, away);
     let mut p = Player::new(agent, seed);
     let mut ns = Vec::new();
     for _ in 0..100_000usize {
@@ -422,6 +422,16 @@ fn engine_pass(seed: u64, home: &str, away: &str, agent: AgentKind) -> (Vec<u64>
         }
     }
     (ns, g.rng_call_count())
+}
+
+/// The game of a side pair as a matchup line writes it (`human`, `human_sk`,
+/// `lineman+star.X`, `orc@dir`: `jobs::Side`); a plain pair is `new_oracle_game`'s.
+fn game_of(seed: u64, home: &str, away: &str) -> ffb_engine::step::GameState {
+    if !home.contains(['+', '@']) && !away.contains(['+', '@']) && !home.ends_with("_sk") && !away.ends_with("_sk") {
+        return new_oracle_game(seed, home, away);
+    }
+    let spec = crate::jobs::GameSpec { home: crate::jobs::Side::parse(home).unwrap(), away: crate::jobs::Side::parse(away).unwrap(), opts: Vec::new() };
+    crate::jobs::new_oracle_game_with(seed, &spec, &[])
 }
 
 fn copy_of(m: &Machine<Action>, ctx: &Ctx<SeededDice>) -> (Machine<Action>, Ctx<SeededDice>) {
@@ -474,7 +484,7 @@ pub fn speed_game(seed: u64, home: &str, away: &str, agent: AgentKind, reps: u32
     out.decisions += e1.len() as u64;
     out.engine_all_ns += e1.iter().zip(&e2).map(|(a, b)| (*a + *b) as f64 / 2.0).sum::<f64>();
 
-    let mut g = new_oracle_game(seed, home, away);
+    let mut g = game_of(seed, home, away);
     let mut p = Player::new(agent, seed);
     let mut fx = Box::new(Fx::new());
     let mut fast: Option<Fast> = None;

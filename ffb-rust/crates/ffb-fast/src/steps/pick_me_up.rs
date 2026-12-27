@@ -70,12 +70,11 @@ pub fn selection(slots: &[Slot]) -> Option<Path> {
     Path::from_slice(&sq[..slots.len()])
 }
 
-/// `start`.
-pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
-    let pos = &ctx.pos;
-    if check_touchdown(pos, true) || (pos.turn[0].turn_nr == 8 && pos.turn[1].turn_nr == 8) {
-        return Flow::Next;
-    }
+/// The first run's search (after the touchdown and turn-8 tests): the prone team-mates on the
+/// pitch within three squares of a player of the team that is not playing who has tackle zones
+/// and canStandUpTeamMates, as the step's bit set. 0: the step passes and changes nothing (the
+/// fast path of the end of a turn asks this, `fastpath::turn_end_players`).
+pub(crate) fn eligible(pos: &crate::state::Position) -> u32 {
     // The team that is not playing.
     let base = if pos.g.home_playing { TEAM_SLOTS } else { 0 };
     let mut eligible = 0u32;
@@ -102,6 +101,16 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
             }
         }
     }
+    eligible
+}
+
+/// `start`.
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
+    let pos = &ctx.pos;
+    if check_touchdown(pos, true) || (pos.turn[0].turn_nr == 8 && pos.turn[1].turn_nr == 8) {
+        return Flow::Next;
+    }
+    let eligible = eligible(pos);
     e.p[FIRST_RUN] = 0;
     set_players(e, eligible);
     if eligible == 0 {

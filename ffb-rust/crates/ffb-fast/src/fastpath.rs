@@ -1173,8 +1173,9 @@ fn plain_activation<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Acti
 /// - a player with a state that has to miss the turn by the table, or any player under the
 ///   Baleful Hex (`ov::HEX`: the step removes it from the players it does not set active; the
 ///   wider test hands more positions back);
-/// - a player with a state that stands team-mates up (PickMeUp asks a coach when one of them
-///   has a prone team-mate near; without such a player the step finds nobody);
+/// - a player of the team that is not playing who stands team-mates up and has a prone
+///   team-mate near (PickMeUp's own search, `pick_me_up::eligible`: then the step asks a coach;
+///   without one it finds nobody and passes);
 /// - a player marked as a stab or block target (EndSelecting's `clear_multi_block_targets`).
 #[inline]
 fn turn_end_players(pos: &Position) -> Result<(), Miss> {
@@ -1184,9 +1185,14 @@ fn turn_end_players(pos: &Position) -> Result<(), Miss> {
     while s < SLOTS {
         let p = &pos.players[s];
         let on = with_state >> s & 1 == 1;
-        held |= p.wisdom_granted | (on & (p.has_prop(prop::HAS_TO_MISS_TURN) | p.has_prop(prop::CAN_STAND_UP_TEAM_MATES)));
+        held |= p.wisdom_granted | (on & p.has_prop(prop::HAS_TO_MISS_TURN));
         s += 1;
     }
+    // A Pick-me-up player (canStandUpTeamMates) of the team that is not playing is the
+    // machine's only when PickMeUp finds a prone team-mate to stand up (the step's own search;
+    // with none it passes and changes nothing). The touchdown and turn-8 tests that come first
+    // in the step are left to the machine by `turn_end` already.
+    held |= crate::steps::pick_me_up::eligible(pos) != 0;
     // The Baleful Hex as the overlay holds it (`ov::HEX`), for any player.
     held |= pos.g.overlay.any() && pos.g.overlay.entries().iter().any(|x| x.kind == crate::state::ov::HEX);
     if held {
@@ -2978,6 +2984,24 @@ mod tests {
             }
             if r.below(2) == 0 {
                 pos.g.last_defender = other;
+            }
+            if r.below(10) == 0 {
+                // A Pick-me-up player of the team not playing next to a prone team-mate:
+                // PickMeUp has someone to ask for (`pick_me_up::eligible`), the turn end is the
+                // machine's.
+                let base = if pos.g.home_playing { TEAM_SLOTS } else { 0 };
+                let picker = (base + r.below(TEAM_SLOTS as u64) as usize) as Slot;
+                let mate = (base + (picker as usize - base + 1) % TEAM_SLOTS) as Slot;
+                if picker != slot && mate != slot {
+                    let c = Coord::new(1 + r.below(24) as i8, 1 + r.below(13) as i8);
+                    pos.board.set_coord(picker, c);
+                    pos.board.set_state(picker, PState(STANDING));
+                    pos.board.set_coord(mate, Coord::new(c.x + 1, c.y));
+                    pos.board.set_state(mate, PState(PRONE));
+                    let mut skills = SkillSet::EMPTY;
+                    skills.insert(SkillId::PickMeUp);
+                    pos.players[picker as usize] = crate::state::PlayerData::new([1, 3, 3, 4, 9], skills, crate::props::PropSet::EMPTY);
+                }
             }
             let shape = r.below(END_SHAPES as u64) as usize;
             let (mut cur, mut rest) = (w.end_cur, w.ends[shape]);
