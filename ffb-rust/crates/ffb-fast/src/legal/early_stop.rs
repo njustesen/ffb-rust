@@ -2,9 +2,11 @@
 //! `--check` fails when this file is stale.
 //!
 //! The early-stop set: the step kinds whose `start` / `set_param` / `init_param` reach no
-//! unported or refusal site (docs/fast/UNPORTED_SITES.md, "Step kinds"), and which push
-//! only kinds of the set. A trial whose remaining run is made of these kinds only, after its
-//! first die, ends accepted: nothing it can still reach turns it away.
+//! unported or refusal site a release run of an entered game can reach (every class but a,
+//! impossible by construction, and c (asserted), refused at entry;
+//! docs/fast/UNPORTED_SITES.md, "Step kinds"), and which push only kinds of the set. A
+//! trial whose remaining run is made of these kinds only, after its first die, ends
+//! accepted: nothing it can still reach turns it away.
 
 use crate::enums::StepId;
 
@@ -14,32 +16,44 @@ pub const fn early_stop(step: StepId) -> bool {
     matches!(
         step,
         StepId::AlwaysHungry
+        | StepId::BlockChoice
+        | StepId::BlockDodge
+        | StepId::BlockStatistics
         | StepId::Bombardier
         | StepId::BoneHead
+        | StepId::BothDown
         | StepId::CoinChoice
         | StepId::DedicatedFans
         | StepId::DivingTackle
         | StepId::EatTeamMate
         | StepId::EjectPlayer
         | StepId::EndGame
+        | StepId::Followup
         | StepId::FoulAppearance
+        | StepId::GoForIt
         | StepId::GotoLabel
         | StepId::Horns
         | StepId::InitActivation
+        | StepId::InitBlocking
         | StepId::InitFuriousOutburst
         | StepId::InitInducement
         | StepId::InitLookIntoMyEyes
+        | StepId::InitMoving
         | StepId::InitPunt
         | StepId::InitScatterPlayer
         | StepId::InitStartGame
         | StepId::InitThrowTeamMate
+        | StepId::Juggernaut
+        | StepId::JumpUp
         | StepId::KickoffAnimation
         | StepId::KickoffResultRoll
         | StepId::KickoffScatterRollAskAfter
+        | StepId::Move
         | StepId::NextStep
         | StepId::PenaltyShootout
         | StepId::PettyCash
         | StepId::PickMeUp
+        | StepId::PlaceBall
         | StepId::PlaceCarriedPlayer
         | StepId::PlayerLoss
         | StepId::ReallyStupid
@@ -47,6 +61,8 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::ResetToMove
         | StepId::RightStuff
         | StepId::SetDefender
+        | StepId::Shadowing
+        | StepId::Tentacles
         | StepId::ThrowTeamMate
         | StepId::Touchback
         | StepId::UnchannelledFury

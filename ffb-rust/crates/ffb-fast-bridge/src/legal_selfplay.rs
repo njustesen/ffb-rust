@@ -200,6 +200,8 @@ struct KindCost {
     rolled: u64,
     trial_ticks: u128,
     legal_ticks: u128,
+    /// (m37 r6) Trials of that list stopped early (`Scratch::early`).
+    early: u64,
 }
 
 /// The time stamp counter's ticks per ns, measured once against `Instant`.
@@ -225,7 +227,18 @@ fn tsc() -> u64 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn kinds_game(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed: u64, max: u32, pick: Pick, by_action: bool, b: &mut Bufs, out: &mut BTreeMap<String, KindCost>) {
+fn kinds_game(
+    home: &TeamSpec,
+    away: &TeamSpec,
+    options: &[(&str, &str)],
+    seed: u64,
+    max: u32,
+    pick: Pick,
+    by_action: bool,
+    b: &mut Bufs,
+    out: &mut BTreeMap<String, KindCost>,
+    mut probe: Option<&mut BTreeMap<(String, String), u64>>,
+) {
     use ffb_fast::dice::SeededDice;
     use ffb_fast::game::Status as GameStatus;
     use ffb_fast::legal::selfplay::{pick_at, Rng};
@@ -332,11 +345,41 @@ fn kinds_game(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed: 
         b.s.refused = 0;
         b.s.rolled = 0;
         b.s.trial_ticks = 0;
+        b.s.early_stops = 0;
+        let probing = probe.is_some();
+        let early_before = b.s.early;
+        if probing {
+            b.s.early = true;
+            b.s.early_probe = true;
+            b.s.early_nearest = [0; 256];
+            b.s.early_any = [0; 256];
+            b.s.early_no_step = 0;
+        }
         b.s.time_trials = true;
         let k0 = tsc();
         std::hint::black_box(g.legal(&mut b.buf, &mut b.s));
         let legal_ticks = tsc() - k0;
         b.s.time_trials = false;
+        if let Some(p) = probe.as_deref_mut() {
+            b.s.early = early_before;
+            b.s.early_probe = false;
+            let note = |p: &mut BTreeMap<(String, String), u64>, what: String, n: u64| {
+                if n > 0 {
+                    *p.entry((key.clone(), what)).or_default() += n;
+                }
+            };
+            note(p, "(no step after the die)".into(), b.s.early_no_step as u64);
+            for (k, n) in b.s.early_nearest.iter().enumerate() {
+                if let Some(st) = StepId::ALL.iter().find(|s| **s as usize == k) {
+                    note(p, format!("nearest {st:?}"), *n as u64);
+                }
+            }
+            for (k, n) in b.s.early_any.iter().enumerate() {
+                if let Some(st) = StepId::ALL.iter().find(|s| **s as usize == k) {
+                    note(p, format!("on stack {st:?}"), *n as u64);
+                }
+            }
+        }
         *g.dice_mut() = SeededDice::new(dice_seed);
         let t2 = Instant::now();
         g.apply(action, &mut b.fx);
@@ -366,6 +409,7 @@ fn kinds_game(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed: 
         e.legal_hot_ns += legal_hot_ns;
         e.refused += b.s.refused;
         e.rolled += b.s.rolled;
+        e.early += b.s.early_stops;
         e.trial_ticks += b.s.trial_ticks as u128;
         e.legal_ticks += legal_ticks as u128;
         if searched {
@@ -410,17 +454,18 @@ fn kinds_report(all: &BTreeMap<String, KindCost>) -> String {
         total.rolled += v.rolled;
         total.trial_ticks += v.trial_ticks;
         total.legal_ticks += v.legal_ticks;
+        total.early += v.early;
     }
     let tpn = ticks_per_ns();
     let mut rows: Vec<(&String, &KindCost)> = all.iter().collect();
     rows.sort_by(|a, b| b.1.legal_ns.cmp(&a.1.legal_ns));
     let mut s = String::from(
-        "KINDS step\tdecisions\tshare%\tavg_n\tavg_trials\tlegal_ns\ttime_share%\tcopy_ns\tapply_ns\thash_ns\tapply_hot_ns\tapply_hot_share%\tsquares\tsearch%\troute_ns\tcells\tlayers\tmove_sq_ns\ttrial_ns\tcmp_ns\tlegal_hot_ns\tlegal_hot_share%\trefused\trolled\tns_per_trial\ttrial_time%\n",
+        "KINDS step\tdecisions\tshare%\tavg_n\tavg_trials\tlegal_ns\ttime_share%\tcopy_ns\tapply_ns\thash_ns\tapply_hot_ns\tapply_hot_share%\tsquares\tsearch%\troute_ns\tcells\tlayers\tmove_sq_ns\ttrial_ns\tcmp_ns\tlegal_hot_ns\tlegal_hot_share%\trefused\trolled\tns_per_trial\ttrial_time%\tearly\n",
     );
     let d = |x: u128, n: u64| x as f64 / n.max(1) as f64;
     for (k, v) in rows.iter().chain(std::iter::once(&(&"TOTAL".to_string(), &total))) {
         s.push_str(&format!(
-            "KINDS {k}\t{}\t{:.1}\t{:.1}\t{:.1}\t{:.0}\t{:.1}\t{:.0}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.1}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.0}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.1}\t{:.1}\t{:.0}\t{:.1}\n",
+            "KINDS {k}\t{}\t{:.1}\t{:.1}\t{:.1}\t{:.0}\t{:.1}\t{:.0}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.1}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.0}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.1}\t{:.1}\t{:.0}\t{:.1}\t{:.1}\n",
             v.decisions,
             v.decisions as f64 * 100.0 / total.decisions.max(1) as f64,
             d(v.codes as u128, v.decisions),
@@ -446,7 +491,29 @@ fn kinds_report(all: &BTreeMap<String, KindCost>) -> String {
             d(v.rolled as u128, v.decisions),
             v.trial_ticks as f64 / tpn / v.trials.max(1) as f64,
             v.trial_ticks as f64 * 100.0 / v.legal_ticks.max(1) as f64,
+            d(v.early as u128, v.decisions),
         ));
+    }
+    s
+}
+
+/// `--early-probe`: per decision kind, its accepted trials that drew a die by what kept each
+/// from an early stop (`EARLY kind  what  trials  per_decision  share_of_rolled%`), and the
+/// early stops made (`EARLY kind  stopped ..`).
+fn early_report(all: &BTreeMap<String, KindCost>, blk: &BTreeMap<(String, String), u64>) -> String {
+    let mut s = String::from("EARLY step\twhat\ttrials\tper_decision\tshare_of_rolled%\n");
+    for (k, v) in all {
+        let rolled: u64 = blk.iter().filter(|((kk, w), _)| kk == k && (w.starts_with("nearest") || w.starts_with("(no step"))).map(|(_, n)| *n).sum();
+        s.push_str(&format!("EARLY {k}\tstopped\t{}\t{:.2}\t-\n", v.early, v.early as f64 / v.decisions.max(1) as f64));
+        let mut rows: Vec<(&String, &u64)> = blk.iter().filter(|((kk, _), _)| kk == k).map(|((_, w), n)| (w, n)).collect();
+        rows.sort_by(|a, b| b.1.cmp(a.1));
+        for (w, n) in rows {
+            s.push_str(&format!(
+                "EARLY {k}\t{w}\t{n}\t{:.2}\t{:.1}\n",
+                *n as f64 / v.decisions.max(1) as f64,
+                *n as f64 * 100.0 / rolled.max(1) as f64
+            ));
+        }
     }
     s
 }
@@ -463,6 +530,7 @@ pub fn selfplay_bench(args: &[String]) {
     let mut out_dir = None::<String>;
     let mut kinds = 0u32;
     let mut by_action = false;
+    let mut early_probe = false;
     let mut scaling: Vec<usize> = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -481,6 +549,14 @@ pub fn selfplay_bench(args: &[String]) {
             // InitMoving (a flag: no value).
             "--kinds-by-action" => {
                 by_action = true;
+                i += 1;
+                continue;
+            }
+            // (m37 r6) With `--kinds`: the counted list of each decision runs its trials with
+            // the early stop and its probe (`Scratch::early_probe`); EARLY rows per decision
+            // kind (a flag: no value).
+            "--early-probe" => {
+                early_probe = true;
                 i += 1;
                 continue;
             }
@@ -652,12 +728,16 @@ pub fn selfplay_bench(args: &[String]) {
     if kinds > 0 && !jobs.is_empty() {
         let mut b = Bufs::new();
         let mut all: BTreeMap<String, KindCost> = BTreeMap::new();
+        let mut blk: BTreeMap<(String, String), u64> = BTreeMap::new();
         for _ in 0..kinds {
             for (h, a, o, seed, _) in &jobs {
-                kinds_game(h, a, &pairs(o), *seed, max, pick, by_action, &mut b, &mut all);
+                kinds_game(h, a, &pairs(o), *seed, max, pick, by_action, &mut b, &mut all, early_probe.then_some(&mut blk));
             }
         }
         report.push_str(&kinds_report(&all));
+        if early_probe {
+            report.push_str(&early_report(&all, &blk));
+        }
     }
     print!("{report}");
     if let Some(d) = &out_dir {

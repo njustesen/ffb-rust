@@ -129,11 +129,11 @@ fn hook<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, mut held: bool) -
             // The re-roll is the Tentacles player's (his team's).
             match reroll::source_of(e.p[RR], 0) {
                 source::NONE => roll_it = false,
-                source::TEAM => match reroll::use_source_of(pos, &mut ctx.dice, holder, source::TEAM) {
-                    Some(true) => {}
-                    Some(false) => roll_it = false,
-                    None => return Flow::Unported,
-                },
+                source::TEAM => {
+                    if !super::re_rolled(reroll::use_source_of(pos, &mut ctx.dice, holder, source::TEAM)) {
+                        roll_it = false;
+                    }
+                }
                 _ => return Flow::Unported,
             }
             if !roll_it {
@@ -148,7 +148,8 @@ fn hook<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, mut held: bool) -
             if !skill_roll_successful(roll, minimum) {
                 if !re_rolled {
                     match holder_offer(pos, holder) {
-                        Offer::Unknown => return Flow::Unported,
+                        // (m37 r6, class a) `reroll::other_offer` decides every offer since m37.
+                        Offer::Unknown => debug_assert!(false, "reroll::other_offer undecided"),
                         Offer::Asked => {
                             e.p[USING] = 1;
                             reroll::set_action(&mut e.p[RR], 0, TENTACLES);

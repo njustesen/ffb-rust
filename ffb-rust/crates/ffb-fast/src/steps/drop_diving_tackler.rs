@@ -15,7 +15,6 @@ use crate::board::NO_SLOT;
 use crate::dice::Dice;
 use crate::enums::{ApothecaryMode, ParamKey};
 use crate::geom::Coord;
-use crate::injury::drop_player;
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::update_move_squares;
 use crate::rules::Ctx;
@@ -48,9 +47,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             pos.board.set_coord(defender, to);
             fx.publish(ParamKey::PlayerEnteringSquare, defender as i32);
         }
-        if drop_player(ctx, fx, defender, false, ApothecaryMode::Defender).is_err() {
-            return Flow::Unported;
-        }
+        super::drop_held(ctx, fx, defender, false, ApothecaryMode::Defender);
         let pos = &mut ctx.pos;
         let jumping = pos.acting.flag(ap::JUMPING);
         // (m37) `update_move_squares` refuses nothing.

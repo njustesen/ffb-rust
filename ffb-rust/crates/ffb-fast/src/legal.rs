@@ -133,11 +133,43 @@ pub struct Scratch {
     /// With `time_trials`, `trial_ticks` sums the time stamp counter over the trials.
     pub time_trials: bool,
     pub trial_ticks: u64,
+    /// (m37 r6) [`trial`] stops a run early ([`Early`]): once a die is drawn and every step
+    /// left to run is of the early-stop set ([`early_stop::early_stop`]), the verdict is
+    /// accepted. Debug builds and the oracle also run each stopped trial to its end and assert
+    /// the same verdict. Off by default: on the measured sets no trial reaches a stack made of
+    /// the set alone (docs/fast/COVERAGE_STATUS.md, lane S round 6), and the check per step
+    /// costs the move trials about a third.
+    pub early: bool,
+    /// Trials stopped early since the caller last set it to 0.
+    pub early_stops: u64,
+    /// (m37 r6 measurement) With `early` and `early_probe`, each accepted trial that drew a die
+    /// is counted by what kept it from stopping, at the first step that starts after the die:
+    /// `early_nearest[k]` for the nearest kind `k` outside the early-stop set (the step about
+    /// to start, else the stack from the top down), `early_any[k]` for every kind outside the
+    /// set there, `early_no_step` when no step starts between the die and the decision.
+    pub early_probe: bool,
+    pub early_nearest: [u32; 256],
+    pub early_any: [u32; 256],
+    pub early_no_step: u32,
 }
 
 impl Scratch {
     pub const fn new() -> Scratch {
-        Scratch { fx: Fx::new(), m2: Machine::new(), oracle: false, refused: 0, rolled: 0, time_trials: false, trial_ticks: 0 }
+        Scratch {
+            fx: Fx::new(),
+            m2: Machine::new(),
+            oracle: false,
+            refused: 0,
+            rolled: 0,
+            time_trials: false,
+            trial_ticks: 0,
+            early: false,
+            early_stops: 0,
+            early_probe: false,
+            early_nearest: [0; 256],
+            early_any: [0; 256],
+            early_no_step: 0,
+        }
     }
 }
 
@@ -506,9 +538,174 @@ pub enum Trial {
     Unported,
 }
 
-/// Applies `a` to copies of `m` and `ctx`.
+/// Applies `a` to copies of `m` and `ctx`. With [`Scratch::early`] the run stops as soon as
+/// its verdict is known to be accepted ([`Early`]).
 pub fn trial<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, a: Action, s: &mut Scratch) -> Trial {
-    trial_and(m, ctx, a, s, |_| false).0
+    if !s.early {
+        return trial_and(m, ctx, a, s, |_| false).0;
+    }
+    trial_with_early_stop(m, ctx, a, s)
+}
+
+/// [`trial`] with [`Scratch::early`], kept out of line: the second machine instantiation
+/// ([`Early`]) inlined into every [`trial`] slowed the default trials (lineman InitMoving
+/// about a quarter per trial).
+#[cold]
+#[inline(never)]
+fn trial_with_early_stop<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, a: Action, s: &mut Scratch) -> Trial {
+    let t0 = if s.time_trials { ticks() } else { 0 };
+    let (t, stopped) = trial_early(m, ctx, a, s);
+    if s.time_trials {
+        s.trial_ticks += ticks().wrapping_sub(t0);
+    }
+    if stopped {
+        s.early_stops += 1;
+        if cfg!(debug_assertions) || s.oracle {
+            let full = trial_inner(m, ctx, a, s, |_| false).0;
+            assert_eq!(full, Trial::Accepted, "a trial stopped early is not accepted when run to its end: {a:?}");
+        }
+    }
+    t
+}
+
+std::thread_local! {
+    /// The main-stream draws at the decision of the trial [`Early`] runs.
+    static EARLY_FROM: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
+    /// [`Scratch::early_probe`]: 0 off, 1 armed (no step started after the die yet), 2 seen.
+    static EARLY_PROBE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    /// What the probe saw: the nearest kind outside the set, and every kind outside it.
+    static EARLY_SEEN: std::cell::Cell<(u8, [u64; 4])> = const { std::cell::Cell::new((0, [0; 4])) };
+}
+
+/// The probe at the first step that starts after the die: `e` about to start over `m`'s stack.
+#[cold]
+fn early_probe_record(m: &Machine<Action>, e: &crate::stack::Entry) {
+    let mut nearest = None;
+    let mut any = [0u64; 4];
+    let mut note = |step: StepId| {
+        if !early_stop::early_stop(step) {
+            let k = step as usize;
+            any[k >> 6] |= 1 << (k & 63);
+            if nearest.is_none() {
+                nearest = Some(k as u8);
+            }
+        }
+    };
+    note(e.step);
+    for x in m.stack.entries().iter().rev() {
+        note(x.step);
+    }
+    EARLY_SEEN.with(|s| s.set((nearest.unwrap_or(u8::MAX), any)));
+    EARLY_PROBE.with(|p| p.set(2));
+}
+
+/// [`Bb25`] with an early stop (m37 r6): before a step starts, when a die has been drawn since
+/// the decision ([`EARLY_FROM`]) and that step and every entry on the stack are of the
+/// early-stop set, the run halts as at a decision (the step left about to start, not waiting).
+/// Nothing the run can still reach turns the command away (`docs/fast/UNPORTED_SITES.md`), and
+/// a trial that drew a die is accepted.
+struct Early<D>(core::marker::PhantomData<D>);
+
+impl<D: Dice> crate::machine::Steps for Early<D> {
+    type Ctx = Ctx<D>;
+    type Action = Action;
+
+    #[inline]
+    fn ported(step: StepId) -> bool {
+        <Bb25<D> as crate::machine::Steps>::ported(step)
+    }
+    #[inline]
+    fn start(ctx: &mut Ctx<D>, e: &mut crate::stack::Entry, fx: &mut Fx) -> crate::machine::Flow {
+        <Bb25<D> as crate::machine::Steps>::start(ctx, e, fx)
+    }
+    #[inline]
+    fn command(ctx: &mut Ctx<D>, e: &mut crate::stack::Entry, a: &Action, fx: &mut Fx) -> crate::machine::Flow {
+        <Bb25<D> as crate::machine::Steps>::command(ctx, e, a, fx)
+    }
+    #[inline]
+    fn set_param(ctx: &mut Ctx<D>, e: &mut crate::stack::Entry, p: &crate::machine::Param) -> crate::machine::Recv {
+        <Bb25<D> as crate::machine::Steps>::set_param(ctx, e, p)
+    }
+    #[inline]
+    fn takes(step: StepId, key: crate::enums::ParamKey) -> bool {
+        <Bb25<D> as crate::machine::Steps>::takes(step, key)
+    }
+    #[inline]
+    fn shortcut(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action) -> Option<Halt> {
+        <Bb25<D> as crate::machine::Steps>::shortcut(m, ctx, a)
+    }
+    #[inline]
+    fn tail(m: &mut Machine<Action>, ctx: &mut Ctx<D>, e: &crate::stack::Entry) -> crate::machine::Tail {
+        if ctx.dice.main_calls() != EARLY_FROM.with(|f| f.get()) {
+            if EARLY_PROBE.with(|p| p.get()) == 1 {
+                early_probe_record(m, e);
+            }
+            if early_stop::early_stop(e.step) && m.stack.entries().iter().all(|x| early_stop::early_stop(x.step)) {
+                m.resume_at(*e);
+                return crate::machine::Tail::Decision;
+            }
+        }
+        <Bb25<D> as crate::machine::Steps>::tail(m, ctx, e)
+    }
+    #[inline]
+    fn on_push(ctx: &mut Ctx<D>, seq: &[crate::stack::Entry]) {
+        <Bb25<D> as crate::machine::Steps>::on_push(ctx, seq)
+    }
+    #[inline]
+    fn finished(ctx: &Ctx<D>) -> bool {
+        <Bb25<D> as crate::machine::Steps>::finished(ctx)
+    }
+}
+
+/// [`trial_inner`] on [`Early`], and whether the run stopped early.
+#[inline]
+fn trial_early<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, a: Action, s: &mut Scratch) -> (Trial, bool) {
+    let m2 = &mut s.m2;
+    m2.copy_from(m);
+    let mut c2 = Ctx { pos: ctx.pos, dice: ctx.dice.clone(), path: ctx.path };
+    let from = ctx.dice.main_calls();
+    EARLY_FROM.with(|f| f.set(from));
+    if s.early_probe {
+        EARLY_PROBE.with(|p| p.set(1));
+    }
+    let r = match m2.apply::<Early<D>>(&mut c2, a, &mut s.fx) {
+        Halt::Unported(_) | Halt::Overflow => (Trial::Unported, false),
+        Halt::Decision => {
+            let rolled = c2.dice.main_calls() != from;
+            let m2 = &s.m2;
+            if !m2.is_waiting() {
+                // Stopped early: a die was drawn.
+                s.rolled += 1;
+                (Trial::Accepted, true)
+            } else if !rolled && c2.path == ctx.path && same_machine(m2, m) && same_position(&c2.pos, &ctx.pos) {
+                s.refused += 1;
+                (Trial::Refused, false)
+            } else {
+                s.rolled += rolled as u64;
+                (Trial::Accepted, false)
+            }
+        }
+        Halt::Empty | Halt::Finished => (Trial::Accepted, false),
+    };
+    if s.early_probe {
+        if r == (Trial::Accepted, false) && c2.dice.main_calls() != from {
+            if EARLY_PROBE.with(|p| p.get()) == 2 {
+                let (nearest, any) = EARLY_SEEN.with(|x| x.get());
+                if nearest != u8::MAX {
+                    s.early_nearest[nearest as usize] += 1;
+                }
+                for k in 0..256 {
+                    if any[k >> 6] >> (k & 63) & 1 != 0 {
+                        s.early_any[k] += 1;
+                    }
+                }
+            } else {
+                s.early_no_step += 1;
+            }
+        }
+        EARLY_PROBE.with(|p| p.set(0));
+    }
+    r
 }
 
 /// [`trial`], and `look` on the machine where the trial stopped at a decision (`false` for any
@@ -4971,6 +5168,50 @@ mod tests {
         let list = checked(&m, &ctx, false);
         assert_eq!(list.len(), SQUARES);
         assert!(list.iter().all(|a| a.kind == act::KICK_BALL));
+    }
+
+    /// (m37 r6) The early stop: the coin choice (its command draws the coin) over a stack of
+    /// early-stop kinds only (Weather) stops at the first step after the die, accepted, as the
+    /// whole run is (a debug build runs it to its end and asserts so); over a kind outside the
+    /// set (ReceiveChoice, which waits) it runs to the decision, and the probe names that kind.
+    /// The lists are the same either way.
+    #[test]
+    fn a_trial_stops_early_over_early_stop_kinds_only() {
+        assert!(early_stop::early_stop(StepId::Weather) && early_stop::early_stop(StepId::CoinChoice));
+        assert!(!early_stop::early_stop(StepId::ReceiveChoice));
+        let a = Action::new(act::COIN_CHOICE, 1, 0);
+        let ctx = Ctx { pos: two_players(), dice: SeededDice::new(7), path: crate::geom::Path::EMPTY };
+        let mut s = Box::new(Scratch::new());
+        let mut buf = Box::new(LegalBuf::new());
+        let mut on = Box::new(LegalBuf::new());
+        for below in [None, Some(StepId::ReceiveChoice)] {
+            let mut stack = Stack::new();
+            if let Some(k) = below {
+                assert!(stack.push(Entry::new(k)));
+            }
+            assert!(stack.push(Entry::new(StepId::Weather)));
+            let m = Machine::at_decision(stack, Entry::new(StepId::CoinChoice));
+            s.early = false;
+            s.early_stops = 0;
+            assert_eq!(trial(&m, &ctx, a, &mut s), Trial::Accepted, "{below:?}");
+            assert_eq!(s.early_stops, 0);
+            assert_eq!(legal(&m, &ctx, &mut buf, &mut s), Status::Listed);
+            s.early = true;
+            s.early_probe = true;
+            s.early_nearest = [0; 256];
+            s.early_no_step = 0;
+            assert_eq!(trial(&m, &ctx, a, &mut s), Trial::Accepted, "{below:?}");
+            match below {
+                None => assert_eq!((s.early_stops, s.early_nearest.iter().sum::<u32>()), (1, 0)),
+                Some(k) => {
+                    assert_eq!(s.early_stops, 0);
+                    assert_eq!(s.early_nearest[k as usize], 1);
+                }
+            }
+            assert_eq!(legal(&m, &ctx, &mut on, &mut s), Status::Listed);
+            assert_eq!(on.as_slice(), buf.as_slice(), "{below:?}");
+            s.early_probe = false;
+        }
     }
 
     #[test]

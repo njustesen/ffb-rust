@@ -355,6 +355,57 @@ Plan for the rest of m37:
   f1_matchups18 720, 0 differences; debug live m37s_r5 160 and m37s_blockgate 240 games,
   0 differences, 0 OUTs, 0 panics.
 
+### Lane S, round 6 (the early-stop rule, the dead helper arms, early stop measured)
+
+- **The early-stop rule** (`unported_sites.py` `blocks_early_stop`): a site blocks a step kind's
+  start closure unless it is class a (impossible by construction: a debug assertion and the
+  engine's behaviour) or class c asserted (a `debug_assert!` "refused at entry" within six lines
+  above it). Neither can produce `Unported` in a release run of an entered game. Before, every
+  site of the closure blocked. The set grew from 41 to 55 kinds. `--family` now counts the
+  blocking sites only.
+- **Dead helper arms to class a** (the helpers are total since m37): `steps::re_rolled` for the
+  `use_skill` / `use_source` / `use_source_of` / `use_pro` results (BlockRoll ×5, GoForIt ×2,
+  Jump, JumpUp, PickUp ×2, MoveDodge, Tentacles), `steps::drop_held` for `drop_player` (Wrestle
+  ×2, DropDivingTackler, CatchScatterThrowIn's spiked ball; it refuses only a slot off the
+  roster or a thrown player), `Offer::Unknown` arms (GoForIt, Jump, PickUp, Tentacles),
+  Wrestle's `handle_ball_and_chain_hit` None, and `Choice::Unknown` (MoveDodge ×2, JumpUp,
+  PickUp: `reroll::choice` answers Unknown only for an acting player off the playing team, which
+  play never makes; the assertion is off in the unit tests, whose random fast-path positions make
+  one; PickUp's `reroll::other_choice` never answers Unknown). BlockRoll's
+  `add_block_die_skill` now returns one skill (test
+  `the_skills_that_add_a_block_die_are_one_skill`: Gored by the Bull alone).
+- **Counts (blocking sites)**: block family 21 (own 13, helper 8), move family 23 (own 13,
+  helper 10), all b. Table 748 sites, early stop 55 kinds.
+- **Early stop in `legal()`** (`legal.rs` `trial_early`, `Early<D>`; `Scratch::early`, off by
+  default): an applied trial stops at the first step start after its first die when that step
+  and every stack entry are early-stop kinds, with the verdict accepted; debug builds and the
+  oracle run the full trial too and assert the same verdict. Test
+  `a_trial_stops_early_over_early_stop_kinds_only`. It never stops a trial in self-play
+  (lineman 20 games, k1_scope 200 games; `fast-bench --selfplay --kinds 1 --early-probe`), for
+  two reasons: a block's dice are drawn inside BlockRoll, which then waits, so no step starts
+  after the die (InitBlocking 94-100 % of rolled trials, BlockRoll 69 %); and the steps below
+  the die are never all in the set: SteadyFooting is the nearest blocker for InitMoving (77 %),
+  the declared InitSelecting (46-73 %), Followup (100 %), BlockRoll (31 %) and RightStuff (89 %),
+  with Apothecary, CatchScatterThrowIn, TrapDoor, HandleDropPlayerContext, FallDown, MoveDodge,
+  PickUp and EndMoving / EndBlocking always on the stack under it; passes stop at Intercept /
+  EndPassing / MissedPass, ThrowTeamMate at DispatchScatterPlayer / TrapDoor, the coin choice at
+  ReceiveChoice; the turn-structure base (Kickoff, Setup, InitKickoff, Mvp ...) is under every
+  stack. The check alone cost move trials about a third (lineman InitMoving ns_per_trial
+  4,405 / 4,685 to 6,200 / 6,345), so it stays off. The early path is out of line
+  (`trial_with_early_stop`, cold): inlined into every trial it slowed the default trials too.
+  With it off, alternating pairs against c428cc22a on k1_scope (shared machine) show no cost:
+  legal_hot ns, before / after, InitThrowTeamMate 146,078 / 131,549, InitBlocking 46,665 /
+  41,346, Pushback 3,074 / 2,728, select 5,583 / 5,059, InitMoving 21,486 / 19,454, TOTAL
+  13,004 / 11,671 (the pair before: 12,114 / 8,973).
+- Legal oracle on skill_dir (cache-only): 655,160 checks, all equal, 0 missing, 0 extra (was 7
+  extra unported). Dialog audit: 0 off-dialog codes on skill_dir and k1_scope; the agent's 34
+  off-dialog answers on skill_dir (hand-offs, InitMoving 29, select 5) are the same with the
+  c428cc22a build.
+- Gate: the four fast crates green (lib 1545, bridge 110 + 7 ignored); cache-only skill_dir 862 /
+  forced2 760 / forced3 460, 0 differences, 0 OUTs, 100 % hits; verify-fastpath 0 mismatches;
+  debug self-play k1_scope 200 and f1_matchups18 720, 0 differences; debug live m37s_r5 160 and
+  m37s_blockgate 240, 0 differences, 0 OUTs, 0 panics (the one known Juggernaut agent-loop STOP).
+
 ## 12-27 The certification build (m36)
 
 The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit

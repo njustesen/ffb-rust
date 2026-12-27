@@ -124,10 +124,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let used = if src == source::NONE {
             false
         } else {
-            match reroll::use_source(pos, &mut ctx.dice, src) {
-                Some(used) => used,
-                None => return Flow::Unported,
-            }
+            super::re_rolled(reroll::use_source(pos, &mut ctx.dice, src))
         };
         if !used {
             return fail_gfi(ctx, e, fx);
@@ -182,9 +179,7 @@ fn rush<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 return Flow::Continue;
             }
             // The result of `use_reroll` is not read.
-            if reroll::use_skill(pos, &mut ctx.dice, slot, skill).is_none() {
-                return Flow::Unported;
-            }
+            let _ = super::re_rolled(reroll::use_skill(pos, &mut ctx.dice, slot, skill));
             reroll::set_source(&mut e.p[RR], 0, reroll::source_of_skill(skill));
             e.p[USING] = 0;
             e.p[ROLL] = 0;
@@ -192,7 +187,8 @@ fn rush<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
         // (The re-roll dialog lists the skill too; a bare skill answer keeps the roll.)
         match reroll::offer(pos, action::RUSH, false) {
-            Offer::Unknown => return Flow::Unported,
+            // (m37 r6, class a) `reroll::offer` decides every offer since m37: no offer.
+            Offer::Unknown => debug_assert!(false, "reroll::offer undecided"),
             Offer::Asked => {
                 reroll::set_source(&mut e.p[RR], 0, source::TEAM);
                 return Flow::Continue;

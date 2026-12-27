@@ -20,7 +20,7 @@
 use crate::board::NO_SLOT;
 use crate::dice::Dice;
 use crate::enums::{ApothecaryMode, ParamKey, PlayerAction, SkillId};
-use crate::injury::{drop_player, handle_ball_and_chain_hit};
+use crate::injury::handle_ball_and_chain_hit;
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
 use crate::pstate::PState;
@@ -84,18 +84,20 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if has_ball(pos, attacker) {
         fx.publish(ParamKey::RevertEndTurn, 1);
     }
-    if defender != NO_SLOT && drop_player(ctx, fx, defender, true, ApothecaryMode::Defender).is_err() {
-        return Flow::Unported;
+    if defender != NO_SLOT {
+        super::drop_held(ctx, fx, defender, true, ApothecaryMode::Defender);
     }
-    if drop_player(ctx, fx, attacker, true, ApothecaryMode::Attacker).is_err() {
-        return Flow::Unported;
-    }
+    super::drop_held(ctx, fx, attacker, true, ApothecaryMode::Attacker);
     if defender != NO_SLOT
         && ctx.pos.players[defender as usize].has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL)
         && ctx.pos.board.coord(defender) != crate::geom::Coord::NONE
     {
-        let Some(injury) = handle_ball_and_chain_hit(ctx, attacker, defender) else { return Flow::Unported };
-        fx.publish(ParamKey::InjuryResult, injury.pack());
+        // (m37 r6, class a) `handle_ball_and_chain_hit` answers `None` only for a slot off the
+        // board; both players are on it.
+        match handle_ball_and_chain_hit(ctx, attacker, defender) {
+            Some(injury) => fx.publish(ParamKey::InjuryResult, injury.pack()),
+            None => debug_assert!(false, "handle_ball_and_chain_hit of a player off the board"),
+        }
     }
     Flow::Next
 }

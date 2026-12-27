@@ -144,6 +144,10 @@ src/steps/both_down.rs	set_param	None => return Recv::Unknown,	a	OLD_DEFENDER_ST
 src/steps/juggernaut.rs	set_param	None => return Recv::Unknown,	a	OLD_DEFENDER_STATE is published by the fast core only, a held state
 src/steps/block_dodge.rs	set_param	None => return Recv::Unknown,	a	OLD_DEFENDER_STATE is published by the fast core only, a held state
 src/steps/block_choice.rs	set_param	} else { Recv::Unknown	a	the block parameters are published by the fast core only, small values that fit their bits
+src/steps/move_dodge.rs	dodge	Choice::Unknown	a	m37 r6, debug assert (not in unit tests: the fast path's random positions make one): reroll::choice is Unknown only for an acting player off the playing team, which play never makes
+src/steps/jump_up.rs	start	Choice::Unknown	a	m37 r6, debug assert (not in unit tests): reroll::choice is Unknown only for an acting player off the playing team, which play never makes
+src/steps/pick_up.rs	pick_up	Choice::Unknown	a	m37 r6, debug assert (not in unit tests): reroll::choice is Unknown only for an acting player off the playing team, which play never makes
+src/steps/pick_up.rs	rescue_other	Choice::Unknown	a	m37 r6, debug assert: reroll::other_choice never answers Unknown
 src/steps/move_dodge.rs	start	slot == NO_SLOT	a	DODGING is set only for an acting player (init_moving)
 src/steps/move_dodge.rs	start	reroll::action_of(e.p[RE_ROLL_USED], RR_SHIFT) != action::NONE	a	a step that waits for its offer is answered by command, never started again
 src/steps/move_dodge.rs	dodge	reroll::use_skill	b	helper: reroll::use_skill undecided (reroll.rs lane)

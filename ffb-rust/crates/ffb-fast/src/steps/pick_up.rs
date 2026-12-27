@@ -218,7 +218,11 @@ fn pick_up<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secu
                 match reroll::offer(pos, action::PICK_UP, true) {
                     Offer::Asked => true,
                     Offer::None => false,
-                    Offer::Unknown => return Flow::Unported,
+                    // (m37 r6, class a) `reroll::offer` decides every offer since m37.
+                    Offer::Unknown => {
+                        debug_assert!(false, "reroll::offer undecided");
+                        false
+                    }
                 }
             }
         } else {
@@ -231,10 +235,8 @@ fn pick_up<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secu
                 false
             } else if let Some(skill) = reroll::unused_action_skill(pos, action::PICK_UP) {
                 reroll::set_source(&mut e.p[STATE], RR_SHIFT, reroll::source_of_skill(skill));
-                match reroll::use_skill(pos, &mut ctx.dice, slot, skill) {
-                    None => return Flow::Unported,
-                    Some(false) => return fail_pick_up(e, fx, false),
-                    Some(true) => {}
+                if !super::re_rolled(reroll::use_skill(pos, &mut ctx.dice, slot, skill)) {
+                    return fail_pick_up(e, fx, false);
                 }
                 e.p[STATE] = (e.p[STATE] | USED) & !ROLL_MASK;
                 continue;
@@ -242,7 +244,13 @@ fn pick_up<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secu
                 match reroll::choice(pos, action::PICK_UP, false) {
                     Choice::Asked(_) => true,
                     Choice::None => false,
-                    Choice::Unknown => return Flow::Unported,
+                    Choice::Unknown => {
+                        // (m37 r6, class a) `reroll::choice` is Unknown only for an acting
+                        // player off the playing team, which play never makes.
+                        #[cfg(not(test))]
+                        debug_assert!(false, "PickUp: a picker off the playing team");
+                        return Flow::Unported;
+                    }
                 }
             }
         };
@@ -277,10 +285,8 @@ fn rescue_other<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8,
     }
     if pos.players[slot as usize].has_skill(SkillId::SureHands) {
         reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::SURE_HANDS);
-        match reroll::use_skill(pos, &mut ctx.dice, slot, SkillId::SureHands) {
-            None => return Flow::Unported,
-            Some(false) => return fail_pick_up(e, fx, false),
-            Some(true) => {}
+        if !super::re_rolled(reroll::use_skill(pos, &mut ctx.dice, slot, SkillId::SureHands)) {
+            return fail_pick_up(e, fx, false);
         }
         e.p[STATE] = (e.p[STATE] | USED) & !ROLL_MASK;
         return pick_up(ctx, e, fx, slot, secure);
@@ -288,7 +294,11 @@ fn rescue_other<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8,
     let asked = match reroll::other_choice(pos, slot) {
         Choice::Asked(_) => true,
         Choice::None => false,
-        Choice::Unknown => return Flow::Unported,
+        // (m37 r6, class a) `reroll::other_choice` never answers Unknown.
+        Choice::Unknown => {
+            debug_assert!(false, "reroll::other_choice undecided");
+            return Flow::Unported;
+        }
     };
     if !asked {
         return fail_pick_up(e, fx, false);

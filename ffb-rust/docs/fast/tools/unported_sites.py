@@ -614,6 +614,12 @@ def classify(s):
 # ── Report ──────────────────────────────────────────────────────────────────────────────────
 
 
+def blocks_early_stop(s):
+    """Whether a site in a step's start closure keeps the kind out of the early-stop set: every
+    class but a (impossible by construction) and c (asserted) (refused at entry)."""
+    return not (s.cls == "a" or (s.cls == "c" and s.asserted))
+
+
 def analyse():
     OVERRIDES[:] = read_overrides()
     fns, sites = load()
@@ -653,8 +659,12 @@ def analyse():
     per_step = {}
     for sid, roots in step_start.items():
         cl = closure(roots, edges, by_id)
-        # A class-c site the entry refuses (asserted) cannot be reached: it does not block.
-        ss = [s for f in cl for s in f.sites if not (s.cls == "c" and s.asserted)]
+        # (m37 r6) Only a site a release run of an entered game can reach blocks: not a class-a
+        # site (impossible by construction: a debug assertion, or a parameter / state only the
+        # fast core makes, with the engine's natural behaviour or the refusal kept), not a
+        # class-c site the entry refuses (asserted). Debug builds and the legal oracle run every
+        # early-stopped trial to its end and hold it to the same verdict.
+        ss = [s for f in cl for s in f.sites if blocks_early_stop(s)]
         pushed = set()
         for f in cl:
             pushed |= f.steps
@@ -696,6 +706,9 @@ def render(fns, sites, per_step, clean, early):
     w("A class-c site marked `(asserted)` sits behind a `debug_assert!` that its gate was")
     w("\"refused at entry\" (`entry::class_c`, which every game start and every bridge entry")
     w("checks): no game reaches it, and it does not block the early-stop set.")
+    w("Early-stop rule (m37 r6): a site blocks a kind's start closure unless it is class a")
+    w("(impossible by construction) or class c (asserted); debug builds and the legal oracle run")
+    w("each early-stopped trial to its end and hold it to the same verdict.")
     w("")
     tot = len(sites)
     w("## Totals")
@@ -727,7 +740,7 @@ def render(fns, sites, per_step, clean, early):
     w("")
     w("## Step kinds")
     w("")
-    w(f"Clean start closure (no site reachable from `start` / `set_param`): {len(clean)} of {len(per_step) + 1} kinds.")
+    w(f"Clean start closure (no blocking site reachable from `start` / `set_param`): {len(clean)} of {len(per_step) + 1} kinds.")
     w(f"Early-stop set (clean, and every kind they push is in the set): {len(early)} kinds.")
     w("")
     w("Early-stop set: " + (", ".join(sorted(early)) if early else "(empty)") + ".")
@@ -822,9 +835,11 @@ def render_rs(early):
         "//! `--check` fails when this file is stale.",
         "//!",
         "//! The early-stop set: the step kinds whose `start` / `set_param` / `init_param` reach no",
-        "//! unported or refusal site (docs/fast/UNPORTED_SITES.md, \"Step kinds\"), and which push",
-        "//! only kinds of the set. A trial whose remaining run is made of these kinds only, after its",
-        "//! first die, ends accepted: nothing it can still reach turns it away.",
+        "//! unported or refusal site a release run of an entered game can reach (every class but a,",
+        "//! impossible by construction, and c (asserted), refused at entry;",
+        "//! docs/fast/UNPORTED_SITES.md, \"Step kinds\"), and which push only kinds of the set. A",
+        "//! trial whose remaining run is made of these kinds only, after its first die, ends",
+        "//! accepted: nothing it can still reach turns it away.",
         "",
         "use crate::enums::StepId;",
         "",

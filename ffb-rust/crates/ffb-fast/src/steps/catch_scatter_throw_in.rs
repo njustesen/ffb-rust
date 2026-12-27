@@ -799,8 +799,8 @@ fn handle_bomb<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Caught 
 /// published parameter here) with SpikedBallApo above it.
 fn spiked_ball<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, under: Slot) -> Flow {
     let Some(injury) = crate::injury::handle_spiked_ball(ctx, under) else { return Flow::Unported };
-    if injury.armor_broken && crate::injury::drop_player(ctx, fx, under, false, ApothecaryMode::Catcher).is_err() {
-        return Flow::Unported;
+    if injury.armor_broken {
+        super::drop_held(ctx, fx, under, false, ApothecaryMode::Catcher);
     }
     fx.publish(ParamKey::InjuryResult, injury.pack());
     crate::seqs::spiked_ball(fx, mode::SCATTER_BALL as i32 - 1);
