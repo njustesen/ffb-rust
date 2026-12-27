@@ -327,6 +327,7 @@ class Site:
         self.phase = "other"
         self.cls = "unclassified"
         self.rule = ""
+        self.key = None  # the parameter key a `recv` site guards
 
     @property
     def fn_name(self):
@@ -401,8 +402,15 @@ def rust_files():
     return sorted(out)
 
 
+PUBLISH = re.compile(r"\b(?:publish|then_publish)\(\s*(?:ParamKey|K)::(\w+)\s*,\s*(.*?)\)\s*;")
+INIT = re.compile(r"\(\s*(?:ParamKey|K)::(\w+)\s*,\s*([^()]*(?:\([^()]*\)[^()]*)*)\)")
+KEY = re.compile(r"\b(?:ParamKey|K)::(\w+)")
+PUBLISHERS = {}  # key -> [(kind, file, line, expression)]
+
+
 def load():
     fns, sites = [], []
+    PUBLISHERS.clear()
     for p in rust_files():
         rel = os.path.relpath(p, os.path.join(ROOT, "crates", "ffb-fast")).replace("\\", "/")
         with open(p, encoding="utf-8") as fh:
@@ -410,6 +418,24 @@ def load():
         f, s = parse_file(rel, text)
         fns += f
         sites += s
+        # Who publishes which key (outside tests), and the sequences' build parameters.
+        code_lines = code_of(text).split("\n")
+        for i, line in enumerate(code_lines):
+            for m in PUBLISH.finditer(line):
+                PUBLISHERS.setdefault(m.group(1), []).append(("publish", rel, i + 1, m.group(2).strip()))
+            if rel.endswith(("seqs.rs", "seq.rs")) or "seq.add" in line:
+                for m in INIT.finditer(line):
+                    PUBLISHERS.setdefault(m.group(1), []).append(("init", rel, i + 1, m.group(2).strip()))
+        # The key a `recv` site guards: the nearest key named above it in its function.
+        for site in s:
+            if site.kind != "recv" or site.fn is None:
+                continue
+            first = site.fn.line
+            for j in range(site.line - 1, first - 2, -1):
+                ks = KEY.findall(code_lines[j]) if j >= 0 else []
+                if ks:
+                    site.key = ks[-1]
+                    break
     return fns, sites
 
 
@@ -717,6 +743,25 @@ def render(fns, sites, per_step, clean, early):
     w("|---|---|---|---|")
     for f in sorted((f for f in fns if f.undecided), key=lambda f: (f.path, f.line)):
         w(f"| {f.path} | {f.qual} | {f.undecided} | {'yes' if f.post else 'no'} |")
+    w("")
+    w("## The parameter keys behind the `recv` sites")
+    w("")
+    w("Per key: the `recv` sites that guard it (a value the receiver's payload cannot hold) and the")
+    w("fast core's publishers of the key (`publish` / `then_publish`, and the build parameters of")
+    w("the sequences, `init`). In fast play only these values arrive, so a receiver whose check")
+    w("every publisher's value passes is (a). Expressions are cut at 60 characters.")
+    w("")
+    w("| key | recv sites | publishers | published values |")
+    w("|---|---|---|---|")
+    keyed = {}
+    for s in sites:
+        if s.kind == "recv":
+            keyed.setdefault(s.key or "(none found)", []).append(s)
+    for k in sorted(keyed, key=lambda k: (-len(keyed[k]), k)):
+        pubs = PUBLISHERS.get(k, [])
+        vals = sorted({p[3][:60].replace("|", "/").replace("`", "'") for p in pubs})
+        shown = "; ".join(f"`{v}`" for v in vals[:6]) + (f" (+{len(vals) - 6})" if len(vals) > 6 else "")
+        w(f"| {k} | {len(keyed[k])} | {len(pubs)} | {shown} |")
     w("")
     w("## Sites per file")
     w("")

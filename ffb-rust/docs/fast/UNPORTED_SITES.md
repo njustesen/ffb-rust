@@ -275,6 +275,70 @@ themselves (the step that receives the `None` decides), so not in the per-file c
 | src/steps/pass_steps.rs | intercept::intercept_1121 | 4 | yes |
 | src/steps/treacherous.rs | can_try | 3 | yes |
 
+## The parameter keys behind the `recv` sites
+
+Per key: the `recv` sites that guard it (a value the receiver's payload cannot hold) and the
+fast core's publishers of the key (`publish` / `then_publish`, and the build parameters of
+the sequences, `init`). In fast play only these values arrive, so a receiver whose check
+every publisher's value passes is (a). Expressions are cut at 60 characters.
+
+| key | recv sites | publishers | published values |
+|---|---|---|---|
+| OldDefenderState | 16 | 11 | `crate::steps::block_ball_and_chain::word_state(e.p[OLD_STATE`; `if e.phase & PH_OLD != 0 { crate::steps::block_ball_and_chai`; `old.0 as i32`; `old_state.0 as i32`; `s.0 as i32`; `state_param(states[0], 0)` (+2) |
+| ThrownPlayerId | 11 | 8 | `params.thrown_player as i32`; `target as i32`; `thrown as i32` |
+| CatcherId | 10 | 14 | `(catcher - 1) as i32`; `NO_PLAYER as i32`; `a.a as i32`; `catcher as i32`; `if catcher == NO_SLOT { NO_PLAYER as i32 } else { catcher as`; `params.catcher as i32` (+2) |
+| BlockTargets | 7 | 7 | `0`; `a.a as i32`; `t` |
+| InjuryResult | 7 | 11 | `eaten(thrown).pack()`; `injury.pack()`; `result.pack()` |
+| BloodLustAction | 6 | 3 | `a as i32`; `e.p[ACTION] as i32 - 1`; `if e.p[ACTION] == 0 { NONE as i32 } else { e.p[ACTION] as i3` |
+| PassResultParam | 6 | 8 | `RESULT_COMPLETE`; `RESULT_FUMBLE`; `RESULT_INACCURATE`; `if stored == 0 { result_value(TtmResult::Fumble) } else { st`; `result_value(TtmResult::Fumble)`; `result_value(result)` |
+| (none found) | 4 | 0 |  |
+| TargetPlayerId | 4 | 3 | `t as i32`; `target as i32` |
+| ThrownPlayerState | 4 | 7 | `if e.phase & PH_STATE != 0 { word_state(e.p[THROWN_STATE]).0`; `old.0 as i32`; `state`; `state.0 as i32` |
+| BlockDefenderId | 3 | 14 | `a.a as i32`; `defender as i32`; `pair_slot(targets, i) as i32`; `params.block_defender as i32`; `self.eventual_defender as i32`; `self.old_defender as i32` (+1) |
+| DispatchPlayerAction | 3 | 16 | `PlayerAction::Blitz as i32`; `PlayerAction::BlitzMove as i32`; `PlayerAction::BlitzSelect as i32`; `PlayerAction::Block as i32`; `PlayerAction::Foul as i32`; `PlayerAction::Gaze as i32` (+7) |
+| InjuryResultShared | 3 | 1 | `injury.pack() / bits << SHARED_STATE_SHIFT` |
+| PlayerIdDauntlessSuccess | 3 | 1 | `t as i32` |
+| PlayerIdToRemove | 3 | 1 | `t as i32` |
+| UsingModifyingSkill | 3 | 0 |  |
+| BallAndChainRrSetting | 2 | 2 | `NONE as i32` |
+| Direction | 2 | 2 | `dir as i32` |
+| FoulDefenderId | 2 | 2 | `params.defender as i32`; `target as i32` |
+| KickedPlayerId | 2 | 0 |  |
+| KickedPlayerState | 2 | 0 |  |
+| ParametersToConsume | 2 | 2 | `BLOCK_KEY_SET`; `crate::steps::multi_block::BLOCK_KEY_SET` |
+| PlayerId | 2 | 3 | `if defender == NO_SLOT { NO_PLAYER as i32 } else { defender `; `params.player as i32`; `target as i32` |
+| SelectedDodgeModifierSkills | 2 | 0 |  |
+| TargetCoordinate | 2 | 4 | `at.pack() as i32`; `params.target_coordinate.pack() as i32`; `self.target_coordinate.pack() as i32`; `target.pack() as i32` |
+| TeamId | 2 | 0 |  |
+| BlockResult | 1 | 3 | `e.p[BLOCK_RESULT] as i32 - 1`; `result::PUSHBACK`; `result_for_roll(packed_die(dice_word(e, r), sel))` |
+| BlockRollId | 1 | 1 | `roll_id` |
+| ChoosingTeamId | 1 | 1 | `!away_chooses as i32` |
+| CoordinateTo | 1 | 3 | `coordinate_to.pack() as i32`; `new.pack() as i32`; `word_sq(e.p[TO]).pack() as i32` |
+| DoubleTargetStrengthForPlayer | 1 | 0 |  |
+| DropPlayerContext | 1 | 16 | `context.pack()`; `d.pack()`; `v` |
+| GazeVictimId | 1 | 4 | `ctx.pos.g.defender as i32`; `target as i32`; `victim` |
+| GotoLabelOnEnd | 1 | 36 | `Label::END_BOMB as i32`; `Label::END_GAME as i32`; `Label::END_KICKOFF as i32`; `Label::INTERCEPT as i32`; `Label::SCATTER_BALL as i32`; `Label::SKIP_PILE_DRIVER as i32` (+4) |
+| Increment | 1 | 1 | `pair_len(targets) as i32` |
+| InjuryTypeName | 1 | 1 | `crate::injury::fall::CROWD_PUSH` |
+| InterceptorId | 1 | 3 | `NO_PLAYER as i32`; `interceptor as i32` |
+| MoveStart | 1 | 4 | `from.pack() as i32`; `move_start.pack() as i32`; `params.move_start.pack() as i32` |
+| MultiBlockDefenderId | 1 | 0 |  |
+| NrOfDice | 1 | 2 | `e.p[NR_OF_DICE] as i32`; `k as i32` |
+| OldPlayerState | 1 | 2 | `s` |
+| PassBlockResume | 1 | 0 |  |
+| PassingDistance | 1 | 6 | `d` |
+| PlayerEnteringSquare | 1 | 8 | `attacker as i32`; `defender as i32`; `player as i32`; `shadower as i32`; `slot as i32`; `thrown as i32` |
+| PlayerOnBallId | 1 | 0 |  |
+| PrayerRoll | 1 | 0 |  |
+| ResetPlayerAction | 1 | 0 |  |
+| SpecialEffectKey | 1 | 1 | `key` |
+| StartingPushbackSquare | 1 | 6 | `0`; `word as i32` |
+| SteadyFootingContext | 1 | 13 | `Sfc::Drop(context).pack()`; `Sfc::Drop(d).pack()`; `Sfc::DropDeferred(context).pack()`; `Sfc::DropFromBomb { injury, was_active, causes_turnover }.pa`; `Sfc::Type(fall::GFI).pack()`; `Sfc::Type(fall::drop_jump(tackler)).pack()` (+3) |
+| ThrowInCoordinate | 1 | 5 | `end.pack() as i32`; `square.pack() as i32`; `target.pack() as i32`; `throw_in_square(ctx.pos.g.ball)` |
+| UsingChainsaw | 1 | 8 | `(e.p[FLAGS] & F_USING_CHAINSAW != 0) as i32`; `(e.p[STATE] & S_USING_CHAINSAW != 0) as i32`; `(k & kinds::CHAINSAW != 0) as i32`; `0`; `1`; `flag(e, F_USING_CHAINSAW) as i32` (+1) |
+| UsingChomp | 1 | 3 | `(k & kinds::CHOMP != 0) as i32`; `0`; `flag(e, F_USING_CHOMP) as i32` |
+| UsingDivingTackle | 1 | 1 | `using as i32` |
+
 ## Sites per file
 
 | file | flow | recv | err | total | post-die | decision | other | a | b | c | d | unclassified |
