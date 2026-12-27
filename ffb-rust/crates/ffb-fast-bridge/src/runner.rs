@@ -2579,7 +2579,20 @@ pub(crate) fn dialog_loads(
             }
         }
         StepId::ApothecaryMultiple => {
-            use ffb_fast::steps::multi_block::apothecary_multiple::load_keyword_question;
+            use ffb_fast::steps::multi_block::apothecary_multiple::{load_keyword_question, ACTING, RESULTS};
+            // `acting_team` has no JSON key (the stack order gives it, `load_stack`); at the
+            // apothecaries question the engine's prompt names the step's team (m33).
+            if let Ok(Some(p)) = prompt {
+                if p.get("type").and_then(Value::as_str) == Some("useApothecaries") {
+                    let team = p.get("team_id").and_then(Value::as_str).ok_or("ApothecaryMultiple: the prompt has no team")?;
+                    let home = map.home_team(team).ok_or("ApothecaryMultiple: the prompt's team is not in the match")? != 0;
+                    if home == pos.g.home_playing {
+                        e.p[RESULTS + 1] |= ACTING;
+                    } else {
+                        e.p[RESULTS + 1] &= !ACTING;
+                    }
+                }
+            }
             if id == Some("selectKeyword") {
                 let player = text("playerId").and_then(|p| map.slot(p)).ok_or("ApothecaryMultiple: the keyword question's player")?;
                 let mut keywords = 0u64;
@@ -3466,6 +3479,17 @@ mod dialog_load_tests {
         dialog_loads(&Ok(None), &Ok(Some(json!({"type": "reRollOffer"}))), &pos, &mut e, &m).unwrap();
         assert_ne!(e.p[RR], 0);
         assert!(dialog_loads(&Ok(None), &Ok(None), &pos, &mut Entry::new(StepId::AllYouCanEat), &m).is_err());
+        // ApothecaryMultiple's acting team from the apothecaries prompt's team.
+        use ffb_fast::steps::multi_block::apothecary_multiple::{ACTING, RESULTS};
+        for (team, acting) in [("home", true), ("away", false)] {
+            let mut e = Entry::new(StepId::ApothecaryMultiple);
+            if !acting {
+                e.p[RESULTS + 1] |= ACTING;
+            }
+            let p = Ok(Some(json!({"type": "useApothecaries", "team_id": team, "player_ids": []})));
+            dialog_loads(&Ok(None), &p, &pos, &mut e, &m).unwrap();
+            assert_eq!(e.p[RESULTS + 1] & ACTING != 0, acting, "{team}");
+        }
     }
 
     /// Look Into My Eyes: the information dialog of the step sets PH_ACK; a re-roll dialog not.
