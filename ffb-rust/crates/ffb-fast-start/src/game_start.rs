@@ -746,6 +746,10 @@ pub fn start(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed: u
 pub fn start_in(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed: u64, fx: &mut Fx) -> Result<Started, String> {
     let o = Options::new(options);
     let b = build(home, away, &o)?;
+    // (m37) The single refusal at entry for class (c): rules no bb2025 game fields.
+    if let Some(why) = ffb_fast::entry::class_c(&b.pos) {
+        return Err(format!("refused at entry (class c): {why}"));
+    }
     let mut m: Machine<Action> = Machine::new();
     if !m.stack.push_sequence(&init_start_game::sequence(b.dedicated_fans, b.induce)) {
         return Err("stack overflow".into());

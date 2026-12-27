@@ -131,6 +131,7 @@ pub fn change_player_action_to_none(pos: &mut Position) -> Result<(), Unported> 
             let new_state = if has_acted && (!is_bomb_action || bombardier_spent) {
                 // `squig_rage_retired_base`, as `acting.rs` `retire_old_acting_player` holds it.
                 if pos.players[old as usize].has_skill(SkillId::SquigRage) && pos.acting.flag(ap::STANDING_UP) {
+                    debug_assert!(false, "Squig Rage is refused at entry (entry::class_c)");
                     return Err(Unported("squig rage retire"));
                 }
                 state.change_base(STANDING).change_active(false)
@@ -181,6 +182,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
         // Every mode but a pass block clears the acting player.
         if change_player_action_to_none(pos).is_err() {
+            debug_assert!(false, "a Squig Rage retire, refused at entry (entry::class_c)");
             return Flow::Unported;
         }
         match mode {
@@ -219,6 +221,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 
     pos.g.pass_coordinate = Coord::NONE;
     if change_player_action_to_none(pos).is_err() {
+        debug_assert!(false, "a Squig Rage retire, refused at entry (entry::class_c)");
         return Flow::Unported;
     }
     seqs::select(fx, &seqs::SelectParams { update_persistence: false, is_blitz_move: false });

@@ -363,7 +363,6 @@ pub mod end_bomb {
     use crate::props::{prop, skill_props};
     use crate::reroll::mark_skill_used;
     use crate::rules::Ctx;
-    use crate::select::change_player_action;
     use crate::seqs;
     use crate::stack::Entry;
     use crate::state::{ap, Position};
@@ -414,9 +413,7 @@ pub mod end_bomb {
                 // The acting player goes back to the bomber; his base from before is restored
                 // (BOMB_END_RESTORES_BOMBER_BASE), and a bomber down stays inactive.
                 let pre = pos.board.state(bomber);
-                if change_player_action(pos, bomber, PlayerAction::ThrowBomb, false).is_err() {
-                    return Flow::Unported;
-                }
+                crate::select::change_player_action_held(pos, bomber, PlayerAction::ThrowBomb, false);
                 if let (Some(ps), Some(cur)) = (pre, pos.board.state(bomber)) {
                     pos.board.set_state(bomber, cur.change_base(ps.base()));
                 }
@@ -459,14 +456,13 @@ pub mod end_bomb {
                     return Flow::Unported;
                 }
                 if change_player_action_to_none(pos).is_err() {
+                    debug_assert!(false, "a Squig Rage retire, refused at entry (entry::class_c)");
                     return Flow::Unported;
                 }
                 if let Some(ps) = bomber_state_before {
                     pos.board.set_state(bomber, ps.change_active(true));
                 }
-                if change_player_action(pos, bomber, PlayerAction::Move, false).is_err() {
-                    return Flow::Unported;
-                }
+                crate::select::change_player_action_held(pos, bomber, PlayerAction::Move, false);
                 if let Some(&skill) = SkillId::ALL
                     .iter()
                     .find(|s| pos.players[bomber as usize].has_skill(**s) && skill_props(**s).has(prop::ENABLE_THROW_BOMB_ACTION))
@@ -487,9 +483,7 @@ pub mod end_bomb {
         // The catcher throws the bomb on.
         pos.g.pass_coordinate = Coord::NONE;
         pos.g.home_playing = is_home_slot(catcher);
-        if change_player_action(pos, catcher, PlayerAction::ThrowBomb, false).is_err() {
-            return Flow::Unported;
-        }
+        crate::select::change_player_action_held(pos, catcher, PlayerAction::ThrowBomb, false);
         seqs::pass(fx, &seqs::PassParams { target_coordinate: Coord::NONE });
         clear_pass(pos);
         Flow::Next

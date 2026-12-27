@@ -2456,6 +2456,7 @@ mod tests {
                     pos.g.home_playing = is_home_slot(holder);
                 }
             }
+            crate::entry::strip_unfielded(&mut pos);
             return pos;
         }
         // Thin the crowd: most players leave the pitch.
@@ -2520,6 +2521,8 @@ mod tests {
                 }
             }
         }
+        // (m37) Only positions the entry admits (the class-c sites are asserted).
+        crate::entry::strip_unfielded(&mut pos);
         pos
     }
 
@@ -2783,8 +2786,9 @@ mod tests {
         assert!(rolled.iter().flatten().all(|n| *n > 10) && misses[Miss::NegatraitFailed as usize] > 10, "{rolled:?}");
         assert!(helped.iter().all(|n| *n > 10), "{helped:?}");
         // Nearly every reason occurs (the machine of this test always waits; no player holds
-        // the Wisdom enhancement). The reasons of the end of a turn have their own test.
-        assert!(misses[..=Miss::UnportedProperty as usize].iter().filter(|m| **m == 0).count() <= 4, "{misses:?}");
+        // the Wisdom enhancement). The reasons of the end of a turn have their own test. (m37:
+        // UnportedProperty, I'll Carry You and Squig Rage, is refused at entry: never here.)
+        assert!(misses[..=Miss::UnportedProperty as usize].iter().filter(|m| **m == 0).count() <= 5, "{misses:?}");
         println!("FASTPATH random ends of a turn among these positions: {turn_ends}");
         println!(
             "FASTPATH random squares with a dodge roll [all, after a negatrait roll, at InitSelecting]: {dodges:?}; failed dodges left to the machine: {}; \
@@ -3347,6 +3351,8 @@ mod tests {
         for _ in 0..r.below(4) {
             pos.move_squares.add(crate::state::MoveSq { c: Coord::new(r.below(26) as i8, r.below(15) as i8), dodge: r.below(7) as u8, gfi: r.below(4) as u8 });
         }
+        // (m37) Only positions the entry admits (the class-c sites are asserted).
+        crate::entry::strip_unfielded(&mut pos);
         pos
     }
 
@@ -3959,6 +3965,7 @@ mod tests {
                 _ => {}
             }
             let a = if r.below(40) == 0 { r.below(90) as i16 - 10 } else { slot as i16 };
+            crate::entry::strip_unfielded(&mut pos);
             return (pos, Action::new(act::ACTIVATE_BLOCK, a, defender));
         }
         // The blitzer of a second pass: BLITZ_MOVE, moving, some squares on the counter (around
@@ -4020,6 +4027,8 @@ mod tests {
         if r.below(30) == 0 {
             defender = slot as i16;
         }
+        // (m37) Only positions the entry admits (the class-c sites are asserted).
+        crate::entry::strip_unfielded(&mut pos);
         (pos, Action::new(act::BLOCK, defender, 0))
     }
 
@@ -4215,7 +4224,7 @@ mod tests {
             (0, Miss::TimeoutEnforced),
             (0, Miss::Square),
             (0, Miss::SpecialMover),
-            (0, Miss::UnportedProperty),
+            // (m37: UnportedProperty is refused at entry, `entry::class_c`.)
             (0, Miss::Negatrait),
             (0, Miss::BlockSkill),
             (0, Miss::PickUp),

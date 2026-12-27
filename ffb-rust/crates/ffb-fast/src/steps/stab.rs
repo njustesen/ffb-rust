@@ -69,6 +69,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             || pos.players[slot as usize].has_skill(crate::enums::SkillId::ToxinConnoisseur)
             || pos.players[slot as usize].has_skill(crate::enums::SkillId::MasterAssassin));
     if furious_unfielded {
+        debug_assert!(false, "a Furious Outburst stab for SPP or with an alternate result is refused at entry (entry::class_c)");
         return Flow::Unported;
     }
     let Some((mut injury, alternate)) = handle_stab_modified(ctx, slot, defender) else { return Flow::Unported };
@@ -327,7 +328,8 @@ mod tests {
             c.pos.players[3].set_skills(skills);
             let mut e = using();
             set_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: Label::NEXT as i32 });
-            assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Unported);
+            // (m37) Refused at entry (a Furious Outburst player with one of them): asserted.
+            crate::entry::assert_refused_at_entry(Flow::Unported, || start(&mut c, &mut e, &mut Box::new(Fx::new())));
             assert_eq!(c.dice.1, 0);
         }
     }

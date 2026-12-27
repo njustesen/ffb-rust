@@ -14,6 +14,7 @@ pub mod board;
 pub mod consumers;
 pub mod counters;
 pub mod dice;
+pub mod entry;
 pub mod enums;
 pub mod fastpath;
 pub mod fo_squares;

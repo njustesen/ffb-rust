@@ -2876,6 +2876,10 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
         return Err("a coach has the setting dodgeBlock".into());
     }
     let mut pos = view.pos.clone()?;
+    // (m37) The single refusal at entry for class (c) (`ffb_fast::entry`).
+    if let Some(why) = ffb_fast::entry::class_c(&pos) {
+        return Err(format!("refused at entry (class c): {why}"));
+    }
     // The alternate results the StepSteadyFooting contexts carry (`Scalars::modified`).
     pos.g.modified = sv.modified.clone()?;
     // `StepPushback::pushback_stack` (no JSON key) while a pushback square is locked: the one

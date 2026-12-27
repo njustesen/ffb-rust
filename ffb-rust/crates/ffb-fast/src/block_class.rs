@@ -1352,6 +1352,8 @@ mod tests {
                 pos.turn[t].set_flag(td::FIRST_TURN_AFTER_KICKOFF, true);
             }
         }
+        // (m37) Only positions the entry admits (the class-c sites are asserted).
+        crate::entry::strip_unfielded(&mut pos);
         Scene { pos, att, def, blitz: r.below(2) == 0 }
     }
 

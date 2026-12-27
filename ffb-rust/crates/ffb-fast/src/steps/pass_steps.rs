@@ -168,12 +168,18 @@ pub mod animosity {
                 source::NONE => pos.acting.set_flag(ap::SUFFERING_ANIMOSITY, true),
                 // (`use_reroll` for a thrower that is none uses nothing: not met, the offer
                 // is made for a thrower.)
-                source::TEAM if thrower != NO_SLOT => match reroll::use_team(pos, &mut ctx.dice, thrower) {
-                    Some(true) => do_roll = true,
-                    Some(false) => pos.acting.set_flag(ap::SUFFERING_ANIMOSITY, true),
-                    None => return Flow::Unported,
-                },
-                _ => return Flow::Unported,
+                source::TEAM if thrower != NO_SLOT => {
+                    if reroll::use_team_held(pos, &mut ctx.dice, thrower) {
+                        do_roll = true
+                    } else {
+                        pos.acting.set_flag(ap::SUFFERING_ANIMOSITY, true)
+                    }
+                }
+                // (a) The offer is made for a thrower and records "TRR" only.
+                _ => {
+                    debug_assert!(false, "animosity: a re-roll source the step never records");
+                    return Flow::Unported;
+                }
             }
         } else {
             match animosity_exists(pos, e.p[CATCHER]) {

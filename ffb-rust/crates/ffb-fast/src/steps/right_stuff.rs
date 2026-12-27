@@ -206,6 +206,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // (m37, class c) Consummate Professional's modifier options: the skill is dropped from
         // every bb2025 star (`data/star_players/bb2025.json`) and in no roster.
         if p.has_skill(SkillId::ConsummateProfessional) {
+            debug_assert!(false, "Consummate Professional is refused at entry (entry::class_c)");
             return Flow::Unported;
         }
         // A swooping player (no modifier option): his Swoop is the re-roll, used at once (the
@@ -608,7 +609,7 @@ mod tests {
             start(&mut c, &mut step(result), &mut fx)
         };
         assert!(game(&[]).pos.players[THROWER as usize].stats[stat::AG] == 0);
-        assert_eq!(with(MATE, SkillId::ConsummateProfessional, 0, 0), Flow::Unported);
+        crate::entry::assert_refused_at_entry(Flow::Unported, || with(MATE, SkillId::ConsummateProfessional, 0, 0));
         // A thrown player who did not swoop: his Swoop is not REGULAR, so it shapes nothing.
         assert_eq!(with(MATE, SkillId::Swoop, 0, 0), Flow::Next);
         // util_server_re_roll.rs `re_roll_properties`: Pro is listed for the acting player only

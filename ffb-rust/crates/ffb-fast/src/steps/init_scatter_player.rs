@@ -201,7 +201,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         match swoop(ctx, e, thrown, start) {
             Some(Some(scatter)) => scatter,
             Some(None) => return Flow::Continue,
-            None => return Flow::Unported,
+            None => {
+                debug_assert!(false, "a negative swoopDistance option is refused at entry (entry::class_c)");
+                return Flow::Unported;
+            }
         }
     } else if throw_scatter {
         match scatter_thrown_player(ctx, e, start) {

@@ -336,6 +336,12 @@ pub mod kind {
     /// code of [`GFI`] (no GFI fall has that mode). A result whose armour held has no injury
     /// (`pstate::UNKNOWN`). It sets no fourth kind bit, although its number is above [`EXT`].
     pub const QUICK_BITE: u8 = 41;
+    /// `InjuryTypeBitten` ("bitten", `StepInitFeeding`: the feeding player is the attacker, the
+    /// victim the defender): only with the apothecary mode FEEDING, in which it packs as the
+    /// code of [`GFI`] (no GFI fall has that mode). The armour broken, no armour dice; a
+    /// casualty total is BADLY HURT without the casualty dice. It sets no fourth kind bit,
+    /// although its number is above [`EXT`].
+    pub const BITTEN: u8 = 42;
 
     /// The kinds from this one on set the fourth kind bit (bit 26 of a packed result); the two
     /// low kind bits are the kind less this.
@@ -465,7 +471,7 @@ impl Injury {
         } else if self.kind == kind::BLASTIN {
             // STAB's code, without an attacker.
             (kind::STAB - kind::HIGH) as i32 | 4
-        } else if self.kind == kind::FIREBALL || self.kind == kind::TRAP_DOOR_FALL || self.kind == kind::QUICK_BITE {
+        } else if self.kind == kind::FIREBALL || self.kind == kind::TRAP_DOOR_FALL || self.kind == kind::QUICK_BITE || self.kind == kind::BITTEN {
             kind::GFI as i32
         } else if self.kind == kind::BOMB_FOR_SPP {
             // BOMB's code, with an attacker.
@@ -609,6 +615,8 @@ impl Injury {
             kind::TRAP_DOOR_FALL
         } else if v >> 23 & 3 == kind::GFI as i32 && matches!(mode, ApothecaryMode::QuickBite) {
             kind::QUICK_BITE
+        } else if v >> 23 & 3 == kind::GFI as i32 && matches!(mode, ApothecaryMode::Feeding) {
+            kind::BITTEN
         } else {
             (v >> 23 & 3) as u8
         };
@@ -1014,6 +1022,18 @@ pub fn unused_modification(pos: &Position, slot: Slot, t: u16) -> Option<Option<
         i += 1;
     }
     Some(found.filter(|s| *s != SkillId::DwarfenGrit))
+}
+
+/// How many skills with an injury modification the player has (the [`MODIFICATIONS`] table,
+/// Dwarfen Grit included): the entry's class-c gate refuses two (`entry::class_c`).
+pub fn modification_skills(p: &PlayerData) -> u32 {
+    let mut n = 0;
+    let mut i = 0;
+    while i < MODIFICATIONS.len() {
+        n += p.has_skill(MODIFICATIONS[i].0) as u32;
+        i += 1;
+    }
+    n
 }
 
 /// The acting player has tacklezones (`InjuryContextModification::acting_player_has_tacklezones`).
@@ -1622,6 +1642,27 @@ pub fn handle_crowd_fall<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<In
 pub fn handle_trap_door<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) -> Option<Injury> {
     let fell = handle_crowd_push(ctx, attacker, defender)?;
     Some(Injury { mode: ApothecaryMode::TrapDoor, kind: kind::TRAP_DOOR_FALL, ..fell })
+}
+
+/// `StepInitFeeding`'s `handle_injury`: `InjuryTypeBitten` (`injury_type_bitten.rs`), the bite of
+/// `attacker` on `defender` in the mode FEEDING, kind [`kind::BITTEN`]. The armour is broken
+/// without dice; the injury roll (**D6, D6**) takes no modifier (bb2025 registers no niggling
+/// injury modifier, and the type adds no other, so a Stunty victim reads the normal table,
+/// `RollMechanic::interpret_injury_roll`); Thick Skull makes an 8 STUNNED; a casualty total is
+/// BADLY HURT without the casualty dice. Then `evaluate_injury_context` (the apothecary request).
+/// (`PREVENT_DAMAGING_INJURY_MODIFICATIONS` clears no modifier: there is none.)
+pub fn handle_bitten<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) -> Injury {
+    debug_assert!((attacker as usize) < SLOTS && (defender as usize) < SLOTS, "a bite without its players");
+    let total = ctx.dice.d6(RollKind::Injury) + ctx.dice.d6(RollKind::Injury);
+    let thick_skull = ctx.pos.players[defender as usize].has_skill(SkillId::ThickSkull);
+    let base = if total <= 7 || (total == 8 && thick_skull) {
+        STUNNED
+    } else if total <= 9 {
+        KNOCKED_OUT
+    } else {
+        BADLY_HURT
+    };
+    evaluate(&ctx.pos, Injury { defender, mode: ApothecaryMode::Feeding, base, armor_broken: true, attacker, request: false, kind: kind::BITTEN })
 }
 
 /// `TtmToCrowdHandler::handle`'s `handle_injury`: `InjuryTypeCrowdPush` for a thrown player who
@@ -3448,6 +3489,7 @@ fn state_dependent_properties_held(pos: &Position) -> bool {
 /// anything).
 fn update_state_dependent_properties(pos: &mut Position) -> Result<(), Unported> {
     if !crate::steps::kickoff::update_player_state_dependent_properties(pos) {
+        debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
         return Err(Unported("partner at a knock-out or casualty"));
     }
     Ok(())
@@ -3491,6 +3533,7 @@ pub fn apply(pos: &mut Position, injury: Injury) -> Result<(), Unported> {
     // The states that go to a box (`put_player_into_box`, then the state-dependent properties).
     let boxed = injury.base == KNOCKED_OUT || injury.base == RESERVE || injury.is_casualty();
     if boxed && !state_dependent_properties_held(pos) {
+        debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
         return Err(Unported("partner at a knock-out or casualty"));
     }
     let state = current.unwrap_or(crate::pstate::PState(injury.base)).change_base(injury.base);
@@ -3515,6 +3558,7 @@ pub fn apply(pos: &mut Position, injury: Injury) -> Result<(), Unported> {
 /// are redone. `Err`: as [`apply`] for a player who goes to a box.
 pub fn regenerate(pos: &mut Position, slot: Slot) -> Result<(), Unported> {
     if !state_dependent_properties_held(pos) {
+        debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
         return Err(Unported("partner at a regeneration"));
     }
     pos.board.set_state(slot, crate::pstate::PState(RESERVE));

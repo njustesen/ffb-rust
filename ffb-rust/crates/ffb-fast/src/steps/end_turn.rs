@@ -431,9 +431,11 @@ pub(crate) fn mark_played_and_secret_weapons(pos: &mut Position) {
 pub(crate) fn refresh_players_for_turn_start(pos: &mut Position) -> Result<(), Unported> {
     let home_playing = pos.g.home_playing;
     // The Wisdom enhancement goes from every player: the one a position holds is its table's
-    // (`Players::wisdom`; nothing below reads the skill it granted).
-    if pos.players.wisdom().is_some() && !pos.players.unwisdom() {
-        return Err(Unported("wisdom of the white dwarf removal"));
+    // (`Players::wisdom`; nothing below reads the skill it granted). (m37, class a) A table with
+    // the grant always knows the table without it (`acting::cleanup_granted_skills_on_deselect`).
+    if pos.players.wisdom().is_some() {
+        let removed = pos.players.unwisdom();
+        debug_assert!(removed, "a Wisdom table that does not know the table without the grant");
     }
     const PER_TURN_USED: crate::state::UsedSet = crate::state::UsedSet::of_lossy(&PER_TURN_SKILLS);
     for u in pos.used.iter_mut() {
@@ -579,6 +581,7 @@ fn rest<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, mut s: State, tou
     // (Class c) The drive end of a game no bb2025 comparison fields: conceded or in admin mode,
     // a bb2020 partner (Two for One) or once-per-half skill used.
     if drive_end && !drive_end_is_fielded(pos, new_half) {
+        debug_assert!(false, "a conceded or admin-mode game, Two for One and the fallback once-per-half skills are refused at entry (entry::class_c)");
         return Flow::Unported;
     }
     // The zapped players' unzap table (the position's representation).
@@ -1079,6 +1082,7 @@ fn finish<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, s: &mut State, ending_home: 
         prepare_for_setup(pos, true);
         prepare_for_setup(pos, false);
         if new_half && pos.g.half <= 1 && !super::kickoff::update_player_state_dependent_properties(pos) {
+            debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
             return Flow::Unported;
         }
     }
@@ -2119,7 +2123,7 @@ mod tests {
         c.pos.g.half = 3;
         c.pos.g.options |= opt::OVERTIME_GOLDEN_GOAL;
         c.pos.g.end_unheld = true;
-        assert_eq!(run(&mut c).0, Flow::Unported);
+        crate::entry::assert_refused_at_entry(Flow::Unported, || run(&mut c).0);
         let mut c = ctx();
         touchdown(&mut c);
         c.pos.g.drive_end_unheld = true;
@@ -2135,7 +2139,9 @@ mod tests {
         c.pos.turn[0].turn_nr = 8;
         c.pos.turn[1].turn_nr = 8;
         c.pos.g.end_unheld = true;
-        assert_eq!(run(&mut c).0, Flow::Unported);
+        let before = c.pos;
+        crate::entry::assert_refused_at_entry(Flow::Unported, || run(&mut c).0);
+        c.pos = before;
         c.pos.g.options |= opt::OVERTIME;
         assert_eq!(run(&mut c).0, Flow::Next);
         // `the_end_of_the_game_pushes_end_game_in_the_tail`: else the game ends, no half

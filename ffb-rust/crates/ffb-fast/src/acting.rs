@@ -135,20 +135,26 @@ fn any_skill(set: &SkillSet, f: impl Fn(SkillId) -> bool) -> bool {
 /// source), then the ledger (`skills_granted_by`, held as `Acting::wisdom_target`) is undone:
 /// the granter, the acting player himself, gets his Wisdom of the White Dwarf unmarked, the
 /// target loses the enhancement. The one Wisdom grant a position holds is its table's
-/// (`Players::wisdom`). `Err`: the table does not know the player without it.
+/// (`Players::wisdom`). (m37, class a) Never `Err`: a table with the Wisdom grant always knows
+/// the table without it (`players::derive` `Change::Wisdom` and a raise over it,
+/// `TableX::build_wisdom`, the bridge's tables: every maker sets `base`), so the removal is
+/// [`Players::unwisdom`](crate::players::Players::unwisdom) itself. The `Result` stays for the
+/// callers.
 pub(crate) fn cleanup_granted_skills_on_deselect(pos: &mut Position) -> Result<(), Unported> {
     let old = pos.acting.slot;
     if acted(pos) || old == NO_SLOT {
         return Ok(());
     }
-    if pos.players.wisdom().is_some_and(|w| w.slot == old) && !pos.players.unwisdom() {
-        return Err(Unported("wisdom enhancement removal"));
+    if pos.players.wisdom().is_some_and(|w| w.slot == old) {
+        let removed = pos.players.unwisdom();
+        debug_assert!(removed, "a Wisdom table that does not know the table without the grant");
     }
     let target = pos.acting.wisdom_target;
     if target != NO_SLOT {
         pos.used[old as usize].remove(SkillId::WisdomOfTheWhiteDwarf);
-        if pos.players.wisdom().is_some_and(|w| w.slot == target) && !pos.players.unwisdom() {
-            return Err(Unported("wisdom enhancement removal"));
+        if pos.players.wisdom().is_some_and(|w| w.slot == target) {
+            let removed = pos.players.unwisdom();
+            debug_assert!(removed, "a Wisdom table that does not know the table without the grant");
         }
     }
     Ok(())

@@ -47,7 +47,6 @@ use crate::geom::Coord;
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::is_moving;
 use crate::rules::Ctx;
-use crate::select::change_player_action;
 use crate::seqs;
 use crate::stack::Entry;
 use crate::state::{ap, Position};
@@ -349,8 +348,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             if bl == PlayerAction::Move {
                 let pos = &mut ctx.pos;
                 let slot = pos.acting.slot;
-                if slot != NO_SLOT && change_player_action(pos, slot, PlayerAction::Move, false).is_err() {
-                    return Flow::Unported;
+                if slot != NO_SLOT {
+                    crate::select::change_player_action_held(pos, slot, PlayerAction::Move, false);
                 }
             }
             return dispatch_player_action(ctx, e, fx, bl, !is_moving(bl));
@@ -365,9 +364,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                     let slot = pos.acting.slot;
                     if slot != NO_SLOT {
                         let jumping = pos.acting.flag(ap::JUMPING);
-                        if change_player_action(pos, slot, PlayerAction::Blitz, jumping).is_err() {
-                            return Flow::Unported;
-                        }
+                        crate::select::change_player_action_held(pos, slot, PlayerAction::Blitz, jumping);
                     }
                 } else if dpa == PlayerAction::Gaze {
                     set_gaze_victim(e, NO_SLOT);
@@ -379,9 +376,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 let slot = pos.acting.slot;
                 if pos.acting.action.is_some_and(|a| !is_moving(a)) && slot != NO_SLOT {
                     let jumping = pos.acting.flag(ap::JUMPING);
-                    if change_player_action(pos, slot, PlayerAction::Move, jumping).is_err() {
-                        return Flow::Unported;
-                    }
+                    crate::select::change_player_action_held(pos, slot, PlayerAction::Move, jumping);
                 }
                 let action = ctx.pos.acting.action.unwrap_or(PlayerAction::Move);
                 dispatch_player_action(ctx, e, fx, action, false)
@@ -583,10 +578,16 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
         // (m37, class c) The Pass sequence of a HAIL_MARY_BOMB: its pass steps are not ported
         // (pass_steps.rs). Gated by a player with Bombardier and Hail Mary Pass, which no bb2025
         // roster or star fields (only an advance could make one): refused at entry.
-        PlayerAction::HailMaryBomb => Flow::Unported,
+        PlayerAction::HailMaryBomb => {
+            debug_assert!(false, "Bombardier with Hail Mary Pass is refused at entry (entry::class_c)");
+            Flow::Unported
+        }
         // (m37, class c) The Select and SquigRage sequences of SQUIG_RAGE: the skill is in no
         // roster of the data: refused at entry.
-        PlayerAction::SquigRage => Flow::Unported,
+        PlayerAction::SquigRage => {
+            debug_assert!(false, "Squig Rage is refused at entry (entry::class_c)");
+            Flow::Unported
+        }
         // (m37, class a) Every other action: the engine step panics ("Unhandled player action",
         // Java's IllegalStateException), so no game reaches it. The end of the action stands in.
         _ => {
@@ -1227,16 +1228,13 @@ mod tests {
             PlayerAction::MultipleBlock,
             PlayerAction::FuriousOutburst,
         ];
-        // (m37) The two the engine handles and the fast core refuses (class c); the rest the
-        // engine panics on (`a_dispatch_the_engine_panics_on_is_a_debug_assertion`).
+        // (m37) The two the engine handles and the fast core refuses at entry (class c,
+        // asserted); the rest the engine panics on
+        // (`a_dispatch_the_engine_panics_on_is_a_debug_assertion`).
         assert!(!ported.contains(&PlayerAction::HailMaryBomb));
         for a in [PlayerAction::HailMaryBomb, PlayerAction::SquigRage] {
             let mut c = acting(a);
-            let position = (c.pos.acting, c.pos.turn, c.pos.board.state(P1));
-            let (flow, pushed) = run(&mut c, &mut dispatching(a));
-            assert_eq!(flow, Flow::Unported, "{a:?}");
-            assert!(pushed.is_empty());
-            assert_eq!((c.pos.acting, c.pos.turn, c.pos.board.state(P1)), position);
+            crate::entry::assert_refused_at_entry(Flow::Unported, || run(&mut c, &mut dispatching(a)).0);
         }
         assert_eq!(PlayerAction::ALL.iter().filter(|a| !ported.contains(a)).count(), PlayerAction::COUNT - ported.len());
     }

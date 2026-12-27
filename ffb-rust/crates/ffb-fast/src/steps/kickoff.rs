@@ -673,6 +673,7 @@ pub mod kick {
             return Flow::Continue;
         }
         if !update_player_state_dependent_properties(pos) {
+            debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
             return Flow::Unported;
         }
         fx.publish(ParamKey::KickoffStartCoordinate, e.p[START] as i32);
@@ -1062,12 +1063,14 @@ pub mod kickoff_return {
             if end_action && !acted(pos) && !end_turn {
                 // A player let go before he acted: the window stays open.
                 if change_player_action_to_none(pos).is_err() {
+                    debug_assert!(false, "a Squig Rage retire, refused at entry (entry::class_c)");
                     return Flow::Unported;
                 }
                 return push_select(fx);
             }
             if end_action || end_turn {
                 if change_player_action_to_none(pos).is_err() {
+                    debug_assert!(false, "a Squig Rage retire, refused at entry (entry::class_c)");
                     return Flow::Unported;
                 }
                 pos.g.home_playing = !pos.g.home_playing;
@@ -1902,7 +1905,11 @@ pub mod apply_kickoff_result {
                     }
                 }
                 // The overlay is full, or the partner enhancement is in play: after the dice.
-                if !held || !super::update_player_state_dependent_properties(&mut ctx.pos) {
+                if !held {
+                    return Flow::Unported;
+                }
+                if !super::update_player_state_dependent_properties(&mut ctx.pos) {
+                    debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
                     return Flow::Unported;
                 }
                 Flow::Next

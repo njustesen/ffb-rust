@@ -83,6 +83,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
     }
     if move_due_to_bloodlust {
+        debug_assert!(false, "Blood Lust with Throw Team-Mate is refused at entry (entry::class_c)");
         return Flow::Unported;
     }
     seqs::end_player_action(
@@ -236,7 +237,7 @@ mod tests {
         let mut fx = Box::new(Fx::new());
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
         c.pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, true);
-        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Unported);
+        crate::entry::assert_refused_at_entry(Flow::Unported, || start(&mut c, &mut e, &mut fx));
         assert_eq!(give(&mut e, ParamKey::BloodLustAction, NONE as i32), Recv::Consumed);
         assert_eq!(e.p[BLOODLUST_ACTION], 0);
     }

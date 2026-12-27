@@ -163,6 +163,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
         // A carried partner is put back first.
         if pos.players[acting as usize].has_prop(prop::CAN_CARRY_PARTNER) {
+            debug_assert!(false, "I'll Carry You is refused at entry (entry::class_c)");
             return Flow::Unported;
         }
         restore_turn_mode(pos);

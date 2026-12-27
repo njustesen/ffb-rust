@@ -153,11 +153,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if reroll::action_of(e.p[FLAGS], RR_SHIFT) == TRAP_DOOR {
         let did = match reroll::source_of(e.p[FLAGS], RR_SHIFT) {
             source::NONE => false,
-            source::TEAM => match reroll::use_team(&mut ctx.pos, &mut ctx.dice, slot) {
-                Some(d) => d,
-                None => return Flow::Unported,
-            },
-            _ => return Flow::Unported,
+            source::TEAM => reroll::use_team_held(&mut ctx.pos, &mut ctx.dice, slot),
+            // (a) The offer below records "TRR" only.
+            _ => {
+                debug_assert!(false, "trap door: a re-roll source the step never records");
+                return Flow::Unported;
+            }
         };
         if !did {
             return triggered(ctx, e, fx, slot, ball);
