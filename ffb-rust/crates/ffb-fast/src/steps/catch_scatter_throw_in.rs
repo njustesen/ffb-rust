@@ -1056,9 +1056,14 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             e.p[THROW_IN] = c.pack() + 1;
             Recv::Consumed
         }
+        // (m37 round 4, class a) No bb2025 step publishes USING_MODIFYING_SKILL false: its one
+        // publisher, MoveDodge (`step_move_dodge.rs`), sends true, and only after the
+        // modifier-skill answer. A debug assertion (off in the unit tests); false is ignored.
         ParamKey::UsingModifyingSkill => {
             if p.v == 0 {
-                return Recv::Unknown;
+                #[cfg(not(test))]
+                debug_assert!(false, "CatchScatterThrowIn: USING_MODIFYING_SKILL false");
+                return Recv::Pass;
             }
             e.p[USING_MODIFYING_SKILL] |= UMS;
             Recv::Pass
@@ -2232,7 +2237,9 @@ pub(crate) mod tests {
         assert_eq!(e, Entry::new(StepId::CatchScatterThrowIn));
         assert_eq!(give(&mut e, ParamKey::UsingModifyingSkill, 1), Recv::Pass);
         assert_eq!(e.p[USING_MODIFYING_SKILL], UMS);
-        assert_eq!(give(&mut e, ParamKey::UsingModifyingSkill, 0), Recv::Unknown);
+        // (class a) False, which no bb2025 step publishes, is ignored.
+        assert_eq!(give(&mut e, ParamKey::UsingModifyingSkill, 0), Recv::Pass);
+        assert_eq!(e.p[USING_MODIFYING_SKILL], UMS);
         assert_eq!(give(&mut e, ParamKey::ThrowInCoordinate, Coord::new(0, 5).pack() as i32), Recv::Consumed);
         assert_eq!(e.p[THROW_IN], Coord::new(0, 5).pack() + 1);
         assert_eq!(give(&mut e, ParamKey::ThrowInCoordinate, Coord::new(-1, 5).pack() as i32), Recv::Unknown);

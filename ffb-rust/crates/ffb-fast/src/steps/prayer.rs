@@ -386,9 +386,12 @@ fn enhance(p: &mut PlayerData, r: i16) -> bool {
 /// `IntensiveTrainingHandler::apply_skill_selection`: the skill with its default value
 /// (`SkillFactory::default_skill_value_in`: Mighty Blow 1, Loner 4, Blood Lust 2, else 0).
 /// `false`: a skill the player has, or one whose value a rule reads that the fast core does not
-/// hold for it (Dirty Player 0, Animosity, Hatred, Working in Tandem).
+/// hold for it (Animosity, Hatred, Working in Tandem). Dirty Player is learned: its "0" is never
+/// read in bb2025 (`bb2025/DirtyPlayer.java` registers a static +1 on armour and on injury,
+/// `armor_modifier_factory.rs` / `injury_modifier_factory.rs`), which is what the fast core's
+/// foul reads from the skill alone.
 fn learn(p: &mut PlayerData, k: SkillId) -> bool {
-    if p.has_skill(k) || matches!(k, SkillId::DirtyPlayer | SkillId::Animosity | SkillId::Hatred | SkillId::WorkingInTandem) {
+    if p.has_skill(k) || matches!(k, SkillId::Animosity | SkillId::Hatred | SkillId::WorkingInTandem) {
         return false;
     }
     match k {
@@ -552,6 +555,13 @@ mod tests {
 
     fn player(ma: i8, av: i8) -> PlayerData {
         PlayerData::new([ma, 3, 3, 4, av], SkillSet::EMPTY, crate::props::PropSet::EMPTY)
+    }
+
+    /// Player `s`'s count of skills he can learn (`Hires::trainable_slots`).
+    fn set_trainable<D: Dice>(c: &mut Ctx<D>, s: usize, n: u8) {
+        let mut r = *c.pos.players.raise();
+        r.hires.trainable_slots[s] = n;
+        c.pos.players.set_raise(r);
     }
 
     /// A pre-game: `n` players a team, all reserves with MA 6 and AV 8.
@@ -723,11 +733,6 @@ mod tests {
     /// a short list is unported.
     #[test]
     fn intensive_training_asks_the_drawn_player_for_a_skill() {
-        fn set_trainable<D: Dice>(c: &mut Ctx<D>, s: usize, n: u8) {
-            let mut r = *c.pos.players.raise();
-            r.hires.trainable_slots[s] = n;
-            c.pos.players.set_raise(r);
-        }
         let mut c = pregame(1);
         set_trainable(&mut c, 0, 0);
         let mut e = entry(roll::INTENSIVE_TRAINING, true);
@@ -767,10 +772,26 @@ mod tests {
         let mut e = entry(roll::INTENSIVE_TRAINING, true);
         assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
         let held = e;
-        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_SKILL, SkillId::DirtyPlayer as i16, 0), &mut Fx::new()), Flow::Unported);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_SKILL, SkillId::Hatred as i16, 0), &mut Fx::new()), Flow::Unported);
         assert_eq!(e, held);
         // Mighty Blow learnt has its default value.
         assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_SKILL, SkillId::MightyBlow as i16, 0), &mut Fx::new()), Flow::Next);
         assert_eq!(c.pos.players[0].mighty_blow, 1);
+    }
+
+    /// `IntensiveTrainingHandler::apply_skill_selection` with Dirty Player (m37s_argue seeds
+    /// 78437, 78477): the grant carries "0", which bb2025 never reads (`bb2025/DirtyPlayer.java`:
+    /// static +1 on armour and injury), so the player simply has the skill.
+    #[test]
+    fn intensive_training_teaches_dirty_player() {
+        let mut c = pregame(1);
+        set_trainable(&mut c, 0, 20);
+        let mut e = entry(roll::INTENSIVE_TRAINING, true);
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        let s = (e.p[PLAYER] - 1) as usize;
+        assert!(!c.pos.players[s].has_skill(SkillId::DirtyPlayer));
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_SKILL, SkillId::DirtyPlayer as i16, 0), &mut Fx::new()), Flow::Next);
+        assert!(c.pos.players[s].has_skill(SkillId::DirtyPlayer));
+        assert_eq!(e.p[SKILL], SkillId::DirtyPlayer as i16 + 1);
     }
 }

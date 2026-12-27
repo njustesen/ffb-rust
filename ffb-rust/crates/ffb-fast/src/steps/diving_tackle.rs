@@ -113,10 +113,13 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             e.p[USING] = (p.v != 0) as i16;
             e.phase |= DECIDED;
         }
+        // (m37 round 4, class a) Never true in the fast core, as at MoveDodge
+        // (`move_dodge::set_param`): only the modifier-skill answer no agent sends makes the
+        // engine's MoveDodge publish them true. A debug assertion (off in the unit tests); the
+        // value is ignored.
         ParamKey::UsingBreakTackle | ParamKey::UsingModifyingSkill | ParamKey::SelectedDodgeModifierSkills => {
-            if p.v != 0 {
-                return Recv::Unknown;
-            }
+            #[cfg(not(test))]
+            debug_assert!(p.v == 0, "DivingTackle: {:?} true", p.key);
         }
         _ => {}
     }

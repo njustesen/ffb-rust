@@ -201,6 +201,57 @@ Plan for the rest of m37:
   `D:/ffb_fast/cache_m37s` (fast build, `--inducement-cash 2000000`, key 68e88fcdec740811):
   180 games, 0 differences, 0 OUTs, 1 known Juggernaut agent-loop STOP.
 
+### Lane S, round 4 (Prayer OUTs, payload limits of the block and move families)
+
+- **The 4 Prayer OUTs of `m37s_argue --coverage-bias`** (seeds 78437 and 78477, both agents):
+  Intensive Training choosing Dirty Player, which `prayer::learn` refused as a valued skill. In
+  bb2025 Dirty Player is a static +1 on armour and on injury (`bb2025/DirtyPlayer.java`,
+  `armor_modifier_factory.rs`, `injury_modifier_factory.rs`); its value is never read, so it is
+  learned (Animosity, Hatred, Working in Tandem stay refused). Test
+  `intensive_training_teaches_dirty_player`. m37s_argue with `--coverage-bias 1
+  --inducement-cash 2000000` live (debug): 180 games, 0 differences, 0 OUTs.
+- **Payload limits closed as (a)** (debug assertion off in the unit tests, the engine's
+  behaviour for the value that cannot come, no site any more):
+  - EndBlocking, a third player hit: TARGET_PLAYER_ID reaches an EndBlocking only from
+    BlockRollMultiple's `next_step`, once a roll, two rolls at most; no Frenzy block follows a
+    multiple block.
+  - Followup in a MULTIPLE_BLOCK: no multiple-block sequence holds a Followup; Block and Blitz
+    Block sequences come from a blitz, a declared Block / Vicious Vines or the Frenzy block.
+  - InitBlocking, MULTI_BLOCK_DEFENDER_ID: only the bb2016 Block generator sends one.
+  - EndMoving and PickUp, THROWN_PLAYER_ID: the one bb2025 publisher with such a step below it is
+    InitMoving's team-mate throw command arm, which the fast InitMoving refuses at the decision.
+  - EndMoving, USING_CHAINSAW / USING_STAB / VOMIT / BREATHE_FIRE / CHOMP true: only the GUI's
+    `BlockKind` / `FoulWithChainsaw` commands at InitMoving set them (no agent action).
+  - MoveDodge and DivingTackle, USING_BREAK_TACKLE / USING_MODIFYING_SKILL /
+    SELECTED_DODGE_MODIFIER_SKILLS true: only after the modifier-skill answer (no agent action);
+    DivingTackle's Break Tackle re-check is off under OPTIONAL_DODGE_MODIFIERS.
+  - CatchScatterThrowIn, USING_MODIFYING_SKILL false: no bb2025 step publishes false.
+  - Jump, USING_DIVING_TACKLE true: DivingTackle and the Jump step publish it only to the steps
+    after the Jump of their Move sequence.
+- **Payload limits left (b), with the argument** (tsv notes): the fifth knocked-down player of one
+  EndBlocking can occur (a push block gives at most 3 by itself; Spiked Ball stabs of failed
+  catches add one each); the engine's list is unbounded, and holding more needs a list kind
+  `FieldKind::PlayerRun` does not have (phase and word 4's high bits are free). Two players on the
+  two trap doors (13 squares apart) need a push chain of 14 players in one sequence. Neither was
+  forced.
+- **Item 4**: the failed-bribe set with more than 3 players is the 17-bit mask of round 3 (no
+  count anywhere; a set of one stored in play, more in the unit test), nothing to class. The
+  EndFeeding continuation (cont = true) is reachable: a Blood Lust vampire still suffering passes
+  to a team-mate (EndPassing path 5 publishes END_PLAYER_ACTION false), then feeds on a thrall;
+  InitFeeding republishes END_PLAYER_ACTION false and END_TURN false and EndFeeding pushes the
+  Pass sequence. The agents decline FEED, and the fast InitFeeding refuses a named victim (the
+  bite: InjuryTypeBitten has no injury.rs helper), so it is blocked on the injury lane, not forced.
+- **Counts**: block family 105 sites, b 52, unclassified 0; move family 114 sites, b 60,
+  unclassified 0. DivingTackle has no own site left and joins the early-stop kinds. Table: 839
+  sites, early stop 30 kinds.
+- Gate: tests of the four crates green; skill_dir (862), forced2 (760), forced3 (460) from cache2
+  with `--cache-only` 0 differences, 0 OUTs, 100 % hits (known agent-loop STOPs only); debug engine
+  self-play k1_scope (200) and f1_matchups18 (720) 0 differences, 0 STOPS; `--verify-fastpath`
+  lineman 0 mismatches; m37s_blockgate live debug with `--coverage-bias 1` 240 games,
+  0 differences, 0 OUTs, 0 panics (no debug assertion fired). `m37s_argue` with `--coverage-bias 1
+  --inducement-cash 2000000` recorded into `D:/ffb_fast/cache_m37s` (fast build, key
+  4151eb96526d72ac): 180 games, 0 differences, 0 OUTs.
+
 ## 12-27 The certification build (m36)
 
 The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit

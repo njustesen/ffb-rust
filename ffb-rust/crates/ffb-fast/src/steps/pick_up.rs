@@ -414,10 +414,16 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             }
             e.p[IGNORE] = e.p[IGNORE] & IGNORE_BIT | ((p.v as i16 + 1) << ON_BALL_SHIFT);
         }
+        // (m37 round 4, class a) A thrown player never reaches a PickUp in the fast core: the
+        // PickUp steps sit in the Move, Blitz Move, Block, Blitz Block and Multiple Block Fork
+        // sequences, and the one bb2025 publisher with such a sequence below it is InitMoving's
+        // CLIENT_THROW_TEAM_MATE / CLIENT_KICK_TEAM_MATE arm, which the fast InitMoving does not
+        // have (refused at the decision). The team-mate throw's steps, Swoop, PlaceCarriedPlayer
+        // and RaidingParty run in sequences without a PickUp. A debug assertion (off in the unit
+        // tests); the player is ignored.
         ParamKey::ThrownPlayerId => {
-            if p.v as i16 != NO_PLAYER {
-                return Recv::Unknown;
-            }
+            #[cfg(not(test))]
+            debug_assert!(p.v as i16 == NO_PLAYER, "PickUp: THROWN_PLAYER_ID {}", p.v);
         }
         _ => {}
     }
@@ -790,7 +796,8 @@ mod tests {
         assert_eq!(give(ParamKey::FollowupChoice, 0), Recv::Pass);
         assert_eq!(give(ParamKey::PlayerOnBallId, NO_PLAYER as i32), Recv::Unknown);
         assert_eq!(give(ParamKey::ThrownPlayerId, NO_PLAYER as i32), Recv::Pass);
-        assert_eq!(give(ParamKey::ThrownPlayerId, 3), Recv::Unknown);
+        // (class a) A thrown player, which cannot come, is ignored.
+        assert_eq!(give(ParamKey::ThrownPlayerId, 3), Recv::Pass);
         assert_eq!(e.p[IGNORE], 1);
         set_param(&mut e, &Param { key: ParamKey::FollowupChoice, v: 1 });
         assert_eq!(e.p[IGNORE], 0);

@@ -70,7 +70,7 @@
 //! players are held, up to four, next to `end_turn` and `end_player_action` (the defender of
 //! each INJURY_RESULT the fast core made, which is consumed; filtered on the normal path as the
 //! engine does; a fifth one is `Recv::Unknown`), and the players hit, up to two, next to
-//! `defender_pushed` (a third is `Recv::Unknown`). An INJURY_RESULT of another kind is
+//! `defender_pushed` (a third cannot come: a debug assertion). An INJURY_RESULT of another kind is
 //! `Recv::Unknown`.
 
 use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
@@ -809,7 +809,13 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
                 } else if w >> 8 & 0x7f == 0 {
                     e.p[HITS] = (w | v << 8) as i16;
                 } else {
-                    return Recv::Unknown;
+                    // (m37 round 4, class a) A third cannot come: TARGET_PLAYER_ID reaches an
+                    // EndBlocking only from `BlockRollMultiple::next_step`, once for each roll of
+                    // a multiple block (two at most), and a multiple block ends in its own
+                    // EndBlocking (no Frenzy block follows it). A debug assertion (off in the
+                    // unit tests); the third is dropped.
+                    #[cfg(not(test))]
+                    debug_assert!(false, "EndBlocking: a third player hit");
                 }
             }
         }
@@ -1669,13 +1675,13 @@ mod tests {
         assert_eq!(give(&mut e, ParamKey::InjuryResult, injury.pack()), Recv::Unknown);
         assert_eq!(e, before);
         // TARGET_PLAYER_ID: the player joins the players hit (consumed), next to
-        // `defender_pushed`; a third is not held.
+        // `defender_pushed`; a third (which cannot come: class a) is dropped.
         assert_eq!(give(&mut e, ParamKey::TargetPlayerId, 41), Recv::Consumed);
         assert_eq!(give(&mut e, ParamKey::TargetPlayerId, 40), Recv::Consumed);
         assert_eq!(hits(&e), [42, 41]);
         assert!(bit0(&e, DEFENDER_PUSHED));
         let before = e;
-        assert_eq!(give(&mut e, ParamKey::TargetPlayerId, 39), Recv::Unknown);
+        assert_eq!(give(&mut e, ParamKey::TargetPlayerId, 39), Recv::Consumed);
         assert_eq!(e, before);
     }
 
