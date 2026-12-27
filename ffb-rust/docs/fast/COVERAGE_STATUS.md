@@ -6,6 +6,65 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-27 Legal lane round q1 (branch fast-core-legal)
+
+The m31 misses, the off-dialog rows and the engine self-play stalls, in `legal.rs` only (no step
+file changed). Details, numbers and what is left: `LEGAL_ACTIONS.md`, "Round q1". In short: 0
+differences and 0 refused codes on every run; misses 0 on skill_dir / forced / forced2 /
+k1_scope / star slice with `--legal`, 5 on skill_dir under the dialog rule (the scripted
+agent's gaze at a kick-off return, which no client sends); player sets past slot 20 encoded
+(DwarfenWisdom 640/640); class B in self-play set c 8 → 3 → 0 (the last ones: the bomb turn
+that never ends, below). The list costs no more than before (28,631 vs 30,832
+ns/decision on k1_scope self-play).
+
+### Suspected engine defects
+
+- **The bomb turn that never ends (Java defect, reproduced faithfully by the Rust engine).**
+  Reproduce: engine self-play (`--legal-engine-selfplay --agent random`), goblin v snotling
+  seed 61101 (set a, `f1_matchups18.txt`) with a build before the q1 follow-up (q1_f); also
+  61085, 61119, 61320 (set a), 62117 (set b), 63118, 63305, 63319 (set c). Sequence:
+  1. A bomb is thrown; `StepBombardier` (BombardierBehaviour bb2025, lines 35-51) sets
+     BOMB_HOME / BOMB_AWAY.
+  2. It is intercepted (StepIntercept bb2025 lines 153-154 and 176-178: INTERCEPTION and back,
+     so the last turn mode reads INTERCEPTION) or caught. `StepEndBomb` (mixed, lines 148-160)
+     hands the bomb to the catcher in a new Pass sequence and clears the thrower
+     (`setThrowerId(null)`).
+  3. The catcher's coach sends CLIENT_ACTING_PLAYER with no player (END_PLAYER_ACTION) at that
+     `StepInitPassing` (mixed, lines 154-162). The step sets `fEndPlayerAction`, but
+     `executeStep` returns at once (lines 182-184: no thrower).
+  4. The next CLIENT_PASS (lines 120-140) sets a thrower. `executeStep` then takes the
+     END_PLAYER_ACTION branch (lines 193-195) and jumps to END_PASSING.
+  5. `StepEndPassing` (bb2025, lines 156-163): an END_PLAYER_ACTION of a THROW_BOMB player
+     pushes the EndPlayerAction sequence alone. The Bomb sequence, and with it StepEndBomb's
+     turn-mode reset (lines 90-99), is never pushed.
+
+  So the turn mode stays BOMB_* with nobody acting. The next END_TURN, deselect, foul or blitz
+  declaration then empties the stack in both engines. Java does the same, so this is not a
+  Rust-engine defect against Java. The trigger is a command the Java client never sends:
+  `TurnMode.allowEndPlayerAction()` is false in a bomb turn, `BombLogicModule` has no
+  END_MOVE, and its `endTurn` sends nothing. Since round q1 the legal lists hold no end in a
+  bomb turn, at StepInitSelecting and at StepInitPassing. With that build the self-play class
+  B count went 4 / 1 / 3 → 0 / 0 / 0 on sets a / b / c. Nothing changed in ffb-engine.
+
+- **The two Referee stops of the q1 self-play are JD-002 (a known, recorded Java defect).**
+  Goblin v snotling seed 61119 (set a, `f1_matchups18.txt` line 4, with q1_g: decision 129) and
+  seed 63082 (set c, `m31_matchups18c.txt`, with q1_h and q1_i: decision 170). In both the
+  random agent fouls home_06, the goblin roster's Ball & Chain player, lying prone. The fast
+  core stops at StepReferee with the facts word 19 = HELD | ARMOUR_BROKEN | NO_ARMOUR_ROLL
+  (printed by the NOLIST line since q1_i, `q1_jd_c/engine_selfplay.txt`), and both engines
+  wait without a prompt.
+  - Java: `UtilServerInjury.handleInjury` lines 72-76 break the armour of a
+    `placedProneCausesInjuryRoll` defender without rolling, so `getArmorRoll()` is null. The
+    StepReferee hook `skillbehaviour/bb2025/SneakyGitBehaviour.java` lines 93-97 reads
+    `armorRoll[0]` whenever the fouler lacks Sneaky Git or the armour is broken: a
+    NullPointerException out of `StepReferee.executeStep`.
+  - Rust engine: `defect_fixes.referee_survives_missing_armour_roll` (default false) returns
+    Continue in `step/action/foul/step_referee.rs`; fast core `steps/referee.rs` lines 64-67, the
+    same condition. Recorded as JD-002 in `docs/JAVA_DEFECTS.md` (Java test
+    `jd002_refereeOnABallAndChainFoulThrowsNpe`).
+  - So these stops are parity, not list gaps. 61119 no longer reproduces with q1_i, because
+    the hand-off rule changed the lists the random agent picks from; 63082 still does.
+
 ## 12-27 The third lane merge and the dialog rule on m30 (m31)
 
 Merged on top of m30 (`70585751c`):
@@ -2561,6 +2620,17 @@ engine group), so they should go in together, with one full re-record.
      recording already keeps per interval. That needs no re-record, but only for skills that
      appear as a modifier.
    - (a) is the exact one. Do it with items 1-4 so there is one re-record.
+6. **WeatherMage: the sum payload word** (legal lane q1, 12-27). `steps/weather_mage.rs` keeps
+   the 2d6 sum in `e.p[SUM]` so that `legal()` lists only the weathers the dialog offers
+   (`weather_mage::offered`). The engine's step JSON has no sum field, so a loaded WeatherMage
+   step has the word at 0 and `runner.rs` `compare_view` masks it (`p[weather_mage::SUM] = 0`).
+   - Once the recorded dialog of item 2 lands (fast-core's re-record), load the word from it:
+     the `DialogSelectWeatherParameter` that the engine's step opens carries `options` (weather
+     name to a roll value, the weathers the sum offers), so `runner::loaded` can set
+     `e.p[SUM]` from it (or set the offered bitset straight from the names).
+   - Then the mask in `compare_view` goes, and the word is compared like every other.
+   - Until then a WeatherMage loaded from a view lists ACKNOWLEDGE plus all weathers (the
+     `None` arm of `offered`), as before q1.
 
 ### What `legal.rs` must list for Look Into My Eyes (audit lane; legal.rs is not edited here)
 

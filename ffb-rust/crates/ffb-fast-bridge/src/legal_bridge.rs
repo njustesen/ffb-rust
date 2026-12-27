@@ -476,6 +476,8 @@ fn selfplay_game(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledg
     let mut scratch = Box::new(Scratch::new());
     let mut rng = Rng(seed ^ 0x5e1f_91a7);
     let mut actions: Vec<(TeamSide, EngineAction)> = Vec::new();
+    // The fast step and code of the last listed codes played (newest last), for the findings.
+    let mut trail: std::collections::VecDeque<String> = std::collections::VecDeque::new();
     let mut st = SelfplayStats { games: 1, ..SelfplayStats::default() };
     let name = format!("{} v {}", spec.home.name, spec.away.name);
     ledger.games += 1;
@@ -539,9 +541,29 @@ fn selfplay_game(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledg
                             Ok(_) => Ok(()),
                         };
                         let head = format!(
-                            "{name} seed {seed} decision {d} step {step:?} side {side:?} code {code:#x} ({}) engine command {ea:?}",
+                            "{name} seed {seed} decision {d} step {step:?} side {side:?} code {code:#x} ({}) engine command {ea:?}; trail {trail:?}",
                             crate::legal_probe::describe(&a)
                         );
+                        trail.push_back(format!("{step:?} {} acting {}", crate::legal_probe::describe(&a), f.ctx.pos.acting.slot));
+                        // FFB_ESP_TRAIL (read once): every code played, with the turn mode and
+                        // the fast machine as the code meets it, on stderr.
+                        static ESP_TRAIL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                        if *ESP_TRAIL.get_or_init(|| std::env::var_os("FFB_ESP_TRAIL").is_some()) {
+                            eprintln!(
+                                "TRAIL {seed} d {d} {step:?} {} acting {} | at {:?} tm {:?} last {:?} thrower {} home_playing {} engine {:?}",
+                                crate::legal_probe::describe(&a),
+                                f.ctx.pos.acting.slot,
+                                f.m.current().map(|e| e.step),
+                                f.ctx.pos.g.turn_mode,
+                                f.ctx.pos.g.last_turn_mode,
+                                f.ctx.pos.g.thrower,
+                                f.ctx.pos.g.home_playing,
+                                ea
+                            );
+                        }
+                        if trail.len() > 6 {
+                            trail.pop_front();
+                        }
                         match (&engine, halt) {
                             (Err(e), _) => {
                                 *st.ends.entry("engine turns the listed code away (list fault)".into()).or_default() += 1;
@@ -583,7 +605,18 @@ fn selfplay_game(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledg
                             (Ok(()), h) => {
                                 let prompt = g.current_prompt().map(|p| format!("{p:?}").chars().take(160).collect::<String>());
                                 *st.ends.entry(end_label(h, prompt.is_some())).or_default() += 1;
-                                st.findings.push(format!("FAST {head}: fast {h:?}, engine plays it (prompt after: {prompt:?})"));
+                                // The state before the code (class B: where the stack ran out).
+                                let steps: Vec<_> = f.m.stack.entries().iter().map(|e| e.step).collect();
+                                st.findings.push(format!(
+                                    "FAST {head}: fast {h:?}, engine plays it (prompt after: {prompt:?}); before: turn_mode {:?} last {:?} acting {} {:?} current {:?} stack {steps:?}; engine after: turn_mode {:?} last {:?}",
+                                    f.ctx.pos.g.turn_mode,
+                                    f.ctx.pos.g.last_turn_mode,
+                                    f.ctx.pos.acting.slot,
+                                    f.ctx.pos.acting.action,
+                                    step,
+                                    g.game().turn_mode,
+                                    g.game().last_turn_mode,
+                                ));
                                 fast = None;
                                 played = Some(ea);
                                 st.listed_played += 1;
@@ -602,6 +635,24 @@ fn selfplay_game(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledg
             }
             if g.current_prompt().is_none() {
                 end = "engine without prompt, no listed code played".into();
+                // What the fast core waited for (a list without an engine command, or none).
+                let detail = match fast.as_ref() {
+                    None => "fast core not in step".to_string(),
+                    Some(f) => {
+                        let ls = legal::legal(&f.m, &f.ctx, &mut buf, &mut scratch);
+                        let codes: Vec<String> = buf.as_slice().iter().take(12).map(|&c| crate::legal_probe::describe(&decode(c, &buf))).collect();
+                        format!(
+                            "fast step {:?} payload {:?} list {ls:?} n {} turn_mode {:?} acting {} {:?}; first codes {codes:?}",
+                            f.m.current().map(|e| e.step),
+                            f.m.current().map(|e| e.p),
+                            buf.n,
+                            f.ctx.pos.g.turn_mode,
+                            f.ctx.pos.acting.slot,
+                            f.ctx.pos.acting.action
+                        )
+                    }
+                };
+                st.findings.push(format!("NOLIST {name} seed {seed} decision {d}: {detail}"));
                 break;
             }
             let side = g.active_side();

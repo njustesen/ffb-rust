@@ -85,7 +85,7 @@ cheaply by applying the declaration on a copy and calling `legal()` there.
 | none | BUY_INDUCEMENTS (the purchase list travels in `Action::path`) | `encode` gives `None` |
 | player+arg | ACTIVATE, ACTIVATE_BLOCK (0x1ff = no defender), SELECT_PLAYER, BLOCK, TOUCHBACK, HAND_OFF, SAVAGERY_TARGET, USE_APOTHECARY, KEYWORD_SELECTION | player 6, 0, `b` 9 |
 | player+target | ACTIVATE_WITH_TARGET, ACTIVATE_SKILL_MOVE | player 6, target player 9, low byte of `b` 8 + FIRED 1 |
-| players | MVP_NOMINATION, PICK_ME_UP, KICKOFF_CHOICE, ARGUE_PLAYERS, BRIBE_PLAYERS, the End Turn prompts | team bit 23, `b` 3 (bits 22..20), the set of players as a 20-bit mask of the team's slots; the empty set is team 0 |
+| players | MVP_NOMINATION, PICK_ME_UP, KICKOFF_CHOICE, ARGUE_PLAYERS, BRIBE_PLAYERS, DWARFEN_WISDOM_CHOICE, the End Turn prompts | team bit 23, `b` 1 bit (bit 20; only KICKOFF_CHOICE's mode 0/1 uses it); three sub-forms (12-27, `players_code`): **low** (bits 21, 22 clear) the set as a 20-bit mask of team slots 0..20, the code of before for every such set; **high** (bit 21) a 20-bit mask of slots 12..32; **sparse** (bit 22) one to four slots, 5 bits each, ascending, the last repeated. A set of five or more players across slot 0-11 and slot 20-31 has no code (the list is then Unsupported). The empty set is team 0, low |
 | small | every other kind | `a` 12, `b` 12 |
 
 A move code names a square and a route length; `decode` rebuilds the route's squares from the
@@ -893,9 +893,7 @@ Unit tests: `the_shadowing_and_tentacles_choices_name_the_offered_players_only`,
 
 ### Left as documented (no change)
 
-- **Weather Mage**: SELECT_WEATHER lists every weather. The rolled options are not kept between
-  the roll and the choice (no Position or payload word holds them), so the list cannot narrow
-  them without new state.
+- **Weather Mage**: closed in round q1 (the sum in payload word 0, see "Round q1").
 - **SelectBlitzTarget reachability**: the client sends a target only with a path to it. The
   fast core has no cheap path test at that wait: the route search (`routes.rs`) runs per list
   for the MOVE codes, not at SelectBlitzTarget, and a full search per target costs about a
@@ -1013,6 +1011,161 @@ Not merged here; each needs an arm (or a check that the default arm lists exactl
 - `FFB_ESP_DUMP` (the self-play halt dump, `legal_bridge.rs`): kept; the env lookup is done
   once (`OnceLock`) and the machine copy is made only when it is set.
 
+## Round q1 (12-27): the misses of m31, the off-dialog rows, the self-play stalls
+
+All in `legal.rs` (no step file changed; `steps::swoop` constants read only). Probe and driver
+changes in `legal_probe.rs` (the miss sample names the acting action), `legal_dialog.rs` (the
+probe map) and `legal_bridge.rs` (the self-play findings carry the state before the code, the
+last six codes played, and what the fast core waited for at a "no listed code" end).
+
+### Fixed
+
+- **Player sets past slot 20** (`Form::Players`). Every kind of this form (MVP_NOMINATION,
+  PICK_ME_UP, KICKOFF_CHOICE, ARGUE_PLAYERS, BRIBE_PLAYERS, DWARFEN_WISDOM_CHOICE) had a
+  20-bit mask of the team's first 20 slots; a list with an eligible player in slot 20-31 was
+  `Unsupported` (DwarfenWisdom 38 of 640 on forced2; MVP 102, ApplyKickoffResult 52), and the
+  End Turn weapons loop silently skipped such players. Now `players_code` gives every set a code
+  without changing any existing one: the old (low) form for sets within slots 0-19 (bits 21
+  and 22 clear, `b` in bit 20 as before: no list used `b` > 1); bit 21 = a mask of slots 12-31;
+  bit 22 = up to four slots of 5 bits each. Left: a set of five or more players spread over
+  slot 0-11 and slot 20-31 has no code (`Unsupported`, never cut): ApplyKickoffResult 14 of
+  2,206 on forced2 (Charge / Solid Defence sets of a roster bought past 20 players).
+  - **Format proposal for those (not shipped)**: a fourth sub-form with bits 21 and 22 both set,
+    the low 20 bits a mask over the *ranks* of the list's eligible set (bit i = the i-th
+    eligible slot), the eligible set kept in `LegalBuf` (one `u32` per list), so the code is
+    valid with its list's buffer only, as a move code already is. It covers every set of up to
+    20 eligible players. `decode` already takes the buffer.
+- **Fumblerooskie** (m31: 32 misses on full, 4 forced2, 1 skill_dir). Not a no-op problem: the
+  players had the bb2025 roster skill **Fumblerooski** (a second `SkillId` with the same
+  `canDropBall` property), while the client's command is `UseSkill { Fumblerooskie, true }`
+  whatever the skill (`isFumblerooskieAvailable`: a `canDropBall` skill, a moving action, the
+  ball held). `skill_uses_direct` now lists that command for an acting player with
+  `CAN_DROP_BALL`; the oracle's `skill_uses` tries it too.
+- **The parked thrower's PASS at StepInitSelecting** (m31 forced: 1 miss, the Treacherous
+  thrower). `parked_passes`: as `PassLogicModule`, a PASS / HAIL_MARY_PASS player with the ball
+  (Hail Mary also without) passes to any square; a PASS_MOVE player with the ball who has not
+  passed, to a team-mate with tackle zones; a THROW_BOMB / HAIL_MARY_BOMB player (the BOMB
+  state) to a square in range / any square (tried). Taken only where `limits::allows` the throw.
+- **MultiBlockTargets** (skill_dir: 11 off-dialog decisions): a declared multiple blocker waits
+  in the client's SYNCHRONOUS_MULTI_BLOCK state; the list is now the target pairs, the deselect,
+  END_TURN and his own skill declarations (Treacherous, Wisdom, Raiding Party, Look Into My
+  Eyes, Baleful Hex, Black Ink, Zoat gaze), no route and no other player (`multi_block_wait`).
+- **BlitzBlockSkill** (8): a probe-map limit, not a list fault. The Gored by the Bull question
+  at a blitz leaves the client in its BLITZ state, which sends moves, the jump and the ends; the
+  map now names them.
+- **SelectBlitzTarget** (7,405 "residue"): the map took the engine prompt's `eligible_players`
+  (the opponents next to the blitzer only), while `SelectBlitzTargetLogicModule.canBeBlitzed`
+  also takes a reachable opponent and the blitzer himself. The map no longer restricts the
+  players; the list's own rule is now the client's: next to him, or a free square next to the
+  target within MA - moved + 1 (+2 with Sprint) on foot (`blitz_reach`, a flood fill over the
+  column bit sets of the free squares, run only when a target is not adjacent; a target only a
+  jump reaches is left out). Unit test `a_blitz_target_must_be_in_reach`.
+- **Swoop** (2 decisions, 780 codes): while the direction re-roll is offered the list holds the
+  re-roll answers only (the step would also take a new swoop square).
+- **Kick-off return and pass block** (engine self-play: 5 of 8 class B in set c, 1 in b): the
+  client's KICKOFF_RETURN and PASS_BLOCK states offer the MOVE declaration only; the list held
+  every declaration, a blitz there led to END_TURN at SelectBlitzTarget, where the engine's
+  step clears the stack (Java: `getStepStack().clear()` on endTurn) and both engines stalled.
+  Now MOVE only (`move_only_turn`, direct and trial forms).
+- **Bomb turn**: the client's BOMB state offers a declared bomb catcher neither the deselect nor
+  END_TURN (`isEndTurnActionAvailable` is false in a bomb turn); not listed now (`bomb_turn`).
+- **The merged engine's new waits** (star slice, 300 games): the chainsaw re-roll offer at
+  BlockChainsaw fell to the catch-all (3 decisions with ends, moves and players): now the re-roll
+  answers only; the catcher's own single-die re-roll (Halfling Luck) at CatchScatterThrowIn was
+  not tried, the catcher not being acting, defender or thrower (7 misses): `rerolls` adds the
+  step's CATCHER; StepDauntless's Indomitable question (status WAITING) listed re-rolls only
+  (19 misses, older than the merge): now USE_SKILL 0/1 Indomitable there.
+
+### Numbers (live, `--no-cache`, `D:/ffb_fast/runs_legal/q1_*`)
+
+| run | decisions | differences | misses | refused | notes |
+|---|---|---|---|---|---|
+| `--legal` skill_dir (q1_a) | 655,604 | 0 | 0 (m31: 1) | 0 | decider 5 (MoveDodge Arm Bar, other lane) |
+| `--legal` forced (q1_a) | 497,443 | 0 | 0 (m31: 1) | 0 | decider 0, block dice 10,535 / 0 |
+| `--legal` forced2 (q1_a) | 534,282 | 0 | 0 (m31: 4) | 0 | DwarfenWisdom 640/640 listed (m31: 38 Unsupported); MVP 0 Unsupported (102) |
+| `--legal` full matrix (q1_b) | 10,310,090 | 0 | 1 (m31: 32) | 0 | the one: HAND_OFF at InitMoving, a Blood Lust vampire's HandOverMove (flags 0xa04, the trial arm), not traced; decider 98 of 10.3 M (unaddressed 0), block dice 206,225 / 0 |
+| `--legal` k1_scope (q1_d) | 308,488 | 0 | 0 | 0 | decider 0 of 308,488, block dice 6,036 / 0 |
+| `--legal-dialog` skill_dir (final) | 655,604 | 0 | 5 (gaze at kick-off return) | 0 | off-dialog rows left: BlockRoll defender's die, MoveDodge, RightStuff USE_SKILL |
+| `--legal-dialog` star slice 300 (final) | 458,802 | 0 | 0 (n2: 1) | 0 | off-dialog rows: BlitzBlockSkill, SelectBlitzTarget, Swoop, Dauntless, BlockChainsaw gone |
+| `--legal-dialog` k1_scope (q1_d) | 308,488 | 0 | 0 | 0 | off-dialog rows: BlockRoll defender's die only |
+| `--legal-oracle` skill_dir (final) | 655,604 | 0 | 5 (as above) | 0 | oracle 655,153 of 655,160 equal, 0 missing, 7 extra unported (m31: the same) |
+
+Engine self-play (`--legal-engine-selfplay`, agent random; 0 differences, 0 out of sync in every
+set): set a 720 games, 714 over, 4 class B (all the intercepted bomb), 1 "no listed code"
+(JD-002 shape); set b 720, 719 over, 1 class B (the same, through SelectBlitzTarget); set c
+(q1_b) 709 → 714 over, class B 8 → 3, capped 2 (BlockRoll); scope 200 of 200 over.
+
+List cost (self-play on k1_scope, `--kinds 1`, 5 threads, back to back, machine shared with
+the full run): ns/decision end to end 30,832 (base) → 28,631; legal_ns 24,641 → 23,890; codes
+per decision 568.9 → 568.7; SelectBlitzTarget 18,631 → 13,255 ns (12.9 → 7.0 codes);
+InitSelecting (declared) 124,169 → 115,575 ns. `--speed --verify-fastpath`: 9,360 checked,
+0 mismatches.
+
+### Left, with the reason
+
+- **The agent's gaze at a kick-off return** (skill_dir: 5 misses, all one star with Hypnotic
+  Gaze and Mesmerising Dance, ACTIVATE Gaze in the KICKOFF_RETURN turn). The engine and its
+  scripted agent take it; the client cannot send it (`KickoffReturnLogicModule`: MOVE and
+  END_MOVE only). Misses by the dialog rule, kept so (listing it would bring back the class B
+  stalls above).
+- **Self-play capped games** (set c: goblin v snotling 63098, black_orc v dark_elf 63556): both
+  engines circle at BlockRoll on the attacker's re-roll / the defender's die union (a fast
+  DECLINE changes nothing): the BlockRoll defender's-die bit of the other lane closes it.
+- **"No listed code played"** (63082 set c, 61086 set a): the fast core waits at StepReferee
+  with an empty list and the engine has no prompt, after a foul declaration. That is the shape
+  of JD-002 (`steps/referee.rs`: a foul with the armour dice looked at and none rolled; Java's
+  step waits after a NullPointerException): both engines stalled, not a list or driver gap.
+  (61087 of m31 does not recur.) Confirmed in the follow-up for 63082 and 61119 (the stop of
+  the q1_g self-play): the foul victim is the goblin Ball & Chain player, the Referee facts word
+  is 19 (armour broken, no armour roll), and Java's hook `bb2025/SneakyGitBehaviour.java`
+  lines 93-97 reads the null `armorRoll` (COVERAGE_STATUS, "Suspected engine defects").
+- **61100** (set a): the agent's own ArgueTheCall { the fouler } after a foul; both engines
+  stall after it (fast Empty, the engine without a prompt). Probably the same foul wait; not
+  traced further.
+- **Class B (q1_b: set a 4, b 1, c 3) closed in the follow-up**: the bomb catcher's
+  END_PLAYER_ACTION at StepInitPassing in a bomb turn. Java and the Rust engine take it, then
+  skip StepEndBomb, and the BOMB_* turn mode outlives the bomb (COVERAGE_STATUS, "Suspected
+  engine defects", has the Java sequence). The client never sends it, so the list no longer
+  holds the ends at StepInitPassing in a bomb turn. Self-play with that build: class B 0 / 0 / 0
+  on sets a / b / c.
+
+### Follow-up (12-27)
+
+- **Weather Mage**: `weather_mage.rs` keeps the rolled sum in payload word 0 (`SUM`). That is
+  a free word of the step's entry, so no Position byte. The differential's step comparison
+  masks the word (`runner.rs`: the engine step has no fields). The list holds what the dialog
+  offers: the acknowledgement for a single option, otherwise the weathers of the sum and its
+  ±2 neighbours. With the sum not known (a stack converted from the engine at that wait) it
+  still lists every answer. Sets that reach the step: forced (320 decisions) and forced2
+  (1,519).
+- **The last full-matrix miss** (HAND_OFF at InitMoving, a Blood Lust vampire): the receiver
+  stood ten squares away; the step takes any slot, the client (`canPlayerGetHandOver`) only an
+  adjacent team-mate with tackle zones while the thrower holds the ball. It is an agent command
+  outside the dialog. The list now uses the client's rule in both forms (`hand_off_target`), so
+  that miss stays, by the dialog rule. The same rule turns the scripted agent's hand-offs to a
+  prone team-mate into misses: forced2 (`q1_legal_forced2b`) 68 misses, all HAND_OFF to a
+  prone receiver. 0 differences and 0 refused there. WeatherMage on forced2: 1.9 codes per
+  decision, down from 7.0. Plain differential with this build: forced 497,443 decisions,
+  forced2 534,282, 0 differences on both.
+- **The agent's off-dialog answers, counted apart** (q1_i): the probe now counts an agent
+  command the list leaves out on purpose under `AGENT_OFF_DIALOG` (summary lines after TOTAL,
+  samples "off-dialog agent ..."), not under `agent_miss`. The rule is
+  `legal::client_never_sends`: a HAND_OVER_MOVE player's hand-off to anybody but an adjacent
+  team-mate with tackle zones while he holds the ball, and a declaration other than MOVE (or
+  any block declaration) in a kick-off return or pass block turn. So the 68 forced2 hand-offs,
+  the vampire's distant hand-off and the five kick-off-return gazes are off-dialog, and
+  `agent_miss` counts list gaps only.
+- **Final numbers.** `--legal` full matrix with q1_h (`q1_legal_full2`): 10,310,090 decisions,
+  0 differences, sound_refused 0, decider 98 (unaddressed 0; MoveDodge Arm Bar 95, Pushback 2,
+  BlockRoll opponent's die 1, the other lanes' bits). 391 misses, all at InitMoving, all
+  HAND_OFF (samples: receivers prone, PState 3 / 259). InitMoving had 1 miss with q1_b and the
+  only list change there since is `hand_off_target`, so all 391 are the agent's hand-offs the
+  client never sends: with q1_i they count as AGENT_OFF_DIALOG, not as misses. `--legal`
+  forced2 with q1_i (`q1_legal_forced2c`): 579,031 decisions, 0 differences, 0 misses, 20
+  AGENT_OFF_DIALOG (InitMoving); the decision count differs from forced2b (534,282, 3
+  threads) because the random agent's games depend on the thread count, so 20 and 68 are not
+  comparable. ffb-fast-bridge tests 101 passed (6 ignored); ffb-fast `legal::` 75 passed.
+
 ## Known gaps
 
 - **Fast-core gaps, not list gaps**: the list holds a code only when the fast core plays it,
@@ -1030,13 +1183,16 @@ Not merged here; each needs an arm (or a check that the default arm lists exactl
   `allowed` (D3+3) players in the Solid Defence mode only, a Charge choice every set in the
   Charge mode only (the other mode and larger sets are unported by the step, so they are
   not tried; 12-26). The list overflows only past 1,024 sets: a Charge with more than 10
-  eligible players, a Solid Defence with more than 10 (6 allowed), 11 (5) or 12 (4). A player past the 16th of his
-  team is `Unsupported` (as MVP and Pick-Me-Up).
+  eligible players, a Solid Defence with more than 10 (6 allowed), 11 (5) or 12 (4). Since
+  12-27 a player past the 20th slot has a code (high and sparse forms); a set of five or more
+  players spread over slot 0-11 and slot 20-31 has none, and the list is `Unsupported`
+  (forced2: 14 of 2,206 ApplyKickoffResult lists; see round q1 for the format proposal).
 - **Routes**: the pick-up roll is part of a route's probability when the route ends on or
   crosses a loose ball in play (`through_ball`; Secure the Ball, Pouring Rain, tackle
   zones, Extra Arms, the skills that ignore weather or zones; 12-26). The policy form
   (`find_routes`, compared by the probe) has no pick-up.
-- **Kick-off return and pass block** declarations and routes are tried (no direct rule).
+- **Kick-off return and pass block** declarations and routes are tried (no direct rule); since
+  12-27 only the MOVE declaration is listed there (the client's states offer nothing else).
 - **A fast-core finding**: CONFIRM_SETUP tried on a bare-stack first setup (unit test only,
   not a real position) ran the machine without end; the test now builds the second setup.
 - **Cost**: about 17 µs average per list on the fielded skill set, 23.8 µs per self-play
@@ -1047,8 +1203,9 @@ Not merged here; each needs an arm (or a check that the default arm lists exactl
   (the design's iterator, L10). Self-play answers BUY_NOTHING.
 - **MVP** three nominations of many eligible players overflow (`CAP` 16,384); the largest
   listed is 14,892 codes. A search should treat MVP as a chance-like node, not branch on it.
-- **Weather mage**: SELECT_WEATHER lists every weather; the weather options are not kept
-  between the roll and the choice, so the list cannot narrow them.
+- **Weather mage**: narrowed to the dialog's weathers since the q1 follow-up, but only where
+  the fast step rolled the sum itself. A stack converted from the engine at that wait lists
+  every weather.
 - **Trickster** answers can circle (see self-play).
 
 ## Tests

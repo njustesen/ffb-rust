@@ -2791,6 +2791,11 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         if e.step == StepId::EndBomb {
             p[ffb_fast::steps::bomb_steps::end_bomb::FLAGS] &= !ffb_fast::steps::bomb_steps::end_bomb::F_EXPLODED;
         }
+        // `StepWeatherMage`: the fast step keeps the rolled sum for the legal list; the engine
+        // step has no fields.
+        if e.step == StepId::WeatherMage {
+            p[ffb_fast::steps::weather_mage::SUM] = 0;
+        }
         // `StepAllYouCanEat` writes no JSON (its re-roll state included).
         if e.step == StepId::AllYouCanEat {
             p[ffb_fast::steps::bomb_steps::all_you_can_eat::RR] = 0;

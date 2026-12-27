@@ -272,25 +272,91 @@ g.apply_code(&mut self, code: Code, buf: &LegalBuf, seed: u64, fx: &mut Fx) -> g
 g.apply_code_own(&mut self, code: Code, buf: &LegalBuf, fx: &mut Fx) -> game::Status          // decode + apply on the game's own dice
 ```
 
-**What `legal()` guarantees (12-26, round n1, `LEGAL_ACTIONS.md` "The dialog rule"):**
+### Guarantees (12-27, the merged engine, round q1)
 
-- *Sound*: every listed code is accepted by the fast core (a trial on a copy applies it and the
-  state changes). Measured on every decision of the verification sets: 0 refused.
-- *Complete for the agents*: every answer the recorded agents gave is listed, except the misses
-  `LEGAL_ACTIONS.md` explains (fast-core unported commands, the dialogs the fast state cannot
-  tell apart).
-- *Dialog-bound*: at the waits the audit fixed (round n1: MoveDodge, GoForIt and the
-  re-roll-only steps, SelectBlitzTarget, the Pushback skill question; round 2, 12-27:
-  Followup, Pass and HailMaryPass, RightStuff, Touchback, Shadowing, Tentacles,
-  AnimalSavagery, DivingTackle, the Diving Catch choice, the Pile Driver choice, Bribes,
-  PickUp, Trickster, PlaceBall, SteadyFooting) the list holds only what the wait's dialog
-  offers to the coach who is asked. The waits still wider than their dialog are listed below
-  and in `LEGAL_ACTIONS.md` ("The dialog rule, round 2").
+What a search may rely on, and where each is checked. "Verification sets" are the live runs of
+`LEGAL_ACTIONS.md` (skill_dir, forced, forced2, the full matrix, the star slice, k1_scope) and
+the three engine self-play sets; their numbers for this round are in `COVERAGE_STATUS.md`.
+
+**`legal()`**
+
+- *Sound*: every listed code is accepted by the fast core: applied on a copy, the state
+  changes (no `Refused`, no `Unported`). Checked at every decision of the verification sets
+  (`sound_refused` 0) and by the engine self-play (every listed code it plays is played by the
+  existing engine too: 0 turned away, 0 position differences).
+- *Complete for dialog answers*: every command the existing engine's dialogs send at the wait
+  is listed, with the exceptions named in "Wider and narrower" below. Checked as "every answer
+  the agents gave is listed" (`agent_miss`); the misses left are named in `COVERAGE_STATUS.md`.
+- *Dialog-bound*: at every wait the audit covered, the list holds only what the wait's dialog
+  (the Java client's state for that prompt) sends for the coach who is asked
+  (`fast-bench --legal-dialog`, `LEGAL_ACTIONS.md` "The dialog rule").
+- *Deterministic*: the list is a function of the game (`Machine`, `Position`, the path); the
+  dice are not read (trials run on copies). Two calls on equal games give the same codes in
+  the same order.
+- *Never partial*: a wait the generator cannot list whole is `Unsupported(step)` (the purchase
+  at BuyInducements; a player set with no code, see the code format) or `Overflow` (more codes
+  than `CAP`, or more than the trial budget), never a cut list. A list is either all of it or
+  not given.
+- *Codes are list-relative*: a code is valid with the buffer of the list it came from (a move
+  names a square and a route length of that list's route table).
+- `NoDecision` with an empty list on a game that is over, stopped or unported.
+
+**Wider and narrower than the dialog** (each named, each measured):
+
+- Wider: the BlockRoll defender's die while an attacker's re-roll is open, the MoveDodge Arm
+  Bar choice after a declined re-roll (one fast state for two dialogs; see below), Weather Mage
+  on a converted stack (every weather), RightStuff's USE_SKILL (kept: the star lane's real answers), a PASS_MOVE
+  thrower's pass to a team-mate while suffering Animosity (the animosity condition is not read).
+- Narrower: a blitz target reachable only by a jump (the reach rule is the walk alone, MA + 1
+  or + 2 with Sprint, `blitz_reach`); the purchase (Unsupported); a player set of five or more
+  players spread over both slot 0-11 and slot 20-31 (Unsupported; the code format below).
+
+**`decider()`** names the coach the existing engine prompts at the wait (the server's
+`bot::addressee`), checked against the engine at every decision of the live runs (0 mismatches
+on k1_scope; the MoveDodge Arm Bar wait is the one family left, see Known gaps). `status()`'s
+`Decision.home` stays the playing team.
+
+**`prompt()`** is read from the waiting entry and the position on call: what is asked, of
+whom, the roll and minimum when the step holds them, the block dice (count, faces, chooser,
+checked against the engine's block dialog: 0 mismatches). It allocates nothing and stores
+nothing on the `Game`.
+
+**Terminal states**: `Status::Over { score }` (the game ended; `legal()` is `NoDecision`),
+`Status::Unported(step)` (a rule the fast core does not play: drop the game; never reached by a
+listed code in the verification sets), `Status::Stopped(Empty | Overflow)` (the machine ran out
+of stack or of room: also never reached by a listed code there, except the engine's own stalls,
+class B in `COVERAGE_STATUS.md`, where the existing engine stops too).
+
+**Determinism**: a game is a function of its start (teams, options, seed) and the sequence of
+(action, seed) pairs applied (`apply_seeded`; `apply_code` = decode + `apply_seeded`). The same
+game, action and seed give the same game whatever dice it held before
+(`game::tests::applies_are_deterministic_by_seed_and_by_dice`). No global state is read on the
+apply path except the shared player-table store below, whose content is fixed per table.
+
+**Thread safety**: `Game` is `Send` and `Sync` (`Position` holds the players as a reference to
+an immutable table in the process-wide store, `&'static TableX`; everything else is plain data).
+Each thread keeps its own `Fx`, `LegalBuf` and `Scratch`. The store (`players::set_keep`;
+`ffb_fast_start::game_start::keep_table`, a `Mutex<HashMap<content hash, tables>>`) is reached
+when a game starts and when a step derives a table (a raise, a grant, a zap): it is behind its
+mutex, keeps one table per content and never frees one, so two threads that derive the same
+table get the same reference and a game's hash does not depend on which thread made it. Two
+threads may start and step two games at once; one game must not be stepped from two threads at
+once (`apply` takes `&mut self`). Unit test: `ffb-fast-start`
+`game_start::tests::two_threads_step_two_games_at_once_as_each_alone` (two drafted matchups,
+1,500 legal-list decisions each, the same hash sequence on two threads as alone; a game moved to
+another thread keeps its hash).
+
+**The waits wider than their dialog, in detail** (12-26, round n1):
+
 - *Not* a promise that every code is a rules-legal play. Where the dialog itself offers
   something the rules would not, the list follows the dialog:
-  - **Weather Mage**: SELECT_WEATHER lists every weather; the rolled options are not kept.
-  - **SelectBlitzTarget**: any opposing player who can be blocked is listed, reachable or not
-    (the client also checks a path; an unreachable target ends the blitz without a block).
+  - **Weather Mage** (closed in the q1 follow-up): `weather_mage.rs` keeps the 2D6 sum in
+    payload word 0. The list holds the dialog's weathers (sum, ±1, ±2) or the acknowledgement
+    of a single option. A stack converted from the engine at that wait has no sum and still
+    lists every answer.
+  - **SelectBlitzTarget** (12-27): the blitzer and the opposing players who can be blocked and
+    are next to him or reachable on foot (`canBeBlitzed`; a target only a jump reaches is left
+    out).
   - **MoveDodge, two or more Arm Bar players, a re-roll open**: the offer and a declined
     offer's Arm Bar choice have the same fast state, so the list holds the re-roll answers and
     SELECT_PLAYER of each Arm Bar player and SELECT_NONE. At a real offer SELECT_PLAYER(x) is a
@@ -477,15 +543,44 @@ Also in `legal::prompt`:
   `Skill.getName()`, bb2025 spelling). The bridge test
   `decider_ref::tests::the_skill_names_are_the_engines` checks all 204 skills against the
   engine.
-- Not added:
-  - Block, foul, catch and pass odds helpers. A helper that reuses the step code needs that
-    code made public per family (only `steps::pick_up::minimum_roll` and
-    `moves::minimum_roll_gfi` are public now), plus a differential check of each; that was not
-    cheap enough for this round. What `prompt()` gives instead is the step's own
-    `minimum_roll` where the step holds one.
-  - Player cost on `PlayerData`: not free. It is a new field in `state.rs` (the conversion key
-    of the differential cache, and the table identity). The cost is already at hand at start:
-    `ffb_fast_start::team::position(i).cost` for a `PlayerSpec` with `Pos::Roster(i)`.
+### Odds helpers: `legal::odds` (12-27)
+
+Thin wrappers over the functions the steps themselves roll against (now all public), so a
+helper's number is the step's number in the same position. `legal()` computes none of them (it
+lists codes and tries the rest; it never reads a target number), so they are separate calls
+and cost nothing unless called; no allocation, nothing on the apply or list path.
+
+```rust
+use ffb_fast::legal::odds;
+odds::block_dice(pos, defender) -> i32          // the acting player's block dice against defender
+                                                // (ServerUtilBlock::total_block_dice, no Dauntless):
+                                                // n > 0 the attacker chooses of n, n < 0 the defender of -n
+odds::pass_minimum(pos, thrower, to) -> Option<i32>   // the d6 an accurate pass needs; None out of
+                                                // range; Some(0): no passing ability (fumbles)
+odds::catch_minimum(pos, catcher, accurate) -> i32    // AG + catch modifiers, at least 2
+                                                // (accurate pass: Diving Catch; else a hand-off)
+odds::foul_armour_target(pos, fouler, victim) -> i32  // the 2D6 total that breaks armour: AV - net
+                                                // foul assists (breaks on this or more)
+odds::p_skill_roll(minimum) -> f64              // a 6 always, a 1 never; 0 for minimum 0
+odds::p_2d6_at_least(target) -> f64
+```
+
+Left out (each a choice or a step's own flow): re-rolls, Pro, Brawler, the modifying-skill
+questions, Dauntless and Horns-like changes at the block, interceptions, Dirty Player / Sneaky
+Git and the referee at a foul. `block_dice` reads the acting player: for another attacker, set
+`acting.slot` on a copy. A route's success probability is `buf.prob(code)` (the dodge, rush and
+pick-up odds along it). Unit test: `legal::odds::tests::the_odds_helpers_read_the_steps_numbers`.
+
+### Player cost: not on the shared table
+
+Not added. The shared player table (`PlayerData`, `players::TableX`) lives in `state.rs` and
+`players.rs`, both in the differential cache's conversion key (`cache.rs`
+`FFB_CACHE_KEY_CONV`): a new field there makes every recording convert again, and it changes
+the table identity (`TableX::same`, the content hash the store keys on). That is a
+certification-time change, not a free one. The cost is at hand where a game is built:
+`ffb_fast_start::team::position(i).cost` (`PositionRow::cost`) for a `PlayerSpec` with
+`Pos::Roster(i)`, and `start_game` returns the slot of each player (`slots`), so a search can
+keep a `[i32; 64]` cost table per game root, outside the `Game`, at no cost to the copy.
 
 ## Answers to the search agent (12-26)
 

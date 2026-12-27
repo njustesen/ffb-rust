@@ -131,15 +131,21 @@ pub fn offer(gs: &GameState) -> Option<Offer> {
     let kinds = match prompt {
         P::ActivatePlayer { .. } => k(&[act::ACTIVATE, act::ACTIVATE_BLOCK, act::ACTIVATE_WITH_TARGET, act::ACTIVATE_SKILL_MOVE, act::END_TURN]),
         P::Move { .. } | P::KickoffReturn { .. } => ACTION,
-        P::BlockTarget { .. } | P::ReBlockTarget { .. } | P::BlockKind { .. } | P::BlitzBlockSkill { .. } => {
+        P::BlockTarget { .. } | P::ReBlockTarget { .. } | P::BlockKind { .. } => {
             k(&[act::BLOCK, act::USE_SKILL, act::SELECT_PLAYER]).or(ENDS)
         }
-        P::BlitzTarget { eligible_players, .. } => {
-            players = Some(slots(gs, eligible_players));
-            k(&[act::SELECT_PLAYER, act::USE_SKILL]).or(ENDS)
-        }
+        // The Gored by the Bull question at a blitz: the client is still in its BLITZ state
+        // (`BlitzLogicModule`, a MoveLogicModule): the blitzer may move on, jump, end, or block
+        // with or without the skill (12-27; the moves were flagged before).
+        P::BlitzBlockSkill { .. } => k(&[act::BLOCK, act::USE_SKILL, act::SELECT_PLAYER, act::MOVE, act::BLITZ_MOVE, act::DECLARE_JUMP]).or(ENDS),
+        // The engine's prompt names the opponents next to the blitzer only; the client's
+        // `SelectBlitzTargetLogicModule` also sends a reachable one and the blitzer himself
+        // (12-27: the "residue" of round m31 was this map, not the list). The players are not
+        // restricted here; the list's own reach rule is checked by its unit tests.
+        P::BlitzTarget { .. } => k(&[act::SELECT_PLAYER, act::USE_SKILL]).or(ENDS),
         P::GazeTarget { .. } => k(&[act::SELECT_PLAYER, act::USE_SKILL]).or(ENDS),
-        P::MultiBlockTargets { .. } => k(&[act::MULTI_BLOCK]).or(ENDS),
+        // (ACTIVATE: the multiple blocker's own skill declarations, `SynchronousMultiBlockLogicModule`.)
+        P::MultiBlockTargets { .. } => k(&[act::MULTI_BLOCK, act::ACTIVATE]).or(ENDS),
         P::ThrowTeamMateTarget { .. } => k(&[act::THROW_TEAM_MATE]).or(ENDS),
         P::PuntTarget { .. } => k(&[act::PUNT, act::PUNT_TO_CROWD]).or(ENDS),
         P::PuntToCrowd { .. } => k(&[act::PUNT_TO_CROWD]),
