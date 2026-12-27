@@ -1115,7 +1115,10 @@ InitSelecting (declared) 124,169 → 115,575 ns. `--speed --verify-fastpath`: 9,
   with an empty list and the engine has no prompt, after a foul declaration. That is the shape
   of JD-002 (`steps/referee.rs`: a foul with the armour dice looked at and none rolled; Java's
   step waits after a NullPointerException): both engines stalled, not a list or driver gap.
-  (61087 of m31 does not recur.)
+  (61087 of m31 does not recur.) Confirmed in the follow-up for 63082 and 61119 (the stop of
+  the q1_g self-play): the foul victim is the goblin Ball & Chain player, the Referee facts word
+  is 19 (armour broken, no armour roll), and Java's hook `bb2025/SneakyGitBehaviour.java`
+  lines 93-97 reads the null `armorRoll` (COVERAGE_STATUS, "Suspected engine defects").
 - **61100** (set a): the agent's own ArgueTheCall { the fouler } after a foul; both engines
   stall after it (fast Empty, the engine without a prompt). Probably the same foul wait; not
   traced further.
@@ -1144,6 +1147,14 @@ InitSelecting (declared) 124,169 → 115,575 ns. `--speed --verify-fastpath`: 9,
   prone receiver. 0 differences and 0 refused there. WeatherMage on forced2: 1.9 codes per
   decision, down from 7.0. Plain differential with this build: forced 497,443 decisions,
   forced2 534,282, 0 differences on both.
+- **The agent's off-dialog answers, counted apart** (q1_i): the probe now counts an agent
+  command the list leaves out on purpose under `AGENT_OFF_DIALOG` (summary lines after TOTAL,
+  samples "off-dialog agent ..."), not under `agent_miss`. The rule is
+  `legal::client_never_sends`: a HAND_OVER_MOVE player's hand-off to anybody but an adjacent
+  team-mate with tackle zones while he holds the ball, and a declaration other than MOVE (or
+  any block declaration) in a kick-off return or pass block turn. So the 68 forced2 hand-offs,
+  the vampire's distant hand-off and the five kick-off-return gazes are off-dialog, and
+  `agent_miss` counts list gaps only.
 
 ## Known gaps
 
