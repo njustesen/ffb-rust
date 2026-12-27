@@ -642,8 +642,9 @@ fn selfplay_game(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledg
                         let ls = legal::legal(&f.m, &f.ctx, &mut buf, &mut scratch);
                         let codes: Vec<String> = buf.as_slice().iter().take(12).map(|&c| crate::legal_probe::describe(&decode(c, &buf))).collect();
                         format!(
-                            "fast step {:?} list {ls:?} n {} turn_mode {:?} acting {} {:?}; first codes {codes:?}",
+                            "fast step {:?} payload {:?} list {ls:?} n {} turn_mode {:?} acting {} {:?}; first codes {codes:?}",
                             f.m.current().map(|e| e.step),
+                            f.m.current().map(|e| e.p),
                             buf.n,
                             f.ctx.pos.g.turn_mode,
                             f.ctx.pos.acting.slot,

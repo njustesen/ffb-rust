@@ -203,6 +203,10 @@ pub struct StepStats {
     pub agent_refused: u64,
     pub agent_in: u64,
     pub agent_miss: u64,
+    /// Agent commands outside the list that the Java client never sends there
+    /// (`legal::client_never_sends`): the agent's off-dialog answers, not list gaps (not in
+    /// `agent_miss`).
+    pub agent_off_dialog: u64,
     /// Of `agent_in`: composite declarations found by their declaration.
     pub composite: u64,
     pub codes: u64,
@@ -485,6 +489,9 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
                         } else if contains(buf, &n, &ctx.pos) {
                             st.agent_in = 1;
                             st.composite = composite as u64;
+                        } else if ffb_fast::legal::client_never_sends(&ctx.pos, a) {
+                            st.agent_off_dialog = 1;
+                            sample(&mut st, format!("off-dialog agent {} (n {}) {}", describe(a), buf.n, why(ctx, buf, a)));
                         } else {
                             st.agent_miss = 1;
                             sample(&mut st, format!("miss {} (n {}) {}", describe(a), buf.n, why(ctx, buf, a)));
@@ -621,6 +628,9 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
                     } else if contains(buf, &n, &ctx.pos) {
                         st.agent_in = 1;
                         st.composite = composite as u64;
+                    } else if ffb_fast::legal::client_never_sends(&ctx.pos, a) {
+                        st.agent_off_dialog = 1;
+                        sample(&mut st, format!("off-dialog agent {} (n {}) {}", describe(a), buf.n, why(ctx, buf, a)));
                     } else {
                         st.agent_miss = 1;
                         sample(&mut st, format!("miss {} (n {}) {}", describe(a), buf.n, why(ctx, buf, a)));
@@ -830,6 +840,7 @@ fn merge(t: &mut StepStats, s: StepStats) {
     t.agent_refused += s.agent_refused;
     t.agent_in += s.agent_in;
     t.agent_miss += s.agent_miss;
+    t.agent_off_dialog += s.agent_off_dialog;
     t.composite += s.composite;
     t.codes += s.codes;
     t.max_n = t.max_n.max(s.max_n);
@@ -978,6 +989,13 @@ pub fn report() -> String {
         );
     }
     row(&mut out, "TOTAL", &total);
+    // The agent's off-dialog answers (not in agent_miss), per step.
+    writeln!(out, "AGENT_OFF_DIALOG total {}", total.agent_off_dialog).unwrap();
+    for (k, s) in &rows {
+        if s.agent_off_dialog != 0 {
+            writeln!(out, "AGENT_OFF_DIALOG {k}: {}", s.agent_off_dialog).unwrap();
+        }
+    }
     for (k, s) in &rows {
         for x in &s.samples {
             writeln!(out, "SAMPLE {k}: {x}").unwrap();

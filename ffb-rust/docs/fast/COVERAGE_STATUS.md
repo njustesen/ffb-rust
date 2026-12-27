@@ -273,6 +273,25 @@ ns/decision on k1_scope self-play).
   bomb turn, at StepInitSelecting and at StepInitPassing. With that build the self-play class
   B count went 4 / 1 / 3 → 0 / 0 / 0 on sets a / b / c. Nothing changed in ffb-engine.
 
+- **The two Referee stops of the q1 self-play are JD-002 (a known, recorded Java defect).**
+  Goblin v snotling seed 61119 (set a, `f1_matchups18.txt` line 4, with q1_g: decision 129) and
+  seed 63082 (set c, `m31_matchups18c.txt`, with q1_h and q1_i: decision 170). In both the
+  random agent fouls home_06, the goblin roster's Ball & Chain player, lying prone. The fast
+  core stops at StepReferee with the facts word 19 = HELD | ARMOUR_BROKEN | NO_ARMOUR_ROLL
+  (printed by the NOLIST line since q1_i, `q1_jd_c/engine_selfplay.txt`), and both engines
+  wait without a prompt.
+  - Java: `UtilServerInjury.handleInjury` lines 72-76 break the armour of a
+    `placedProneCausesInjuryRoll` defender without rolling, so `getArmorRoll()` is null. The
+    StepReferee hook `skillbehaviour/bb2025/SneakyGitBehaviour.java` lines 93-97 reads
+    `armorRoll[0]` whenever the fouler lacks Sneaky Git or the armour is broken: a
+    NullPointerException out of `StepReferee.executeStep`.
+  - Rust engine: `defect_fixes.referee_survives_missing_armour_roll` (default false) returns
+    Continue in `step/action/foul/step_referee.rs`; fast core `steps/referee.rs` lines 64-67, the
+    same condition. Recorded as JD-002 in `docs/JAVA_DEFECTS.md` (Java test
+    `jd002_refereeOnABallAndChainFoulThrowsNpe`).
+  - So these stops are parity, not list gaps. 61119 no longer reproduces with q1_i, because
+    the hand-off rule changed the lists the random agent picks from; 63082 still does.
+
 ## 12-27 The third lane merge and the dialog rule on m30 (m31)
 
 Merged on top of m30 (`70585751c`):
@@ -2828,6 +2847,17 @@ engine group), so they should go in together, with one full re-record.
      recording already keeps per interval. That needs no re-record, but only for skills that
      appear as a modifier.
    - (a) is the exact one. Do it with items 1-4 so there is one re-record.
+6. **WeatherMage: the sum payload word** (legal lane q1, 12-27). `steps/weather_mage.rs` keeps
+   the 2d6 sum in `e.p[SUM]` so that `legal()` lists only the weathers the dialog offers
+   (`weather_mage::offered`). The engine's step JSON has no sum field, so a loaded WeatherMage
+   step has the word at 0 and `runner.rs` `compare_view` masks it (`p[weather_mage::SUM] = 0`).
+   - Once the recorded dialog of item 2 lands (fast-core's re-record), load the word from it:
+     the `DialogSelectWeatherParameter` that the engine's step opens carries `options` (weather
+     name to a roll value, the weathers the sum offers), so `runner::loaded` can set
+     `e.p[SUM]` from it (or set the offered bitset straight from the names).
+   - Then the mask in `compare_view` goes, and the word is compared like every other.
+   - Until then a WeatherMage loaded from a view lists ACKNOWLEDGE plus all weathers (the
+     `None` arm of `offered`), as before q1.
 
 ### What `legal.rs` must list for Look Into My Eyes (audit lane; legal.rs is not edited here)
 

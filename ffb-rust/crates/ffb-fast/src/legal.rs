@@ -1612,6 +1612,25 @@ fn hand_off_target(pos: &Position, acting: Slot, slot: Slot) -> bool {
         && pos.board.state(slot).is_some_and(|s| s.has_tacklezones())
 }
 
+/// Whether `a` is a command the engine takes and the Java client never sends at this decision,
+/// for the cases where the list leaves such commands out on purpose (the probe counts them apart
+/// from list gaps): a hand-off of a HAND_OVER_MOVE player to anybody but an adjacent team-mate
+/// with tackle zones (`hand_off_target`), and a declaration other than MOVE in a kick-off return
+/// or pass block turn (`move_only_turn`).
+pub fn client_never_sends(pos: &Position, a: &Action) -> bool {
+    let acting = pos.acting.slot;
+    match a.kind {
+        act::HAND_OFF => {
+            acting != NO_SLOT
+                && pos.acting.action == Some(PlayerAction::HandOverMove)
+                && (a.a < 0 || a.a as usize >= SLOTS || !hand_off_target(pos, acting, a.a as Slot))
+        }
+        act::ACTIVATE | act::ACTIVATE_WITH_TARGET => move_only_turn(pos) && (a.b & 0xff) != PlayerAction::Move as i16,
+        act::ACTIVATE_BLOCK => move_only_turn(pos),
+        _ => false,
+    }
+}
+
 /// The dialog rule (12-27): in a bomb turn (a caught bomb that must be thrown on) the client's
 /// BOMB state (`BombLogicModule`) has no END_MOVE (`TurnMode.allowEndPlayerAction` and
 /// `isEndTurnActionAvailable`: not in a bomb turn) and its `endTurn` sends nothing, so the bomb
@@ -4669,7 +4688,17 @@ mod tests {
                 assert!(!acts.is_empty(), "{mode:?}");
                 assert!(acts.iter().all(|a| a.kind == act::ACTIVATE && a.b == PlayerAction::Move as i16), "{mode:?} {acts:?}");
             }
+            // What the probe counts as the agent's off-dialog answers.
+            assert!(client_never_sends(&pos, &Action::new(act::ACTIVATE, 0, PlayerAction::Blitz as i16)));
+            assert!(!client_never_sends(&pos, &Action::new(act::ACTIVATE, 0, PlayerAction::Move as i16)));
         }
+        pos.g.turn_mode = crate::enums::TurnMode::Regular;
+        assert!(!client_never_sends(&pos, &Action::new(act::ACTIVATE, 0, PlayerAction::Blitz as i16)));
+        // A hand-off by a HAND_OVER_MOVE player without the ball: never sent by the client.
+        pos.acting.slot = 0;
+        pos.acting.action = Some(PlayerAction::HandOverMove);
+        pos.g.ball = Coord::new(3, 3);
+        assert!(client_never_sends(&pos, &Action::new(act::HAND_OFF, 1, 0)));
         pos.g.turn_mode = crate::enums::TurnMode::BombHome;
         pos.acting.slot = 0;
         pos.acting.action = Some(PlayerAction::ThrowBomb);

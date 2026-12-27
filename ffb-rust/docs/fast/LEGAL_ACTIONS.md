@@ -1133,7 +1133,10 @@ InitSelecting (declared) 124,169 → 115,575 ns. `--speed --verify-fastpath`: 9,
   with an empty list and the engine has no prompt, after a foul declaration. That is the shape
   of JD-002 (`steps/referee.rs`: a foul with the armour dice looked at and none rolled; Java's
   step waits after a NullPointerException): both engines stalled, not a list or driver gap.
-  (61087 of m31 does not recur.)
+  (61087 of m31 does not recur.) Confirmed in the follow-up for 63082 and 61119 (the stop of
+  the q1_g self-play): the foul victim is the goblin Ball & Chain player, the Referee facts word
+  is 19 (armour broken, no armour roll), and Java's hook `bb2025/SneakyGitBehaviour.java`
+  lines 93-97 reads the null `armorRoll` (COVERAGE_STATUS, "Suspected engine defects").
 - **61100** (set a): the agent's own ArgueTheCall { the fouler } after a foul; both engines
   stall after it (fast Empty, the engine without a prompt). Probably the same foul wait; not
   traced further.
@@ -1162,6 +1165,24 @@ InitSelecting (declared) 124,169 → 115,575 ns. `--speed --verify-fastpath`: 9,
   prone receiver. 0 differences and 0 refused there. WeatherMage on forced2: 1.9 codes per
   decision, down from 7.0. Plain differential with this build: forced 497,443 decisions,
   forced2 534,282, 0 differences on both.
+- **The agent's off-dialog answers, counted apart** (q1_i): the probe now counts an agent
+  command the list leaves out on purpose under `AGENT_OFF_DIALOG` (summary lines after TOTAL,
+  samples "off-dialog agent ..."), not under `agent_miss`. The rule is
+  `legal::client_never_sends`: a HAND_OVER_MOVE player's hand-off to anybody but an adjacent
+  team-mate with tackle zones while he holds the ball, and a declaration other than MOVE (or
+  any block declaration) in a kick-off return or pass block turn. So the 68 forced2 hand-offs,
+  the vampire's distant hand-off and the five kick-off-return gazes are off-dialog, and
+  `agent_miss` counts list gaps only.
+- **Final numbers.** `--legal` full matrix with q1_h (`q1_legal_full2`): 10,310,090 decisions,
+  0 differences, sound_refused 0, decider 98 (unaddressed 0; MoveDodge Arm Bar 95, Pushback 2,
+  BlockRoll opponent's die 1, the other lanes' bits). 391 misses, all at InitMoving, all
+  HAND_OFF (samples: receivers prone, PState 3 / 259). InitMoving had 1 miss with q1_b and the
+  only list change there since is `hand_off_target`, so all 391 are the agent's hand-offs the
+  client never sends: with q1_i they count as AGENT_OFF_DIALOG, not as misses. `--legal`
+  forced2 with q1_i (`q1_legal_forced2c`): 579,031 decisions, 0 differences, 0 misses, 20
+  AGENT_OFF_DIALOG (InitMoving); the decision count differs from forced2b (534,282, 3
+  threads) because the random agent's games depend on the thread count, so 20 and 68 are not
+  comparable. ffb-fast-bridge tests 101 passed (6 ignored); ffb-fast `legal::` 75 passed.
 
 ## Known gaps
 
