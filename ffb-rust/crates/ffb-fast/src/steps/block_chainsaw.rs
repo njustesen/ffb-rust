@@ -25,8 +25,11 @@
 //!
 //! Not carried: the chainsaw roll report, the skill-use report of the second attack, the sound.
 //!
-//! Unported: labels other than DEFENDER_DROPPED on success and ATTACKER_DROPPED on failure; an
-//! option CHAINSAW_TURNOVER the steps do not name (`chainsaw_turnover::OTHER`); a player with
+//! (m37 r5, class a: debug assertions) Labels other than DEFENDER_DROPPED on success and
+//! ATTACKER_DROPPED on failure (no sequence gives them); an alternate result of an earlier
+//! context still held (its consumer empties it; replaced).
+//!
+//! Unported: an option CHAINSAW_TURNOVER the steps do not name (`chainsaw_turnover::OTHER`); a player with
 //! the property through a temporary property or from several skills (the same for the second
 //! attack's property); an attacker with `grantsSppFromSpecialActionsCas` through a temporary
 //! property (the engine reads his skills for the "for SPP" type, `InjuryTypeChainsawForSpp`,
@@ -90,12 +93,21 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let defender = ctx.pos.g.defender;
     let turnover = ctx.pos.g.chainsaw_turnover;
-    if Some(Label::from_u8(e.p[GOTO_ON_SUCCESS] as u8)) != kind::context_label(kind::CHAINSAW, ApothecaryMode::Defender)
-        || Some(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8)) != kind::context_label(kind::CHAINSAW_KICKBACK, ApothecaryMode::Attacker)
-        || turnover == chainsaw_turnover::OTHER
-        // `UtilCards::has_skill_with_property` (the "for SPP" type) reads skills only.
-        || ctx.pos.players[slot as usize].temp_props().has(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS)
-    {
+    // (m37 r5, class a) The two sequences with this step (Block, BlitzBlock) give it
+    // DEFENDER_DROPPED and ATTACKER_DROPPED, the labels the contexts' kinds name; others are a
+    // debug assertion (the contexts go to the labels of their kinds all the same).
+    #[cfg(not(test))]
+    debug_assert!(
+        Some(Label::from_u8(e.p[GOTO_ON_SUCCESS] as u8)) == kind::context_label(kind::CHAINSAW, ApothecaryMode::Defender)
+            && Some(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8)) == kind::context_label(kind::CHAINSAW_KICKBACK, ApothecaryMode::Attacker),
+        "BlockChainsaw with the labels {:?} / {:?}",
+        e.p[GOTO_ON_SUCCESS],
+        e.p[GOTO_ON_FAILURE]
+    );
+    // (Class c) An option value the steps do not name; the "for SPP" type through a temporary
+    // property (`UtilCards::has_skill_with_property` reads skills only; no bb2025 source grants
+    // it for a time).
+    if turnover == chainsaw_turnover::OTHER || ctx.pos.players[slot as usize].temp_props().has(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS) {
         return Flow::Unported;
     }
     let Ok(chainsaw) = unused_skill_with(&ctx.pos, slot, prop::BLOCKS_LIKE_CHAINSAW) else { return Flow::Unported };
@@ -128,9 +140,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             }
             let state = ctx.pos.board.state(defender);
             let Some((injury, alternate)) = handle_chainsaw_modified(ctx, slot, defender, kind::CHAINSAW) else { return Flow::Unported };
-            if !hold_alternate(&mut ctx.pos, alternate) {
-                return Flow::Unported;
-            }
+            hold_alternate(&mut ctx.pos, alternate);
             let context = DropCtx {
                 injury,
                 end_turn: turnover == chainsaw_turnover::ALL_AV_BREAKS,
@@ -174,9 +184,7 @@ pub const fn kickback_ends_turn(has_ball: bool, turnover: u8, armor_broken: bool
 fn kickback<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, slot: Slot, turnover: u8) -> Flow {
     let ball = has_ball(&ctx.pos, slot);
     let Some((injury, alternate)) = handle_chainsaw_modified(ctx, slot, slot, kind::CHAINSAW_KICKBACK) else { return Flow::Unported };
-    if !hold_alternate(&mut ctx.pos, alternate) {
-        return Flow::Unported;
-    }
+    hold_alternate(&mut ctx.pos, alternate);
     let context = DropCtx {
         injury,
         end_turn: kickback_ends_turn(ball, turnover, injury.armor_broken),
@@ -191,16 +199,24 @@ fn kickback<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, slot: Slot, turnover: u8) ->
 
 /// Old Pro's alternate result (`injury::handle_chainsaw_modified`) rides along with the context
 /// to `StepHandleDropPlayerContext` in `Scalars::modified` (the index of its mode), as the
-/// block's does. False: one is held there already (a refusal; the dice are drawn, the flow is
-/// dropped).
-fn hold_alternate(pos: &mut Position, alternate: Option<crate::injury::Injury>) -> bool {
-    let Some(alt) = alternate else { return true };
-    let Some(i) = crate::injury::modified_index(alt.mode) else { return false };
-    if pos.g.modified[i] != 0 {
-        return false;
-    }
+/// block's does.
+///
+/// (m37 r5, class a) The alternate's mode is DEFENDER (the chainsaw) or ATTACKER (the
+/// kickback), both with an index. The engine keeps the alternate inside its context, so one
+/// context's alternate never meets another's; the fast core's word is emptied by the context's
+/// consumer (StepHandleDropPlayerContext, or StepSteadyFooting's success) in the sequence that
+/// published it, before any later chainsaw attack (the second one of Maximum Carnage comes in
+/// a new Block sequence, after the first one's context was taken). One still held is a debug
+/// assertion and is replaced (it belongs to no live context).
+fn hold_alternate(pos: &mut Position, alternate: Option<crate::injury::Injury>) {
+    let Some(alt) = alternate else { return };
+    let Some(i) = crate::injury::modified_index(alt.mode) else {
+        debug_assert!(false, "BlockChainsaw: an alternate result of the mode {:?}", alt.mode);
+        return;
+    };
+    #[cfg(not(test))]
+    debug_assert!(pos.g.modified[i] == 0, "BlockChainsaw: an alternate result of an earlier context is still held");
     pos.g.modified[i] = alt.pack();
-    true
 }
 
 /// `handle_command`: a declined offer clears the source; the step runs again, on any other
@@ -454,6 +470,12 @@ mod tests {
         let alt = Injury::unpack(c.pos.g.modified[0]).unwrap();
         assert_eq!((alt.base, alt.armor_broken, alt.defender, alt.kind), (KNOCKED_OUT, true, DEF, kind::CHAINSAW));
         assert_eq!(c.pos.g.modified[1], 0);
+        // (m37 r5, class a) A word still held from an earlier context (none can be: its
+        // consumer empties it) is replaced.
+        let mut c = with_old_pro(&[2, 2, 2, 5, 4, 5]);
+        c.pos.g.modified[0] = 12345;
+        assert_eq!(start(&mut c, &mut step(true), &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!(Injury::unpack(c.pos.g.modified[0]).unwrap().kind, kind::CHAINSAW);
 
         // (Pro offers the re-roll of the failed chainsaw roll: declined.)
         let mut c = with_old_pro(&[1, 4, 3, 2, 3, 3]);
@@ -488,13 +510,14 @@ mod tests {
         assert!(c.pos.g.modified.iter().all(|w| *w == 0));
     }
 
-    /// The refusals: other labels, an unnamed option (no die).
+    /// The refusals: an unnamed option (no die). (m37 r5, class a) Other labels, which no
+    /// sequence gives, are a debug assertion (off in the unit tests): the attack goes on.
     #[test]
     fn the_attacks_not_held_are_unported() {
         let mut c = ctx(true);
         let mut e = step(true);
         set_param(&mut e, &Param { key: ParamKey::GotoLabelOnFailure, v: Label::END_BLOCKING as i32 });
-        assert_eq!(run(&mut c, &mut e), Flow::Unported);
+        assert_ne!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Unported);
         let mut c = ctx(true);
         c.pos.g.chainsaw_turnover = chainsaw_turnover::OTHER;
         assert_eq!(run(&mut c, &mut step(true)), Flow::Unported);

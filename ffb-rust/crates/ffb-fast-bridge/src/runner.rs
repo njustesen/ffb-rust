@@ -1026,6 +1026,23 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
             }
             continue;
         }
+        if f.kind == FieldKind::KnockedSet {
+            if !v.is_null() {
+                use ffb_fast::steps::end_blocking;
+                let mut bits = 0u64;
+                for id in v.as_array().ok_or_else(bad)? {
+                    let s = map.slot(id.as_str().ok_or_else(bad)?).ok_or_else(bad)?;
+                    bits |= 1u64.checked_shl(s as u32).ok_or_else(bad)?;
+                }
+                // A third player in team slot 20 or up (`put_knocked_set` writes nothing then).
+                let mut held = e;
+                if !end_blocking::put_knocked_set(&mut held, bits) {
+                    return Err(bad());
+                }
+                e = held;
+            }
+            continue;
+        }
         if f.kind == FieldKind::FoulFacts {
             if !v.is_null() {
                 e.p[f.at] = foul_facts(v, map)?;
@@ -1147,6 +1164,7 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                 | FieldKind::PlayerRun(_)
                 | FieldKind::PlayerSet
                 | FieldKind::TeamSet(_)
+                | FieldKind::KnockedSet
                 | FieldKind::SteadyFooting
                 | FieldKind::DropPlayerContext => 0,
                 FieldKind::Skill => {
@@ -3067,6 +3085,8 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         StepId::BlockRollMultiple => e.phase & ffb_fast::steps::multi_block::block_roll_multiple::PH_CONSUME,
         // The block defender (`blockDefenderId`, slot + 1).
         StepId::EndSelecting => e.phase,
+        // The high bits of the knocked-down set (`end_blocking::knocked_set`).
+        StepId::EndBlocking => e.phase,
         // From the engine's open dialog (`dialog_loads`): the defender's die, the information
         // dialog, the keyword question (with the regeneration mark of the JSON).
         StepId::BlockRoll => e.phase & ffb_fast::steps::block_roll::PH_PROMPT,

@@ -252,6 +252,53 @@ Plan for the rest of m37:
   --inducement-cash 2000000` recorded into `D:/ffb_fast/cache_m37s` (fast build, key
   4151eb96526d72ac): 180 games, 0 differences, 0 OUTs.
 
+### Lane S, round 5 (the knocked-down set, own (b) sites of the block and move families)
+
+- **The fifth knocked-down player at EndBlocking: a set, no limit.** The engine's
+  `knocked_down_players` list is only filtered (`retain`), tested for emptiness and offered as the
+  Pile Driver choice's players; no dice and no report iterate it, so its order and repeats change
+  nothing. The step now holds a set of slots in 50 payload bits: a bit for each team slot below 20
+  of each team, plus two 5-bit entries for players in higher team slots (p[0], p[1] bits 1-15,
+  p[4] bits 6-15 with the Blood Lust action in six bits, p[5] bits 14-15, `Entry::phase`, which
+  the bridge now compares for EndBlocking; `FieldKind::KnockedSet` in the bridge). A first cut
+  with no high entries refused 53 forced2 games (Riotous Rookies with 2,000,000 inducement cash
+  sit in team slots 20 and up) where the old 4-player list had held them; with the two entries
+  forced2 is back to 0 OUTs. Refused only for a third knocked-down player in team slot 20 or up
+  in one block (class b: the whole 64-slot mask does not fit in the entry). Tests
+  `the_knocked_down_set_holds_any_players_but_a_third_in_a_high_team_slot`, and the injury test
+  holding two high players and refusing a third.
+- **Ported (b)**: Pogo cancelling Prehensile Tail when the free modifiers are optional (the jump's
+  minimum counts the tails only when the cancelling skill is not selected; test
+  `pogo_cancels_prehensile_tail_only_when_selected`). Two cancelling skills on one player stay
+  refused (class c).
+- **Closed as (a)** (debug assertion off in the unit tests, the engine's behaviour or the refusal
+  kept): the stab / chainsaw alternate still held in the modified word (replaced); the chainsaw
+  labels; the CatchScatterThrowIn deflection modes (bb2020 only) and the diving-catch divers count;
+  EndMoving's move stack without a path or with a start off the pitch (MOVE_STACK is published with
+  the path's length, MOVE_START is the mover's pitch square); EndBlocking's temporary
+  canPerformSecondChainsawAttack, canUseVomitAfterBlock without Putrid Regurgitation, forceSecondBlock
+  without Frenzy, and Followup's Fend / Taunt properties without the skills (only those skills carry
+  the properties; bb2025 grants temporary properties only by Incorporeal and Baleful Hex).
+- **Class c**: the chainsaw turnover option values the steps do not name and a temporary
+  grantsSppFromSpecialActionsCas.
+- **Left (b)**: the re-roll choices the reroll helpers leave undecided (`Choice::Unknown` in
+  JumpUp, MoveDodge, PickUp, Jump), Consummate Professional (a ReRollModifierChoice dialog: needs
+  legal support), the jump's diving tackle / Swift as the Breeze / two free skills / single-die
+  offer, Secure the Ball after Trickster by a non-acting player, the catch umbrellas (CP, a diving
+  catcher not under the ball, an undecided re-roll), the pushback outcomes (Ball and Chain carries
+  canPushBackToAnySquare without Grab, so that refusal is real), the apothecary's poison / failed
+  Regeneration / Getting Even tails, Ball and Chain falls (Violent Innovator against a prone player,
+  FELL_FROM_RUSH), and two players on the trap doors (a 14-player chain).
+- **Counts**: block family 102 sites (own 50, helper 52), b 42, unclassified 0; move family 113
+  sites (own 67, helper 46), b 56, unclassified 0. Table: 835 sites, early stop 30 kinds.
+- Gate: tests of the four crates green; skill_dir (862), forced2 (760), forced3 (460) from cache2
+  with `--cache-only` 0 differences, 0 OUTs, 0 misses (known agent-loop STOPs only); debug engine
+  self-play k1_scope (200) and f1_matchups18 (720) 0 differences, 0 STOPs; `--verify-fastpath`
+  lineman 0 mismatches; debug live with `--coverage-bias 1`: m37s_blockgate 240 games and the new
+  `m37s_r5` (Pogo v Prehensile Tail, Pile Driver; seeds 78481-78560) 160 games, 0 differences,
+  0 OUTs, 0 panics (no debug assertion fired). `m37s_r5` recorded into `D:/ffb_fast/cache_m37s`
+  (fast build, key 7a72d55535d52f9f): 160 games, 0 differences, 0 OUTs.
+
 ## 12-27 The certification build (m36)
 
 The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit

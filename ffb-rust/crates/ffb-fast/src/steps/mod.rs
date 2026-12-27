@@ -294,6 +294,10 @@ pub enum FieldKind {
     /// bribes, written by `end_turn::put_failed`: a bit a team slot of each team (a player in
     /// team slot 17 or up refuses the step).
     TeamSet(bool),
+    /// StepEndBlocking's knocked-down players, a list of player ids of both teams (`null` or
+    /// `[]`: none), written by `end_blocking::put_knocked_set`: a bit a team slot below 20 of
+    /// each team and two entries for higher team slots (a third such player refuses the step).
+    KnockedSet,
     /// A `FieldCoordinateBounds` object → `kickoff::BOUNDS_HALF_HOME` / `BOUNDS_HALF_AWAY`;
     /// `null` or absent → 0. Other bounds refuse the step.
     Bounds,

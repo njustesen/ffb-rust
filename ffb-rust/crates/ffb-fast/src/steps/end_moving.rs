@@ -17,7 +17,9 @@
 //! whether a move stack is held (the squares are `Ctx::path`), check forgo, the dispatched
 //! action. `move_start` has no JSON key: it lives in `Entry::phase` ([`start_word`]). Not held:
 //! the thrown player, the chainsaw and block kind flags, which no fast-core step sets while an
-//! EndMoving is on the stack (class a, debug assertions in `set_param`).
+//! EndMoving is on the stack (class a, debug assertions in `set_param`). A move stack without a
+//! path and a move start off the pitch cannot come either (m37 r5, class a, a debug assertion in
+//! `execute_step`).
 
 use crate::acting::Unported;
 use crate::board::{is_home_slot, NO_SLOT};
@@ -350,12 +352,17 @@ fn execute_step<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let pos = &mut ctx.pos;
     // Branch 4: the rest of the path; the BlitzMove sequence for BLITZ_MOVE alone.
-    if e.p[MOVE_STACK] != 0 {
+    // (m37 r5, class a) MOVE_STACK is published with the path's length by the selection and
+    // InitMoving, from the path the fast core holds (`Ctx::path`; the bridge loads it from the
+    // engine's `moveStack`), so a held move stack has a path; MOVE_START is the mover's square
+    // at the selection or at InitMoving, a pitch square (a player in a box does not move).
+    // Either otherwise is a debug assertion: no path goes on as without a move stack, a start
+    // off the pitch as none.
+    #[cfg(not(test))]
+    debug_assert!(e.p[MOVE_STACK] == 0 || (!ctx.path.is_empty() && held_start(e) != START_UNHELD), "EndMoving: a move stack without a path or a pitch start");
+    if e.p[MOVE_STACK] != 0 && !ctx.path.is_empty() {
         let held = held_start(e);
-        if ctx.path.is_empty() || held == START_UNHELD {
-            return Flow::Unported;
-        }
-        let move_start = if held == 0 { Coord::NONE } else { Coord::from_index(held as usize - 1) };
+        let move_start = if held == 0 || held == START_UNHELD { Coord::NONE } else { Coord::from_index(held as usize - 1) };
         if action == Some(PlayerAction::BlitzMove) {
             seqs::blitz_move(fx, &BlitzMoveParams { move_stack_len: ctx.path.len(), gaze_victim: NO_SLOT, move_start });
             return Flow::Next;
@@ -543,8 +550,11 @@ mod tests {
         assert_eq!(pushed.last().unwrap().step, StepId::EndMoving);
     }
 
+    /// (m37 r5, class a) A move start off the pitch, and a move stack without a path, cannot
+    /// come (debug assertions, off in the unit tests): the start is taken as none, and no path
+    /// goes on as without a move stack.
     #[test]
-    fn a_move_start_off_the_pitch_is_unported_only_when_read() {
+    fn a_move_start_off_the_pitch_or_no_path_falls_back() {
         let mut c = ctx();
         mover(&mut c, Coord::new(20, 5), 6, 1);
         c.path = Path::from_slice(&[Coord::new(21, 5)]).unwrap();
@@ -552,9 +562,20 @@ mod tests {
         set_param(&mut e, &Param { key: ParamKey::MoveStack, v: 1 });
         set_param(&mut e, &Param { key: ParamKey::MoveStart, v: Coord::new(26, 5).pack() as i32 });
         assert_eq!(held_start(&e), START_UNHELD);
-        assert_eq!(run(&mut c, &mut e).0, Flow::Unported);
-        e.p[MOVE_STACK] = 0;
-        assert_eq!(run(&mut c, &mut e).0, Flow::Next);
+        let (flow, pushed) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Next);
+        let mut want = Box::new(Fx::new());
+        seqs::move_(&mut want, &MoveParams { move_stack_len: 1, gaze_victim: NO_SLOT, move_start: Coord::NONE, bloodlust_action: None });
+        assert_eq!(pushed, want.pushed().to_vec());
+        // No path: as without a move stack.
+        let mut without = e;
+        without.p[MOVE_STACK] = 0;
+        let mut c2 = ctx();
+        mover(&mut c2, Coord::new(20, 5), 6, 1);
+        let want = run(&mut c2, &mut without);
+        let mut c = ctx();
+        mover(&mut c, Coord::new(20, 5), 6, 1);
+        assert_eq!(run(&mut c, &mut e), want);
     }
 
     /// Every pitch square is held (the ninth bit is `stack::F_STEP`, which leaves the machine's

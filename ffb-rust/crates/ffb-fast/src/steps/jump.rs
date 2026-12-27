@@ -34,10 +34,12 @@
 //! the jump's re-roll source and is still unused), a second one falls; the skill is marked used
 //! at the end of the leap, either way.
 //!
+//! With the free modifiers optional the skill that cancels Prehensile Tail (Pogo) cancels it
+//! only when selected (m37 r5, `minimum_with`).
+//!
 //! Unported, with the free modifiers optional: two free skills to ask about (their order in the
-//! player's list is not held), several skills with Pogo's property, a jumper who cancels
-//! Prehensile Tail (by the skill only when selected), a Diving Tackle an opponent could declare
-//! on a failed roll. Always: a failed roll of a player with Consummate Professional, or one the
+//! player's list is not held), several skills with Pogo's property or that cancel Prehensile
+//! Tail, a Diving Tackle an opponent could declare on a failed roll. Always: a failed roll of a player with Consummate Professional, or one the
 //! unused skill that ignores the jump modifiers after the roll (Swift as the Breeze) would save
 //! (the rescue options; without an option that skill changes nothing), a successful roll an eligible Diving Tackle player could answer (the
 //! opposing coach's choice), an offer `reroll::offer_with` does not decide or that only a
@@ -58,7 +60,7 @@ use crate::enums::{Label, ParamKey, SkillId};
 use crate::geom::Coord;
 use crate::injury::{fall, Sfc};
 use crate::machine::{Flow, Fx, Param, Recv};
-use crate::moves::{can_still_jump, jump_modifier_sum, jump_tackle_pending, update_move_squares};
+use crate::moves::{adjacent_with_tacklezones, can_still_jump, jump_modifier_sum, jump_tackle_pending, update_move_squares};
 use crate::props::prop;
 use crate::reroll::{self, action, source, Offer};
 use crate::rules::{act, Action, Ctx};
@@ -228,8 +230,63 @@ fn free_skills(pos: &Position) -> Option<[Option<SkillId>; 3]> {
 fn minimum_with(pos: &Position, from: Coord, to: Coord, fo: bool, free: &[Option<SkillId>; 3], selected: u8) -> i32 {
     let p = &pos.players[pos.acting.slot as usize];
     let on = |i: usize| free[i].is_some() && (!fo || selected & (1 << i) != 0);
-    let sum = jump_modifier_sum(pos, from, to, on(0), on(1), false, on(2), 0, 0);
+    let sum = if fo && p.has_prop(prop::CANCELS_MAKES_JUMPING_HARDER) {
+        // `prevents_free_skill_effect(skill_to_cancel_property(makesJumpingHarder))`: with the
+        // free modifiers optional the skill that cancels Prehensile Tail (bb2025: Pogo, one
+        // skill, checked at the leap) cancels it only when selected, which only a free skill
+        // can be.
+        let cancel = reroll::only_skill_with(pos, pos.acting.slot, prop::CANCELS_MAKES_JUMPING_HARDER).flatten();
+        let cancelled = cancel.is_some() && (0..3).any(|i| free[i] == cancel && selected & (1 << i) != 0);
+        optional_sum(pos, from, to, on(0), on(1), on(2), cancelled)
+    } else {
+        jump_modifier_sum(pos, from, to, on(0), on(1), false, on(2), 0, 0)
+    };
     (p.stats[stat::AG] as i16 + sum).max(2) as i32
+}
+
+/// `find_declared`'s sum (`moves::jump_modifier_sum`, no Consummate Professional, nothing
+/// before it) with Prehensile Tail cancelled only when `cancelled`: the tackle zones
+/// (`max(from, to)`, unless `pogo`), Prehensile Tail (+1 for any number of opposing players
+/// with it and tackle zones next to `from`), Very Long Legs (-1, `vll`), Leap (-1, `leap`) by
+/// the sum and the count.
+fn optional_sum(pos: &Position, from: Coord, to: Coord, pogo: bool, vll: bool, leap: bool, cancelled: bool) -> i16 {
+    let slot = pos.acting.slot;
+    let opp_home = !crate::board::is_home_slot(slot);
+    let mut sum = 0i16;
+    let mut count = 0i16;
+    if !pogo {
+        let n = adjacent_with_tacklezones(pos, opp_home, from).max(adjacent_with_tacklezones(pos, opp_home, to)) as i16;
+        if n > 0 {
+            sum += n;
+            count += 1;
+        }
+    }
+    if !cancelled && tail_next_to(pos, opp_home, from) {
+        sum += 1;
+        count += 1;
+    }
+    if vll {
+        sum -= 1;
+        count += 1;
+    }
+    if leap && (sum > 1 || (sum > 0 && count > 1)) {
+        sum -= 1;
+    }
+    sum
+}
+
+/// A player of the home (or away) team with tackle zones and `makesJumpingHarder` (Prehensile
+/// Tail) next to `coord`.
+fn tail_next_to(pos: &Position, home_team: bool, coord: Coord) -> bool {
+    coord.neighbours().iter().any(|&c| {
+        c.is_on_pitch() && {
+            let s = pos.board.player_at(c);
+            s != NO_SLOT
+                && crate::board::is_home_slot(s) == home_team
+                && pos.board.state(s).is_some_and(|st| st.has_tacklezones())
+                && pos.players[s as usize].has_prop(prop::MAKES_JUMPING_HARDER)
+        }
+    })
 }
 
 /// The jump minimum with every free skill applying (the free modifiers not optional).
@@ -318,8 +375,12 @@ fn leap<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool) -> Fl
             Some(f) => f,
             None => return Flow::Unported,
         };
-        // `find_declared` cancels Prehensile Tail by the skill only when selected: not held.
-        if pos.players[slot as usize].has_prop(prop::CANCELS_MAKES_JUMPING_HARDER) {
+        // `find_declared` cancels Prehensile Tail by the skill only when selected
+        // (`minimum_with`); several skills that cancel it (no bb2025 player: Pogo alone has the
+        // property) are not decided here.
+        let several_cancel = pos.players[slot as usize].has_prop(prop::CANCELS_MAKES_JUMPING_HARDER)
+            && reroll::only_skill_with(pos, slot, prop::CANCELS_MAKES_JUMPING_HARDER).is_none();
+        if several_cancel {
             return Flow::Unported;
         }
         selected = match selected_bits(e, &free) {
@@ -887,6 +948,45 @@ mod tests {
         skills.insert(SkillId::VeryLongLegs);
         c.pos.players[J as usize].set_skills(skills);
         assert_eq!(start(&mut c, &mut entry(), &mut Box::new(Fx::new())), Flow::Unported);
+    }
+
+    /// jump_modifier_selection_service.rs `find_declared` (:89-100,
+    /// `prevents_free_skill_effect(skill_to_cancel_property(makesJumpingHarder))`): with the free
+    /// modifiers optional, Pogo ignores the tackle zones and cancels Prehensile Tail only when
+    /// selected. Two tackle zones on the landing square, a Prehensile Tail next to the start:
+    /// AG3 + 2 + 1 = 6+ without Pogo, 3+ with it (4+ if it did not cancel the tail). A kept 4
+    /// asks for Pogo, which rescues it.
+    #[test]
+    fn pogo_cancels_prehensile_tail_only_when_selected() {
+        let pogo = |dice: &'static [i32]| {
+            let mut c = stalling_jumper(dice, 0);
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::Pogo);
+            c.pos.players[J as usize].set_skills(skills);
+            let mut tail = SkillSet::EMPTY;
+            tail.insert(SkillId::PrehensileTail);
+            c.pos.players[OPP as usize + 2] = PlayerData::new([6, 3, 3, 4, 8], tail, PropSet::EMPTY);
+            c.pos.board.set_coord(OPP + 2, Coord::new(4, 5));
+            c.pos.board.set_state(OPP + 2, PState(STANDING));
+            c
+        };
+        let c = pogo(&[]);
+        assert!(c.pos.players[J as usize].has_prop(prop::CANCELS_MAKES_JUMPING_HARDER));
+        let (from, to) = (Coord::new(5, 5), Coord::new(7, 5));
+        let free = free_skills(&c.pos).unwrap();
+        assert_eq!(free[0], Some(SkillId::Pogo));
+        assert_eq!(minimum_with(&c.pos, from, to, true, &free, 0), 6);
+        assert_eq!(minimum_with(&c.pos, from, to, true, &free, 1), 3);
+        // Not optional: Pogo applies, the tail is cancelled.
+        assert_eq!(minimum_with(&c.pos, from, to, false, &free, 0), 3);
+        assert_eq!(minimum_roll(&c.pos, from, to), 3);
+        let mut c = pogo(&[4]);
+        let mut e = entry();
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!(pending(&e), Some(SkillId::Pogo));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, SkillId::Pogo as i16), &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::Jumped, 1)]);
     }
 
     /// `set_parameter_move_start_accepted`, `set_parameter_goto_label_on_failure_accepted`.

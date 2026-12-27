@@ -19,13 +19,12 @@
 //! Master Assassin (12-26): the armour that held is rolled again into the alternate result,
 //! held the same way (`injury::handle_stab_modified`).
 //!
-//! Unported: a stab `injury::handle_stab_modified` does not hold; an alternate of an earlier
-//! context still held; with NEXT, an attacker with `grantsSppFromSpecialActionsCas`, Toxin
+//! Unported: a stab `injury::handle_stab_modified` does not hold; with NEXT, an attacker with `grantsSppFromSpecialActionsCas`, Toxin
 //! Connoisseur or Master Assassin (m37, class c: Swiftvine Glimmershard, the one bb2025 player
 //! with Furious Outburst, has none of them). A label on success other than DEFENDER_DROPPED or
 //! NEXT (the context's label is the one its kind names, `injury::kind::context_label`), and a
 //! furious stab with an alternate result, are impossible by construction (m37): debug
-//! assertions.
+//! assertions. So is an alternate of an earlier context still held (m37 r5): it is replaced.
 //!
 //! Payload: the label on success, `using_stab` (unset and false are the same word).
 
@@ -81,10 +80,14 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // Toxin Connoisseur's alternate result rides along with the context
     // (`InjuryContext::modified_injury_context`) to `StepHandleDropPlayerContext`, held in
     // `Scalars::modified` (index 0, mode DEFENDER) as the block's is.
+    // (m37 r5, class a) The engine keeps the alternate inside its context, so one context's
+    // alternate never meets another's; the fast core's word is emptied by the context's
+    // consumer (StepHandleDropPlayerContext, or StepSteadyFooting's success) in the sequence
+    // that published it, before any later stab. One still held is a debug assertion and is
+    // replaced (it belongs to no live context).
     if let Some(alt) = alternate {
-        if ctx.pos.g.modified[0] != 0 {
-            return Flow::Unported;
-        }
+        #[cfg(not(test))]
+        debug_assert!(ctx.pos.g.modified[0] == 0, "Stab: an alternate result of an earlier context is still held");
         ctx.pos.g.modified[0] = alt.pack();
     }
     let context = DropCtx {
@@ -300,6 +303,22 @@ mod tests {
         // A team-mate: no modification.
         let (_, _, alt, rolls) = assassin(&[3, 3], 5);
         assert_eq!((alt, rolls), (0, 2));
+        // (m37 r5, class a) A word still held from an earlier context (none can be: its
+        // consumer empties it) is replaced by this stab's alternate.
+        let c = ctx(true);
+        let mut c = Ctx { pos: c.pos, dice: Fixed(&[3, 3, 5, 4, 4, 4], 0), path: Path::EMPTY };
+        c.pos.g.defender = 40;
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Stab);
+        skills.insert(SkillId::MasterAssassin);
+        c.pos.players[3].set_skills(skills);
+        c.pos.players[40].stats[crate::state::stat::AV] = 8;
+        c.pos.g.modified[0] = 12345;
+        let mut e = using();
+        set_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: Label::DEFENDER_DROPPED as i32 });
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Next);
+        let alt = crate::injury::Injury::unpack(c.pos.g.modified[0]).unwrap();
+        assert_eq!((alt.base, alt.kind, alt.attacker), (crate::pstate::KNOCKED_OUT, kind::STAB, 3));
     }
 
     /// The FuriousOutburst sequence's stab (GOTO_LABEL_ON_SUCCESS NEXT, the engine's
