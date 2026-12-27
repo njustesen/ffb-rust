@@ -64,6 +64,11 @@ struct Waits {
     /// and the 45 steps under it.
     move_cur: Entry,
     move_rest: Stack,
+    /// InitMoving of a BlitzMove sequence (the Move sequence without the activation block, the
+    /// foul appearance, the dump-off and the gaze) without a path, gaze victim or start, and the
+    /// steps under it: where a BLITZ_MOVE square without a roll ends.
+    blitz_move_cur: Entry,
+    blitz_move_rest: Stack,
     /// The Select sequence a turn starts with (built with the persistence update) is, entry
     /// for entry, the one above: its InitSelecting and the 18 steps under it. (The parameter
     /// has no payload word.) [`plain_end_turn`] answers only while this holds.
@@ -416,6 +421,7 @@ fn waiting(generate: impl Fn(&mut Fx)) -> (Entry, Stack) {
 /// machine runs (`Machine::apply_generic`). [`mark_holds`] is the check of that claim.
 const MARK_SELECT: u8 = 1;
 const MARK_MOVE: u8 = 2;
+const MARK_BLITZ_MOVE: u8 = 3;
 
 fn waits() -> &'static Waits {
     WAITS.get_or_init(|| {
@@ -427,6 +433,8 @@ fn waits() -> &'static Waits {
                 &seqs::MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE, bloodlust_action: None },
             )
         });
+        let (blitz_move_cur, mut blitz_move_rest) =
+            waiting(|fx| seqs::blitz_move(fx, &seqs::BlitzMoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE }));
         let (turn_cur, turn_rest) =
             waiting(|fx| seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false }));
         let turn_start_is_select = turn_cur == select_cur && turn_rest.entries() == select_rest.entries();
@@ -435,6 +443,7 @@ fn waits() -> &'static Waits {
         let dodge = [canonical_dodge(move_cur, &move_rest, false), canonical_dodge(select_cur, &select_rest, true)];
         select_rest.set_mark(MARK_SELECT);
         move_rest.set_mark(MARK_MOVE);
+        blitz_move_rest.set_mark(MARK_BLITZ_MOVE);
         let turn_tail =
             [[turn_tail_stack(false, false), turn_tail_stack(false, true)], [turn_tail_stack(true, false), turn_tail_stack(true, true)]];
         let pick_me_up = crate::steps::pick_me_up::entry();
@@ -462,7 +471,14 @@ fn waits() -> &'static Waits {
             }
             shape += 1;
         }
-        Waits { select_cur, select_rest, move_cur, move_rest, turn_start_is_select, block, blitz, dodge, pick_me_up, turn_tail, end_cur, ends }
+        Waits {
+            select_cur,
+            select_rest,
+            move_cur,
+            move_rest,
+            blitz_move_cur,
+            blitz_move_rest,
+            turn_start_is_select, block, blitz, dodge, pick_me_up, turn_tail, end_cur, ends }
     })
 }
 
@@ -490,6 +506,7 @@ pub fn mark_holds(m: &Machine<Action>) -> bool {
         0 => true,
         MARK_SELECT => m.stack.entries() == w.select_rest.entries(),
         MARK_MOVE => m.stack.entries() == w.move_rest.entries(),
+        MARK_BLITZ_MOVE => m.stack.entries() == w.blitz_move_rest.entries(),
         _ => false,
     }
 }
@@ -658,11 +675,49 @@ const PLAIN_FLAGS: u32 = ap::GOES_FOR_IT | ap::TOOK_SQUARE | ap::HAS_MOVED | ap:
 /// reads them in JumpUp and StandUp, which pass for a mover that has moved.
 const MOVING_FLAGS: u32 = PLAIN_FLAGS | ap::STANDING_UP | ap::WAS_PRONE;
 
+/// The actions with a move part whose plain square [`plain_step`] makes besides MOVE:
+/// BLITZ_MOVE (the BlitzMove sequence; InitMoving commits the target selection and uses the
+/// blitz of the turn) and the moves of a hand-over, a pass, a foul and a team-mate throw or kick
+/// (the Move sequence; InitMoving uses the turn's action of that kind, [`move_part_marks`]).
+/// The gaze, the punt, Secure the Ball and the special blitzes are left to the machine.
+#[inline]
+fn move_part(a: PlayerAction) -> bool {
+    matches!(
+        a,
+        PlayerAction::BlitzMove
+            | PlayerAction::HandOverMove
+            | PlayerAction::PassMove
+            | PlayerAction::FoulMove
+            | PlayerAction::ThrowTeamMateMove
+            | PlayerAction::KickTeamMateMove
+    )
+}
+
+/// InitMoving's marks of the turn for the action of a square taken (`init_moving::start`).
+#[inline]
+fn move_part_marks(pos: &mut Position, slot: Slot) {
+    pos.commit_target();
+    match pos.acting.action {
+        Some(PlayerAction::BlitzMove) => pos.set_blitz_used(true),
+        Some(PlayerAction::FoulMove) => {
+            if !pos.players[slot as usize].has_prop(prop::ALLOWS_ADDITIONAL_FOUL) {
+                pos.active_turn().set_flag(td::FOUL_USED, true);
+            }
+        }
+        Some(PlayerAction::HandOverMove) => pos.active_turn().set_flag(td::HAND_OVER_USED, true),
+        Some(PlayerAction::PassMove) => pos.active_turn().set_flag(td::PASS_USED, true),
+        Some(PlayerAction::ThrowTeamMateMove) => pos.active_turn().set_flag(td::TTM_USED, true),
+        Some(PlayerAction::KickTeamMateMove) => pos.active_turn().set_flag(td::KTM_USED, true),
+        _ => {}
+    }
+}
+
 /// The acting player of a plain MOVE in a regular turn, or `None`. Excluded here:
 ///
-/// - no acting player, any action but MOVE, any flag outside [`PLAIN_FLAGS`];
-/// - a target selection (blitz, gaze), a defender or a last defender (Foul Appearance,
-///   Trickster, Dump-Off and Tentacles read them);
+/// - no acting player, any action but MOVE (for a square, `NO_END`: also the [`move_part`]
+///   actions), any flag outside [`PLAIN_FLAGS`];
+/// - a target selection (blitz, gaze; for a BLITZ_MOVE square: none), a defender or a last
+///   defender (Foul Appearance, Trickster, Dump-Off and Tentacles read them);
 /// - every turn mode but REGULAR, a finished game, an enforced timeout;
 /// - a mover with a negatrait the activation rolls for (Animal Savagery, Bone Head, Really
 ///   Stupid, Take Root, Unchannelled Fury, Blood Lust), one that moves randomly or rushes after
@@ -691,9 +746,13 @@ fn plain_mover(pos: &Position, flags: u32, end: u8) -> Result<(Slot, Option<Skil
     // InitMoving's end of an action and EndMoving's first branch ask no action.)
     let blitz_end = (end == END_COMMAND && matches!(action, Some(PlayerAction::Blitz | PlayerAction::BlitzMove)))
         || (end == END_TAIL && matches!(action, Some(PlayerAction::Blitz | PlayerAction::BlitzMove | PlayerAction::Block)));
-    if action != Some(PlayerAction::Move) && !blitz_end {
+    // A square of the move part of another action ([`move_part`]): BLITZ_MOVE (with its target
+    // selection) over the BlitzMove sequence, the others over the Move sequence.
+    let part = end == NO_END && action.is_some_and(move_part);
+    if action != Some(PlayerAction::Move) && !blitz_end && !part {
         return Err(Miss::NotMoveAction);
     }
+    let blitz_move = part && action == Some(PlayerAction::BlitzMove);
     let blitz_end = blitz_end || end == END_TAIL;
     let flags = match end {
         END_TAIL => flags | ap::HAS_BLOCKED | ap::HAS_TRIGGERED_EFFECT,
@@ -703,7 +762,7 @@ fn plain_mover(pos: &Position, flags: u32, end: u8) -> Result<(Slot, Option<Skil
     if pos.acting.flags & !flags != 0 {
         return Err(Miss::ActingFlags);
     }
-    if pos.target.is_some() && !blitz_end {
+    if pos.target.is_some() != blitz_move && !blitz_end {
         return Err(Miss::TargetSelection);
     }
     if (pos.g.defender != NO_SLOT || pos.g.last_defender != NO_SLOT) && !blitz_end {
@@ -802,6 +861,12 @@ fn end_action(pos: &mut Position) {
 /// and dice are put back as they were.
 #[inline]
 fn plain_route<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w: &Waits, at_select: bool) -> Result<Halt, Miss> {
+    // InitSelecting dispatches MOVE for a MOVE command whatever the action was (a blitzer's
+    // squares there are BLITZ_MOVE commands): the move parts of other actions only at
+    // InitMoving.
+    if at_select && ctx.pos.acting.action != Some(PlayerAction::Move) && ctx.pos.acting.slot != NO_SLOT {
+        return Err(Miss::NotMoveAction);
+    }
     if a.path.len() <= 1 {
         return plain_square(m, ctx, a, w, at_select);
     }
@@ -834,7 +899,7 @@ fn plain_route<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w
         let why = match plain_square(m, ctx, &cur, w, first && at_select) {
             // The last square.
             Ok(h) if ctx.path.is_empty() => return Ok(h),
-            Ok(_) if m.current() == Some(&w.move_cur) => {
+            Ok(_) if m.current() == Some(&w.move_cur) || m.current() == Some(&w.blitz_move_cur) => {
                 cur.path = ctx.path;
                 first = false;
                 continue;
@@ -885,6 +950,10 @@ fn plain_square<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, 
     // made first, the square is judged on what it leaves, and a square that is not plain
     // takes it back.
     let p = &pos.players[slot as usize];
+    // (A target selection notes the state from before the stand-up: left to the machine.)
+    if pos.target.is_some() {
+        return Err(Miss::TargetSelection);
+    }
     if pos.ma(slot) < MINIMUM_MOVE_TO_STAND_UP && !p.has_prop(prop::CAN_STAND_UP_FOR_FREE) {
         return Err(Miss::StandUpRoll);
     }
@@ -925,6 +994,15 @@ fn plain_step<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w:
     // further move is always possible (the rushes are left), so the command ends at the next
     // InitMoving.
     let activated = state.recover_tacklezones().change_eye_gouged(false);
+    // A BLITZ_MOVE square given to InitMoving runs the BlitzMove sequence, which has no
+    // activation block: taken only when that block would change nothing (no roll, the state
+    // as InitActivation leaves it).
+    let blitz = pos.acting.action == Some(PlayerAction::BlitzMove);
+    // (The two InitMoving entries may be equal: the stack tells the sequences apart.)
+    let blitz_seq = blitz && m.current() == Some(&w.blitz_move_cur) && is_constant(&m.stack, &w.blitz_move_rest);
+    if blitz_seq && (roll.is_some() || activated != state) {
+        return Err(Miss::Negatrait);
+    }
     if state.is_pinned() {
         return Err(Miss::Pinned);
     }
@@ -991,7 +1069,8 @@ fn plain_step<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w:
                 // leaves the command to the machine with the sequence put back.
                 let at_select = m.current().is_some_and(|e| e.step == StepId::InitSelecting);
                 let c = &w.dodge[at_select as usize];
-                let asks = failed_dodge_asks(pos, c);
+                // (Only for MOVE: the prompt's stack is the Move sequence's of a MOVE.)
+                let asks = pos.acting.action == Some(PlayerAction::Move) && failed_dodge_asks(pos, c);
                 if !asks || !dodge_prompt_stack(&mut m.stack, c, from, to, slot, rolled) {
                     if asks {
                         m.stack.copy_from(if at_select { &w.select_rest } else { &w.move_rest });
@@ -1021,11 +1100,20 @@ fn plain_step<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w:
     pos.acting.set_flag(ap::HAS_MOVED, true);
     pos.acting.set_flag(ap::TOOK_SQUARE, true);
     pos.active_turn().set_flag(td::TURN_STARTED, true);
+    if pos.acting.action != Some(PlayerAction::Move) {
+        move_part_marks(pos, slot);
+    }
     pos.g.concession_possible = false;
     let mut rest = a.path;
     rest.pop_front();
     ctx.path = rest;
-    // InitActivation.
+    // InitActivation (for the BlitzMove sequence the state is this already, see above): a
+    // target selection notes the state before it.
+    if !blitz_seq {
+        if let Some(t) = pos.target.as_mut() {
+            t.old_state = Some(state);
+        }
+    }
     pos.board.set_state(slot, activated);
     // Move.
     pos.acting.current_move += 1;
@@ -1066,8 +1154,14 @@ fn plain_step<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w:
         m.wait_at(e);
         return Ok(Halt::Decision);
     }
-    set_constant(&mut m.stack, &w.move_rest);
-    m.wait_at(w.move_cur);
+    // EndMoving: the BlitzMove sequence for BLITZ_MOVE, else the Move sequence.
+    if blitz {
+        set_constant(&mut m.stack, &w.blitz_move_rest);
+        m.wait_at(w.blitz_move_cur);
+    } else {
+        set_constant(&mut m.stack, &w.move_rest);
+        m.wait_at(w.move_cur);
+    }
     Ok(Halt::Decision)
 }
 
@@ -1868,7 +1962,9 @@ pub fn fast_or_why<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Actio
     }
     let Some(&cur) = m.current() else { return Err(Miss::NotWaiting) };
     let w = waits();
-    if cur == w.move_cur {
+    // (The two InitMoving entries may be equal: the stack tells the sequences apart.)
+    let blitz_wait = cur == w.blitz_move_cur && is_constant(&m.stack, &w.blitz_move_rest);
+    if cur == w.move_cur && !blitz_wait {
         if a.kind != act::MOVE && a.kind != act::END_PLAYER_ACTION {
             return Err(Miss::Command);
         }
@@ -1880,6 +1976,15 @@ pub fn fast_or_why<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Actio
         } else {
             plain_end(m, ctx, w)
         }
+    } else if cur == w.blitz_move_cur {
+        // A blitzer's InitMoving: his squares (the end of his action is the machine's).
+        if a.kind != act::MOVE {
+            return Err(Miss::Command);
+        }
+        if !blitz_wait {
+            return Err(Miss::Stack);
+        }
+        plain_route(m, ctx, a, w, false)
     } else if cur == w.select_cur {
         if a.kind == act::END_PLAYER_ACTION {
             return Err(Miss::Command);
@@ -2489,11 +2594,44 @@ mod tests {
         // Routes of several squares the fast path made: [stopped at a dodge dialog, whole], and
         // their squares.
         let (mut routes, mut route_squares) = ([0u32; 2], 0u32);
-        for i in 0..120_000u32 {
-            let pos = position(&mut r);
+        // The move parts of other actions (a stream of their own, so the cases above stay as
+        // they were): [made by a fast path per move_part action, BLITZ_MOVE at the BlitzMove
+        // sequence's InitMoving].
+        let mut r2 = Rng(0x2545_F491_4F6C_DD1D);
+        let (mut parts, mut blitz_seq_hits) = ([0u32; 6], 0u32);
+        const PARTS: [PlayerAction; 6] = [
+            PlayerAction::BlitzMove,
+            PlayerAction::HandOverMove,
+            PlayerAction::PassMove,
+            PlayerAction::FoulMove,
+            PlayerAction::ThrowTeamMateMove,
+            PlayerAction::KickTeamMateMove,
+        ];
+        // (One case in four of a MOVE becomes a move part: 160,000 cases keep the MOVE cases
+        // of the 120,000 before.)
+        for i in 0..160_000u32 {
+            let mut pos = position(&mut r);
+            let part = if pos.acting.action == Some(PlayerAction::Move) && r2.below(4) == 0 {
+                let k = r2.below(PARTS.len() as u64) as usize;
+                pos.acting.action = Some(PARTS[k]);
+                if k == 0 && r2.below(8) != 0 {
+                    let selected = if r2.below(4) == 0 { NO_SLOT } else { r2.below(SLOTS as u64) as Slot };
+                    pos.target = Some(TargetSel { status: ts::SELECTED, selected, committed: r2.below(2) == 0, ..TargetSel::NEW });
+                }
+                Some(k)
+            } else {
+                None
+            };
             let a = command(&mut r, &pos);
             let at_select = if a.kind == act::ACTIVATE { r.below(8) != 0 } else { r.below(2) == 0 };
-            let (cur, rest) = if at_select { (w.select_cur, w.select_rest) } else { (w.move_cur, w.move_rest) };
+            let blitz_wait = !at_select && part == Some(0) && r2.below(4) != 0;
+            let (cur, rest) = if at_select {
+                (w.select_cur, w.select_rest)
+            } else if blitz_wait {
+                (w.blitz_move_cur, w.blitz_move_rest)
+            } else {
+                (w.move_cur, w.move_rest)
+            };
             let mut m0: Machine<Action> = Machine::at_decision(rest, cur);
             // Sometimes not the bare sequence: a step below it, or a payload that differs.
             // Sometimes the bare sequence without its mark (pushed entry by entry), and once
@@ -2539,6 +2677,10 @@ mod tests {
                 Some(h) => {
                     by_mark += marked as u32;
                     by_compare += !marked as u32;
+                    if let Some(k) = part {
+                        parts[k] += 1;
+                        blitz_seq_hits += blitz_wait as u32;
+                    }
                     let mut gm = m0;
                     let mut gc = Ctx { pos: ctx0.pos, dice: ctx0.dice, path: ctx0.path };
                     let want = gm.apply_generic::<R>(&mut gc, a, &mut fx);
@@ -2654,6 +2796,8 @@ mod tests {
         assert!(misses[Miss::DodgeFailed as usize] > 50 && misses[Miss::DodgeNeighbour as usize] > 20, "{misses:?}");
         println!("FASTPATH random routes of several squares [to a dodge dialog, whole]: {routes:?}, {route_squares} squares");
         assert!(routes[1] > 100 && route_squares > 300, "{routes:?} {route_squares}");
+        println!("FASTPATH random move parts by a fast path [BLITZ_MOVE, HAND_OVER_MOVE, PASS_MOVE, FOUL_MOVE, TTM_MOVE, KTM_MOVE]: {parts:?}, BLITZ_MOVE at the BlitzMove sequence {blitz_seq_hits}");
+        assert!(parts.iter().all(|k| *k > 30) && blitz_seq_hits > 30, "{parts:?} {blitz_seq_hits}");
     }
 
     /// The failed dodge of a plain square with its re-roll dialog: random movers next to an
@@ -2681,7 +2825,7 @@ mod tests {
         let (mut by_roll, mut after_negatrait, mut carried, mut mascot, mut edge, mut stood) = ([0u32; 6], 0u32, 0u32, 0u32, 0u32, 0u32);
         // Failed dodges left to the machine: all, of a mover with a skill that re-rolls the
         // dodge, with nothing to re-roll with.
-        let mut left = [0u32; 4];
+        let mut left = [0u32; 5];
         let mut answers = [0u32; 2];
         // Dialogs with squares of a route still in the path: [made by the fast path (none: the
         // stack under MoveDodge counts the squares left), routes left to the machine].
@@ -2756,7 +2900,11 @@ mod tests {
                         left[1] += own as u32;
                         left[2] += (!own && choice == crate::reroll::Choice::None) as u32;
                         left[3] += (!own && choice == crate::reroll::Choice::Unknown) as u32;
-                        assert!(own || !matches!(choice, crate::reroll::Choice::Asked(_)), "case {i}: a dialog left to the machine");
+                        // (The dialog of another action's move part is the machine's.)
+                        let moving = ctx0.pos.acting.action == Some(PlayerAction::Move);
+                        let asked = matches!(choice, crate::reroll::Choice::Asked(_));
+                        left[4] += (!own && !moving && asked) as u32;
+                        assert!(own || !moving || !asked, "case {i}: a dialog left to the machine");
                     }
                 }
                 Ok(h) => {
@@ -2773,7 +2921,18 @@ mod tests {
                         m.stack.entries(),
                         gm.stack.entries()
                     );
-                    assert!(same_position(&c.pos, &gc.pos), "case {i}: position\n fast {:?} {:?}\n want {:?} {:?}", c.pos.acting, c.pos.g, gc.pos.acting, gc.pos.g);
+                    assert!(
+                        same_position(&c.pos, &gc.pos),
+                        "case {i}: position\n fast {:?} {:?} {:?} {:?}\n want {:?} {:?} {:?} {:?}",
+                        c.pos.acting,
+                        c.pos.target,
+                        c.pos.turn,
+                        c.pos.move_squares.as_slice(),
+                        gc.pos.acting,
+                        gc.pos.target,
+                        gc.pos.turn,
+                        gc.pos.move_squares.as_slice()
+                    );
                     assert!(c.path == gc.path && c.dice == gc.dice, "case {i}: path or dice");
                     let e = *m.current().unwrap();
                     if e.step != StepId::MoveDodge {
@@ -2808,15 +2967,15 @@ mod tests {
             "FASTPATH failed dodges positions={n} fast={hits} prompts [InitMoving, InitSelecting]={prompts:?} | by failed roll [-, 1..5] {by_roll:?}, after a \
              negatrait roll {after_negatrait}, ball carried {carried}, no team re-roll (mascot or a listed skill) {mascot}, at the pitch's edge {edge}, \
              of a mover who stood up {stood} | answers [declined, used] {answers:?} | failed dodges left to the machine {} (own dodge re-roll {}, \
-             nothing to offer {}, a dialog the re-roll rules do not decide {})",
-            left[0], left[1], left[2], left[3]
+             nothing to offer {}, a dialog the re-roll rules do not decide {}, the dialog of another action's move part {})",
+            left[0], left[1], left[2], left[3], left[4]
         );
-        assert_eq!(left[0], left[1] + left[2] + left[3]);
+        assert_eq!(left[0], left[1] + left[2] + left[3] + left[4]);
         assert!(prompts.iter().all(|p| *p > 200), "{prompts:?}");
         assert!(by_roll[1..=3].iter().all(|k| *k > 50) && by_roll[4] > 10, "{by_roll:?}");
         assert!(after_negatrait > 5 && carried > 30 && mascot > 10 && edge > 30 && stood > 10, "{after_negatrait} {carried} {mascot} {edge} {stood}");
         assert!(answers.iter().all(|k| *k > 100), "{answers:?}");
-        assert!(left.iter().all(|k| *k > 50), "{left:?}");
+        assert!(left[..4].iter().all(|k| *k > 50), "{left:?}");
         println!("FASTPATH failed dodges: routes [with a dialog by the fast path, left to the machine]: {route_prompts:?}");
         assert!(route_prompts[0] == 0 && route_prompts[1] > 30, "{route_prompts:?}");
     }
