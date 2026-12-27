@@ -57,6 +57,11 @@ pub(crate) struct View {
     /// error of its conversion. The engine keeps a dialog until another replaces it or a step
     /// hides it, so it may be one an earlier wait showed. `runner::dialog_loads` reads it.
     pub dialog: Result<Option<Value>, String>,
+    /// The engine's prompt at the decision (`GameState::current_prompt` as its serde JSON),
+    /// `None` without one; the error of its conversion (m33). Unlike the dialog it is the
+    /// decision's own: the engine sets it at every wait (`runner::prompt_loads` reads it: the
+    /// BlockRoll prompt halves, who chooses the die).
+    pub prompt: Result<Option<Value>, String>,
 }
 
 /// The engine facts of a view before the stack is converted.
@@ -73,6 +78,8 @@ pub(crate) struct Facts {
     pub inducements: bool,
     /// [`View::dialog`].
     pub dialog: Result<Option<Value>, String>,
+    /// [`View::prompt`].
+    pub prompt: Result<Option<Value>, String>,
 }
 
 impl View {
@@ -85,6 +92,7 @@ impl View {
             dodge_block: f.dodge_block,
             inducements: f.inducements,
             dialog: f.dialog,
+            prompt: f.prompt,
         }
     }
 
@@ -119,7 +127,13 @@ pub(crate) fn facts(g: &GameState, map: &SlotMap, raw: Option<&mut Option<RawSta
         inducements: !g.game().turn_data_home.inducement_set.get_inducements().is_empty()
             || !g.game().turn_data_away.inducement_set.get_inducements().is_empty(),
         dialog: g.game().dialog_parameter.as_ref().map(|d| d.to_json_value(g.game().rules)).transpose(),
+        prompt: prompt_json(g),
     }
+}
+
+/// [`View::prompt`] of a running engine.
+pub(crate) fn prompt_json(g: &GameState) -> Result<Option<Value>, String> {
+    g.current_prompt().map(|p| serde_json::to_value(p).map_err(|e| format!("prompt JSON: {e}"))).transpose()
 }
 
 pub(crate) fn collections_seed(g: &GameState) -> Result<u64, String> {

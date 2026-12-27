@@ -14,11 +14,12 @@
 //!    does not work (`reroll::use_team`, with its Loner roll), is the fall without a new die.
 //! 4. The roll: one **D6**; anything but a 1 escapes (the player stays on the trap door, the
 //!    next step). A failed re-roll falls.
-//! 5. A failed first roll: the offer of `ask_for_reroll_if_available_for` for the player, as
-//!    `StepGettingEven` asks it ([`reroll::other_offer`]: a team re-roll or the Team Mascot,
-//!    only listed for a player of the re-roll team; Pro of the acting player): the step records
-//!    TRAP_DOOR and the source "TRR" and waits (an accept that names the mascot rolls it in
-//!    `reroll::use_team`). No offer: the fall.
+//! 5. A failed first roll: the offer of `ask_for_reroll_if_available_for` for the player
+//!    ([`reroll::other_offer`]: his unused single-die re-roll skill, Halfling Luck, which always
+//!    raises the bb2025 offer; a team re-roll or the Team Mascot, only listed for a player of the
+//!    re-roll team; Pro of the acting player): the step records TRAP_DOOR and the source "TRR"
+//!    and waits (an accept that names the mascot or the skill spends it in `reroll::use_team`).
+//!    No offer: the fall.
 //! 6. The fall (`trap_door_triggered`): `InjuryTypeTrapDoorFall` (no attacker), or
 //!    `InjuryTypeTrapDoorFallForSpp` with the acting player as the attacker when the player
 //!    was pushed (PLAYER_WAS_PUSHED) and the acting player's team has the Fan Interaction
@@ -28,8 +29,8 @@
 //!    none when THROWN_PLAYER_HAS_BALL was given; the player leaves the pitch (the ball stays
 //!    on the square). The next step.
 //!
-//! Unported: the two entering players that cannot be ordered, a single-die re-roll skill of
-//! the player, a Pro `reroll::pro_available` does not decide, a turn mode
+//! Unported: the two entering players that cannot be ordered, a Pro
+//! `reroll::pro_available` does not decide, a turn mode
 //! `reroll` does not decide, a recorded source that is not the team re-roll, a use
 //! `reroll::use_team` does not decide, a fall `handle_trap_door` does not hold, any command but
 //! the two bare re-roll answers.
@@ -520,6 +521,50 @@ mod tests {
             assert_eq!((c.dice.1, c.pos.board.coord(P1) == DOOR), (rolls.len(), escapes), "{n:#x}");
             assert_eq!(c.pos.turn[0].inducements & ind::MASCOT == 0, spent);
         }
+    }
+
+    /// util_server_re_roll.rs `re_roll_offer` :915-977 (bb2025): an unused single-die re-roll
+    /// skill of the fallen player raises `ReRollOffer { source: "TRR", re_roll_skill: Some(..),
+    /// team_re_roll_option: true }` with no team re-roll and for a player of either team; the
+    /// step stashes "TRR" (step_trap_door.rs :152-171). `UseSkillReRoll` names the skill: it is
+    /// spent and the roll made again (forced3 seed 48138: Puggy Baconbreath's Halfling Luck); a
+    /// bare accept is the team re-roll, of which there is none: the fall without a die. A used
+    /// skill raises nothing.
+    #[test]
+    fn a_single_die_skill_raises_the_offer() {
+        use crate::enums::SkillId;
+        use crate::reroll::named;
+        let mut luck = crate::state::SkillSet::EMPTY;
+        luck.insert(SkillId::HalflingLuck);
+        let offered = |slot: Slot, rolls: &'static [i32]| {
+            let mut c = game(rolls);
+            place(&mut c, slot, DOOR);
+            c.pos.players[slot as usize].set_skills(luck);
+            let mut e = entering(&[slot]);
+            assert_eq!(run(&mut c, &mut e), (Flow::Continue, vec![]));
+            assert_eq!(reroll::action_of(e.p[FLAGS], RR_SHIFT), TRAP_DOOR);
+            assert_eq!(reroll::source_of(e.p[FLAGS], RR_SHIFT), source::TEAM);
+            (c, e)
+        };
+        for slot in [P1, AWAY] {
+            let (mut c, mut e) = offered(slot, &[1, 4]);
+            c.pos.g.named_re_roll = named::skill(SkillId::HalflingLuck);
+            assert_eq!(answer(&mut c, &mut e, true), (Flow::Next, vec![]));
+            assert_eq!((c.dice.1, c.pos.board.coord(slot)), (2, DOOR));
+            assert!(c.pos.used[slot as usize].has(SkillId::HalflingLuck));
+            // Bare: no team re-roll, the fall without a new die.
+            let (mut c, mut e) = offered(slot, &[1, 2, 2]);
+            let (flow, out) = answer(&mut c, &mut e, true);
+            assert_eq!((flow, out[0].0, c.dice.1, c.pos.board.coord(slot)), (Flow::Next, ParamKey::InjuryResult, 3, Coord::NONE));
+            assert!(!c.pos.used[slot as usize].has(SkillId::HalflingLuck));
+        }
+        // Used this period: no offer, the fall.
+        let mut c = game(&[1, 2, 2]);
+        place(&mut c, AWAY, DOOR);
+        c.pos.players[AWAY as usize].set_skills(luck);
+        c.pos.used[AWAY as usize].insert(SkillId::HalflingLuck);
+        let (flow, out) = run(&mut c, &mut entering(&[AWAY]));
+        assert_eq!((flow, out[0].0), (Flow::Next, ParamKey::InjuryResult));
     }
 
     /// The parameters are stored and consumed as in the engine: PLAYER_ENTERING_SQUARE (the

@@ -63,8 +63,8 @@
 //! the default" bit, next to the two poisoned flags the engine's JSON does not write.
 //!
 //! The engine keeps the two results of the choice prompt outside its JSON
-//! (`apothecary_choice_pending`), so [`ST_NEW`] cannot be loaded from an engine stack or
-//! compared with one.
+//! (`apothecary_choice_pending`); its open dialog (DialogApothecaryChoiceParameter) shows the
+//! second result as `playerStateNew`, from which the bridge loads [`ST_NEW`] (m33).
 
 use crate::board::{is_home_slot, Slot, NO_SLOT, TEAM_SLOTS};
 use crate::dice::{Dice, RollKind};
@@ -184,7 +184,7 @@ fn set_status(e: &mut Entry, s: i16) {
 }
 
 /// The second casualty result as the state word holds it, and back.
-const fn new_code(base: u32) -> i16 {
+pub const fn new_code(base: u32) -> i16 {
     match base {
         SERIOUS_INJURY => 1,
         RIP => 2,

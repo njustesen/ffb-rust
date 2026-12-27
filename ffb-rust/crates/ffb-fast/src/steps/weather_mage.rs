@@ -11,9 +11,12 @@
 //!
 //! Not carried: the roll and result reports, the dialogs.
 //!
-//! Payload: [`SUM`], the rolled sum (2..12), for the legal list only (the dialog offers the
-//! weathers of the sum and its ±2 neighbours). The engine step has no fields: a stack converted
-//! from the engine holds 0 there (sum unknown), and the differential's comparison masks the word.
+//! Payload: [`SUM`], the rolled sum as the engine's dialog shows it ([`kept_sum`]: 2..12, the
+//! sums 6, 7 and 8 of the one-option information dialog kept as 7), for the legal list (the
+//! dialog offers the weathers of the sum and its ±2 neighbours). The engine step has no fields:
+//! the bridge loads the word from the engine's open dialog (m33: the `weatherOptions` of the
+//! weather dialog name the sum, the information dialog the one-option class), and the
+//! differential compares it.
 
 use crate::dice::{Dice, RollKind};
 use crate::enums::Weather;
@@ -26,8 +29,47 @@ use crate::enums::StepId;
 
 pub const FIELDS: &[Field] = &[];
 
-/// The rolled sum (2..12); 0 = not known (a stack converted from the engine).
+/// The rolled sum ([`kept_sum`]); 0 = not known.
 pub const SUM: usize = 0;
+
+/// The sum as the step keeps it: the sums with one option (6, 7, 8: Nice alone, the information
+/// dialog, which does not tell them apart) as 7, every other sum as it is.
+pub const fn kept_sum(sum: i32) -> i16 {
+    if 6 <= sum && sum <= 8 {
+        7
+    } else {
+        sum as i16
+    }
+}
+
+/// "Not offered" in [`weather_options`].
+pub const NOT_OFFERED: i8 = i8::MIN;
+
+/// The weather dialog's `weatherOptions` of a sum (`execute_step`): per weather (by `Weather`
+/// index) the first modifier that gives it (0, +1, -1, +2, -2), [`NOT_OFFERED`] for none.
+pub fn weather_options(sum: i32) -> [i8; Weather::COUNT] {
+    let mut out = [NOT_OFFERED; Weather::COUNT];
+    for modifier in [0i8, 1, -1, 2, -2] {
+        let w = for_roll((sum + modifier as i32).clamp(2, 12)) as usize;
+        if out[w] == NOT_OFFERED {
+            out[w] = modifier;
+        }
+    }
+    out
+}
+
+/// The sum whose weather dialog shows `options` ([`weather_options`]); `None` for none (no
+/// two sums of more than one option show the same map).
+pub fn sum_of_options(shown: &[i8; Weather::COUNT]) -> Option<i16> {
+    let mut sum = 2;
+    while sum <= 12 {
+        if options(sum).0 > 1 && weather_options(sum) == *shown {
+            return Some(sum as i16);
+        }
+        sum += 1;
+    }
+    None
+}
 
 /// The weathers the dialog offers for the sum in `e` (bit per `Weather`), and their count;
 /// `None` when the sum is not known.
@@ -91,7 +133,7 @@ pub fn options(sum: i32) -> (usize, Weather) {
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     use_mage(&mut ctx.pos);
     let sum = ctx.dice.d6(RollKind::Weather) + ctx.dice.d6(RollKind::Weather);
-    e.p[SUM] = sum as i16;
+    e.p[SUM] = kept_sum(sum);
     let (n, first) = options(sum);
     if n == 1 {
         // `replace_weather_with_report` when it differs (WEATHER_MAGE_STAYS: set directly).
@@ -166,13 +208,38 @@ mod tests {
             assert_eq!((c.dice.calls, c.pos.turn[0].inducements & ind::WEATHER), (2, 0));
             // The sum is kept for the list: the dialog's weathers, as many as the options.
             let (set, n) = offered(&e).unwrap();
-            assert_eq!((e.p[SUM] as i32, n, set.count_ones() as usize), (sum, options(sum).0, options(sum).0));
+            assert_eq!((e.p[SUM], n, set.count_ones() as usize), (kept_sum(sum), options(sum).0, options(sum).0));
+            // The loader's way back from the dialog: the weather dialog's map names the sum.
+            if options(sum).0 > 1 {
+                assert_eq!(sum_of_options(&weather_options(sum)), Some(sum as i16));
+            }
             assert_ne!(set & 1 << options(sum).1 as u8, 0);
             let single = options(sum).0 == 1;
             assert_eq!(c.pos.g.weather, if single { Weather::Nice } else { Weather::Blizzard }, "{seed}");
             seen[single as usize] = true;
         }
         assert_eq!(seen, [true, true]);
+    }
+
+    /// The loader's maps (m33): each sum of several options shows its own `weatherOptions`
+    /// (the engine's: the base weather at 0, then +1, -1, +2, -2, the first of each kept), and
+    /// the kept sum of the one-option sums offers what the rolled sum offers.
+    #[test]
+    fn the_dialog_names_the_kept_sum() {
+        for sum in 2..=12 {
+            let e = Entry::new(StepId::WeatherMage).with(SUM, kept_sum(sum));
+            let rolled = Entry::new(StepId::WeatherMage).with(SUM, sum as i16);
+            assert_eq!(offered(&e), offered(&rolled), "{sum}");
+            let back = sum_of_options(&weather_options(sum));
+            assert_eq!(back, (options(sum).0 > 1).then_some(sum as i16), "{sum}");
+        }
+        let mut two = [NOT_OFFERED; Weather::COUNT];
+        two[Weather::SwelteringHeat as usize] = 0;
+        two[Weather::VerySunny as usize] = 1;
+        two[Weather::Nice as usize] = 2;
+        assert_eq!(sum_of_options(&two), Some(2));
+        two[Weather::Nice as usize] = 1;
+        assert_eq!(sum_of_options(&two), None);
     }
 
     /// `handle_select_weather_sets_field_model_weather`, `handle_acknowledge_returns_next`,

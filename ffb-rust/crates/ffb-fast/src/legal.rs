@@ -840,9 +840,14 @@ impl<D: Dice + Clone> Lister<'_, D> {
         // (his single-die skill, Halfling Luck: star slice, 7 misses at 12-27).
         let mut seen = SkillSet([0; 4]);
         let [a, d, t] = self.about();
+        // At a trap door the player who fell, who need be none of the three (his single-die
+        // skill raises the offer, m33).
         let catcher = match self.m.current() {
             Some(e) if self.step == StepId::CatchScatterThrowIn && e.p[crate::steps::catch_scatter_throw_in::CATCHER] > 0 => {
                 (e.p[crate::steps::catch_scatter_throw_in::CATCHER] - 1) as Slot
+            }
+            Some(e) if self.step == StepId::TrapDoor && e.p[crate::steps::trap_door::PLAYER] & crate::steps::trap_door::PLAYER_MASK > 0 => {
+                ((e.p[crate::steps::trap_door::PLAYER] & crate::steps::trap_door::PLAYER_MASK) - 1) as Slot
             }
             _ => NO_SLOT,
         };
@@ -2132,8 +2137,14 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             }
         }
         StepId::BlockRoll => {
+            // With a negative dice count and the bit clear the wait is the attacker's re-roll
+            // prompt (the team or the skill half, m33: the decline leads to the defender's die,
+            // `block_roll::declined_half`): the re-roll answers only, the die is the defender's.
+            let own_die = e.p[crate::steps::block_roll::NR_OF_DICE] >= 0;
             for i in 0..3 {
-                l.try_kind(act::BLOCK_CHOICE, i, 0);
+                if own_die {
+                    l.try_kind(act::BLOCK_CHOICE, i, 0);
+                }
                 l.try_kind(act::USE_PRO_BLOCK, i, 0);
             }
             l.try_kind(act::USE_BRAWLER, 0, 0);

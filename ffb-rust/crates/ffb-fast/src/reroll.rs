@@ -610,9 +610,15 @@ pub fn other_choice(pos: &Position, slot: Slot) -> Choice {
 ///
 /// This is the engine's `re_roll_offer` path, not the modifier-choice dialog of
 /// [`other_choice`]: a usable-every-turn single-die skill does not drop the team properties here,
-/// and the dialog's skill decides the answers, so it stays a separate function.
+/// so it stays a separate function.
 ///
-/// 1. an unused single-die skill of `slot`: [`Offer::Unknown`] (the dialog's skill is not held);
+/// 1. an unused single-die skill of `slot` (his own used set, as `re_roll_offer` reads it):
+///    [`Offer::Asked`]. bb2025 raises `ReRollOffer { source: "TRR", re_roll_skill: the skill,
+///    team_re_roll_option: true }` whatever the team re-roll and the turn mode (the skill branch
+///    comes before both). The step records "TRR"; the answers need no more: an accept that
+///    names the skill (`UseSkillReRoll`) spends it in [`use_team`] (the command's source first),
+///    a bare accept is the team re-roll as with any "TRR" (m33, forced3 seed 48138: Puggy
+///    Baconbreath's Halfling Luck on a trap door);
 /// 2. the team re-roll or the Team Mascot, listed for a player of the re-roll team only
 ///    ([`team_offer_any`]). The mascot raises the offer as the team re-roll does, recorded
 ///    "TRR": an accept that names the mascot spends it in [`use_team`] (the command's source
@@ -623,7 +629,7 @@ pub fn other_offer(pos: &Position, slot: Slot) -> Offer {
         return Offer::Unknown;
     }
     if has_unused_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
-        return Offer::Unknown;
+        return Offer::Asked;
     }
     let pro = if pos.is_active_team(slot) && pos.acting.slot == slot { pro_available(pos, slot) } else { Some(false) };
     let Some(pro) = pro else { return Offer::Unknown };

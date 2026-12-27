@@ -82,13 +82,54 @@ pub const SUCCESSFUL_DAUNTLESS: i16 = 1;
 pub const RR_SHIFT: u8 = 1;
 /// `Entry::phase`: `double_target_strength`.
 pub const PH_DOUBLE_TARGET_STRENGTH: u8 = 1 << 0;
-/// `Entry::phase`: the step waits for the defender's die, the block dialog of the wait names the
-/// other team as its choosing team (`showBlockRollDialog`: a negative dice count and no re-roll
-/// listed for the attacker, or a re-roll used on the block: [`defender_chooses`]). Set or
-/// cleared at every wait the step's run ends in; the decline leaves it (the engine shows no
-/// dialog then), the die choice clears it. No JSON key: the bridge loads it from the engine's
-/// open dialog.
+/// `Entry::phase`: the step waits for the defender's die: the engine's prompt is the die choice
+/// (`AgentPrompt::BlockChoice`) with a negative dice count (`own_choice` false). With
+/// [`PH_SKILL_HALF`] and [`PH_OWN_DIE`] it says which of the engine's three prompts the wait is
+/// ([`Half`]): none of the three bits is the team re-roll half (`ReRollOffer`). Set at every
+/// wait ([`wait_half`], the decline's [`declined_half`]); the die choice clears them. No JSON
+/// key: the bridge loads them from the engine's prompt, which the recording keeps (m33).
 pub const PH_DEFENDER_DIE: u8 = 1 << 1;
+/// `Entry::phase`: the wait is the dialog's skill half (`AgentPrompt::BlockSkillReRoll`, the
+/// engine's `skill_offer_asked` just set).
+pub const PH_SKILL_HALF: u8 = 1 << 2;
+/// `Entry::phase`: the wait is the attacker's own die choice (`BlockChoice`, `own_choice`).
+pub const PH_OWN_DIE: u8 = 1 << 3;
+/// The three prompt bits.
+pub const PH_PROMPT: u8 = PH_DEFENDER_DIE | PH_SKILL_HALF | PH_OWN_DIE;
+
+/// The engine's prompt at a wait of the step (bb2025 Rust splits Java's one block dialog in up
+/// to three prompts, asked in this order on the same dice).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Half {
+    /// `ReRollOffer` (action BLOCK): the team re-roll half, asked when `team_reroll_option`.
+    Team,
+    /// `BlockSkillReRoll`: Brawler, Pro, the single-die chain, Savage Blow.
+    Skill,
+    /// `BlockChoice`: the die, by the attacker (positive count) or the defender.
+    Die,
+}
+
+/// The [`Half`] the phase bits of a waiting entry name.
+pub const fn half_of(e: &Entry) -> Half {
+    if e.phase & PH_SKILL_HALF != 0 {
+        Half::Skill
+    } else if e.phase & (PH_DEFENDER_DIE | PH_OWN_DIE) != 0 {
+        Half::Die
+    } else {
+        Half::Team
+    }
+}
+
+/// Writes the phase bits of `h` (the die's by the sign of the dice count).
+pub fn set_half(e: &mut Entry, h: Half) {
+    e.phase &= !PH_PROMPT;
+    e.phase |= match h {
+        Half::Team => 0,
+        Half::Skill => PH_SKILL_HALF,
+        Half::Die if e.p[NR_OF_DICE] < 0 => PH_DEFENDER_DIE,
+        Half::Die => PH_OWN_DIE,
+    };
+}
 
 /// `BlockResult`, in the engine's order; the value of a BLOCK_RESULT parameter.
 pub mod result {
@@ -373,33 +414,125 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     run(ctx, e, fx, None)
 }
 
-/// [`roll_pass`], and at the wait it ends in the dialog's choosing team ([`PH_DEFENDER_DIE`]).
+/// [`roll_pass`], and at the wait it ends in the engine's prompt ([`wait_half`]).
 fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Option<(i16, i16)>) -> Flow {
     let flow = roll_pass(ctx, e, fx, multi);
     if flow != Flow::Continue {
         return flow;
     }
-    match defender_chooses(&ctx.pos, e) {
-        Some(true) => e.phase |= PH_DEFENDER_DIE,
-        Some(false) => e.phase &= !PH_DEFENDER_DIE,
+    match wait_half(&ctx.pos, e) {
+        Some(h) => set_half(e, h),
         None => return Flow::Unported,
     }
     Flow::Continue
 }
 
-/// bb2025 `showBlockRollDialog(noReRollUsed)`'s choosing team at a wait of the step: the other
-/// team's when the dice count is negative and either a re-roll was used on the block (a source
-/// held: the dialog lists nothing; none: `noReRollUsed`) or the dialog lists the attacker no
-/// re-roll ([`attacker_re_rolls`]). `None`: not decided here.
-pub fn defender_chooses(pos: &Position, e: &Entry) -> Option<bool> {
-    if e.p[NR_OF_DICE] >= 0 {
+/// The engine's prompt at the wait a run of the step ends in (bb2025 `execute_step`): with a
+/// re-roll source held, the die (`after_team_reroll_prompt` lists no skill once a source is
+/// set); on the re-show of a declined-and-run-again re-roll (re-rolled action BLOCK, no source),
+/// the skill half when it has options, else the die; after a fresh roll the team re-roll half
+/// when `team_reroll_option` (`UtilServerReRoll::is_team_re_roll_available`, no mascot), else
+/// as the re-show. `None`: not decided here.
+pub fn wait_half(pos: &Position, e: &Entry) -> Option<Half> {
+    let w = e.p[STATE];
+    if source(w) != src::NONE {
+        return Some(Half::Die);
+    }
+    if reroll::action_of(w, RR_SHIFT) != action::BLOCK {
+        let slot = pos.acting.slot;
+        if slot != NO_SLOT && (slot as usize) < SLOTS && reroll::team_available(pos, slot)? {
+            return Some(Half::Team);
+        }
+    }
+    Some(if skill_half(pos, e)? { Half::Skill } else { Half::Die })
+}
+
+/// The engine's prompt after CLIENT_USE_RE_ROLL(false) at a wait in `was` (the source cleared
+/// unless the skill half was asked, then `after_team_reroll_prompt`): from the skill half the
+/// die; from the die with no source held the die (the skill half was asked before it exactly
+/// when it has options, see below); else the skill half when it has options, else the die. At
+/// a die choice with no source held the engine's `skill_offer_asked` is true exactly when the
+/// skill half has options: it reaches that prompt either through the skill half's decline
+/// (options) or through `after_team_reroll_prompt` finding none. `held`: a re-roll source was
+/// held before the decline. `None`: not decided here.
+pub fn declined_half(pos: &Position, e: &Entry, was: Half, held: bool) -> Option<Half> {
+    match was {
+        Half::Skill => Some(Half::Die),
+        Half::Die if !held => Some(Half::Die),
+        _ => Some(if skill_half(pos, e)? { Half::Skill } else { Half::Die }),
+    }
+}
+
+/// bb2025 `after_team_reroll_prompt`'s test with no source held: `skill_reroll_options` (Brawler
+/// on a Both Down outside a blitz with the option or Brawler unused and the SINGLE_BOTH_DOWN
+/// source unused; Pro, the first unused SINGLE_DIE_PER_ACTIVATION source) or
+/// `explicit_die_options` (the single-block-die chain: would be knocked down, during a blitz,
+/// once per period, Working in Tandem; an unused MULTI_BLOCK_DICE source, Savage Blow). "Would
+/// be knocked down" (`blockWouldKnockDownAttacker`) is any die with the defender choosing, all
+/// dice otherwise. `None`: not decided (several skills with the Brawler property).
+pub fn skill_half(pos: &Position, e: &Entry) -> Option<bool> {
+    let slot = pos.acting.slot;
+    if slot == NO_SLOT || slot as usize >= SLOTS {
         return Some(false);
     }
-    let w = e.p[STATE];
-    if reroll::action_of(w, RR_SHIFT) == action::BLOCK || source(w) != src::NONE {
+    let p = &pos.players[slot as usize];
+    let unused = |s: SkillId| p.has_skill(s) && !pos.used[slot as usize].has(s) && !pos.acting.used_skills.has(s);
+    let unused_with = |pr: crate::props::Prop| {
+        if !p.has_prop(pr) {
+            return false;
+        }
+        let mut i = 0;
+        while i < SkillId::COUNT {
+            let s = SkillId::ALL[i];
+            i += 1;
+            if unused(s) && crate::props::skill_props(s).has(pr) {
+                return true;
+            }
+        }
+        false
+    };
+    let blitzing = crate::steps::pushback::is_blitzing(pos.acting.action);
+    let n = (e.p[NR_OF_DICE].unsigned_abs() as usize).min(5);
+    let safe = p.has_prop(prop::PREVENT_FALL_ON_BOTH_DOWN)
+        || p.has_prop(prop::CAN_TAKE_DOWN_PLAYERS_WITH_HIM_ON_BOTH_DOWN)
+        || (blitzing && p.has_prop(prop::CAN_CONVERT_BOTH_DOWN_TO_PUSH));
+    let (mut any, mut all, mut both_down) = (false, n > 0, false);
+    let mut i = 0;
+    while i < n {
+        let r = result_for_roll(packed_die(e.p[BLOCK_ROLL], i));
+        both_down |= r == result::BOTH_DOWN;
+        let knocks = r == result::SKULL || (r == result::BOTH_DOWN && !safe);
+        any |= knocks;
+        all &= knocks;
+        i += 1;
+    }
+    let knocked_down = if e.p[NR_OF_DICE] < 0 { any } else { all };
+    let d = pos.g.defender;
+    let tandem = p.tandem == crate::state::tandem::BLOCK
+        && d != NO_SLOT
+        && (d as usize) < SLOTS
+        && crate::injury::partner_marks_defender_with(pos, d, SkillId::WorkingInTandem);
+    let single = (knocked_down && unused_with(prop::CAN_REROLL_SINGLE_BLOCK_DIE_WHEN_WOULD_BE_KNOCKED_DOWN))
+        || (blitzing && unused_with(prop::CAN_REROLL_SINGLE_BLOCK_DIE_DURING_BLITZ))
+        || unused_with(prop::CAN_REROLL_SINGLE_BLOCK_DIE_ONCE_PER_PERIOD)
+        || (tandem && unused_with(prop::CAN_REROLL_SINGLE_BLOCK_DIE_WHEN_PARTNER_IS_MARKING));
+    if single || unused(SkillId::SavageBlow) || unused(SkillId::Pro) {
         return Some(true);
     }
-    Some(!attacker_re_rolls(pos, e)?)
+    if p.has_prop(prop::CAN_REROLL_SINGLE_BOTH_DOWN) {
+        let brawler = reroll::only_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_BOTH_DOWN)?;
+        let allowed = !blitzing && (pos.g.options & opt::ALLOW_BRAWLER_ON_BOTH_BLOCKS != 0 || brawler.is_some_and(unused));
+        if allowed && both_down && unused(SkillId::Brawler) {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// Whether a wait of the step's run is the defender's die ([`wait_half`] the die, with a
+/// negative dice count). `None`: not decided here.
+pub fn defender_chooses(pos: &Position, e: &Entry) -> Option<bool> {
+    Some(e.p[NR_OF_DICE] < 0 && wait_half(pos, e)? == Half::Die)
 }
 
 /// Whether the block dialog shown with no re-roll source held lists the attacker a re-roll
@@ -710,7 +843,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 return Flow::Unported;
             }
             e.p[DICE_INDEX] = a.a;
-            e.phase &= !PH_DEFENDER_DIE;
+            e.phase &= !PH_PROMPT;
             let roll = packed_die(e.p[BLOCK_ROLL], a.a as usize);
             if roll != 0 {
                 e.p[BLOCK_RESULT] = result_for_roll(roll) as i16 + 1;
@@ -719,9 +852,15 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         }
         // The decline returns to the dialog. It clears the source unless the dialog's skill half
         // was asked; that half is asked only while no source is held (`skill_reroll_options`,
-        // `explicit_die_options`), so a held source is always cleared.
+        // `explicit_die_options`), so a held source is always cleared. The next prompt is
+        // `after_team_reroll_prompt`'s ([`declined_half`]).
         act::DECLINE_RE_ROLL => {
+            let held = source(e.p[STATE]) != src::NONE;
             set_source(&mut e.p[STATE], src::NONE);
+            match declined_half(&ctx.pos, e, half_of(e), held) {
+                Some(h) => set_half(e, h),
+                None => return Flow::Unported,
+            }
             Flow::Continue
         }
         // A bare accept: the re-rolled action BLOCK with the team re-roll as its source.
@@ -887,6 +1026,56 @@ mod tests {
         let mut e = Entry::new(StepId::BlockRoll);
         assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
         assert_eq!((e.p[NR_OF_DICE], e.phase & PH_DEFENDER_DIE), (1, 0));
+    }
+
+    /// The engine's prompt halves (bb2025 `execute_step`, `after_team_reroll_prompt`,
+    /// `handle_command` for CLIENT_USE_RE_ROLL(false)): a team re-roll in the bank asks the
+    /// team half first; declined, the skill half when Pro is unused, then the die; with no
+    /// skill option the die at once. The phase bits name the half.
+    #[test]
+    fn the_prompt_halves_follow_the_engine() {
+        let decline = Action::new(act::DECLINE_RE_ROLL, 0, 0);
+        let mut c = game();
+        place(&mut c, MATE, 7, 5);
+        c.pos.turn[0].rerolls = 1;
+        skill(&mut c, ATT, SkillId::Pro);
+        let mut e = Entry::new(StepId::BlockRoll);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(half_of(&e), Half::Team);
+        assert_eq!(e.phase & PH_PROMPT, 0);
+        assert_eq!(command(&mut c, &mut e, &decline, &mut fx), Flow::Continue);
+        assert_eq!(half_of(&e), Half::Skill);
+        assert_eq!(e.phase & PH_PROMPT, PH_SKILL_HALF);
+        assert_eq!(command(&mut c, &mut e, &decline, &mut fx), Flow::Continue);
+        assert_eq!(half_of(&e), Half::Die);
+        assert_eq!(e.phase & PH_PROMPT, PH_OWN_DIE);
+        // The die choice clears the bits.
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK_CHOICE, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(e.phase & PH_PROMPT, 0);
+        // No skill option: from the team half straight to the die.
+        let mut c = game();
+        place(&mut c, MATE, 7, 5);
+        c.pos.turn[0].rerolls = 1;
+        let mut e = Entry::new(StepId::BlockRoll);
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(half_of(&e), Half::Team);
+        assert_eq!(command(&mut c, &mut e, &decline, &mut fx), Flow::Continue);
+        assert_eq!(half_of(&e), Half::Die);
+        // No team re-roll, Pro unused: the skill half first.
+        let mut c = game();
+        place(&mut c, MATE, 7, 5);
+        skill(&mut c, ATT, SkillId::Pro);
+        let mut e = Entry::new(StepId::BlockRoll);
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(half_of(&e), Half::Skill);
+        // `declined_half` itself: the skill half and the die without a source go to the die; a
+        // die with a source held (a failed re-roll) asks the skill half again while it has
+        // options.
+        assert_eq!(declined_half(&c.pos, &e, Half::Skill, false), Some(Half::Die));
+        assert_eq!(declined_half(&c.pos, &e, Half::Die, false), Some(Half::Die));
+        assert_eq!(declined_half(&c.pos, &e, Half::Die, true), Some(Half::Skill));
+        assert_eq!(declined_half(&c.pos, &e, Half::Team, false), Some(Half::Skill));
     }
 
     /// mechanics/block.rs tests: the count from the two totals.

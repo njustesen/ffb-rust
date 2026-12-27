@@ -2451,19 +2451,99 @@ fn loaded(os: &OracleStack, map: &SlotMap, pushback_locked: bool) -> Result<(Sta
 /// replaces it or a step hides it; each of these waits shows its own dialog when it starts
 /// waiting, and the steps' other waits show another one, so the open dialog is the wait's.
 /// `compare_view` compares the loaded bits with the fast core's.
+///
+/// m33: the engine's prompt (`View::prompt`, the decision's own) gives the BlockRoll prompt
+/// half (`block_roll::PH_PROMPT`: the team re-roll half `reRollOffer`, the skill half
+/// `blockSkillReRoll`, the die `blockChoice` by its `own_choice`), and the open dialog gives
+/// StepWeatherMage's sum (`weather_mage::SUM`: the weather dialog's `weatherOptions`, or the
+/// "Weather Mage" information dialog of a one-option sum, kept as 7).
 pub(crate) fn dialog_loads(
     dialog: &Result<Option<Value>, String>,
+    prompt: &Result<Option<Value>, String>,
     pos: &ffb_fast::state::Position,
     e: &mut Entry,
     map: &SlotMap,
 ) -> Result<(), String> {
-    if !matches!(e.step, StepId::MoveDodge | StepId::BlockRoll | StepId::ApothecaryMultiple | StepId::LookIntoMyEyes) {
+    if !matches!(
+        e.step,
+        StepId::MoveDodge
+            | StepId::BlockRoll
+            | StepId::ApothecaryMultiple
+            | StepId::LookIntoMyEyes
+            | StepId::WeatherMage
+            | StepId::Apothecary
+            | StepId::AllYouCanEat
+    ) {
         return Ok(());
+    }
+    // `StepAllYouCanEat` writes no JSON. Its one wait is the re-roll offer after a failed first
+    // roll (`all_you_can_eat::waiting`: the team re-roll as source); the engine's prompt says
+    // the step waits there (m33: before, the wait was assumed).
+    if e.step == StepId::AllYouCanEat {
+        match prompt {
+            Ok(Some(p)) if p.get("type").and_then(Value::as_str) == Some("reRollOffer") => {
+                ffb_fast::steps::bomb_steps::all_you_can_eat::waiting(e);
+                return Ok(());
+            }
+            Ok(p) => return Err(format!("AllYouCanEat waits with another prompt ({:?})", p.as_ref().and_then(|p| p.get("type")))),
+            Err(m) => return Err(format!("AllYouCanEat: the engine's prompt: {m}")),
+        }
     }
     let d = match dialog {
         Ok(d) => d.as_ref(),
         Err(m) => return Err(format!("{:?}: the engine's dialog: {m}", e.step)),
     };
+    if e.step == StepId::BlockRoll {
+        use ffb_fast::steps::block_roll::{set_half, Half};
+        let p = match prompt {
+            Ok(Some(p)) => p,
+            Ok(None) => return Err("BlockRoll waits with no prompt".into()),
+            Err(m) => return Err(format!("BlockRoll: the engine's prompt: {m}")),
+        };
+        let half = match p.get("type").and_then(Value::as_str) {
+            Some("reRollOffer") if p.get("action").and_then(Value::as_str) == Some("BLOCK") => Half::Team,
+            Some("blockSkillReRoll") => Half::Skill,
+            Some("blockChoice") => {
+                // `own_choice` is `nr_of_dice >= 0` in every prompt of the step: the die's bit
+                // follows the count, which the JSON carries; a prompt saying otherwise is refused.
+                let own = p.get("own_choice").and_then(Value::as_bool).ok_or("BlockRoll: the die prompt has no own_choice")?;
+                if own != (e.p[ffb_fast::steps::block_roll::NR_OF_DICE] >= 0) {
+                    return Err("BlockRoll: the die prompt's chooser is not the dice count's".into());
+                }
+                Half::Die
+            }
+            other => return Err(format!("BlockRoll waits with another prompt ({other:?})")),
+        };
+        set_half(e, half);
+        return Ok(());
+    }
+    if e.step == StepId::WeatherMage {
+        use ffb_fast::steps::weather_mage::{kept_sum, sum_of_options, NOT_OFFERED, SUM};
+        let id = d.and_then(|v| v.get("dialogId")).and_then(Value::as_str);
+        match id {
+            Some("selectWeather") => {
+                let m = d.and_then(|v| v.get("weatherOptions")).and_then(Value::as_object).ok_or("WeatherMage: the weather dialog has no options")?;
+                let mut shown = [NOT_OFFERED; ffb_fast::enums::Weather::COUNT];
+                for (name, modifier) in m {
+                    let w = match name.as_str() {
+                        "SWELTERING_HEAT" => ffb_fast::enums::Weather::SwelteringHeat,
+                        "VERY_SUNNY" => ffb_fast::enums::Weather::VerySunny,
+                        "NICE" => ffb_fast::enums::Weather::Nice,
+                        "POURING_RAIN" => ffb_fast::enums::Weather::PouringRain,
+                        "BLIZZARD" => ffb_fast::enums::Weather::Blizzard,
+                        _ => return Err(format!("WeatherMage: weather {name}")),
+                    };
+                    shown[w as usize] = modifier.as_i64().filter(|m| (-2..=2).contains(m)).ok_or("WeatherMage: a modifier")? as i8;
+                }
+                e.p[SUM] = sum_of_options(&shown).ok_or("WeatherMage: no sum shows the weather dialog's options")?;
+            }
+            Some("informationOkay") if d.and_then(|v| v.get("text")).and_then(Value::as_str) == Some("Weather Mage") => {
+                e.p[SUM] = kept_sum(7);
+            }
+            other => return Err(format!("WeatherMage waits with another dialog open ({other:?})")),
+        }
+        return Ok(());
+    }
     let key = |k: &str| d.and_then(|v| v.get(k));
     let text = |k: &str| key(k).and_then(Value::as_str);
     let id = text("dialogId");
@@ -2474,17 +2554,22 @@ pub(crate) fn dialog_loads(
                 e.p[ROLL] |= ARM_BAR_WAIT;
             }
         }
-        StepId::BlockRoll => {
-            use ffb_fast::steps::block_roll::PH_DEFENDER_DIE;
-            if id == Some("blockRollProperties") {
-                let nr = key("nrOfDice").and_then(Value::as_i64).ok_or("BlockRoll: the block dialog has no dice count")?;
-                let team = text("choosingTeamId").ok_or("BlockRoll: the block dialog names no team")?;
-                let acting = &map.teams[if pos.g.home_playing { 0 } else { 1 }];
-                if nr < 0 && team != acting {
-                    e.phase |= PH_DEFENDER_DIE;
+        // The apothecary's choice between two casualty results (a WAIT_FOR_APOTHECARY_USE with
+        // the apothecary type chosen): the engine keeps the second result outside its JSON
+        // (`apothecary_choice_pending`), its dialog shows it as `playerStateNew` (m33: before,
+        // `enter_view` refused the wait and `compare_view` skipped `ST_NEW`).
+        StepId::Apothecary => {
+            use ffb_fast::steps::apothecary::{new_code, status, STATE, ST_NEW, ST_NEW_SHIFT, ST_STATUS, ST_TYPE};
+            if e.p[STATE] & ST_STATUS == status::WAIT_FOR_APOTHECARY_USE && e.p[STATE] & ST_TYPE != 0 {
+                if id != Some("apothecaryChoice") {
+                    return Err(format!("Apothecary: the result choice waits with another dialog open ({id:?})"));
                 }
-            } else {
-                return Err(format!("BlockRoll waits with another dialog open ({id:?})"));
+                let new = key("playerStateNew").and_then(Value::as_i64).ok_or("Apothecary: the choice dialog has no new state")?;
+                let code = new_code((new & 0xff) as u32);
+                if code == 0 {
+                    return Err(format!("Apothecary: the choice dialog's new state {new}"));
+                }
+                e.p[STATE] = (e.p[STATE] & !ST_NEW) | code << ST_NEW_SHIFT;
             }
         }
         StepId::LookIntoMyEyes => {
@@ -2620,17 +2705,8 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
             return Err("EndBomb.bombExploded is not in the stack JSON".into());
         }
     }
-    // The two results of the apothecary's choice prompt are outside the step's JSON: a step
-    // waiting for that choice (it has its apothecary type) cannot be loaded.
-    {
-        use ffb_fast::steps::apothecary::{status, STATE, ST_STATUS, ST_TYPE};
-        if current.step == StepId::Apothecary
-            && current.p[STATE] & ST_STATUS == status::WAIT_FOR_APOTHECARY_USE
-            && current.p[STATE] & ST_TYPE != 0
-        {
-            return Err("Apothecary choice between two results (not in the stack JSON)".into());
-        }
-    }
+    // The two results of the apothecary's choice prompt are outside the step's JSON; the second
+    // is loaded from the engine's dialog (`dialog_loads`, m33).
     // `StepPassBlock`'s window keeps the thrower's old player state (and, during a dump-off,
     // the interrupted acting player, defender and target selection) with no JSON key: a
     // PassBlock whose window runs (it holds the old turn mode) cannot be loaded.
@@ -2724,12 +2800,8 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
     }
     // What only the engine's open dialog shows (`dialog_loads`): the Arm Bar wait, the
     // defender's die, `StepLookIntoMyEyes::awaiting_ack`, the keyword question.
-    dialog_loads(&view.dialog, &pos, &mut current, map)?;
-    // `StepAllYouCanEat` writes no JSON: a waiting one waits for the answer to its only offer,
-    // with the team re-roll as source (`all_you_can_eat::waiting`).
-    if current.step == StepId::AllYouCanEat {
-        ffb_fast::steps::bomb_steps::all_you_can_eat::waiting(&mut current);
-    }
+    // And from the engine's prompt: the BlockRoll prompt half, the AllYouCanEat offer.
+    dialog_loads(&view.dialog, &view.prompt, &pos, &mut current, map)?;
     // `StepInitPunt::punt_to_crowd` has no JSON key. It is decided without a question for a
     // punter off the boundary; on it, a waiting step may wait for the answer or hold it (`false`,
     // at the square). A waiting InitPunt whose punter stands on the boundary is not entered.
@@ -2819,7 +2891,7 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
     };
     // What only the engine's open dialog shows, as `enter_view` loads it.
     if let Some(a) = engine_current.as_mut() {
-        dialog_loads(&view.dialog, &want, a, map)?;
+        dialog_loads(&view.dialog, &view.prompt, &want, a, map)?;
     }
     // The squares matter only while a step holds a path (the payloads say which do).
     let want = sv.path.clone()?;
@@ -2845,23 +2917,9 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         if e.step == StepId::TakeRoot {
             p[ffb_fast::steps::take_root::OLD_BASE] = 0;
         }
-        // `StepApothecary::apothecary_choice_pending` (the second casualty result while the
-        // coach chooses between two) is outside the step's JSON.
-        if e.step == StepId::Apothecary {
-            p[ffb_fast::steps::apothecary::STATE] &= !ffb_fast::steps::apothecary::ST_NEW;
-        }
         // `StepEndBomb::bomb_exploded` (published by the ResolveBomb above it) has no JSON key.
         if e.step == StepId::EndBomb {
             p[ffb_fast::steps::bomb_steps::end_bomb::FLAGS] &= !ffb_fast::steps::bomb_steps::end_bomb::F_EXPLODED;
-        }
-        // `StepWeatherMage`: the fast step keeps the rolled sum for the legal list; the engine
-        // step has no fields.
-        if e.step == StepId::WeatherMage {
-            p[ffb_fast::steps::weather_mage::SUM] = 0;
-        }
-        // `StepAllYouCanEat` writes no JSON (its re-roll state included).
-        if e.step == StepId::AllYouCanEat {
-            p[ffb_fast::steps::bomb_steps::all_you_can_eat::RR] = 0;
         }
         // `StepBuyInducements`: the used gold, the prayers bought and the Josef Bugman bought
         // have no JSON key (12-25 purchase round).
@@ -2892,7 +2950,7 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         StepId::EndSelecting => e.phase,
         // From the engine's open dialog (`dialog_loads`): the defender's die, the information
         // dialog, the keyword question (with the regeneration mark of the JSON).
-        StepId::BlockRoll => e.phase & ffb_fast::steps::block_roll::PH_DEFENDER_DIE,
+        StepId::BlockRoll => e.phase & ffb_fast::steps::block_roll::PH_PROMPT,
         StepId::LookIntoMyEyes => e.phase & ffb_fast::steps::look_into_my_eyes::look_into_my_eyes::PH_ACK,
         StepId::ApothecaryMultiple => {
             use ffb_fast::steps::multi_block::apothecary_multiple::{PH_KEYWORD_ASKED, PH_REGEN_DONE};
@@ -3300,39 +3358,114 @@ mod dialog_load_tests {
         let (m, pos) = (map(), home_playing());
         let arm_bar = Ok(Some(json!({"dialogId": "playerChoice", "teamId": "away", "playerChoiceMode": "armBar", "playerIds": ["a0"]})));
         let mut e = Entry::new(StepId::MoveDodge);
-        dialog_loads(&arm_bar, &pos, &mut e, &m).unwrap();
+        dialog_loads(&arm_bar, &Ok(None), &pos, &mut e, &m).unwrap();
         assert_eq!(e.p[ROLL] & ARM_BAR_WAIT, ARM_BAR_WAIT);
         let mut e = Entry::new(StepId::MoveDodge);
         e.p[ROLL] |= ARM_BAR_CHOICE;
-        dialog_loads(&arm_bar, &pos, &mut e, &m).unwrap();
+        dialog_loads(&arm_bar, &Ok(None), &pos, &mut e, &m).unwrap();
         assert_eq!(e.p[ROLL] & ARM_BAR_WAIT, 0);
         let mut e = Entry::new(StepId::MoveDodge);
-        dialog_loads(&Ok(Some(json!({"dialogId": "reRollProperties"}))), &pos, &mut e, &m).unwrap();
-        dialog_loads(&Ok(None), &pos, &mut e, &m).unwrap();
+        dialog_loads(&Ok(Some(json!({"dialogId": "reRollProperties"}))), &Ok(None), &pos, &mut e, &m).unwrap();
+        dialog_loads(&Ok(None), &Ok(None), &pos, &mut e, &m).unwrap();
         assert_eq!(e.p[ROLL] & ARM_BAR_WAIT, 0);
-        assert!(dialog_loads(&Err("bad".into()), &pos, &mut e, &m).is_err());
+        assert!(dialog_loads(&Err("bad".into()), &Ok(None), &pos, &mut e, &m).is_err());
     }
 
-    /// The defender's die: the block dialog with a negative count naming the other team; the
-    /// attacker's dialog, a positive count, or no block dialog do not set it (the last refuses).
+    /// The BlockRoll prompt half (m33), from the engine's prompt as the recording keeps it (the
+    /// serde JSON of `AgentPrompt`): the team re-roll offer, the skill half, the die by the
+    /// attacker or the defender; the open dialog does not matter (after a decline the engine's
+    /// dialog is still the attacker's). No prompt, another prompt, or a die prompt whose chooser
+    /// is not the count's refuse.
     #[test]
-    fn the_defender_die_loads_from_the_block_dialog() {
-        use ffb_fast::steps::block_roll::PH_DEFENDER_DIE;
+    fn the_block_roll_prompt_half_loads_from_the_prompt() {
+        use ffb_fast::steps::block_roll::{NR_OF_DICE, PH_DEFENDER_DIE, PH_OWN_DIE, PH_PROMPT, PH_SKILL_HALF};
+        use ffb_model::prompts::AgentPrompt;
         let (m, pos) = (map(), home_playing());
-        let block = |nr: i64, team: &str| Ok(Some(json!({"dialogId": "blockRollProperties", "choosingTeamId": team, "nrOfDice": nr, "blockRoll": [1, 2]})));
-        let load = |d: Result<Option<Value>, String>| {
-            let mut e = Entry::new(StepId::BlockRoll);
-            dialog_loads(&d, &pos, &mut e, &m).map(|_| e.phase & PH_DEFENDER_DIE)
+        let attacker_dialog = Ok(Some(json!({"dialogId": "blockRollProperties", "choosingTeamId": "home", "nrOfDice": -2})));
+        let to = |p: AgentPrompt| Ok(Some(serde_json::to_value(p).unwrap()));
+        let choice = |own: bool, nr: i32| AgentPrompt::BlockChoice {
+            attacker_id: "h1".into(),
+            defender_id: "a0".into(),
+            dice: vec![1, 2],
+            own_choice: own,
+            nr_of_dice: nr,
         };
-        assert_eq!(load(block(-2, "away")), Ok(PH_DEFENDER_DIE));
-        assert_eq!(load(block(-2, "home")), Ok(0));
-        assert_eq!(load(block(2, "home")), Ok(0));
-        assert!(load(Ok(Some(json!({"dialogId": "reRollProperties"})))).is_err());
-        let mut away = pos;
-        away.g.home_playing = false;
-        let mut e = Entry::new(StepId::BlockRoll);
-        dialog_loads(&block(-2, "home"), &away, &mut e, &m).unwrap();
-        assert_eq!(e.phase & PH_DEFENDER_DIE, PH_DEFENDER_DIE);
+        let offer = AgentPrompt::ReRollOffer {
+            source: ffb_model::enums::ReRollSource::new("TRR"),
+            action: "BLOCK".into(),
+            team_id: "home".into(),
+            re_roll_skill: None,
+            team_re_roll_option: true,
+        };
+        let skill = AgentPrompt::BlockSkillReRoll {
+            attacker_id: "h1".into(),
+            dice: vec![1, 2],
+            own_choice: false,
+            brawler: false,
+            pro: true,
+            single_block_die: None,
+            multi_block_dice: false,
+        };
+        let load = |nr: i16, p: Result<Option<Value>, String>| {
+            let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, nr);
+            e.phase |= PH_PROMPT;
+            dialog_loads(&attacker_dialog, &p, &pos, &mut e, &m).map(|_| e.phase & PH_PROMPT)
+        };
+        assert_eq!(load(-2, to(offer)), Ok(0));
+        assert_eq!(load(-2, to(skill)), Ok(PH_SKILL_HALF));
+        assert_eq!(load(-2, to(choice(false, -2))), Ok(PH_DEFENDER_DIE));
+        assert_eq!(load(2, to(choice(true, 2))), Ok(PH_OWN_DIE));
+        assert!(load(2, to(choice(false, 2))).is_err());
+        assert!(load(-2, Ok(None)).is_err());
+        assert!(load(-2, to(AgentPrompt::KickBall)).is_err());
+        assert!(load(-2, Err("bad".into())).is_err());
+    }
+
+    /// StepWeatherMage's sum (m33): the weather dialog's options name it; the "Weather Mage"
+    /// information dialog is a one-option sum, kept as 7; another dialog refuses.
+    #[test]
+    fn the_weather_mage_sum_loads_from_the_dialog() {
+        use ffb_fast::steps::weather_mage::SUM;
+        let (m, pos) = (map(), home_playing());
+        let load = |d: Value| {
+            let mut e = Entry::new(StepId::WeatherMage);
+            dialog_loads(&Ok(Some(d)), &Ok(None), &pos, &mut e, &m).map(|_| e.p[SUM])
+        };
+        assert_eq!(load(json!({"dialogId": "selectWeather", "weatherOptions": {"NICE": 1, "SWELTERING_HEAT": -1, "VERY_SUNNY": 0}})), Ok(3));
+        assert_eq!(load(json!({"dialogId": "selectWeather", "weatherOptions": {"NICE": 0, "POURING_RAIN": 1, "BLIZZARD": 2}})), Ok(10));
+        assert_eq!(load(json!({"dialogId": "informationOkay", "text": "Weather Mage", "messageArray": ["The weather did not change."], "confirm": true})), Ok(7));
+        assert!(load(json!({"dialogId": "selectWeather", "weatherOptions": {"NICE": 1}})).is_err());
+        assert!(load(json!({"dialogId": "informationOkay", "text": "Look Into My Eyes"})).is_err());
+    }
+
+    /// The apothecary's result choice: the dialog's `playerStateNew` is the second result
+    /// (SERIOUS INJURY or RIP); a step not waiting for that choice is left as loaded; another
+    /// dialog or a third state refuses. AllYouCanEat waits only with the re-roll offer.
+    #[test]
+    fn the_apothecary_choice_and_the_all_you_can_eat_offer_load() {
+        use ffb_fast::steps::apothecary::{apo, status, STATE, ST_NEW, ST_NEW_SHIFT, ST_TYPE_SHIFT};
+        let (m, pos) = (map(), home_playing());
+        let waiting = || {
+            let mut e = Entry::new(StepId::Apothecary);
+            e.p[STATE] = status::WAIT_FOR_APOTHECARY_USE | apo::TEAM << ST_TYPE_SHIFT;
+            e
+        };
+        let choice = |new: u32| Ok(Some(json!({"dialogId": "apothecaryChoice", "playerId": "a0", "playerStateOld": 0x07, "seriousInjuryOld": null, "playerStateNew": new, "seriousInjuryNew": null})));
+        for (state, code) in [(ffb_fast::pstate::SERIOUS_INJURY, 1), (ffb_fast::pstate::RIP, 2)] {
+            let mut e = waiting();
+            dialog_loads(&choice(state), &Ok(None), &pos, &mut e, &m).unwrap();
+            assert_eq!((e.p[STATE] & ST_NEW) >> ST_NEW_SHIFT, code);
+        }
+        assert!(dialog_loads(&choice(ffb_fast::pstate::RESERVE), &Ok(None), &pos, &mut waiting(), &m).is_err());
+        assert!(dialog_loads(&Ok(Some(json!({"dialogId": "useApothecary"}))), &Ok(None), &pos, &mut waiting(), &m).is_err());
+        let mut fresh = Entry::new(StepId::Apothecary);
+        dialog_loads(&Ok(None), &Ok(None), &pos, &mut fresh, &m).unwrap();
+        assert_eq!(fresh, Entry::new(StepId::Apothecary));
+        use ffb_fast::steps::bomb_steps::all_you_can_eat::RR;
+        let mut e = Entry::new(StepId::AllYouCanEat);
+        dialog_loads(&Ok(None), &Ok(Some(json!({"type": "reRollOffer"}))), &pos, &mut e, &m).unwrap();
+        assert_ne!(e.p[RR], 0);
+        assert!(dialog_loads(&Ok(None), &Ok(None), &pos, &mut Entry::new(StepId::AllYouCanEat), &m).is_err());
     }
 
     /// Look Into My Eyes: the information dialog of the step sets PH_ACK; a re-roll dialog not.
@@ -3342,10 +3475,10 @@ mod dialog_load_tests {
         let (m, pos) = (map(), home_playing());
         let mut e = Entry::new(StepId::LookIntoMyEyes);
         let info = json!({"dialogId": "informationOkay", "text": "Look Into My Eyes", "confirm": false, "messageArray": ["Look Into My Eyes failed, you may continue your action"]});
-        dialog_loads(&Ok(Some(info)), &pos, &mut e, &m).unwrap();
+        dialog_loads(&Ok(Some(info)), &Ok(None), &pos, &mut e, &m).unwrap();
         assert_eq!(e.phase & PH_ACK, PH_ACK);
         let mut e = Entry::new(StepId::LookIntoMyEyes);
-        dialog_loads(&Ok(Some(json!({"dialogId": "reRollProperties"}))), &pos, &mut e, &m).unwrap();
+        dialog_loads(&Ok(Some(json!({"dialogId": "reRollProperties"}))), &Ok(None), &pos, &mut e, &m).unwrap();
         assert_eq!(e.phase & PH_ACK, 0);
     }
 
@@ -3360,11 +3493,11 @@ mod dialog_load_tests {
         let question = |player: &str| Ok(Some(json!({"dialogId": "selectKeyword", "keywordChoiceMode": "GETTING_EVEN", "keywords": ["Undead", "Human"], "playerId": player})));
         let mut e = Entry::new(StepId::ApothecaryMultiple);
         e.phase |= PH_REGEN_DONE;
-        let err = dialog_loads(&question("a0"), &pos, &mut e, &m).unwrap_err();
+        let err = dialog_loads(&question("a0"), &Ok(None), &pos, &mut e, &m).unwrap_err();
         assert!(err.contains("no attacker offers"), "{err}");
-        let err = dialog_loads(&question("nobody"), &pos, &mut e, &m).unwrap_err();
+        let err = dialog_loads(&question("nobody"), &Ok(None), &pos, &mut e, &m).unwrap_err();
         assert!(err.contains("player"), "{err}");
-        dialog_loads(&Ok(Some(json!({"dialogId": "apothecaryChoice"}))), &pos, &mut e, &m).unwrap();
+        dialog_loads(&Ok(Some(json!({"dialogId": "apothecaryChoice"}))), &Ok(None), &pos, &mut e, &m).unwrap();
         assert_eq!(e.phase & PH_KEYWORD_ASKED, 0);
     }
 }

@@ -114,16 +114,19 @@ pub fn offer(gs: &GameState) -> Option<Offer> {
     // dialog with the dice and the re-roll options when he chooses (positive dice count); when
     // the defender chooses, first the attacker's re-roll dialog (re-rolls only, no die), then the
     // defender's (the die only).
+    //
+    // m33: which of the two the decision is comes from the engine's prompt, not the dialog's
+    // `choosingTeamId`: the engine shows no dialog after the attacker declines, so its dialog is
+    // still the attacker's while its prompt (`BlockChoice`, `own_choice` false) is the
+    // defender's die; and where the dialog lists the attacker only re-rolls the engine's prompts
+    // do not offer (Hatred, a SINGLE_DIE skill, the Team Mascot), the engine asks the defender's
+    // die at once. The prompt is what the engine takes.
+    let defender_die = matches!(prompt, P::BlockChoice { own_choice: false, .. });
     let block_dialog = |name: &mut String| -> Kinds {
         let nr = json["nrOfDice"].as_i64().unwrap_or(0);
-        // `DialogBlockRollPropertiesParameter` names its team `choosingTeamId` (m32: this read
-        // `teamId`, which the dialog does not have, so every negative count read as the
-        // defender's dialog).
-        let team = json["choosingTeamId"].as_str().unwrap_or("");
-        let acting_team = if game.home_playing { &game.team_home.id } else { &game.team_away.id };
         if nr > 0 {
             BLOCK_RE_ROLLS.or(k(&[act::BLOCK_CHOICE]))
-        } else if team == acting_team.as_str() {
+        } else if !defender_die {
             name.push_str(" (attacker re-roll)");
             BLOCK_RE_ROLLS
         } else {

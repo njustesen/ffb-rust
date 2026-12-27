@@ -257,6 +257,12 @@ pub fn decider(m: &Machine<Action>, pos: &Position) -> bool {
         // The Tentacles player's re-roll offer: his coach (the dialog names him; he is the
         // game's defender while the step waits).
         StepId::Tentacles if crate::steps::tentacles::offer_waiting(e) => owner(pos, pos.g.defender).unwrap_or(!home),
+        // The trap door's re-roll offer: the fallen player's coach (`show_dialog(..,
+        // !acting_team.has_player(player))`; a player of the other team is offered his single-die
+        // skill, m33).
+        StepId::TrapDoor if e.p[crate::steps::trap_door::PLAYER] & crate::steps::trap_door::PLAYER_MASK > 0 => {
+            owner(pos, ((e.p[crate::steps::trap_door::PLAYER] & crate::steps::trap_door::PLAYER_MASK) - 1) as Slot).unwrap_or(home)
+        }
         // The other coach's player choices: the shadower, the tentacles player, the diving
         // tackler, Pick-me-up's players, and the Trickster question (the blocked player's
         // skill; his move and the pick-up choice after it are the playing coach's).
@@ -448,6 +454,10 @@ fn subject_of(e: &Entry, pos: &Position, k: PromptKind) -> Slot {
         StepId::EndTurn if k == PromptKind::SkillUse => crate::steps::end_turn::star_waiting(pos, e).unwrap_or(NO_SLOT),
         // The Tentacles re-roll offer is about the Tentacles player (the game's defender).
         StepId::Tentacles if k == PromptKind::ReRoll => pos.g.defender,
+        // The trap door's offer is about the fallen player.
+        StepId::TrapDoor if e.p[crate::steps::trap_door::PLAYER] & crate::steps::trap_door::PLAYER_MASK > 0 => {
+            ((e.p[crate::steps::trap_door::PLAYER] & crate::steps::trap_door::PLAYER_MASK) - 1) as Slot
+        }
         StepId::Pass | StepId::HailMaryPass => {
             if pos.g.thrower != NO_SLOT {
                 pos.g.thrower
@@ -648,8 +658,8 @@ mod tests {
     }
 
     /// The block dice: the attacker's choice (positive count) is his coach's; the defender's
-    /// (negative count) is the defender's coach's once no re-roll of the block is open to the
-    /// attacker, and the attacker's while one is (the engine asks the re-roll first).
+    /// (negative count) is the defender's coach's once the engine's prompt is the die, and the
+    /// attacker's while it is a re-roll half (`block_roll::wait_half`).
     #[test]
     fn the_block_dice_go_to_the_chooser() {
         for home in [true, false] {
@@ -689,10 +699,18 @@ mod tests {
             pro.players[att as usize].set_skills(skills);
             let (m, c) = at(with_bit(against, &pro), pro);
             assert_eq!(decider(&m, &c.pos), home);
-            // Once the block is re-rolled, the dialog lists nothing: the defender's coach.
-            let rerolled = against.with(crate::steps::block_roll::STATE, crate::reroll::action::BLOCK << crate::steps::block_roll::RR_SHIFT);
+            // Once the block is re-rolled (the source held), the dialog lists nothing: the
+            // defender's coach.
+            use crate::steps::block_roll::{src, RR_SHIFT, SOURCE_SHIFT, STATE};
+            let held = (crate::reroll::action::BLOCK << RR_SHIFT) | (src::TEAM << SOURCE_SHIFT);
+            let rerolled = against.with(STATE, held);
             let (m, c) = at(with_bit(rerolled, &pro), pro);
             assert_eq!(decider(&m, &c.pos), !home);
+            // The re-show of a declined offer (re-rolled action, no source): the engine asks the
+            // skill half again while Pro is unused, the attacker's coach.
+            let reshown = against.with(STATE, crate::reroll::action::BLOCK << RR_SHIFT);
+            let (m, c) = at(with_bit(reshown, &pro), pro);
+            assert_eq!(decider(&m, &c.pos), home);
             // A team re-roll in the bank: the attacker's.
             let mut trr = pos;
             trr.turn[!home as usize].rerolls = 1;

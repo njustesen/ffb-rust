@@ -119,6 +119,9 @@ struct ViewRec {
     /// The engine's open dialog (`View::dialog`): its JSON (index into `GameRec::strings`), or
     /// none, or the error of its conversion.
     dialog: Result<Option<u32>, u32>,
+    /// The engine's prompt (`View::prompt`): its JSON (index into `GameRec::strings`), or none,
+    /// or the error of its conversion (m33).
+    prompt: Result<Option<u32>, u32>,
 }
 
 /// What the runner asked the engine at one state (strings are indices into `GameRec::strings`).
@@ -174,8 +177,9 @@ pub(crate) struct GameRec {
     states: Vec<StateRec>,
 }
 
-/// FFBDIFF3 (m32): the view carries the engine's open dialog.
-const MAGIC: &[u8; 8] = b"FFBDIFF3";
+/// FFBDIFF3 (m32): the view carries the engine's open dialog. FFBDIFF4 (m33): and the engine's
+/// prompt.
+const MAGIC: &[u8; 8] = b"FFBDIFF4";
 
 #[derive(Default)]
 struct W(Vec<u8>);
@@ -411,13 +415,15 @@ pub(crate) fn encode(g: &GameRec) -> Vec<u8> {
             w.var(v.stack as u64);
             w.res(&v.kickoff, |_, _| {});
             w.u8(v.locked as u8 | (v.dodge as u8) << 1 | (v.inducements as u8) << 2);
-            w.res(&v.dialog, |w, d| match d {
-                Some(i) => {
-                    w.u8(1);
-                    w.var(*i as u64);
-                }
-                None => w.u8(0),
-            });
+            for x in [&v.dialog, &v.prompt] {
+                w.res(x, |w, d| match d {
+                    Some(i) => {
+                        w.u8(1);
+                        w.var(*i as u64);
+                    }
+                    None => w.u8(0),
+                });
+            }
         }
         if let Some((home, a)) = s.act {
             w.u8(home as u8);
@@ -526,13 +532,17 @@ pub(crate) fn decode(b: &[u8]) -> Result<GameRec, String> {
             let stack = r.ix()?;
             let kickoff = r.res(|_| Ok(()))?;
             let f = r.u8()?;
-            let dialog = r.res(|r| {
-                Ok(match r.u8()? {
-                    1 => Some(r.ix()?),
-                    0 => None,
-                    _ => return Err("bad tag".to_string()),
+            let mut opt_ix = || {
+                r.res(|r| {
+                    Ok(match r.u8()? {
+                        1 => Some(r.ix()?),
+                        0 => None,
+                        _ => return Err("bad tag".to_string()),
+                    })
                 })
-            })?;
+            };
+            let dialog = opt_ix()?;
+            let prompt = opt_ix()?;
             s.view = Some(ViewRec {
                 map,
                 calls,
@@ -544,6 +554,7 @@ pub(crate) fn decode(b: &[u8]) -> Result<GameRec, String> {
                 dodge: f & 2 != 0,
                 inducements: f & 4 != 0,
                 dialog,
+                prompt,
             });
         }
         if has(7) {
@@ -752,6 +763,12 @@ impl<'t> Recorder<'t> {
             Ok(None) => Ok(None),
             Err(e) => Err(script.rec.strings.get(e as usize).cloned().ok_or_else(|| Miss("bad string index".into()))?),
         };
+        let script = self.script.as_ref().expect("a script");
+        let prompt = match v.prompt {
+            Ok(Some(i)) => Ok(Some(self.script_value(i)?)),
+            Ok(None) => Ok(None),
+            Err(e) => Err(script.rec.strings.get(e as usize).cloned().ok_or_else(|| Miss("bad string index".into()))?),
+        };
         let current = s.current.map(|i| self.script_value(i)).transpose()?;
         let steps = s.steps.iter().map(|i| self.script_value(*i)).collect::<Result<Vec<_>, _>>()?;
         let raw: RawStack = (current, steps, s.self_on_stack);
@@ -771,6 +788,7 @@ impl<'t> Recorder<'t> {
             dodge_block: v.dodge,
             inducements: v.inducements,
             dialog,
+            prompt,
         };
         Ok(Some((f, raw, texts)))
     }
@@ -921,6 +939,11 @@ impl EngineSide for Recorder<'_> {
             Ok(None) => Ok(None),
             Err(e) => Err(self.string(e)),
         };
+        let prompt = match &f.prompt {
+            Ok(Some(d)) => Ok(Some(self.json(d))),
+            Ok(None) => Ok(None),
+            Err(e) => Err(self.string(e)),
+        };
         let v = ViewRec {
             map: self.map(map),
             calls: f.calls,
@@ -932,6 +955,7 @@ impl EngineSide for Recorder<'_> {
             dodge: f.dodge_block,
             inducements: f.inducements,
             dialog,
+            prompt,
         };
         self.st().view = Some(v);
         Ok(View::of_facts(f, map))
@@ -1153,7 +1177,7 @@ pub(crate) fn engine_answers(rec: &GameRec) -> Vec<BTreeMap<&'static str, String
                 out.insert(
                     "view",
                     format!(
-                        "calls {} collections {:?} locked {} dodge {} inducements {} stack {:?} {:?} dialog {:?}",
+                        "calls {} collections {:?} locked {} dodge {} inducements {} stack {:?} {:?} dialog {:?} prompt {:?}",
                         v.calls,
                         v.collections.as_ref().map_err(|e| s(*e)),
                         v.locked,
@@ -1161,7 +1185,8 @@ pub(crate) fn engine_answers(rec: &GameRec) -> Vec<BTreeMap<&'static str, String
                         v.inducements,
                         stack.map(|k| (k.current.is_some(), k.self_on_stack)),
                         steps,
-                        v.dialog.as_ref().map(|d| d.map(|i| unordered_json(s(i)))).map_err(|e| s(*e))
+                        v.dialog.as_ref().map(|d| d.map(|i| unordered_json(s(i)))).map_err(|e| s(*e)),
+                        v.prompt.as_ref().map(|d| d.map(|i| unordered_json(s(i)))).map_err(|e| s(*e))
                     ),
                 );
             }
@@ -1358,7 +1383,12 @@ impl EngineSide for Replay {
                 Ok(None) => Ok(None),
                 Err(e) => Err(r.string(e)?.to_string()),
             };
-            Ok(View { pos, calls: v.calls, collections, stack, dodge_block: v.dodge, inducements: v.inducements, dialog })
+            let prompt = match v.prompt {
+                Ok(Some(i)) => Ok(Some(r.value(i)?)),
+                Ok(None) => Ok(None),
+                Err(e) => Err(r.string(e)?.to_string()),
+            };
+            Ok(View { pos, calls: v.calls, collections, stack, dodge_block: v.dodge, inducements: v.inducements, dialog, prompt })
         })
     }
     fn act(&mut self, _d: usize) -> Result<(TeamSide, EngineAction), Miss> {

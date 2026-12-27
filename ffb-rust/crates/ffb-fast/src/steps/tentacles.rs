@@ -16,15 +16,16 @@
 //! After a failed first roll the Tentacles player is offered a re-roll
 //! (`ask_for_reroll_if_available_for(defender, "TENTACLES")`): a team re-roll, listed for him
 //! only on the re-roll team (in PASS_BLOCK the thrower's team, the one that does not play), or
-//! that team's Team Mascot ([`reroll::other_offer`]). The
+//! that team's Team Mascot, or his unused single-die re-roll skill, which always raises the
+//! offer ([`reroll::other_offer`]; an accept naming the skill spends it). The
 //! step records TENTACLES and the source "TRR", keeps `usingTentacles` true and waits. The
 //! answers (`act::USE_RE_ROLL`, `act::DECLINE_RE_ROLL`) run the hook again: a declined offer or
 //! a team re-roll that does not work (`reroll::use_source_of` for the Tentacles player, with
 //! its Loner roll; an accept that names the mascot rolls it there) lets the mover go; else one
 //! new d6, whose failure stands.
 //!
-//! Unported: a failed roll whose offer `reroll` does not decide (a single-die re-roll skill of
-//! the Tentacles player, a turn mode `reroll` does not decide), a recorded source that is not the team
+//! Unported: a failed roll whose offer `reroll` does not decide (a turn mode `reroll` does
+//! not decide), a recorded source that is not the team
 //! re-roll or a use `reroll::use_source_of` does not decide, an entry that holds
 //! `usingTentacles` true without the re-roll state, any other command (`SelectPlayer`, which
 //! the engine also takes as an answer, among them), and a dodge or jump without an acting
@@ -383,17 +384,18 @@ mod tests {
         assert_eq!((c.pos.g.defender, fx.published(0)), (41, None));
     }
 
-    /// A failed roll of a Tentacles player with a single-die re-roll skill, the Shadowing
-    /// answer and a decided entry are not held. Pro is the acting player's only
-    /// (`util_server_re_roll.rs::re_roll_offer`: a player off the re-roll team gets no offer
-    /// past the skill term): the failed roll of a Tentacles player with Pro stands.
+    /// The Shadowing answer and a decided entry are not held. A failed roll of a Tentacles
+    /// player with a single-die re-roll skill raises the offer (m33; the skill term of
+    /// `util_server_re_roll.rs::re_roll_offer` comes before the team terms). Pro is the acting
+    /// player's only (a player off the re-roll team gets no offer past the skill term): the
+    /// failed roll of a Tentacles player with Pro stands.
     #[test]
     fn what_is_unported() {
         let mut c = asked(1, 3, 3);
         let mut skills = *c.pos.players[40].skills();
         skills.insert(SkillId::ThinkingMansTroll);
         c.pos.players[40].set_skills(skills);
-        assert_eq!((answer(&mut c, 40).0, c.dice.1), (Flow::Unported, 1));
+        assert_eq!((answer(&mut c, 40).0, c.dice.1), (Flow::Continue, 1));
         let mut c = asked(1, 3, 3);
         let mut skills = *c.pos.players[40].skills();
         skills.insert(SkillId::Pro);
@@ -488,13 +490,22 @@ mod tests {
             assert_eq!((c.dice.1, c.pos.acting.flag(ap::HELD_IN_PLACE)), (rolls.len(), held), "{n:#x}");
             assert_eq!(c.pos.turn[1].inducements & ind::MASCOT == 0, spent);
         }
-        // An unused single-die re-roll skill of the Tentacles player is not held.
-        let mut c = in_pass_block(&[1]);
+        // An unused single-die re-roll skill of the Tentacles player raises the offer outside
+        // the window too (no team re-roll for him there); the accept that names it spends it
+        // and the roll is made again.
+        let mut c = in_pass_block(&[1, 6]);
+        c.pos.g.turn_mode = crate::enums::TurnMode::Regular;
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::Tentacles);
         skills.insert(SkillId::ThinkingMansTroll);
         c.pos.players[40].set_skills(skills);
-        assert_eq!(command(&mut c, &mut entry(), &Action::new(act::SHADOW_CHOICE, 40, 1), &mut Fx::new()), Flow::Unported);
+        let mut e = entry();
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::SHADOW_CHOICE, 40, 1), &mut Fx::new()), Flow::Continue);
+        assert_eq!((reroll::action_of(e.p[RR], 0), reroll::source_of(e.p[RR], 0)), (TENTACLES, source::TEAM));
+        c.pos.g.named_re_roll = named::skill(SkillId::ThinkingMansTroll);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut Fx::new()), Flow::Next);
+        assert_eq!((c.dice.1, c.pos.acting.flag(ap::HELD_IN_PLACE)), (2, true));
+        assert!(c.pos.used[40].has(SkillId::ThinkingMansTroll));
     }
 
     #[test]
