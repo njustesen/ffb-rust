@@ -6,6 +6,93 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-27 The certification build (m36)
+
+The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit
+`a6442862a` on fast-core. The report for sign-off is [CERTIFICATION.md](CERTIFICATION.md); the
+record is `docs/fast_cert_manifest.json`. No cache key changed (conversion key
+`2a7ecf0131a1b9ef`, the m34 slow keys), so every set was played from the cache: 100 % hits,
+0 recorded, 0 reconverted.
+
+What changed since m35 (`a70d589dd`):
+- **The move part of the other actions in the fast path** (`fastpath.rs`, commit `a6442862a`).
+  A MOVE command at InitMoving now takes the plain-move fast path for BlitzMove, HandOverMove,
+  PassMove, FoulMove, ThrowTeamMateMove and KickTeamMateMove, not only for Move:
+  - a blitzer's move runs the BlitzMove sequence, so `Waits` gains its InitMoving entry and the
+    rest of its stack (`blitz_move_cur`, `blitz_move_rest`, held by the new `MARK_BLITZ_MOVE`).
+    The two InitMoving entries are equal, so the stack tells them apart;
+  - the first step of the move does what the engine's InitMoving does for that action
+    (`move_part_marks`: `commit_target` and the per-action turn flags: foul, hand-off, pass,
+    team-mate throw and kick used), and the activation sets the blitz target's `old_state`;
+  - refused, so left to the machine: a move-part action at InitSelecting (it dispatches MOVE
+    whatever the action), a negative-trait roll on the blitz sequence's first square, the
+    failed-dodge prompt for any action but Move, a stand-up with a target set.
+  - Tests: the random fastpath-against-machine test runs 160,000 positions, a quarter of the
+    Move cases turned into one of the six actions (each 50-78 times, 33 on the blitz
+    sequence); the failed-dodge test counts the other actions' dialogs apart.
+  - Effect: in listed-code self-play InitMoving's apply drops from 1,672 / 1,897 ns (m35) to
+    1,266 / 1,070 ns (lineman, two runs each, shared machine); the engine-agent `--speed` runs
+    send no move commands inside these actions, so their fast-path share is unchanged.
+- **Tried and dropped: the team-mate throw's open squares in `legal()`.** One trial per band
+  for target squares more than four squares from every player and the ball (rows 4-10,
+  columns 5-20), with a debug check that the others agree. It held in debug self-play
+  (k1_scope, f1_matchups18) but saved no trial: k1_scope's InitThrowTeamMate kept 55.6 trials
+  a decision, because with 22 players on the pitch such squares are almost never in range.
+  The diff is kept at `D:/ffb_fast/runs/m36_ttm_open_squares.diff`; the code was reverted.
+- **Not done: the jump routes' trials** (every jump route is still pushed and checked by
+  `filter_from`); no time was left in the round.
+
+Verification (`--diff --ledger --cache D:/ffb_fast/cache2 --cache-only --threads 12 --agent both`,
+the m34 flags per set, `D:/ffb_fast/runs/m36_<set>`):
+
+| set | games | decisions | differences | panics | OUTs | stops | wall |
+|---|---|---|---|---|---|---|---|
+| full | 13,612 | 10,310,090 | 0 | 0 | 0 | 123 | 81 s |
+| options | 1,000 | 762,361 | 0 | 0 | 0 | 8 | 5.5 s |
+| skill_dir | 862 | 655,604 | 0 | 0 | 0 | 38 | 4.8 s |
+| star | 6,560 | 4,994,937 | 0 | 0 | 0 | 68 | 33 s |
+| bias | 492 | 339,903 | 0 | 0 | 0 | 8 | 1.9 s |
+| forced | 720 | 497,443 | 0 | 0 | 0 | 8 | 2.9 s |
+| inducement | 200 | 149,218 | 0 | 0 | 0 | 20 | 1.0 s |
+| forced2 | 760 | 534,282 | 0 | 0 | 0 | 15 | 3.4 s |
+| options2 | 280 | 228,187 | 0 | 0 | 0 | 22 | 1.4 s |
+| forced3 | 460 | 328,688 | 0 | 0 | 0 | 14 | 2.1 s |
+| inducement_same | 20 | 14,177 | 0 | 0 | 0 | 0 | 0.1 s |
+
+Games, decisions and stops equal m34's (324 stops, all random-agent games): Juggernaut,
+Saboteur, Kick, Kaboom and Safe Pass prompts answered `UseSkill Block` by the random agent;
+options2 also has 10 setups the random agent confirms 1,000 times; star has the 4 no-prompt
+Bullseye games.
+
+Ledger (`m36_ledger_all`, `--ledger-merge` of the eleven): steps 168 / 178, skills 167 / 176,
+options 102 / 103, stars 63 / 63, inducements 16 / 17, prayers 16 / 16, kick-off results 11 / 11,
+prompts never native 0 / 88, reports never native 2 / 126. Same as m34.
+
+Other checks on m36:
+- **`--legal`**: skill_dir (live) agent miss 0, sound refused 0, sound unported 7, bad code 0,
+  sound_ok 223,128,549; full (cache, 663 s) 0 / 0 / 161 / 0, sound_ok 3,628,221,775. Both equal
+  m34.
+- **`--legal-oracle` skill_dir** (live): 655,160 checks, 655,153 equal, 0 missing, 0 extra
+  refused, 7 extra unported. Equal to m34.
+- **`--legal-dialog`** (live): 0 rows with off-dialog codes on skill_dir, k1_star300 and
+  k1_scope.
+- **Engine self-play** (`--legal-engine-selfplay --no-cache --agent random`): a 151,930, b
+  153,699 (1 JD-002 stop, seed 62083), c 152,579 (1 JD-002 stop, seed 63086), k1_scope 42,296;
+  0 differences, 0 out of sync. Equal to m34/m35.
+- **Debug self-play with every fast answer held to the machine**: f1_matchups18 (720 games,
+  153,259 decisions) and k1_scope (200 games, 44,576 decisions), no assert.
+- **`--speed --verify-fastpath`**: 0 mismatches. lineman 18,885 decisions, 87.5 % fast;
+  nurgle_sk mirror 9,548, 82.6 %; star 108,986, 6.9 % (`unconfirmed=1`, the stalled game's
+  last decision, as before).
+- **Tests**, debug: ffb-fast 1,514 passed, 6 ignored, 3 source checks; ffb-fast-bridge 109
+  passed, 7 ignored, 2 source checks; ffb-fast-io and ffb-fast-start 10 passed, 1 ignored.
+  Release: the same counts, all passed.
+- Sizes unchanged: Position 3,496 B, Machine 3,368 B, Ctx 3,624 B.
+
+Speed (SPEED.md "State at m36"): `--speed` lineman apply 133.1 ns, 493× the existing engine on
+the same decisions (m35 in the same pair 131.9 ns); k1_scope 142.1 ns, 508×. `legal()` targets
+still not met (CERTIFICATION.md §4).
+
 ## 12-27 Nothing skipped, nothing inferred, no off-dialog code (m34)
 
 The third certification re-record. Exe `D:/ffb_fast/m34.exe` (frozen after the last build).

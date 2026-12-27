@@ -1,8 +1,66 @@
 {
-  "purpose": "The existing-engine commit the fast BB2025 core (ffb-fast) is built and tested against (FAST_CORE_SPEC ground rule 1). Moved forward only through backlog item F0.4.",
+  "purpose": "The existing-engine commit the fast BB2025 core (ffb-fast) is built and tested against (FAST_CORE_SPEC ground rule 1), and the fast core's certification record (F14.4). The oracle is moved forward only through backlog item F0.4.",
   "oracle_commit": "aaeb262b1f05346947538f8901bd28a5524b18fb",
   "oracle_branch": "cert13",
   "oracle_certificate": "cert40 / cert40h (ece942a7e); the oracle commit is newer than that certificate and waits for cert41",
   "set_on": "2026-12-23",
-  "fast_certificate": null
+  "fast_certificate": {
+    "name": "m36",
+    "date": "2026-12-27",
+    "status": "verified; awaiting the user's sign-off (F14.4 is a gate on the user's word)",
+    "report": "docs/fast/CERTIFICATION.md",
+    "detail": "docs/fast/COVERAGE_STATUS.md section m36",
+    "build": {
+      "exe": "D:/ffb_fast/m36.exe",
+      "sha256": "0401dda0e9b33caeacab8d898dc37078b22426a8fd5b0146d2bd5440e25ee7e3",
+      "source_commit": "a6442862a",
+      "branch": "fast-core",
+      "recipe": "cargo build --target-dir D:/ffb_fast/target -j 10 --profile fast -p ffb-fast-bridge --bin fast-bench",
+      "sizes_bytes": { "position": 3496, "machine": 3368, "ctx": 3624 }
+    },
+    "engine_in_tree": {
+      "crate": "crates/ffb-engine",
+      "last_change": "ffe455631 (m34 granted exception: unsaved fields written to unsaved_json, behaviour-neutral)",
+      "java_run": false
+    },
+    "cache": {
+      "dir": "D:/ffb_fast/cache2",
+      "format": "FFBDIFF4",
+      "conversion_key": "2a7ecf0131a1b9ef",
+      "slow_keys": {
+        "full, options": "158e6b20c8bd4166",
+        "skill_dir, star": "c37f59316bac66bc",
+        "bias": "7a72d55535d52f9f",
+        "forced": "07dc3769f6482f93",
+        "inducement, forced2, options2, forced3": "4151eb96526d72ac",
+        "inducement_same": "bbf5e6161f289a42"
+      }
+    },
+    "command": "m36.exe --diff --ledger --cache D:/ffb_fast/cache2 --cache-only --threads 12 --agent both [set flags] --matchups D:/ffb_fast/runs/matchups/<set>.txt --out D:/ffb_fast/runs/m36_<set>",
+    "sets": [
+      { "set": "full", "flags": "", "games": 13612, "decisions": 10310090, "differences": 0, "outs": 0, "panics": 0, "stops": 123, "verdict": "D:/ffb_fast/runs/m36_full/summary.txt" },
+      { "set": "options", "flags": "", "games": 1000, "decisions": 762361, "differences": 0, "outs": 0, "panics": 0, "stops": 8, "verdict": "D:/ffb_fast/runs/m36_options/summary.txt" },
+      { "set": "skill_dir", "flags": "", "games": 862, "decisions": 655604, "differences": 0, "outs": 0, "panics": 0, "stops": 38, "verdict": "D:/ffb_fast/runs/m36_skill_dir/summary.txt" },
+      { "set": "star", "flags": "", "games": 6560, "decisions": 4994937, "differences": 0, "outs": 0, "panics": 0, "stops": 68, "verdict": "D:/ffb_fast/runs/m36_star/summary.txt" },
+      { "set": "bias", "flags": "--coverage-bias 1", "games": 492, "decisions": 339903, "differences": 0, "outs": 0, "panics": 0, "stops": 8, "verdict": "D:/ffb_fast/runs/m36_bias/summary.txt" },
+      { "set": "forced", "flags": "--coverage-bias 1", "games": 720, "decisions": 497443, "differences": 0, "outs": 0, "panics": 0, "stops": 8, "verdict": "D:/ffb_fast/runs/m36_forced/summary.txt" },
+      { "set": "inducement", "flags": "--coverage-bias 1 --inducement-cash 2000000", "games": 200, "decisions": 149218, "differences": 0, "outs": 0, "panics": 0, "stops": 20, "verdict": "D:/ffb_fast/runs/m36_inducement/summary.txt" },
+      { "set": "forced2", "flags": "--coverage-bias 1 --inducement-cash 2000000", "games": 760, "decisions": 534282, "differences": 0, "outs": 0, "panics": 0, "stops": 15, "verdict": "D:/ffb_fast/runs/m36_forced2/summary.txt" },
+      { "set": "options2", "flags": "--coverage-bias 1 --inducement-cash 2000000", "games": 280, "decisions": 228187, "differences": 0, "outs": 0, "panics": 0, "stops": 22, "verdict": "D:/ffb_fast/runs/m36_options2/summary.txt" },
+      { "set": "forced3", "flags": "--coverage-bias 1 --inducement-cash 2000000", "games": 460, "decisions": 328688, "differences": 0, "outs": 0, "panics": 0, "stops": 14, "verdict": "D:/ffb_fast/runs/m36_forced3/summary.txt" },
+      { "set": "inducement_same", "flags": "--coverage-bias 1 --inducement-cash 2000000 --hire-same-star", "games": 20, "decisions": 14177, "differences": 0, "outs": 0, "panics": 0, "stops": 0, "verdict": "D:/ffb_fast/runs/m36_inducement_same/summary.txt" }
+    ],
+    "totals": { "games": 24966, "decisions": 18814890, "differences": 0, "outs": 0, "panics": 0, "stops": 324 },
+    "other_checks": {
+      "legal_skill_dir_live": { "agent_miss": 0, "sound_refused": 0, "sound_unported": 7, "bad_code": 0, "out": "D:/ffb_fast/runs/m36_legal_skill_dir/legal.txt" },
+      "legal_full_cache": { "agent_miss": 0, "sound_refused": 0, "sound_unported": 161, "bad_code": 0, "out": "D:/ffb_fast/runs/m36_legal_full/legal.txt" },
+      "legal_oracle_skill_dir": { "checks": 655160, "equal": 655153, "missing": 0, "extra_refused": 0, "extra_unported": 7, "out": "D:/ffb_fast/runs/m36_oracle_skill_dir/legal.txt" },
+      "legal_dialog_off_dialog_rows": { "skill_dir": 0, "k1_star300": 0, "k1_scope": 0 },
+      "engine_selfplay": { "a": 151930, "b": 153699, "c": 152579, "k1_scope": 42296, "differences": 0, "out_of_sync": 0, "jd002_stops": 2 },
+      "verify_fastpath": { "lineman": "18,885 decisions, 87.5 % fast, 0 mismatches", "nurgle_sk_mirror": "9,548, 82.6 %, 0", "star": "108,986, 6.9 %, 0" },
+      "unit_tests_debug": { "ffb_fast": "1514 passed, 6 ignored, 3 source checks", "ffb_fast_bridge": "109 passed, 7 ignored, 2 source checks", "ffb_fast_io_start": "10 passed, 1 ignored" },
+      "unit_tests_release": "the same counts, all passed"
+    },
+    "ledger": { "steps": "168/178", "skills": "167/176", "options": "102/103", "stars": "63/63", "inducements": "16/17", "prayers": "16/16", "kickoff_results": "11/11", "prompts_never_native": "0/88", "reports_never_native": "2/126" }
+  }
 }

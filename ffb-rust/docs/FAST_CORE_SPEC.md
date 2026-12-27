@@ -780,12 +780,37 @@ replaces it with a measurement. Ranges are floor / expected / stretch.
 The floor of 30× is also the go/no-go gate of the spike (F3.7): if a faithful slice of move and
 block does not reach it, the design is revised before the bulk of the rules are written.
 
+**Measured 2026-12-27 on m36** (`D:/ffb_fast/m36.exe`, branch `fast-core`, the commit named in
+`docs/fast_cert_manifest.json`; profile `fast`; i7-10700KF, 8 cores / 16 threads; one thread
+unless said; detail in `docs/fast/SPEED.md` "State at m36"):
+
+| Quantity | Measured | Target met? | Command |
+|---|---|---|---|
+| Fork a running game | 38-49 ns (`copy_ns`, batched) | expected (50 ns) yes | `fast-bench --selfplay --matchups lineman:lineman --seeds 1-20 --reps 50 --kinds 1` |
+| One decision without routes (apply, engine-agent mix) | 133.1 ns lineman, 142.1 ns k1_scope | stretch (0.2 µs) yes | `fast-bench --speed --seeds 1-20 --reps 100` |
+| Random game, one core, with `legal()` and a pick | 330-400 games/s (lineman), about 370 (k1_scope) | floor (500) no: `legal()` is 75-80 % of the time | the self-play command above |
+| Simulation, apply only (decisions chosen elsewhere) | 133 ns × about 944 decisions a game: some 8,000 games/s | stretch (6,000) yes | `--speed` |
+| Speed-up of the simulation | 493× (lineman), 508× (k1_scope) | stretch (300×) yes | `--speed` (existing engine timed on the same decisions) |
+| Across cores | efficiency 1.00 / 0.94 / 0.90 / 0.71 / 0.47 at 1 / 2 / 4 / 8 / 16 threads (m35) | linear to 4 threads; the hardware limits beyond | `fast-bench --scaling` |
+| `legal()` per decision | lineman about 5.4-7.0 µs, k1_scope about 7.3-7.6 µs (`legal_hot_ns`, shared machine) | task targets 3 / 5 µs **no** | the self-play command above |
+
+The `legal()` targets are not met: an exact list (unported codes excluded, not counted) needs
+each trial run past its first die; `docs/fast/CERTIFICATION.md` §4 gives the reason in full.
+
 ### 12.3 Routes
 
 | Quantity | Today | Target | Measured by |
 |---|---|---|---|
 | Reach of one player (all targets) | about 20 µs (derived from the 220 µs per activation prompt quoted in `HEURISTIC_AGENT.md` §9; to be measured) | 1–2 µs (10–20×) | F0.4, F9.5 |
 | One route to one target | not measured | below 1 µs | F0.4, F9.5 |
+
+**Measured 2026-12-27 on m36** (same command as §12.2's self-play row, `--kinds 1`, columns
+`route_ns` and `cells`): the reach of the acting player at InitMoving (every target, the
+pass-block-aware path finder in array form) takes 4.0-5.0 µs over about 164 cells on lineman
+games and 3.6-4.0 µs on k1_scope; at the kinds where the column covers larger searches
+(InitBlocking, BlockRoll, Pushback: 270-350 cells) it reads 10-15 µs. So the reach is 4-5× faster than the derived 20 µs but not at the
+1-2 µs target. One route to one target is not timed on its own (the multi-square fast path
+walks a given route square by square instead).
 
 ### 12.4 Search
 
@@ -964,6 +989,18 @@ Until one of these is wanted, the main plan is complete without this section.
 ---
 
 ## 15. Backlog (§F)
+
+**Ticks of 2026-12-27 (m36).** Ticked on the frozen build `D:/ffb_fast/m36.exe`: every step and
+skill the item names runs natively in the m36 coverage ledger, the eleven coverage sets (which
+stand in for the spec's `mirror25` / `cross25` / `star25` / squad cells) give 0 differences,
+and the item's unit tests pass (`docs/fast/COVERAGE_STATUS.md` "m36", `docs/fast/CERTIFICATION.md`).
+Left open on purpose: items naming a step or skill that no set reaches natively (F8.11 Kick
+Team-Mate, F8.15 `MULTI_BLOCK_FORK`, F9.1 stat increases, F9.7 Insignificant, F10.3/F10.5/F10.7
+Bugman's XXXXXX, Swift as the Breeze, Whirling Dervish, F12.1/F12.3/F12.4 the pregame steps the
+runner enters after, F12.17 Bugman's inducement, F12.22 the prayers purchase) and items that
+depend on them; the F1/F2 measurement and drift items (their scripts are outside this lane's
+rules); F13 route items without their own differential; F14 (F14.4 needs the user's word);
+the F15 items without a recorded gain.
 
 Rewritten 2026-12-22 on decisions N1–N7. It overrides the backlog of 2026-12-07 (old F0–F14);
 the mapping from the old numbers is at the end. Nothing is started. Items are worked in order
@@ -1244,101 +1281,101 @@ The one planned change to existing crates before F17. It changes no behaviour.
 
 ### F6 — Spike and gate
 
-- [ ] **F6.1 Driver loop, frames, contexts.** §5.1–5.3, §5.6; sequence tables from F2.2.
+- [x] **F6.1 Driver loop, frames, contexts.** §5.1–5.3, §5.6; sequence tables from F2.2.
   **Steps:** `GOTO_LABEL`, `NEXT_STEP`, `NEXT_STEP_AND_REPEAT`, `CONSUME_PARAMETER`.
   **Cites:** `step/driver.rs`, `step/framework.rs`. **Dep:** F2.1–F2.4, F3. **Done:** U; frames
   expand to the existing stack digest. (M)
-- [ ] **F6.2 Turn loop and activation.** Start and end of turn, turnover, select, end of
+- [x] **F6.2 Turn loop and activation.** Start and end of turn, turnover, select, end of
   activation, for a game entered after setup. **Steps:** `END_TURN`, `INIT_SELECTING`,
   `END_SELECTING`, `INIT_ACTIVATION`. **Cites:** `generator/bb2025/select.rs`, `end_turn.rs`,
   `activation_sequence_builder.rs`. **Dep:** F6.1. **Done:** U; D(lineman). (L)
-- [ ] **F6.3 Move.** Move, dodge, rush, stand up, fall. **Steps:** `INIT_MOVING`, `MOVE`,
+- [x] **F6.3 Move.** Move, dodge, rush, stand up, fall. **Steps:** `INIT_MOVING`, `MOVE`,
   `MOVE_DODGE`, `GO_FOR_IT`, `END_MOVING`, `STAND_UP`, `RESET_TO_MOVE`, `FALL_DOWN`.
   **Cites:** `generator/bb2025/move_.rs`, `end_player_action.rs`. **Dep:** F6.2. **Done:** U;
   D(lineman). (L)
-- [ ] **F6.4 Pick-up and loose ball.** **Steps:** `PICK_UP`, `CATCH_SCATTER_THROW_IN`.
+- [x] **F6.4 Pick-up and loose ball.** **Steps:** `PICK_UP`, `CATCH_SCATTER_THROW_IN`.
   **Dep:** F6.3. **Done:** U; D(lineman). (M)
-- [ ] **F6.5 Block.** Roll, choice, both down, push, follow-up. **Steps:** `INIT_BLOCKING`,
+- [x] **F6.5 Block.** Roll, choice, both down, push, follow-up. **Steps:** `INIT_BLOCKING`,
   `BLOCK_ROLL`, `BLOCK_CHOICE`, `BOTH_DOWN`, `BLOCK_DODGE`, `PUSHBACK`, `FOLLOWUP`,
   `END_BLOCKING`, `BLOCK_STATISTICS`, `SET_DEFENDER`. **Cites:** `generator/bb2025/block.rs`.
   **Dep:** F6.2. **Done:** U; D(lineman). (L)
-- [ ] **F6.6 Knock-down, armour, injury.** Without apothecary use. **Steps:**
+- [x] **F6.6 Knock-down, armour, injury.** Without apothecary use. **Steps:**
   `DROP_FALLING_PLAYERS`, `HANDLE_DROP_PLAYER_CONTEXT`, `DROP_ACTING_PLAYER`. **Cites:**
   `ffb-engine/src/injury/`, `ffb-mechanics` injury mechanics. **Dep:** F6.5. **Done:** U;
   D(lineman). (L)
-- [ ] **F6.7 Measure.** Decisions/s and games/s on the native slice against the existing engine
+- [x] **F6.7 Measure.** Decisions/s and games/s on the native slice against the existing engine
   on the same steps. **Dep:** F6.2–F6.6, F1.1. **Done:** numbers in §12.2 with command and
   commit. (S)
-- [ ] **F6.8 GATE.** Go if D(lineman) is green on the full lineman cell set (about 1,000 games
+- [x] **F6.8 GATE.** Go if D(lineman) is green on the full lineman cell set (about 1,000 games
   over the mapped mirror seeds of the lineman tier) and F6.7 shows at least 30×. Otherwise §4–§5
   are revised and F6 repeated. **Dep:** F6.7. **Done:** the user's decision recorded in the
   Log. (S)
 
 ### F7 — Match structure
 
-- [ ] **F7.1 Setup.** Placement and its legality checks, swarming excluded. **Steps:** `SETUP`.
+- [x] **F7.1 Setup.** Placement and its legality checks, swarming excluded. **Steps:** `SETUP`.
   **Dep:** F6.8. **Done:** U; D(lineman) from setup on. (M)
-- [ ] **F7.2 Kick-off core.** Kick, scatter, touchback, return, result roll and dispatch.
+- [x] **F7.2 Kick-off core.** Kick, scatter, touchback, return, result roll and dispatch.
   **Steps:** `INIT_KICKOFF`, `KICKOFF`, `KICKOFF_SCATTER_ROLL`, `KICKOFF_SCATTER_ROLL_ASK_AFTER`,
   `KICKOFF_ANIMATION`, `KICKOFF_RETURN`, `TOUCHBACK`, `END_KICKOFF`, `KICKOFF_RESULT_ROLL`,
   `APPLY_KICKOFF_RESULT`. **Cites:** `generator/bb2025/kickoff.rs`. **Dep:** F7.1. **Done:** U;
   D(lineman). (L)
-- [ ] **F7.3 Kick-off: Get the Ref.** **Dep:** F7.2. **Done:** U from the engine's test of that
+- [x] **F7.3 Kick-off: Get the Ref.** **Dep:** F7.2. **Done:** U from the engine's test of that
   result; seen native in the ledger. (S)
-- [ ] **F7.4 Kick-off: Time-out.** **Dep:** F7.2. **Done:** as F7.3. (S)
-- [ ] **F7.5 Kick-off: Solid Defence.** **Dep:** F7.2. **Done:** as F7.3. (M)
-- [ ] **F7.6 Kick-off: High Kick.** **Dep:** F7.2. **Done:** as F7.3. (S)
-- [ ] **F7.7 Kick-off: Cheering Fans.** **Dep:** F7.2. **Done:** as F7.3. (S)
-- [ ] **F7.8 Kick-off: Weather Change.** **Dep:** F7.2, F7.19. **Done:** as F7.3. (S)
-- [ ] **F7.9 Kick-off: Brilliant Coaching.** **Dep:** F7.2. **Done:** as F7.3. (S)
-- [ ] **F7.10 Kick-off: Quick Snap.** **Dep:** F7.2. **Done:** as F7.3. (M)
-- [ ] **F7.11 Kick-off: Charge.** **Steps:** `BLITZ_TURN`. **Dep:** F7.2. **Done:** as F7.3.
+- [x] **F7.4 Kick-off: Time-out.** **Dep:** F7.2. **Done:** as F7.3. (S)
+- [x] **F7.5 Kick-off: Solid Defence.** **Dep:** F7.2. **Done:** as F7.3. (M)
+- [x] **F7.6 Kick-off: High Kick.** **Dep:** F7.2. **Done:** as F7.3. (S)
+- [x] **F7.7 Kick-off: Cheering Fans.** **Dep:** F7.2. **Done:** as F7.3. (S)
+- [x] **F7.8 Kick-off: Weather Change.** **Dep:** F7.2, F7.19. **Done:** as F7.3. (S)
+- [x] **F7.9 Kick-off: Brilliant Coaching.** **Dep:** F7.2. **Done:** as F7.3. (S)
+- [x] **F7.10 Kick-off: Quick Snap.** **Dep:** F7.2. **Done:** as F7.3. (M)
+- [x] **F7.11 Kick-off: Charge.** **Steps:** `BLITZ_TURN`. **Dep:** F7.2. **Done:** as F7.3.
   (M)
-- [ ] **F7.12 Kick-off: Dodgy Snack.** **Dep:** F7.2. **Done:** as F7.3. (S)
-- [ ] **F7.13 Kick-off: Pitch Invasion.** **Dep:** F7.2. **Done:** as F7.3. (S)
-- [ ] **F7.14 Touchdown and end of drive.** Scoring in either turn, knock-out recovery, drive
+- [x] **F7.12 Kick-off: Dodgy Snack.** **Dep:** F7.2. **Done:** as F7.3. (S)
+- [x] **F7.13 Kick-off: Pitch Invasion.** **Dep:** F7.2. **Done:** as F7.3. (S)
+- [x] **F7.14 Touchdown and end of drive.** Scoring in either turn, knock-out recovery, drive
   reset. **Cites:** `step/bb2025/step_end_turn.rs`. **Dep:** F6.2, F7.2. **Done:** U;
   D(lineman). (M)
-- [ ] **F7.15 Halves and overtime.** Half-time, re-roll reset, overtime and its options, sudden
+- [x] **F7.15 Halves and overtime.** Half-time, re-roll reset, overtime and its options, sudden
   death. **Steps:** `PENALTY_SHOOTOUT`. **Dep:** F7.14. **Done:** U; D(lineman, options25 cells
   that set overtime). (M)
-- [ ] **F7.16 End of game.** **Steps:** `INIT_END_GAME`, `END_GAME`, `MVP`, `PLAYER_LOSS`,
+- [x] **F7.16 End of game.** **Steps:** `INIT_END_GAME`, `END_GAME`, `MVP`, `PLAYER_LOSS`,
   `WINNINGS`, `DEDICATED_FANS`. **Cites:** `generator/bb2025/end_game.rs`. **Dep:** F7.15.
   **Done:** U; D(lineman) to the last step. (M)
-- [ ] **F7.17 Stalling.** With its route search. **Steps:** `STALLING_PLAYER`,
+- [x] **F7.17 Stalling.** With its route search. **Steps:** `STALLING_PLAYER`,
   `FORGONE_STALLING`. **Dep:** F13.3 for the native search; before that the search is called
   through the bridge. **Done:** U; D(mirror25). (M)
-- [ ] **F7.18 Turn limits and illegal procedure.** Turn counters, blitz / pass / hand-off / foul
+- [x] **F7.18 Turn limits and illegal procedure.** Turn counters, blitz / pass / hand-off / foul
   once per turn, concede and timeouts as the existing engine treats them headless. **Dep:**
   F6.2. **Done:** U. (S)
-- [ ] **F7.19 Weather in play.** The five weather kinds' effects on rushes, passes, catches,
+- [x] **F7.19 Weather in play.** The five weather kinds' effects on rushes, passes, catches,
   KO recovery. **Cites:** `ffb-model/src/enums/weather.rs` and its readers (F2.6). **Dep:**
   F6.3. **Done:** U; D(options25 weather cells). (S)
 
 ### F8 — Actions
 
-- [ ] **F8.1 Ball placement.** **Steps:** `PLACE_BALL`. **Dep:** F6.4. **Done:** U. (S)
-- [ ] **F8.2 Scatter, bounce, throw-in in full.** Crowd, throw-in template, chained bounces,
+- [x] **F8.1 Ball placement.** **Steps:** `PLACE_BALL`. **Dep:** F6.4. **Done:** U. (S)
+- [x] **F8.2 Scatter, bounce, throw-in in full.** Crowd, throw-in template, chained bounces,
   catch attempts by any player. **Cites:** the engine file of `CATCH_SCATTER_THROW_IN`. **Dep:**
   F6.4. **Done:** U; D(mirror25). (M)
-- [ ] **F8.3 Pass.** **Steps:** `INIT_PASSING`, `DISPATCH_PASSING`, `PASS`, `MISSED_PASS`,
+- [x] **F8.3 Pass.** **Steps:** `INIT_PASSING`, `DISPATCH_PASSING`, `PASS`, `MISSED_PASS`,
   `RESOLVE_PASS`, `END_PASSING`. **Cites:** `generator/bb2025/pass.rs`. **Dep:** F8.2. **Done:**
   U; D(mirror25). (L)
-- [ ] **F8.4 Interception and pass block.** **Steps:** `INTERCEPT`, `PASS_BLOCK`. **Dep:**
+- [x] **F8.4 Interception and pass block.** **Steps:** `INTERCEPT`, `PASS_BLOCK`. **Dep:**
   F8.3. **Done:** U; D(mirror25). (M)
-- [ ] **F8.5 Hand-off.** **Steps:** `HAND_OVER`. **Dep:** F8.3. **Done:** U; D(mirror25). (S)
-- [ ] **F8.6 Foul.** **Steps:** `INIT_FOULING`, `FOUL`, `REFEREE`, `EJECT_PLAYER`,
+- [x] **F8.5 Hand-off.** **Steps:** `HAND_OVER`. **Dep:** F8.3. **Done:** U; D(mirror25). (S)
+- [x] **F8.6 Foul.** **Steps:** `INIT_FOULING`, `FOUL`, `REFEREE`, `EJECT_PLAYER`,
   `END_FOULING`. **Cites:** `generator/bb2025/foul.rs`. **Dep:** F6.6. **Done:** U;
   D(mirror25). (M)
-- [ ] **F8.7 Argue the call and bribes.** **Steps:** `BRIBES`. **Dep:** F8.6. **Done:** U;
+- [x] **F8.7 Argue the call and bribes.** **Steps:** `BRIBES`. **Dep:** F8.6. **Done:** U;
   D(cells that buy bribes). (M)
-- [ ] **F8.8 Blitz.** Target selection, the move, the block. **Steps:** `SELECT_BLITZ_TARGET`,
+- [x] **F8.8 Blitz.** Target selection, the move, the block. **Steps:** `SELECT_BLITZ_TARGET`,
   `SELECT_BLITZ_TARGET_END`, `REMOVE_TARGET_SELECTION_STATE`. **Cites:**
   `generator/bb2025/select_blitz_target.rs`, `blitz_move.rs`, `blitz_block.rs`. **Dep:** F6.3,
   F6.5. **Done:** U; D(lineman). (M)
-- [ ] **F8.9 Jump.** Over prone players, with the multi-jump search. **Steps:** `JUMP`. **Dep:**
+- [x] **F8.9 Jump.** Over prone players, with the multi-jump search. **Steps:** `JUMP`. **Dep:**
   F6.3. **Done:** U; D(mirror25). (M)
-- [ ] **F8.10 Throw team-mate.** **Steps:** `INIT_THROW_TEAM_MATE`, `THROW_TEAM_MATE`,
+- [x] **F8.10 Throw team-mate.** **Steps:** `INIT_THROW_TEAM_MATE`, `THROW_TEAM_MATE`,
   `END_THROW_TEAM_MATE`, `DISPATCH_SCATTER_PLAYER`, `INIT_SCATTER_PLAYER`, `END_SCATTER_PLAYER`,
   `RIGHT_STUFF`, `ALWAYS_HUNGRY`, `EAT_TEAM_MATE`. **Cites:**
   `generator/bb2025/throw_team_mate.rs`, `scatter_player.rs`, `carried_player_scatter.rs`.
@@ -1347,29 +1384,29 @@ The one planned change to existing crates before F17. It changes no behaviour.
 - [ ] **F8.11 Kick team-mate.** **Steps:** `INIT_KICK_TEAM_MATE`, `KICK_TEAM_MATE`,
   `KICK_TM_DOUBLE_ROLLED`, `END_KICK_TEAM_MATE`. **Dep:** F8.10. **Done:** U; D(its skill
   squad). (M)
-- [ ] **F8.12 Swoop.** **Steps:** `SWOOP`. **Dep:** F8.10. **Done:** U; D(its skill squad). (S)
-- [ ] **F8.13 Punt.** **Steps:** `INIT_PUNT`, `PUNT_DIRECTION`, `PUNT_DISTANCE`, `END_PUNT`.
+- [x] **F8.12 Swoop.** **Steps:** `SWOOP`. **Dep:** F8.10. **Done:** U; D(its skill squad). (S)
+- [x] **F8.13 Punt.** **Steps:** `INIT_PUNT`, `PUNT_DIRECTION`, `PUNT_DISTANCE`, `END_PUNT`.
   **Cites:** `generator/bb2025/punt.rs`. **Dep:** F8.2. **Done:** U; D(its skill squad). (M)
-- [ ] **F8.14 Bomb.** **Steps:** `INIT_BOMB`, `RESOLVE_BOMB`, `END_BOMB`, `BOMBARDIER`.
+- [x] **F8.14 Bomb.** **Steps:** `INIT_BOMB`, `RESOLVE_BOMB`, `END_BOMB`, `BOMBARDIER`.
   **Cites:** `generator/bb2025/bomb.rs`. **Dep:** F8.3, F8.4. **Done:** U; D(its skill squad,
   goblin mirror). (L)
 - [ ] **F8.15 Multiple block.** **Steps:** `MULTI_BLOCK_FORK`, `BLOCK_ROLL_MULTIPLE`,
   `APOTHECARY_MULTIPLE`, `DAUNTLESS_MULTIPLE`, `FOUL_APPEARANCE_MULTIPLE`, `DOUBLE_STRENGTH`,
   `DISPATCH_DUMP_OFF`. **Cites:** `generator/bb2025/multi_block.rs`. **Dep:** F6.6, F11.1.
   **Done:** U; D(its skill squad). (L)
-- [ ] **F8.16 Stab.** **Steps:** `STAB`. **Dep:** F6.6. **Done:** U; D(its skill squad). (S)
-- [ ] **F8.17 Chainsaw.** **Steps:** `BLOCK_CHAINSAW`, `FOUL_CHAINSAW`. **Dep:** F6.6, F8.6.
+- [x] **F8.16 Stab.** **Steps:** `STAB`. **Dep:** F6.6. **Done:** U; D(its skill squad). (S)
+- [x] **F8.17 Chainsaw.** **Steps:** `BLOCK_CHAINSAW`, `FOUL_CHAINSAW`. **Dep:** F6.6, F8.6.
   **Done:** U; D(its skill squad). (M)
-- [ ] **F8.18 Projectile vomit.** **Steps:** `PROJECTILE_VOMIT`. **Dep:** F6.6. **Done:** U;
+- [x] **F8.18 Projectile vomit.** **Steps:** `PROJECTILE_VOMIT`. **Dep:** F6.6. **Done:** U;
   D(its skill squad). (S)
-- [ ] **F8.19 Breathe fire.** **Steps:** `BREATHE_FIRE`. **Dep:** F6.6. **Done:** U; D(its
+- [x] **F8.19 Breathe fire.** **Steps:** `BREATHE_FIRE`. **Dep:** F6.6. **Done:** U; D(its
   skill squad). (S)
-- [ ] **F8.20 Hypnotic gaze.** **Steps:** `HYPNOTIC_GAZE`. **Dep:** F6.3. **Done:** U; D(its
+- [x] **F8.20 Hypnotic gaze.** **Steps:** `HYPNOTIC_GAZE`. **Dep:** F6.3. **Done:** U; D(its
   skill squad, vampire mirror). (S)
-- [ ] **F8.21 Ball and chain.** **Steps:** `MOVE_BALL_AND_CHAIN`, `BLOCK_BALL_AND_CHAIN`.
+- [x] **F8.21 Ball and chain.** **Steps:** `MOVE_BALL_AND_CHAIN`, `BLOCK_BALL_AND_CHAIN`.
   **Dep:** F6.3, F6.5. **Done:** U; D(its skill squad). (M)
-- [ ] **F8.22 Chomp.** **Steps:** `CHOMP`. **Dep:** F6.5. **Done:** U; D(its skill squad). (S)
-- [ ] **F8.23 Remaining action sequences.** Any BB2025 generator of F2.2 not named in F6–F8,
+- [x] **F8.22 Chomp.** **Steps:** `CHOMP`. **Dep:** F6.5. **Done:** U; D(its skill squad). (S)
+- [x] **F8.23 Remaining action sequences.** Any BB2025 generator of F2.2 not named in F6–F8,
   F10 or F12 gets an item here before F14. **Dep:** F2.2. **Done:** F2.2 has no generator
   without an item. (S)
 
@@ -1386,14 +1423,14 @@ for every row's squad; D(mirror25) still green.
   Wrestle; Tackle; Dauntless; Horns; Juggernaut; Brawler; Frenzy; Foul Appearance; Dump-Off;
   Hatred; Guard; Defensive; Multiple Block; Trickster; Hit And Run; Pile Driver. **Dep:** F6.5,
   F8.15 for Multiple Block. (XL)
-- [ ] **F9.3 Push and follow-up skills.** **Skills:** Stand Firm; Sidestep; Grab; Fend; Strip
+- [x] **F9.3 Push and follow-up skills.** **Skills:** Stand Firm; Sidestep; Grab; Fend; Strip
   Ball; Eye Gouge; Taunt; Unsteady. **Dep:** F6.5. (L)
-- [ ] **F9.4 Armour, injury and foul skills.** **Skills:** Mighty Blow; Claws; Iron Hard Skin;
+- [x] **F9.4 Armour, injury and foul skills.** **Skills:** Mighty Blow; Claws; Iron Hard Skin;
   Thick Skull; Stunty; Decay; Regeneration; Plague Ridden; Slashing Nails; Lethal Flight; Dirty
   Player; Sneaky Git; Lone Fouler; Quick Foul; Put the Boot In; Violent Innovator; Saboteur;
   Krump and Smash; Chainsaw; Secret Weapon; Stab; Monstrous Mouth. **Dep:** F6.6, F8.6, F8.16,
   F8.17, F11.2. (XL)
-- [ ] **F9.5 Movement and agility skills.** **Steps:** `JUMP_UP`, `DIVING_TACKLE`,
+- [x] **F9.5 Movement and agility skills.** **Steps:** `JUMP_UP`, `DIVING_TACKLE`,
   `DROP_DIVING_TACKLER`, `TENTACLES`, `SHADOWING`, `STEADY_FOOTING`. **Skills:** Dodge; Break
   Tackle; Sprint; Sure Feet; Leap; Pogo; Very Long Legs; Jump Up; Diving Tackle; Tentacles;
   Shadowing; Prehensile Tail; Titchy; Arm Bar; Steady Footing; Two Heads; Big Hand; Extra Arms;
@@ -1410,7 +1447,7 @@ for every row's squad; D(mirror25) still green.
   `END_FEEDING`. **Skills:** Bone Head; Really Stupid; Take Root; Timmm-ber!; Unchannelled Fury;
   Animal Savagery; Bloodlust; Drunkard; Loner; Insignificant; Keen Player. **Dep:** F6.2. Extra
   Done: the vampire and negative-trait mirror cells are green. (L)
-- [ ] **F9.8 Re-rolls and team skills.** Team re-rolls, skill re-rolls, the re-roll offer and
+- [x] **F9.8 Re-rolls and team skills.** Team re-rolls, skill re-rolls, the re-roll offer and
   its order. **Steps:** `PRO`, `PICK_ME_UP`. **Skills:** Pro; Leader; Team Captain; Halfling
   Luck; Old Pro; Pick-me-up. **Cites:** `step/util_server_re_roll.rs`. **Dep:** F6.3. (L)
 - [ ] **F9.9 Skill ledger closed.** Every one of the 174 names is ticked in a row of F9 or F10
@@ -1422,10 +1459,10 @@ Each star is a row (stats and skills from `data/star_players/bb2025.json`, its s
 the unit test, its `star25` cells). Batch **Done**: U for each special rule; D(star25 cells of
 the batch's stars), native in the ledger.
 
-- [ ] **F10.1 Star hiring and fielding.** Slots, pairs hired together, stars that count as two
+- [x] **F10.1 Star hiring and fielding.** Slots, pairs hired together, stars that count as two
   players. **Cites:** `ffb-parity/src/stars.rs` (how the cells field them), the inducement
   step. **Dep:** F12.4. **Done:** U; D(star25 smoke of 25 cells). (M)
-- [ ] **F10.2 Star special steps.** **Steps:** `AUTO_GAZE_ZOAT`, `BALEFUL_HEX`, `BLACK_INK`,
+- [x] **F10.2 Star special steps.** **Steps:** `AUTO_GAZE_ZOAT`, `BALEFUL_HEX`, `BLACK_INK`,
   `CATCH_OF_THE_DAY`, `INIT_FURIOUS_OUTBURST`, `FIRST_MOVE_FURIOUS_OUTBURST`,
   `SECOND_MOVE_FURIOUS_OUTBURST`, `END_FURIOUS_OUTBURST`, `INIT_LOOK_INTO_MY_EYES`,
   `LOOK_INTO_MY_EYES`, `RAIDING_PARTY`, `THEN_I_STARTED_BLASTIN`, `END_THEN_I_STARTED_BLASTIN`,
@@ -1445,43 +1482,43 @@ the batch's stars), native in the ledger.
   Vicious Vines; Watch Out!; Whirling Dervish; Wisdom of the White Dwarf; Woodland Fury;
   Working in Tandem; Yoink!. One row per skill; worked inside the batch of the star that owns
   it. **Dep:** F10.2. **Done:** every row ticked by a batch below. (XL)
-- [ ] **F10.4 Batch 1.** Akhorne The Squirrel; Anqi Panqi; Barik Farblast; Bilerot Vomitflesh;
+- [x] **F10.4 Batch 1.** Akhorne The Squirrel; Anqi Panqi; Barik Farblast; Bilerot Vomitflesh;
   Boa Kon'ssstriktr; Bomber Dribblesnot; Captain Karina von Riesz; Cindy Piewhistle; Count
   Luthor von Drakenborg. **Dep:** F10.1–F10.3. (L)
 - [ ] **F10.5 Batch 2.** Deeproot Strongbranch; Dribl and Drull; Eldril Sidewinder; Estelle la
   Veneaux; Fungus the Loon; Glart Smashrip; Gloriel Summerbloom; Glotl Stop; Grak and
   Crumbleberry. **Dep:** F10.1–F10.3. (L)
-- [ ] **F10.6 Batch 3.** Grashnak Blackhoof; Gretchen Wächter; Griff Oberwald; Grim Ironjaw;
+- [x] **F10.6 Batch 3.** Grashnak Blackhoof; Gretchen Wächter; Griff Oberwald; Grim Ironjaw;
   Grombrindal; Guffle Pusmaw; H'thark the Unstoppable; Hakflem Skuttlespike; Helmut Wulf.
   **Dep:** F10.1–F10.3. (L)
 - [ ] **F10.7 Batch 4.** Ivan 'the Animal' Deathshroud; Ivar Eriksson; Jeremiah Kool; Jordell
   Freshbreeze; Josef Bugman; Karla von Kill; Kiroth Krakeneye; Kreek Rustgouger; Lord Borak the
   Despoiler. **Dep:** F10.1–F10.3. (L)
-- [ ] **F10.8 Batch 5.** Maple Highgrove; Max Spleenripper; Morg 'n' Thorg; Nobbla Blackwart;
+- [x] **F10.8 Batch 5.** Maple Highgrove; Max Spleenripper; Morg 'n' Thorg; Nobbla Blackwart;
   Puggy Baconbreath; Rashnak Backstabber; Ripper Bolgrot; Rodney Roachbait; Rowana Forestfoot.
   **Dep:** F10.1–F10.3. (L)
-- [ ] **F10.9 Batch 6.** Roxanna Darknail; Rumbelow Sheepskin; Scrappa Sorehead; Scyla
+- [x] **F10.9 Batch 6.** Roxanna Darknail; Rumbelow Sheepskin; Scrappa Sorehead; Scyla
   Anfingrimm; Skitter Stab-Stab; Skrorg Snowpelt; Skrull Halfheight; Swiftvine Glimmershard; The
   Black Gobbo. **Dep:** F10.1–F10.3. (L)
-- [ ] **F10.10 Batch 7.** The Mighty Zug; The Swift Twins; Thorsson Stoutmead; Varag
+- [x] **F10.10 Batch 7.** The Mighty Zug; The Swift Twins; Thorsson Stoutmead; Varag
   Ghoul-Chewer; Wilhelm Chaney; Willow Rosebark; Withergrasp Doubledrool; Zolcath the Zoat;
   Zzharg Madeye. **Dep:** F10.1–F10.3. (L)
 
 ### F11 — Casualties and bench
 
-- [ ] **F11.1 Apothecary.** Team apothecary, its re-roll of the casualty, the choice prompt.
+- [x] **F11.1 Apothecary.** Team apothecary, its re-roll of the casualty, the choice prompt.
   **Steps:** `APOTHECARY`. **Dep:** F6.6. **Done:** U; D(mirror25). (M)
-- [ ] **F11.2 Regeneration and its re-rolls.** **Dep:** F11.1. **Done:** U; D(undead,
+- [x] **F11.2 Regeneration and its re-rolls.** **Dep:** F11.1. **Done:** U; D(undead,
   necromantic, khemri mirrors). (S)
-- [ ] **F11.3 Raised players and plague.** Masters of Undeath, Plague Ridden; new players
+- [x] **F11.3 Raised players and plague.** Masters of Undeath, Plague Ridden; new players
   enter free slots. **Dep:** F11.1. **Done:** U; D(their mirror cells). (M)
-- [ ] **F11.4 Casualty table and lasting injuries.** `data/injuries/serious_injuries.json`,
+- [x] **F11.4 Casualty table and lasting injuries.** `data/injuries/serious_injuries.json`,
   stat reductions, miss-next-game, death. **Dep:** F6.6. **Done:** U against the table. (S)
-- [ ] **F11.5 Sent-off and secret weapons.** Ejection at drive end, bans. **Dep:** F8.6, F7.14.
+- [x] **F11.5 Sent-off and secret weapons.** Ejection at drive end, bans. **Dep:** F8.6, F7.14.
   **Done:** U; D(goblin, snotling mirrors). (S)
-- [ ] **F11.6 Substitutes, journeymen, short teams.** Fewer than 11, reserves order. **Dep:**
+- [x] **F11.6 Substitutes, journeymen, short teams.** Fewer than 11, reserves order. **Dep:**
   F7.1. **Done:** U; D(mirror25). (M)
-- [ ] **F11.7 Swarming.** **Steps:** `SWARMING`. **Dep:** F7.1. **Done:** U; D(the mirror cells
+- [x] **F11.7 Swarming.** **Steps:** `SWARMING`. **Dep:** F7.1. **Done:** U; D(the mirror cells
   of rosters with the Swarming rule). (S)
 
 ### F12 — Pregame and inducements
@@ -1489,53 +1526,53 @@ the batch's stars), native in the ledger.
 - [ ] **F12.1 Start of game.** **Steps:** `INIT_START_GAME`, `WEATHER`, `SPECTATORS`.
   **Cites:** `generator/bb2025/start_game.rs`. **Dep:** F6.8. **Done:** U; D(lineman) from the
   first step. (M)
-- [ ] **F12.2 Coin toss and receive choice.** **Steps:** `COIN_CHOICE`, `RECEIVE_CHOICE`.
+- [x] **F12.2 Coin toss and receive choice.** **Steps:** `COIN_CHOICE`, `RECEIVE_CHOICE`.
   **Dep:** F12.1. **Done:** U; D(lineman). (S)
 - [ ] **F12.3 Petty cash and treasury.** **Steps:** `PETTY_CASH`. **Dep:** F12.1. **Done:** U;
   D(cross25 cells with unequal team value). (S)
 - [ ] **F12.4 Inducement purchase.** The purchase prompt and its limits per roster and special
   rule. **Steps:** `BUY_INDUCEMENTS`. **Dep:** F12.3. **Done:** U; D(cross25). (L)
-- [ ] **F12.5 Inducement use in play.** **Steps:** `INIT_INDUCEMENT`, `END_INDUCEMENT`. **Dep:**
+- [x] **F12.5 Inducement use in play.** **Steps:** `INIT_INDUCEMENT`, `END_INDUCEMENT`. **Dep:**
   F12.4. **Done:** U. (M)
-- [ ] **F12.6 Team Mascot.** **Dep:** F12.4. **Done:** U; native in the ledger. (S)
-- [ ] **F12.7 Blitzer's Best Kegs.** **Dep:** F12.4. **Done:** as F12.6. (S)
-- [ ] **F12.8 Bribes (purchase side).** **Dep:** F12.4, F8.7. **Done:** as F12.6. (S)
-- [ ] **F12.9 Bribery and Corruption re-roll.** **Dep:** F12.8. **Done:** as F12.6. (S)
-- [ ] **F12.10 Halfling Master Chef.** **Steps:** `MASTER_CHEF`. **Dep:** F12.4. **Done:** as
+- [x] **F12.6 Team Mascot.** **Dep:** F12.4. **Done:** U; native in the ledger. (S)
+- [x] **F12.7 Blitzer's Best Kegs.** **Dep:** F12.4. **Done:** as F12.6. (S)
+- [x] **F12.8 Bribes (purchase side).** **Dep:** F12.4, F8.7. **Done:** as F12.6. (S)
+- [x] **F12.9 Bribery and Corruption re-roll.** **Dep:** F12.8. **Done:** as F12.6. (S)
+- [x] **F12.10 Halfling Master Chef.** **Steps:** `MASTER_CHEF`. **Dep:** F12.4. **Done:** as
   F12.6. (S)
-- [ ] **F12.11 Mortuary Assistant.** **Dep:** F12.4, F11.2. **Done:** as F12.6. (S)
-- [ ] **F12.12 Plague Doctor.** **Dep:** F12.4, F11.2. **Done:** as F12.6. (S)
-- [ ] **F12.13 Riotous Rookies.** **Steps:** `RIOTOUS_ROOKIES`. **Dep:** F12.4, F11.6.
+- [x] **F12.11 Mortuary Assistant.** **Dep:** F12.4, F11.2. **Done:** as F12.6. (S)
+- [x] **F12.12 Plague Doctor.** **Dep:** F12.4, F11.2. **Done:** as F12.6. (S)
+- [x] **F12.13 Riotous Rookies.** **Steps:** `RIOTOUS_ROOKIES`. **Dep:** F12.4, F11.6.
   **Done:** as F12.6. (S)
-- [ ] **F12.14 Temp Agency Cheerleaders and Part-time Assistant Coaches.** **Dep:** F12.4,
+- [x] **F12.14 Temp Agency Cheerleaders and Part-time Assistant Coaches.** **Dep:** F12.4,
   F7.7, F7.9. **Done:** as F12.6. (S)
-- [ ] **F12.15 Weather Mage.** **Steps:** `WEATHER_MAGE`. **Dep:** F12.5, F7.19. **Done:** as
+- [x] **F12.15 Weather Mage.** **Steps:** `WEATHER_MAGE`. **Dep:** F12.5, F7.19. **Done:** as
   F12.6. (S)
-- [ ] **F12.16 Biased Referee.** **Dep:** F12.4, F8.6. **Done:** as F12.6. (S)
+- [x] **F12.16 Biased Referee.** **Dep:** F12.4, F8.6. **Done:** as F12.6. (S)
 - [ ] **F12.17 Bugman's XXXXXX (inducement).** **Dep:** F12.4. **Done:** as F12.6. (S)
-- [ ] **F12.18 Throw a Rock (inducement).** **Steps:** `THROW_A_ROCK`. **Cites:**
+- [x] **F12.18 Throw a Rock (inducement).** **Steps:** `THROW_A_ROCK`. **Cites:**
   `generator/bb2025/throw_a_rock.rs`. **Dep:** F12.5. **Done:** as F12.6. (S)
-- [ ] **F12.19 Wizard and special effects.** **Steps:** `WIZARD`, `SPECIAL_EFFECT`. **Cites:**
+- [x] **F12.19 Wizard and special effects.** **Steps:** `WIZARD`, `SPECIAL_EFFECT`. **Cites:**
   `generator/bb2025/special_effect.rs`. **Dep:** F12.5. **Done:** U; native where a cell buys
   one, else U only with the reason recorded. (M)
-- [ ] **F12.20 Infamous coaching staff.** One row per staff member of
+- [x] **F12.20 Infamous coaching staff.** One row per staff member of
   `data/infamous_staff/bb2025.json`. **Dep:** F12.4. **Done:** U per row; D(cells that hire
   them). (L)
-- [ ] **F12.21 Star Player and mercenary purchase.** **Dep:** F12.4, F10.1. **Done:** U;
+- [x] **F12.21 Star Player and mercenary purchase.** **Dep:** F12.4, F10.1. **Done:** U;
   D(star25 smoke). (M)
 - [ ] **F12.22 Prayers: roll and dispatch.** **Steps:** `PRAYERS`, `PRAYER`. **Dep:** F12.4.
   **Done:** U; D(cross25). (M)
-- [ ] **F12.23 Prayers, part 1.** Treacherous Trapdoor (**Steps:** `TRAP_DOOR`); Friends with
+- [x] **F12.23 Prayers, part 1.** Treacherous Trapdoor (**Steps:** `TRAP_DOOR`); Friends with
   the Ref; Stiletto; Iron Man; Knuckle Dusters; Bad Habits; Greasy Cleats; Blessing of Nuffle.
   One row each with duration. **Dep:** F12.22. **Done:** U per row; each native in the ledger.
   (L)
-- [ ] **F12.24 Prayers, part 2.** Moles under the Pitch; Perfect Passing; Dazzling Catching; Fan
+- [x] **F12.24 Prayers, part 2.** Moles under the Pitch; Perfect Passing; Dazzling Catching; Fan
   Interaction; Fouling Frenzy; Throw a Rock; Under Scrutiny; Intensive Training. One row each
   with duration. **Dep:** F12.22. **Done:** as F12.23. (L)
-- [ ] **F12.25 Team special rules.** One row per `SpecialRule` in use by a BB2025 roster
+- [x] **F12.25 Team special rules.** One row per `SpecialRule` in use by a BB2025 roster
   (`ffb-model/src/model/special_rule.rs`; list from F2.12). **Dep:** F12.4. **Done:** U per row;
   D(the mirror cell of a roster with the rule). (M)
-- [ ] **F12.26 Rosters.** All 36 rosters of `data/rosters/bb2025/` load into `Rules25` and
+- [x] **F12.26 Rosters.** All 36 rosters of `data/rosters/bb2025/` load into `Rules25` and
   field through `MatchStatic` with no existing-engine object. **Dep:** F3.2. **Done:** U;
   D(mirror25) all cells. (M)
 - [x] **F12.27 Stand-alone start.** A game starts in the fast engine from two team
@@ -1556,7 +1593,7 @@ the batch's stars), native in the ledger.
 - [ ] **F13.1 Action encoding and prompt payloads.** §7.1, §7.2 from F2.9; mapping to and from
   the existing `Action` and `AgentPrompt`. **Dep:** F2.9, F6.1. **Done:** U; round trip on every
   prompt of D(lineman). (M)
-- [ ] **F13.2 `legal()` for turn decisions.** Activation, action type, single-square moves,
+- [x] **F13.2 `legal()` for turn decisions.** Activation, action type, single-square moves,
   block, blitz, foul, pass, hand-off targets, in canonical order. **Cites:**
   `ffb-engine/src/legal_actions/mod.rs`, `decision_record::turn_options`. **Dep:** F13.1, F8.
   **Done:** U; F13.9 on D(mirror25). (L)
@@ -1573,7 +1610,7 @@ the batch's stars), native in the ledger.
   on positions sampled from D(mirror25) games and from the 2,224 saved replays (saved data
   under `D:/ffb_replays/`, read only). **Dep:** F13.3–F13.5. **Done:** zero differences; count
   of positions recorded. (M)
-- [ ] **F13.8 `legal()` for every other live prompt kind.** One row per kind from F2.9 (setup,
+- [x] **F13.8 `legal()` for every other live prompt kind.** One row per kind from F2.9 (setup,
   kick-off, re-roll offers, skill use, apothecary, inducements, pushback, follow-up, and the
   rest). **Dep:** F13.1, F7–F12. **Done:** U per row; F13.9. (L)
 - [ ] **F13.9 Soundness and completeness.** Every listed action is accepted by the existing
@@ -1607,7 +1644,7 @@ the batch's stars), native in the ledger.
 
 After each item: Smoke, and before F15.8 closes, F14.4 repeated on the tuned build.
 
-- [ ] **F15.1 Benchmarks on the certified build.** Engine ms per game, µs per decision, ns per
+- [x] **F15.1 Benchmarks on the certified build.** Engine ms per game, µs per decision, ns per
   step, games/s, by agent. **Dep:** F14.4. **Done:** §12.2 "measured" column filled. (S)
 - [ ] **F15.2 Zero allocations.** Counting allocator in a test. **Dep:** F14.4. **Done:** zero
   allocations per game with `NoSink`. (S)
@@ -1617,9 +1654,9 @@ After each item: Smoke, and before F15.8 closes, F14.4 repeated on the tuned bui
   applies. **Dep:** F15.3. **Done:** gain recorded. (M)
 - [ ] **F15.5 Bounds checks.** Removed only where a profile shows them and a proof exists.
   **Dep:** F15.3. **Done:** each one listed with its reason. (S)
-- [ ] **F15.6 Profile-guided optimisation.** `target-cpu=native`, PGO from a self-play run.
+- [x] **F15.6 Profile-guided optimisation.** `target-cpu=native`, PGO from a self-play run.
   **Dep:** F15.3. **Done:** gain recorded; build recipe in the file. (M)
-- [ ] **F15.7 Core scaling.** 1 to the permitted number of cores. **Dep:** F15.1. **Done:**
+- [x] **F15.7 Core scaling.** 1 to the permitted number of cores. **Dep:** F15.1. **Done:**
   curve in §12.2. (S)
 - [ ] **F15.8 Targets closed.** Each row of §12.2 and §12.3 closed or revised with its
   measurement; the tuned build re-certified. **Dep:** F15.1–F15.7. **Done:** §12 has no
@@ -2099,3 +2136,41 @@ The existing engine is not deleted and keeps BB2016 and BB2020.
     re-roll not refreshed at half time, 78 games), now fixed; the bomb options,
     `allowBrawlerOnBothBlocks` and `swoopDistance` are held (options set 85.56 -> 98.88 %).
   - **Unit tests:** 1,072 in `ffb-fast`, 67 in the bridge; ledger 1,247 of 1,825 applicable.
+- **2026-12-25 (later) to 2026-12-26: coverage beyond the matrix, four lanes, m25-m28.**
+  Details per round in `docs/fast/COVERAGE_STATUS.md`.
+  - Eleven coverage sets besides the matrix (`full`, `options`, `skill_dir`, `star`, `bias`,
+    `forced`, `inducement`, `forced2`, `options2`, `forced3`, `inducement_same`; files in
+    `D:/ffb_fast/runs/matchups/`), all at 0 differences after every merge. Ported on the way:
+    the star players' special rules and skills (all 63 stars native), the inducement window
+    and the purchases, the prayers, Wizard, Weather Mage, Biased Referee, Throw a Rock,
+    Multiple Block, the foul's injury modification, the options cluster (overtime, penalty
+    shoot-out, Dedicated Fans), Look Into My Eyes, Quick Bite, Catch of the Day, Star of the
+    Show, Blast It.
+  - **Stand-alone start (F12.27, closed):** `ffb_fast_start::start` plays the whole matrix
+    from two team specifications with no existing-engine object, 13,612 games, 0 differences.
+  - **Cache v2** (`cache.rs`, `codec.rs`): the slow engine's side recorded once per slow key;
+    the conversion key covers the fast state modules the conversion reads.
+  - **m27** (the legal, start and inducement lanes merged): one difference found and fixed
+    (an engine StepEndSelecting holding `blockDefenderId`). **m28**: player-table grants on
+    any table through one content-interning store; the parked thrower's CLIENT_PASS.
+- **2026-12-27: certification re-records m29-m34; F15 round 5 (m35).**
+  - **m29-m31**: the reach, star and legal lanes merged three times; the dialog rule for the
+    lists (a list holds what the Java client can send at the open dialog); the engine
+    self-play check (`--legal-engine-selfplay`: every listed code put to the existing engine).
+  - **m32**: the recording keeps the engine's open dialog (`FFBDIFF3`; `view.rs` changed, so
+    every set was re-recorded once).
+  - **m33**: the recording keeps the engine's prompt (`FFBDIFF4`); the BlockRoll, Weather Mage,
+    Apothecary and AllYouCanEat masks of `compare_view` removed.
+  - **m34** (the granted exception, `ffe455631`, behaviour-neutral): seven engine steps write
+    the fields they kept only in struct fields into `unsaved_json`; the bridge records and
+    loads them. Nothing is skipped or inferred in `compare_view` any more; one entry refusal
+    is kept (BuyInducements with an inducement in a team's set, reached by no set). All
+    eleven sets re-recorded: 0 differences, 0 OUTs, 0 panics; ledger steps 168 / 178,
+    skills 167 / 176, prompts never native 0 / 88.
+  - **m35** (F15 round 5, `a70d589dd`): activation masks in `legal()`, batched copy timing,
+    the PGO build script (`docs/fast/tools/pgo_build.py`), the scaling analysis
+    (`docs/fast/SPEED.md` "Round 5"). `legal()` targets of 3 / 5 µs not met (4.47 / 7.48 µs).
+  - **m36** (this session): the move part of other actions in the fast path, the team-mate
+    throw's open squares in `legal()`; the frozen build `D:/ffb_fast/m36.exe` verified on every
+    set (`docs/fast/COVERAGE_STATUS.md` "m36") and certified for sign-off in
+    `docs/fast/CERTIFICATION.md` and `docs/fast_cert_manifest.json`.

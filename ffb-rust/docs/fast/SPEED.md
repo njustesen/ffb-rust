@@ -9,6 +9,40 @@ runs on the same code, so read the ratios and the per-kind rows, not the absolut
 Executables (kept under `D:/ffb_fast/runs_start/`): `p1_bench_A.exe` is m31 as merged,
 `p1_bench_F.exe` is the kept state. `B` to `E` are the intermediate builds named below.
 
+## State at m36 (12-27, exe `D:/ffb_fast/m36.exe`, the certification build; round 6)
+
+m35 plus the move part of the other actions in the fast path (`a6442862a`, COVERAGE_STATUS
+"m36"). Sizes unchanged. Other people's jobs (replay processing, builds) shared the machine
+during every run below, so each figure is paired back to back with m35 (A = `m35.exe`,
+M = `m36.exe`), and absolute ns are higher than m35's quiet-machine table.
+
+| measure (one thread) | lineman v lineman | k1_scope |
+|---|---|---|
+| `--speed` apply (`apply_mean`), A / M, back to back | 131.9 / 133.1 ns | M 142.1 ns |
+| existing engine, same decisions, M run | 65,553 ns | 72,211 ns |
+| **ratio**, M | **492.7** | **508.3** |
+| copy, M | 44.3 ns | 43.3 ns |
+| self-play ns per decision (`--kinds 1`), A1 / M1 / M2 / A2 | 11,388 / 11,892 / 10,481 / 12,840 | A 12,094 / M 12,077 |
+| `legal_hot_ns` TOTAL, same runs | 6,123 / 6,561 / 5,411 / 6,953 | A 7,601 / M 7,283 |
+| InitMoving `apply_hot_ns`, same runs | 1,672 / 1,266 / 1,070 / 1,897 | A 1,179 / M 844 |
+
+- The kept change makes InitMoving's apply in listed-code self-play 30-40 % cheaper (the move
+  part of blitzes, passes, hand-offs, fouls and team-mate throws now walks square by square in
+  the fast path). It is 6 % of the decisions, so whole-decision figures move within the noise.
+- The engine-agent `--speed` games never move inside those actions (the random agent blocks
+  straight after the blitz target), so their apply and fast-path share are unchanged (87.5 %
+  lineman, 82.6 % nurgle_sk, 6.9 % star).
+- Tried and dropped: one `legal()` trial per band for the team-mate throw's open target
+  squares. It saved no trial on k1_scope (55.6 trials per InitThrowTeamMate decision before
+  and after): squares four clear of every player are almost never in throwing range.
+- Not done: the jump routes' trials.
+- Targets of the task (lineman under 3 µs, k1_scope under 5 µs for `legal()`): **not met**.
+  The reason is in round 5 item 1 and in CERTIFICATION.md §4.
+
+The k1_scope self-play M column ran on `D:/ffb_fast/runs/m36_B.exe`: m36 plus the dropped
+open-squares code, which changed no trial. Outputs: `D:/ffb_fast/runs/m36_t_lin_{A,M}{1,2}`,
+`m36_t_k1_{A,B}1`; `--speed` printed only.
+
 ## State at m35 (12-27, exe `D:/ffb_fast/m35.exe`; round 5 below)
 
 fast-core at m34 plus round 5 (the `legal.rs` activation masks and the bench's copy
