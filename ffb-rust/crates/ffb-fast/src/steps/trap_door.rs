@@ -15,9 +15,10 @@
 //! 4. The roll: one **D6**; anything but a 1 escapes (the player stays on the trap door, the
 //!    next step). A failed re-roll falls.
 //! 5. A failed first roll: the offer of `ask_for_reroll_if_available_for` for the player, as
-//!    `StepGettingEven` asks it (a team re-roll, only listed for a player of the playing team;
-//!    Pro of the acting player): the step records TRAP_DOOR and the source "TRR" and waits. No
-//!    offer: the fall.
+//!    `StepGettingEven` asks it ([`reroll::other_offer`]: a team re-roll or the Team Mascot,
+//!    only listed for a player of the re-roll team; Pro of the acting player): the step records
+//!    TRAP_DOOR and the source "TRR" and waits (an accept that names the mascot rolls it in
+//!    `reroll::use_team`). No offer: the fall.
 //! 6. The fall (`trap_door_triggered`): `InjuryTypeTrapDoorFall` (no attacker), or
 //!    `InjuryTypeTrapDoorFallForSpp` with the acting player as the attacker when the player
 //!    was pushed (PLAYER_WAS_PUSHED) and the acting player's team has the Fan Interaction
@@ -28,7 +29,7 @@
 //!    on the square). The next step.
 //!
 //! Unported: the two entering players that cannot be ordered, a single-die re-roll skill of
-//! the player, a Pro `reroll::pro_available` does not decide, an open Team Mascot, a turn mode
+//! the player, a Pro `reroll::pro_available` does not decide, a turn mode
 //! `reroll` does not decide, a recorded source that is not the team re-roll, a use
 //! `reroll::use_team` does not decide, a fall `handle_trap_door` does not hold, any command but
 //! the two bare re-roll answers.
@@ -47,12 +48,11 @@ use crate::enums::ParamKey;
 use crate::geom::Coord;
 use crate::injury::handle_trap_door;
 use crate::machine::{Flow, Fx, Param, Recv};
-use crate::props::prop;
-use crate::reroll::{self, has_unused_skill_with, source, team_offer_any, Offer};
+use crate::reroll::{self, source, Offer};
 use crate::rules::{Action, Ctx};
 use crate::select::has_ball;
 use crate::stack::Entry;
-use crate::state::{ind, Position};
+use crate::state::Position;
 use crate::steps::catch_scatter_throw_in::mode as catch_mode;
 use crate::steps::{Field, FieldKind};
 
@@ -169,20 +169,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if reroll::action_of(e.p[FLAGS], RR_SHIFT) != reroll::action::NONE {
         return triggered(ctx, e, fx, slot, ball);
     }
-    // The offer for the step's player, as StepGettingEven asks it.
-    let pos = &ctx.pos;
-    if has_unused_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
-        return Flow::Unported;
-    }
-    let pro = if pos.is_active_team(slot) && pos.acting.slot == slot { reroll::pro_available(pos, slot) } else { Some(false) };
-    let Some(pro) = pro else { return Flow::Unported };
-    match team_offer_any(pos, slot) {
-        Offer::None if !pro => triggered(ctx, e, fx, slot, ball),
+    // The offer for the step's player, as StepGettingEven asks it (with the Team Mascot too
+    // the step records "TRR": an accept that names the mascot spends it in `reroll::use_team`).
+    match reroll::other_offer(&ctx.pos, slot) {
+        Offer::None => triggered(ctx, e, fx, slot, ball),
         Offer::Unknown => Flow::Unported,
-        offer => {
-            if offer == Offer::Asked && pos.turn[!pos.g.home_playing as usize].inducements & ind::MASCOT != 0 {
-                return Flow::Unported;
-            }
+        Offer::Asked => {
             reroll::set_action(&mut e.p[FLAGS], RR_SHIFT, TRAP_DOOR);
             reroll::set_source(&mut e.p[FLAGS], RR_SHIFT, source::TEAM);
             Flow::Continue
@@ -254,7 +246,7 @@ mod tests {
     use crate::injury::{kind, Injury};
     use crate::pstate::{PState, BIT_ACTIVE, KNOCKED_OUT, RESERVE, STANDING};
     use crate::rules::act;
-    use crate::state::stat;
+    use crate::state::{ind, stat};
 
     /// Dice in the order they are asked for.
     struct Fixed(&'static [i32], usize);
@@ -505,12 +497,29 @@ mod tests {
         let (mut c, mut e) = offered(&[1]);
         let mut fx = Box::new(Fx::new());
         assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_APOTHECARY, 0, 0), &mut fx), Flow::Unported);
-        // The Team Mascot beside the team re-roll is not held.
-        let mut c = game(&[1]);
-        place(&mut c, P1, DOOR);
-        c.pos.turn[0].rerolls = 1;
-        c.pos.turn[0].inducements = ind::MASCOT;
-        assert_eq!(run(&mut c, &mut entering(&[P1])).0, Flow::Unported);
+        // The Team Mascot, no team re-roll left (util_server_re_roll.rs `re_roll_offer`
+        // :1004-1016, inducement 2M seed 40607): the offer is raised, recorded "TRR". An accept
+        // that names the mascot rolls it (4 or more) and the roll is made again; a failed mascot
+        // roll falls; a bare accept finds no team re-roll and falls without a die.
+        use crate::reroll::named;
+        const MASCOT_CASES: [(u16, &[i32], bool, bool); 3] = [
+            (named::TEAM_MASCOT, &[1, 4, 5], true, true),
+            (named::TEAM_MASCOT, &[1, 3, 2, 2], false, true),
+            (named::NONE, &[1, 2, 2], false, false),
+        ];
+        for (n, rolls, escapes, spent) in MASCOT_CASES {
+            let mut c = game(rolls);
+            place(&mut c, P1, DOOR);
+            c.pos.turn[0].inducements = ind::MASCOT;
+            let mut e = entering(&[P1]);
+            assert_eq!(run(&mut c, &mut e), (Flow::Continue, vec![]));
+            assert_eq!(reroll::source_of(e.p[FLAGS], RR_SHIFT), source::TEAM);
+            c.pos.g.named_re_roll = n;
+            let (flow, _) = answer(&mut c, &mut e, true);
+            assert_eq!(flow, Flow::Next);
+            assert_eq!((c.dice.1, c.pos.board.coord(P1) == DOOR), (rolls.len(), escapes), "{n:#x}");
+            assert_eq!(c.pos.turn[0].inducements & ind::MASCOT == 0, spent);
+        }
     }
 
     /// The parameters are stored and consumed as in the engine: PLAYER_ENTERING_SQUARE (the

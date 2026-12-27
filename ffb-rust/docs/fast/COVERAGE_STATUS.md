@@ -2186,8 +2186,17 @@ D:/ffb_fast/cache2 --ledger`; conversion key `f8b7266eced94a18`, unchanged). The
 | forced2 | 760 | 9 → 5 (LookIntoMyEyes 2 → 0; Tentacles 4 → 1) |
 | options2 | 280 | 5 → 5 |
 
-The game whose Tentacles re-roll is now played (forced2, seed 46064) goes on to a PassBlock
-refusal at a later entry. That is the new forced2 PassBlock OUT.
+The forced2 PassBlock OUT comes from the Tentacles refusal inside a PASS_BLOCK window. After
+an OUT the core enters again at the next decision. That entry loads a stack that holds the
+PassBlock step, and the thrower's old state is not in its JSON. So each Tentacles OUT in a
+window brings one PassBlock refusal:
+- r7 had it in seed 46064.
+- In r8 it is most likely seed 46408, the mascot game. The eighth hand-back (below) ports the
+  mascot, and the PassBlock OUT goes away together with that Tentacles OUT; nothing else
+  changed for that set.
+
+(An earlier version of this note put the r8 refusal in seed 46064 for certain. That was not
+established.)
 
 What is left, ranked (`FFB_FAST_OUT_DETAIL=1`):
 
@@ -2215,6 +2224,250 @@ with two other lanes' fast-bench runs.
 
 Both the engine side and the fast side are slower under the load. LIME and Tentacles add
 nothing to the lineman path.
+
+## 12-27 The Team Mascot for a non-acting player's roll, the rock on a chainsaw or Ball & Chain player (start lane, eighth hand-back)
+
+- **The Team Mascot offer for a non-acting player's roll** (Trap Door, Tentacles).
+  - New `reroll::other_offer(pos, slot) -> Offer`. It is
+    `ask_for_reroll_if_available_for(slot, action)` for an action no skill re-rolls:
+    1. An unused single-die skill of the player gives `Unknown`.
+    2. The team re-roll or the Team Mascot of the re-roll team (`team_offer_any`) gives
+       `Asked`.
+    3. Pro is listed for the acting player only.
+  - The engine raises the mascot offer with the source "TRR", the same as a team re-roll
+    (`re_roll_offer` :1004-1016). So the step records TEAM:
+    - An accept that names the mascot spends it in `reroll::use_team`: the mascot roll (4 or
+      more), then the new roll.
+    - A bare accept with no team re-roll left finds none, and the roll stands.
+  - `StepGettingEven` already did this. Trap Door and Tentacles had refused it.
+  - Tests:
+    - trap_door: named mascot 4 (escapes), named mascot 3 (falls), bare accept (falls, no die).
+    - tentacles: the same three cases in a PASS_BLOCK window, plus a single-die skill
+      (unported).
+  - **Where this meets the star lane's `reroll::other_choice(pos, slot) -> Choice`** (single-die
+    skill, then team, on its branch):
+    - `other_offer` is the one function both steps call.
+    - Its first term (the single-die skill → `Unknown`) is what `other_choice` decides.
+    - At the merge, `other_offer` should call `other_choice` for that term and keep the
+      team/mascot term (`team_offer_any`, recorded "TRR") and the Pro term as they are.
+    - `trap_door.rs` and `tentacles.rs` need no change beyond that.
+- **The rock on a chainsaw or Ball & Chain player** (`injury::handle_rock`; options2 goblin
+  seeds 47042 and 47057, a Looney and a Fanatic among the targets).
+  - The type's `armour_roll` is a plain `do_armor_roll`, so a chainsaw adds nothing.
+  - The type places a failed armour prone, so `handle_injury` breaks a Ball & Chain player's
+    armour first. He rolls no armour dice and no Dwarfen Grit. A stun becomes a knock-out, and
+    a knocked-out chain player gets no apothecary (`evaluated_converting`, as for a fall).
+  - Still refused:
+    - Lucky Charm and the modification blockers (`ball_and_chain_props`).
+    - An unused Dwarfen Grit on a rolled, broken armour.
+  - The same function serves the stalling rock (`StepStallingPlayer`).
+  - Tests:
+    - `the_rock_takes_no_chainsaw_and_breaks_a_ball_and_chain_players_armour`.
+    - `stalling_player::a_rock_on_a_ball_and_chain_or_dwarfen_grit_player`. It replaces the
+      test that expected the Ball & Chain staller to be unported.
+- **OUT detail** (bridge `unported_facts`): new arms for Tentacles (the re-roll terms of every
+  Tentacles player and the mascot bits) and ThrowARock (the targets that are not plain).
+- **EndPassing on `UseReRoll true`** (forced2 seed 46064, decision 337): still open. The
+  PassBlock entry that this game was thought to reach afterwards does not show up any more (see
+  the correction in the seventh hand-back).
+  - The remaining forced2 OUTs are EndPassing and Jump; there is no PassBlock OUT now.
+  - The fast core has no `command` arm for EndPassing; the engine's `handle_command` is
+    `execute_step`. Why the engine's decision has EndPassing as the current step is not yet
+    traced. That is the next item.
+
+Runs: `D:/ffb_fast/runs_start/r9_*`, with `--threads 5 --cache D:/ffb_fast/cache2 --ledger`
+and conversion key `f8b7266eced94a18`. There were 0 differences and 0 panics everywhere.
+
+| Set | Games | OUTs (r8 → r9) |
+|---|---|---|
+| full | 13,612 | 0 → 0 |
+| bias | 492 | 1 → 1 (BlockChainsaw) |
+| skill_dir | 862 | 1 → 1 (Jump) |
+| options | 1,000 | 1 → 1 (BlockChainsaw) |
+| star | 6,560 | 19 → 19 |
+| inducement | 200 | 1 → 0 (TrapDoor) |
+| inducement_same | 20 | 1 → 0 (TrapDoor) |
+| forced | 720 | 5 → 5 (PassBlock old state 3, InitSelecting 2) |
+| forced2 | 760 | 5 → 2 (TrapDoor, Tentacles, PassBlock → 0; left: EndPassing, Jump) |
+| options2 | 280 | 5 → 3 (ThrowARock 2 → 0; left: ApothecaryMultiple 2, DropFallingPlayers) |
+
+- Self-play (`--legal-engine-selfplay`, 720 games): 155,505 decisions, 0 differences, 698 games
+  over, 22 class B. This is unchanged from r8.
+- SPEED (lineman, seeds 1-20, 100 reps): apply 139.2 ns, engine 69,606 ns, ratio 500.1,
+  fastpath 87.5 %.
+- Tests:
+  - ffb-fast lib: 1448 passed, 4 ignored.
+  - source_checks: 3.
+  - ffb-fast-bridge: 99 passed, 5 ignored.
+  - bridge_source_checks: 2.
+  - ffb-fast-start: 6.
+  - ffb-fast-io: 1.
+
+## 12-27 EndPassing with a ball snatcher, the Re-record list (start lane, ninth hand-back)
+
+**EndPassing with a ball snatcher** (forced2 seed 46064, decision 337).
+- What happens in the game:
+  - A PASS_BLOCK window is open. An away pass blocker moves, and home_04's Tentacles holds him;
+    the Tentacles re-roll is declined.
+  - The pass is then caught (CATCH, team re-roll accepted). The engine's stack is
+    CatchScatterThrowIn (waiting), then ResetToMove(endPassing), then EndPassing.
+  - EndPassing holds `playerId` = "home_04", the ball snatcher: the PLAYER_ID that the
+    Tentacles path published.
+  - So after the re-roll the fast EndPassing started with a snatcher set and refused. That was
+    the "EndPassing on UseReRoll" OUT. The engine is not waiting in EndPassing; the command
+    goes to the catch, and EndPassing then runs in the same apply.
+- What the engine does with a snatcher (`step_end_passing.rs`):
+  - :309-348 and :430 are the statistics (not held) and the interception's ball placement
+    (already ported through `PH_SNATCHER_SET`).
+  - :457-462 is the only rule effect: with a snatcher that is not "", the stored `catcherId`
+    (if that player exists), not the player under the ball, is the catcher for the thrower's
+    turnover check.
+- Ported exactly that in `steps/end_passing.rs`. The snatcher refusal is removed.
+- Tests:
+  - New: `a_ball_snatcher_makes_the_stored_catcher_decide_the_turnover`. A team-mate catcher
+    keeps the turn with the ball under an opponent; an opponent or no catcher ends it with the
+    ball under a team-mate; without a snatcher the ball under an opponent ends it.
+  - The snatcher line in `the_unported_branches_and_the_parameters` is gone.
+- forced2: OUTs 2 → 1 (Jump).
+
+Runs: `D:/ffb_fast/runs_start/r10_*`, with `--threads 5 --ledger --cache D:/ffb_fast/cache2`
+and conversion key `f8b7266eced94a18`. There were 0 differences and 0 panics everywhere.
+- OUTs:
+  - full 0, bias 1, skill_dir 1, options 1, star 19
+  - inducement 0, inducement_same 0
+  - forced 5 (PassBlock 3, InitSelecting 2)
+  - forced2 2 → 1 (Jump)
+  - options2 3
+- Every set other than forced2 is unchanged from r9.
+- Tests:
+  - ffb-fast 1449 + 4 ignored, source_checks 3.
+  - bridge 99 + 5 ignored, bridge_source_checks 2.
+  - start 6, io 1.
+- SPEED: apply 154.5 ns, engine 82,618 ns, ratio 534.7, fastpath 87.5 %. The machine was
+  shared.
+
+**The forced set's 3 PassBlock "old player state" OUTs.**
+- (a) Why the fast core re-enters there: each one is a re-entry after an earlier OUT in the
+  same game, namely the StepInitSelecting CLIENT_PASS refusal (the parked thrower's throw).
+  This lane does not have that port; it is the forced set's "InitSelecting 2". The star set's
+  "InitSelecting 1" is probably the same; that was not checked.
+- The m28 section of the integrated fast-core (`git show origin/fast-core:...`) says so:
+  "the three forced PassBlock OUTs were re-entries after that refusal and are gone with it".
+  m29 lists forced as LookIntoMyEyes 2 only, and those were ported in the seventh hand-back.
+- So after the merge the forced set should have 0 PassBlock OUTs. The loader below is still
+  needed for a re-entry inside a window for any other reason.
+
+### Re-record list
+
+Items that need the engine's side of a recording to carry more facts. Each one changes the slow
+key (`view.rs`, `stack_convert.rs` or `cache.rs` are in `SLOW_FILES`; an engine edit is in the
+engine group), so they should go in together, with one full re-record.
+
+1. **The StepPassBlock window's instance fields** (refusal `runner.rs` :2534-2544, "PassBlock:
+   the thrower's old player state is not in the stack JSON").
+   - Engine fields (`step/mixed/pass/step_pass_block.rs` :54-63, none written by
+     `json_fields`):
+     - `old_acting_player_state: Option<PlayerState>`. Saved at :285 under
+       PASS_BLOCK_KEEPS_OLD_PLAYER_STATE, restored at :205.
+     - The dump-off window only (DUMP_OFF_PASS_BLOCK, :276-278, restored :185-201):
+       - `old_acting_player: Option<ActingPlayer>`
+       - `old_defender_id: Option<String>`
+       - `old_target_selection_state: Option<TargetSelectionState>`
+   - Reaching them: the bridge cannot. `GameState` keeps the stack private, and `dyn Step` has
+     no Debug and no downcast. So this item needs one read-only engine accessor, which is
+     outside this lane's rules (ffb-engine is not edited here). The proposal:
+     - A `Step` trait method `fn bridge_fields(&self, _obj: &mut Map<String, Value>) {}`,
+       defaulting to nothing.
+     - `StepPassBlock` implements it with four keys:
+       - `oldActingPlayerState`: the PlayerState id, or null.
+       - `oldActingPlayer`: the ActingPlayer as `Game::to_json_value` writes `actingPlayer`, or
+         null.
+       - `oldDefenderId`: a string or null.
+       - `oldTargetSelectionState`: as the field model writes it, or null.
+     - `GameState::step_stack_bridge_json()` returns those objects in the order of
+       `step_stack_json`.
+     - Java's JSON and `json_fields` stay unchanged, so the engine's parity is not touched.
+   - `stack_convert.rs` `raw_stack`: merge each step's bridge object into its JSON under one
+     key `"_bridge"`. Recordings keep the step JSON as strings, so `cache.rs` needs no format
+     change; the slow key moves because `stack_convert.rs` and the engine change.
+   - `runner.rs`:
+     - `pass_block_states` grows into a `pass_block_save(os, map)` that also reads `_bridge`:
+       - `old_acting_state = PState::to_word(id)`
+       - `old_acting` through the ActingPlayer conversion `convert.rs` already does for
+         `Position::acting`, applied to the parsed object
+       - `old_defender` as a slot through the SlotMap
+       - `old_target` through the `TargetSel` conversion of `position_of`
+     - `StackView::pass_block` carries the whole `PassBlockSave`.
+     - `enter_view` writes it into `pos.pass_block`.
+     - `compare_view` compares it whole, not only `states`: the newly loaded fields must be
+       compared, not masked.
+     - The refusal at :2534-2544 goes.
+   - Test: an engine game held inside a window (forced, the PASS_BLOCK cells), loaded at every
+     decision of the window, with 0 differences.
+2. **MoveDodge: the Arm Bar dialog bit** (the 5 DECIDER mismatches of `--legal` skill_dir).
+   - The decider at a MoveDodge that waits on the Arm Bar question needs to know whether the
+     engine's dialog is open. Neither the position nor the step JSON says so.
+   - Record per view: `game.dialog_parameter.map(|p| p.to_json_value(rules))`. Both are public
+     in ffb-model, so no engine edit is needed.
+   - `view.rs` `facts()` gets a `dialog: Option<Value>` field. `cache.rs` `ViewRec` gets
+     `dialog: Option<u32>`, a string index like the step JSON, and `script_facts` reads it back.
+   - The legal and decider code reads the dialog's id and its player.
+3. **BlockRoll: the defender's-die dialog bit.** The same recorded dialog (item 2). At a
+   BlockRoll whose dialog is the defender's die choice, the deciding coach is the defender's.
+4. **ApothecaryMultiple: the keyword question** (OUT "ApothecaryMultiple.availableKeywordsMap
+   is set", options2).
+   - The step JSON writes `availableKeywordsMap` keyed by the index into `injuryResults`
+     (`step_apothecary_multiple.rs` :959-964), and "-1" when the player has no result there.
+     So the player of the open SELECT_KEYWORD question is not named.
+   - The recorded dialog (item 2) names him: `show_getting_even_dialog(game, defender_id,
+     keywords)`.
+   - With it, `runner::loaded` can load the step waiting on the question: the player from the
+     dialog, the keywords from the map.
+5. **Skill-touch telemetry for the 19 invisible skills.** The ledger counts a skill only where
+   the engine calls `ffb_model::skill_touch` (`cache.rs` :611-639, :921-949). Passive skills,
+   and skills read outside the touch hooks, stay at 0 even when they are played. Two ways:
+   - (a) A `skill_touch::touch(SkillId)` at each read site of those skills in the engine group
+     (ffb-model / ffb-mechanics / ffb-engine). This is the engine owner's edit, and the slow key
+     moves with it.
+   - (b) Bridge only: count them from the roll-modifier names of the report stream that a
+     recording already keeps per interval. That needs no re-record, but only for skills that
+     appear as a modifier.
+   - (a) is the exact one. Do it with items 1-4 so there is one re-record.
+
+### What `legal.rs` must list for Look Into My Eyes (audit lane; legal.rs is not edited here)
+
+1. **The declaration.**
+   - `act::ACTIVATE` with `a` = the player's slot and `b` = `PlayerAction::LookIntoMyEyes as
+     i16`, the bare form (there is no composite target form).
+   - Only for a player who has `SkillId::LookIntoMyEyes`.
+   - This needs two edits:
+     - `PlayerAction::LookIntoMyEyes` in the declarable list (next to `BalefulHex`, about line
+       1097).
+     - `PlayerAction::LookIntoMyEyes => SkillId::LookIntoMyEyes` in `skill_action_skill`.
+   - The fast core turns the declaration into MOVE plus a dispatch with forceGoto (like Baleful
+     Hex). So it is a "tried" declaration (`try_kind`), as the other skill declarations are.
+2. **The re-roll offer.**
+   - When: the step `LookIntoMyEyes` waits with `reRolledAction` = "Look Into My Eyes" and a
+     source set, after a failed d6.
+   - What: the answers of `rerolls()`, which are `DECLINE_RE_ROLL`, the bare `USE_RE_ROLL`, and
+     the named sources (TEAM_RE_ROLL, DRIVE_BONUS, TEAM_MASCOT, the Pro compositions, the
+     players' skill sources).
+   - The default arm (`_ =>`) lists them today, so this already holds. A dedicated arm must keep
+     them.
+3. **The information dialog.**
+   - When: the step `LookIntoMyEyes` waits with `PH_ACK` (phase bit 1). That is after every
+     leave that is not an end (no skill, a used skill, the skill marked used before the
+     dialog).
+   - What: `act::ACKNOWLEDGE` (`l.try_kind(act::ACKNOWLEDGE, 0, 0)`).
+   - The step takes any command there, as the engine's dialog does. ACKNOWLEDGE is the command
+     the whitelist in `steps/mod.rs` lets through to it, and the default arm does not list it.
+   - With PUSH_SELECT the answer pushes the Select sequence; otherwise it is the next step.
+4. **InitLookIntoMyEyes never waits.** It needs nothing.
+
+The same gap exists for the Tentacles re-roll. The `Shadowing | Tentacles` arm (about line
+1737) lists only `SHADOW_CHOICE`. A Tentacles step that waits on its re-roll offer (`usingTentacles`
+1, `reRolledAction` "Tentacles") needs the answers of `rerolls()` too. `about()` already holds
+the Tentacles player as the defender.
 
 ## How to reproduce
 

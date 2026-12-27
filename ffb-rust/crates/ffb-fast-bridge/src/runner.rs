@@ -287,9 +287,43 @@ fn unported_facts(f: &Fast, step: ffb_fast::enums::StepId) -> String {
                 pos.players.iter().any(|p| p.has_prop(prop::REDUCES_LONER_ROLL_IF_PARTNER_IS_HURT)),
             )
         }
+        StepId::ThrowARock => {
+            // The players the rock may hit: the other team's, on the pitch, not prone or stunned.
+            let home_team = f.m.current().is_some_and(|e| e.p[0] != 0);
+            let first = if home_team { ffb_fast::board::TEAM_SLOTS } else { 0 };
+            let targets: Vec<String> = (first..first + ffb_fast::board::TEAM_SLOTS)
+                .map(|s| s as u8)
+                .filter(|s| pos.board.coord(*s).is_on_pitch() && pos.board.state(*s).is_some_and(|st| !st.is_prone_or_stunned()))
+                .filter(|s| !ffb_fast::injury::plain_defender(&pos.players[*s as usize]) || pos.players[*s as usize].has_skill(SkillId::DwarfenGrit))
+                .map(|s| format!("{s} {}", skills(s, &[SkillId::DwarfenGrit, SkillId::ThickSkull, SkillId::Stunty])))
+                .collect();
+            format!(", payload {:?}, unplain targets [{}]", f.m.current().map(|e| e.p), targets.join("; "))
+        }
+        StepId::Tentacles => {
+            use ffb_fast::props::prop;
+            // The terms of the holder's re-roll offer, for every Tentacles player.
+            let holders: Vec<String> = (0..ffb_fast::board::SLOTS as u8)
+                .filter(|s| pos.players[*s as usize].has_skill(SkillId::Tentacles))
+                .map(|s| {
+                    format!(
+                        "{s}: single-die {} pro {:?} team {:?}",
+                        ffb_fast::reroll::has_unused_skill_with(pos, s, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD),
+                        ffb_fast::reroll::pro_available(pos, s),
+                        ffb_fast::reroll::team_offer_any(pos, s),
+                    )
+                })
+                .collect();
+            format!(
+                ", payload {:?}, mode {:?}, acting {}, holders [{}], mascot {:?}",
+                f.m.current().map(|e| e.p),
+                pos.g.turn_mode,
+                pos.acting.slot,
+                holders.join("; "),
+                [pos.turn[0].inducements & ffb_fast::state::ind::MASCOT, pos.turn[1].inducements & ffb_fast::state::ind::MASCOT],
+            )
+        }
         StepId::StandUp
         | StepId::Shadowing
-        | StepId::Tentacles
         | StepId::FoulAppearance
         | StepId::MoveDodge
         | StepId::KickoffReturn

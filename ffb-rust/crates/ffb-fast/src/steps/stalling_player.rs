@@ -278,16 +278,28 @@ mod tests {
         assert_eq!(c.dice.1, vec![6, 26, 6, 6, 6, 6]);
     }
 
-    /// A defender whose injury is not held (Ball and Chain; Dwarfen Grit only on a broken armour,
-    /// `injury::grit_blocks`) hands back after the d6 and the x.
+    /// A Ball & Chain staller (`handle_injury` breaks his armour first: the type places a failed
+    /// armour prone): no armour dice, the injury roll (3 + 4, a stun made a knock-out, no
+    /// apothecary). Dwarfen Grit on a broken armour (`injury::grit_blocks`) is not held: it hands
+    /// back after the armour dice.
     #[test]
-    fn a_rock_on_a_player_with_dwarfen_grit_is_unported() {
-        let mut c = staller(1, &[1, 13]);
-        let mut skills = crate::state::SkillSet::EMPTY;
-        skills.insert(crate::enums::SkillId::BallAndChain);
-        c.pos.players[H1 as usize].set_skills(skills);
+    fn a_rock_on_a_ball_and_chain_or_dwarfen_grit_player() {
+        let with = |skill, dice: &[i32]| {
+            let mut c = staller(1, dice);
+            let mut skills = crate::state::SkillSet::EMPTY;
+            skills.insert(skill);
+            c.pos.players[H1 as usize].set_skills(skills);
+            c
+        };
+        let mut c = with(crate::enums::SkillId::BallAndChain, &[1, 13, 3, 4]);
+        let (flow, published) = run_fixed(&mut c);
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(c.dice.1, vec![6, 26, 6, 6]);
+        let Some(Sfc::Drop(d)) = Sfc::unpack(published[0].1) else { panic!("a drop-player context") };
+        assert_eq!((d.injury.base, d.injury.armor_broken, d.injury.request), (crate::pstate::KNOCKED_OUT, true, false));
+        let mut c = with(crate::enums::SkillId::DwarfenGrit, &[1, 13, 5, 5]);
         assert_eq!(run_fixed(&mut c).0, Flow::Unported);
-        assert_eq!(c.dice.1, vec![6, 26]);
+        assert_eq!(c.dice.1, vec![6, 26, 6, 6]);
     }
 
     /// `set_parameter_returns_false`.
