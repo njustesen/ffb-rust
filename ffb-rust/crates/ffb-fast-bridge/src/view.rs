@@ -53,6 +53,10 @@ pub(crate) struct View {
     /// A team's inducement set is not empty (`runner::enter_view` refuses a waiting
     /// BuyInducements then).
     pub inducements: bool,
+    /// The engine's open dialog (`Game::dialog_parameter` as its JSON), `None` without one; the
+    /// error of its conversion. The engine keeps a dialog until another replaces it or a step
+    /// hides it, so it may be one an earlier wait showed. `runner::dialog_loads` reads it.
+    pub dialog: Result<Option<Value>, String>,
 }
 
 /// The engine facts of a view before the stack is converted.
@@ -67,6 +71,8 @@ pub(crate) struct Facts {
     pub pushback_locked: bool,
     pub dodge_block: bool,
     pub inducements: bool,
+    /// [`View::dialog`].
+    pub dialog: Result<Option<Value>, String>,
 }
 
 impl View {
@@ -78,6 +84,7 @@ impl View {
             stack: Rc::new(stack_view(f.os, map, &f.kickoff, f.pushback_locked)),
             dodge_block: f.dodge_block,
             inducements: f.inducements,
+            dialog: f.dialog,
         }
     }
 
@@ -111,6 +118,7 @@ pub(crate) fn facts(g: &GameState, map: &SlotMap, raw: Option<&mut Option<RawSta
             .any(|home| g.game().get_gameplay_setting(home, "setting.dodgeBlock").is_some_and(|s| !s.is_empty())),
         inducements: !g.game().turn_data_home.inducement_set.get_inducements().is_empty()
             || !g.game().turn_data_away.inducement_set.get_inducements().is_empty(),
+        dialog: g.game().dialog_parameter.as_ref().map(|d| d.to_json_value(g.game().rules)).transpose(),
     }
 }
 

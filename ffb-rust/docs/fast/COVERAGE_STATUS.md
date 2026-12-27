@@ -6,6 +6,233 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-27 The certification re-record: the engine's dialog in every recording (m32)
+
+The one round where the slow-key bridge files (`view.rs`, `cache.rs`) change. Every
+recording-data change went in together, then each set was re-recorded once.
+
+What changed:
+- **The recording keeps the engine's open dialog.** `View::dialog` / `Facts::dialog` hold
+  `game.dialog_parameter.to_json_value(rules)`, the engine's sticky dialog.
+  - `ViewRec.dialog` stores it string-indexed. The cache format is now `FFBDIFF3`.
+  - `script_facts` reads it back, so the live path and the cached path see the same value.
+  - The `engine_answers` "view" string carries it too.
+- **`runner::dialog_loads`** loads the waiting step's dialog-only facts. Both `enter_view` and
+  `compare_view` (engine side) call it:
+  - MoveDodge `ARM_BAR_WAIT` (`1 << 12` of the ROLL word): set from `playerChoice` with mode
+    `armBar` and no choice made.
+  - BlockRoll `PH_DEFENDER_DIE` (`Entry::phase` bit 1): set from `blockRollProperties` with
+    `nrOfDice < 0` and `choosingTeamId` not the acting team.
+  - LookIntoMyEyes `PH_ACK`: set from `informationOkay` with text "Look Into My Eyes". This
+    replaces the inference `waiting_in_dialog`.
+  - The ApothecaryMultiple keyword question: from `selectKeyword` (player + keywords) through
+    `apothecary_multiple::load_keyword_question`.
+- **The fast steps set and clear the bits**:
+  - `move_dodge.rs` sets `ARM_BAR_WAIT` at `fail_dodge`'s several-Arm-Bar wait. It clears it
+    at SELECT_PLAYER / SELECT_NONE and at a re-opened offer.
+  - `block_roll.rs` sets `PH_DEFENDER_DIE` at every wait from `defender_chooses`. That function
+    checks the dice count, a re-roll used or held, or else `attacker_re_rolls` (the newest
+    revision's actual properties plus `actionToSource`). BLOCK_CHOICE clears it. The fast path
+    (`fastpath::block_roll_prompt`) sets it the same way.
+  - `apothecary_multiple`, in the question, keeps only the waiting results, as the engine does.
+    Each holds the first opponent who offers the same keywords (`offered_attacker`): the
+    engine's question holds no attacker.
+- **Lists and decider** read the bits:
+  - MoveDodge: the offer lists the re-roll answers only; the Arm Bar wait lists the Arm Bar
+    players and SELECT_NONE.
+  - BlockRoll with the bit: BLOCK_CHOICE only. The decider gives the defender's coach exactly
+    where the bit is set.
+  - `prompt::block_re_roll_open` is gone.
+- **`compare_view`** compares the new bits:
+  - BlockRoll `PH_DEFENDER_DIE`, LookIntoMyEyes `PH_ACK`, ApothecaryMultiple
+    `PH_KEYWORD_ASKED | PH_REGEN_DONE` join `decided`. MoveDodge's bit is in the ROLL word,
+    which was already compared.
+  - The ApothecaryMultiple keyword-question narrowing is gone: the full payload is compared.
+- **The dialog probe** (`legal_dialog.rs`) reads `choosingTeamId`. It used to read `teamId`,
+  which the block dialog does not have, so before m32 it labelled every negative-count dialog
+  "(defender die)".
+- **Ported by hand from `fast-core-ind`** (no merge):
+  - `ledger.rs` `skill_evidence` (the skillrep rows);
+  - `fast_bench --ledger-merge` counting skillrep (SKILLREP lines);
+  - `gen_forced_matchups.py --third` (forced3, seeds 48001-48230). Regenerated, the output is
+    byte-identical to `D:/ffb_fast/runs/matchups/forced3.txt`.
+- **Tests**:
+  - `the_arm_bar_wait_bit_is_set_and_cleared`;
+  - `the_defender_die_bit_follows_the_dialog`;
+  - the keyword loader (with a team-mate offering the same keywords) in
+    `a_serious_injury_asks_which_keyword_to_get_even_with`;
+  - `prompt::the_block_dice_go_to_the_chooser`, rewritten on the bit (Pro, Pro used, team
+    re-roll);
+  - in `runner.rs`, four loader tests (`dialog_load_tests`).
+- **Totals**:
+  - ffb-fast 1,501 passed, 4 ignored (+ 3 source checks);
+  - ffb-fast-bridge 105 passed, 6 ignored (+ 2 source checks);
+  - ffb-fast-start and ffb-fast-io 9 passed, 1 ignored.
+  - `moves_tests::move_squares_equal_the_engines` passes.
+
+Re-record (`--ledger --cache D:/ffb_fast/cache2 --threads 5 --agent both`, the m31 flags,
+`D:/ffb_fast/runs/m32_<set>`). Every game was a cache miss and was recorded under the new key.
+The conversion key `955629022686dde5` is unchanged.
+
+| set | games | slow key | differences | OUTs |
+|---|---|---|---|---|
+| full | 13,612 | `94e5b80eff63521a` | 0 | 0 |
+| bias | 492 | `450f291ffb30d18c` | 0 | 0 |
+| skill_dir | 862 | `26a2842a3832410a` | 0 | 0 |
+| options | 1,000 | `94e5b80eff63521a` | 0 | 0 |
+| star | 6,560 | `26a2842a3832410a` | 0 | 0 |
+| inducement | 200 | `c870b763731e9657` | 0 | 0 |
+| inducement_same | 20 | `23d734a86b9e4746` | 0 | 0 |
+| forced | 720 | `fac78130ce1e9019` | 0 | 0 |
+| forced2 | 760 | `c870b763731e9657` | 0 | 0 |
+| options2 | 280 | `c870b763731e9657` | 0 (1 in the recording run, fixed) | 0 |
+| forced3 (new) | 460 | `c870b763731e9657` | 0 | 1 (TrapDoor) |
+
+- The key is per set: it mixes in the build key and the flags' environment.
+- 0 panics everywhere.
+- **options2.** The recording run had one difference: goblin v undead, seed 47048,
+  heuristic, decision 141. "ApothecaryMultiple: the keyword question's attacker is not one
+  player": several undead players offer the same keywords, and the first loader required a
+  unique attacker. Fixed in the fast core (`offered_attacker`, above; not a slow file). Played
+  again from the cache (`m32_options2b`): 0 differences. 279 games were hits; the stopped
+  game was recorded again in full.
+- **forced3.** One TrapDoor hand-back: old_world_alliance_ogre + Puggy Baconbreath v human,
+  seed 48138, heuristic. The m31 mascot work removed the `fast-core-ind` lane's 2 → 1. The
+  cell's thrower has Halfling Luck, and `trap_door.rs` still hands back the re-roll offer of a
+  single-die skill (`reroll::other_offer` → Unknown). That is the documented unported branch
+  and the likely cause; a fast-core port can follow without a re-record.
+
+Ledger (`m32_ledger`: the ten sets; `m32_ledger_all`: the ten + forced3). Both give the same
+counts:
+
+| kind | m31 | m32 |
+|---|---|---|
+| steps | 168 / 178 | 168 / 178 |
+| skills | 152 / 176 | 167 / 176 (15 by reports only) |
+| options | 102 / 103 | 102 / 103 |
+| stars | 63 / 63 | 63 / 63 |
+| inducements | 16 / 17 | 16 / 17 |
+| prayers | 16 / 16 | 16 / 16 |
+| kick-off results | 11 / 11 | 11 / 11 |
+| prompts never native | 0 / 88 | 0 / 88 |
+| reports never native | – | 2 / 126 |
+
+The 15 skills native by reports only (skillrep): Accurate, Cannoneer, Claw, Drunkard, Extra
+Arms, Frenzied Rush, Fumblerooski, I'll Be Back, Incorporeal, Leader, Shot to Nothing, Slashing
+Nails, Steady Footing, Taunt, Two Heads. Each counts only by its report/roll-modifier name.
+Nothing of theirs was ever handed back.
+
+Still zero native, classified:
+
+| kind | id | class | reason |
+|---|---|---|---|
+| step | INIT_KICK_TEAM_MATE, KICK_TEAM_MATE, KICK_TM_DOUBLE_ROLLED, END_KICK_TEAM_MATE | dead in bb2025 | only bb2016 pushes the KickTeamMate sequence; bb2025 `step_end_selecting.rs` :423-431 sends a kick down the TTM chain |
+| step | MULTI_BLOCK_FORK | name only | the step runs as MultipleBlockFork (native); the ledger's name list has the old spelling |
+| step | INIT_START_GAME, SPECTATORS, WEATHER, PETTY_CASH, BUY_INDUCEMENTS | before the first decision | run before any decision, so the diff books them to the engine total only (24,966 each over the eleven sets); played natively by the stand-alone start (below) |
+| skill | AgilityIncrease, ArmourIncrease, MovementIncrease, PassingIncrease, StrengthIncrease | pregame only | touched only while the team is built (engine total 80); the fast core gets them as stats |
+| skill | BugmansXXXXXX | dead | bb2025 `step_buy_inducements.rs` :105-114 is skipped by the return at :98-104 |
+| skill | Insignificant | dead | a SkillDef only; no rule reads it |
+| skill | WhirlingDervish | fielded, never triggered | the Ball & Chain direction re-roll is asked only with an activation re-roll setting; the agents send none |
+| skill | SwiftAsTheBreeze | fielded, never triggered | read only when Jordell's leap fails by its modifiers but not without them; no game rolled that |
+| option | rulesVersion | n/a | selects the ruleset; every game is bb2025 |
+| inducement | prayers | dead | bb2025 `step_buy_inducements.rs` :416-417 removes it from the list |
+| report | fanFactor, freePettyCash | before the first decision | pregame reports (engine total 49,932 / 18,346) |
+
+The ledger's hand-backs are the random agent's stalls (Juggernaut 213, Saboteur 58, Kick 20,
+SafePass 13, TeamSetup 10, Kaboom 6, Bullseye 4). They are booked as stops, not OUTs. The
+forced3 TrapDoor game accounts for the Move 1 and the `trapDoor` report 1.
+
+What is still inferred or narrowed, and why:
+- **Inferred, not in the engine's JSON or dialog:**
+  - the Pushback PUSH_SELECT wait (from the end label: `load_push_select`; the
+    pushback dialog is not a separate dialog);
+  - the ApothecaryMultiple ACTING bit (stack order);
+  - players waiting in the keyword question behind the dialog's player (the engine's
+    `gettingEvenResults` is not in its JSON). With two waiting players this would show as a
+    difference; no set reaches it;
+  - the keyword question's attacker. The engine keeps none, and the step and loader both
+    hold the first opponent offering the keywords, so this one is exact by construction.
+- **Still not loaded from the dialog, by design:**
+  - BlockRoll after the attacker declines. The engine does not show a dialog again, so the
+    attacker's dialog stays and the bit stays clear. With the bit clear the list also holds
+    BLOCK_CHOICE, because the post-decline wait needs it and the payload cannot tell it from
+    the offer.
+- **Fields `compare_view` skips** (named, unchanged from m31): EndSelecting MOVE above bit 0,
+  TakeRoot OLD_BASE, Apothecary ST_NEW, EndBomb F_EXPLODED, AllYouCanEat RR, BuyInducements
+  HIDDEN / USED words, TrapDoor HIDDEN (the entering players).
+- **Refusals kept:** "PassBlock: the thrower's old player state is not in the stack JSON" is
+  not reached by any set. In m31 and m32 every set had 0 OUTs apart from forced3's TrapDoor,
+  and a refusal would show as an OUT.
+
+Other checks (the final build, `D:/ffb_fast/runs/m32_*`):
+- **Stand-alone full matrix** (`m32_standalone_full`): 13,612 games, 0 differences, 0 OUTs, 0
+  panics, 123 stops (the same random-agent stalls). All games were cache hits on the new key.
+- **`--cache-confirm`**: inducement_same 20 confirmed, 0 mismatches; bias 492 confirmed, 0
+  mismatches.
+- **`--legal`** (0 sound refused everywhere):
+
+  | set | decisions | agent miss | decider mismatches | BLOCKDICE |
+  |---|---|---|---|---|
+  | skill_dir (live) | 655,604 | 1, Fumblerooskie | **0** (m31: 5, MoveDodge Arm Bar) | 12,867 / 0 |
+  | forced (live) | 497,443 | 1, the parked Treacherous thrower's PASS | 0 | 10,535 / 0 |
+  | forced2 (live) | 534,282 | 4, Fumblerooskie | **0** (m31: 2, BlockRoll defender's die) | 10,603 / 0 |
+  | full (cache) | 10,310,090 | 32, Fumblerooskie | (no live engine) | n/a |
+
+  full: 3,628,930,490 codes, 0 refused, 164 unported, 19,616 unsupported, 19 overflows.
+- **`--legal-oracle` on skill_dir** (`m32_oracle_skill_dir`): 655,160 checks, 655,153 equal,
+  0 missing, 0 extra refused, 7 extra unported (as in m31).
+- **`--legal-dialog` live, skill_dir** (`m32_dialog_skill_dir`): decider 655,604 checks, 0
+  mismatches.
+  - MoveDodge has no off-dialog rows left: the Arm Bar choice (8 decisions) and the dodge
+    offer (3,381) are both clean. m31 had Arm Bar 5 and Dodge 7.
+  - Left, correctly labelled now:
+    - BlockRoll at the attacker's re-roll dialog: ReRollOffer 1,887 and BlockSkillReRoll 40
+      list BLOCK_CHOICE.
+    - BlockRoll after the attacker declined: BlockChoice(opponent) 1,726. The engine's dialog
+      is still the attacker's, and BLOCK_CHOICE is the only answer the engine takes (the
+      agent played it 1,726 times).
+    - BlockRoll at the defender's die: 301 decisions, clean.
+    - InitSelecting BlitzBlockSkill 8 / MultiBlockTargets 11 (the union).
+    - RightStuff 243 (the star lane's real answers, kept).
+    - SelectBlitzTarget (the probe map's residue).
+    - Swoop 2.
+- **`--legal-dialog` live, `k1_scope.txt`** (`m32_dialog_scope`, 400 games): 308,488 decider
+  checks, 0 mismatches; BLOCKDICE 6,036 / 0.
+  - Off-dialog rows left: BlockRoll attacker re-roll dialog 1,162, BlockRoll after the decline
+    1,073, SelectBlitzTarget's residue.
+- **Why BlockRoll's off-dialog rows are not 0.**
+  - The engine's StepBlockRoll accepts BLOCK_CHOICE at the attacker's offer: Java's client
+    declines by answering the same dialog with a die. After a decline the engine shows no new
+    dialog (`after_team_reroll_prompt`).
+  - So the attacker's offer and the post-decline die choice have the same payload and the
+    same open dialog, and they differ only in the engine's prompt (`BlockChoice.own_choice`),
+    which the recording does not keep per decision.
+  - The fast list keeps BLOCK_CHOICE with the bit clear, so the post-decline wait has its
+    answer. The decider follows the dialog and matches the engine (0 mismatches).
+  - Closing this needs either the prompt's chooser in the recording (another re-record) or a
+    fast-only "declined" bit that `compare_view` would have to skip, a mask. Neither is in
+    m32.
+- **Engine self-play** (`--legal-engine-selfplay --agent random`): 0 differences, 0 out of
+  sync, 0 class A in all three sets.
+
+  | set | seeds | over | class B | other |
+  |---|---|---|---|---|
+  | a `f1_matchups18` | 61001-61720 | 710 | 8 | 1 ArgueTheCall own command (goblin v snotling 61100), 1 capped |
+  | b `f1_matchups18b` | 62001-62720 | 711 | 9 | 0 |
+  | c `m31_matchups18c` | 63001-63720 | 709 | 10 | 1 no listed code played (goblin v snotling 63082) |
+
+Speed (×2, lineman v lineman, seeds 1-20, ×100, `--verify-fastpath`; the machine was shared
+with two other agents' runs, and the engine itself measured about 18 % slower than in m31):
+
+| run | apply_mean | engine alone_mean | ratio |
+|---|---|---|---|
+| 1 | 137.9 ns | 71.7 µs | 520 |
+| 2 | 141.8 ns | 69.8 µs | 492 |
+
+- FASTPATH 87.5 %, 0 mismatches.
+- Sizes unchanged: Position 4,520, Machine 3,368, Ctx 4,648. No new Position bytes: the bits
+  sit in free bits of an existing payload word and of `Entry::phase`.
+
 ## 12-27 The third lane merge and the dialog rule on m30 (m31)
 
 Merged on top of m30 (`70585751c`):

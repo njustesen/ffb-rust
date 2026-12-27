@@ -1473,10 +1473,88 @@ pub mod apothecary_multiple {
             }
         }
         if asked > 0 {
+            keep_keyword_questions(e);
+            // The attacker as the question reads him: the first player of his team who offers
+            // the same keywords (`offered_attacker`).
+            for i in 0..MAX {
+                if let Some(r) = result(e, i) {
+                    let keywords = offered_to(pos, r.attacker, r.defender);
+                    let Some(a) = offered_attacker(pos, r.defender, keywords) else { return Flow::Unported };
+                    put(e, i, keyword_result(r.defender, a), status::WAIT_FOR_GETTING_EVEN);
+                }
+            }
             e.phase |= PH_KEYWORD_ASKED;
             return Flow::Continue;
         }
         Flow::Next
+    }
+
+    /// The results as the engine holds them in the keyword question (`injuryResults` emptied,
+    /// `gettingEvenResults` the waiting players): only the results waiting as
+    /// WAIT_FOR_GETTING_EVEN, in their order, each as [`keyword_result`] of its player and
+    /// attacker (the rest of the result is read no more).
+    fn keep_keyword_questions(e: &mut Entry) {
+        let mut waiting = [(NO_SLOT, NO_SLOT); MAX];
+        let mut n = 0;
+        for i in 0..MAX {
+            if status_of(e, i) == status::WAIT_FOR_GETTING_EVEN {
+                if let Some(r) = result(e, i) {
+                    waiting[n] = (r.defender, r.attacker);
+                    n += 1;
+                }
+            }
+        }
+        for i in 0..MAX {
+            clear(e, i);
+        }
+        for (i, &(defender, attacker)) in waiting[..n].iter().enumerate() {
+            put(e, i, keyword_result(defender, attacker), status::WAIT_FOR_GETTING_EVEN);
+        }
+    }
+
+    /// A result waiting in the keyword question: the player's serious injury by the attacker,
+    /// the other fields at their defaults.
+    pub fn keyword_result(defender: Slot, attacker: Slot) -> Injury {
+        Injury { defender, attacker, base: SERIOUS_INJURY, request: false, ..Injury::FALL }
+    }
+
+    /// The keywords `attacker` offers `defender` in the keyword question: his keywords less the
+    /// ones the defender hates already (as the step computes them when it applies the results).
+    fn offered_to(pos: &Position, attacker: Slot, defender: Slot) -> u64 {
+        if attacker as usize >= SLOTS || defender as usize >= SLOTS {
+            return 0;
+        }
+        pos.players[attacker as usize].get_even & !pos.players[defender as usize].hates & !pos.g.overlay.hated(defender)
+    }
+
+    /// The attacker a waiting result of the keyword question holds: the first player of the
+    /// defender's opponents who offers him exactly `keywords`. The engine keeps no attacker in
+    /// the question (`availableKeywordsMap` holds the keywords only, `gettingEvenResults` is not
+    /// in its JSON), and nothing after the question reads more than the keywords, so the step
+    /// and the loader both hold this one. `None`: nobody offers them (or a keyword not held).
+    pub fn offered_attacker(pos: &Position, defender: Slot, keywords: u64) -> Option<Slot> {
+        if defender as usize >= SLOTS || keywords == 0 {
+            return None;
+        }
+        let first = if is_home_slot(defender) { crate::board::TEAM_SLOTS } else { 0 };
+        (first..first + crate::board::TEAM_SLOTS)
+            .find(|&a| pos.players[a].get_even & keyword::UNHELD == 0 && offered_to(pos, a as Slot, defender) == keywords)
+            .map(|a| a as Slot)
+    }
+
+    /// Loads the keyword question a step loaded from JSON waits in (the bridge, from the
+    /// engine's open DialogSelectKeywordParameter: its player and its keywords): the step's
+    /// results are applied (none loaded), and the attacker is [`offered_attacker`]. `false`:
+    /// nobody offers the keywords, or results loaded. (Further players waiting behind the
+    /// dialog's are not in the engine's JSON: the loaded step holds the dialog's player only.)
+    pub fn load_keyword_question(pos: &Position, e: &mut Entry, player: Slot, keywords: u64) -> bool {
+        if (0..MAX).any(|i| result(e, i).is_some()) || e.phase & PH_REGEN_DONE == 0 {
+            return false;
+        }
+        let Some(attacker) = offered_attacker(pos, player, keywords) else { return false };
+        put(e, 0, keyword_result(player, attacker), status::WAIT_FOR_GETTING_EVEN);
+        e.phase |= PH_KEYWORD_ASKED;
+        true
     }
 
     /// CLIENT_KEYWORD_SELECTION (`a` the player, `b` the keyword): the answer to the keyword
@@ -1491,10 +1569,13 @@ pub mod apothecary_multiple {
             return Flow::Unported;
         }
         fx.push(&[crate::steps::getting_even::entry(r.defender, a.b as u8)]);
+        // The answered player leaves the list (`gettingEvenResults.remove(0)`).
         put(e, i, r, status::DO_NOT_USE_APOTHECARY);
+        keep_keyword_questions(e);
         if (0..MAX).any(|i| status_of(e, i) == status::WAIT_FOR_GETTING_EVEN) {
             return Flow::Continue;
         }
+        e.phase &= !PH_KEYWORD_ASKED;
         Flow::Next
     }
 
@@ -2081,6 +2162,35 @@ mod tests {
         assert!(fx.pushed().is_empty());
         assert_ne!(e.phase & PH_KEYWORD_ASKED, 0);
         assert_eq!(status_of(&e, 0), status::WAIT_FOR_GETTING_EVEN);
+        // In the question the step holds the waiting result alone, as the engine does.
+        assert_eq!(apothecary_multiple::result(&e, 0), Some(apothecary_multiple::keyword_result(D1, ATT)));
+        assert_eq!(apothecary_multiple::result(&e, 1), None);
+        // The loader: the same entry from the dialog's player and keywords (the step loaded with
+        // its results applied, none held).
+        {
+            use apothecary_multiple::{load_keyword_question, PH_REGEN_DONE, RESULTS};
+            let mut loaded = Entry::new(StepId::ApothecaryMultiple);
+            loaded.p[RESULTS + 1] = e.p[RESULTS + 1] & apothecary_multiple::ACTING;
+            assert!(!load_keyword_question(&c.pos, &mut loaded.clone(), D1, 1 << human | 1 << undead), "before the regeneration pass");
+            loaded.phase |= PH_REGEN_DONE;
+            assert!(!load_keyword_question(&c.pos, &mut loaded.clone(), D1, 1 << human), "no attacker offers that");
+            assert!(load_keyword_question(&c.pos, &mut loaded, D1, 1 << human | 1 << undead));
+            assert_eq!((loaded.p, loaded.phase), (e.p, e.phase));
+            // A team-mate before the attacker offering the same keywords (seed 47048: several
+            // undead players alike): the step and the loader both hold the first of them.
+            let (mut c2, mut e2) = casualties(&[], &[(D1, SERIOUS_INJURY, true), (D2, BADLY_HURT, true)], 1);
+            c2.pos.g.options |= opt::ENABLE_GETTING_EVEN;
+            c2.pos.players[ATT as usize].get_even = 1 << human | 1 << undead;
+            c2.pos.players[0].get_even = 1 << human | 1 << undead;
+            assert_eq!(apothecary_multiple::start(&mut c2, &mut e2, &mut Fx::new()), Flow::Continue);
+            assert_eq!(apothecary_multiple::command(&mut c2, &mut e2, &Action::new(act::ACKNOWLEDGE, 0, 0), &mut Fx::new()), Flow::Continue);
+            assert_eq!(apothecary_multiple::result(&e2, 0), Some(apothecary_multiple::keyword_result(D1, 0)));
+            let mut loaded2 = Entry::new(StepId::ApothecaryMultiple);
+            loaded2.p[RESULTS + 1] = e2.p[RESULTS + 1] & apothecary_multiple::ACTING;
+            loaded2.phase |= PH_REGEN_DONE;
+            assert!(load_keyword_question(&c2.pos, &mut loaded2, D1, 1 << human | 1 << undead));
+            assert_eq!((loaded2.p, loaded2.phase), (e2.p, e2.phase));
+        }
         assert_eq!(c.pos.board.state(D1).map(|s| s.base()), Some(SERIOUS_INJURY));
         assert_eq!(c.pos.board.state(D2).map(|s| s.base()), Some(BADLY_HURT));
         let answer = |s: Slot, k: u8| Action::new(act::KEYWORD_SELECTION, s as i16, k as i16);

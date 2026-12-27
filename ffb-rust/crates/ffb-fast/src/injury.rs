@@ -1196,6 +1196,12 @@ const CHAINSAW: i32 = 3;
 /// `UtilPlayer::partner_marks_defender(game, defender, ASneakyPair)`: more than one player of the
 /// other team next to the defender, with tackle zones, has A Sneaky Pair.
 pub fn partner_marks_defender(pos: &Position, defender: Slot) -> bool {
+    partner_marks_defender_with(pos, defender, SkillId::ASneakyPair)
+}
+
+/// `UtilPlayer.partnerMarksDefender(game, defender, skill)`: more than one player of the other
+/// team with tackle zones next to the defender has the skill.
+pub fn partner_marks_defender_with(pos: &Position, defender: Slot, skill: SkillId) -> bool {
     let at = pos.board.coord(defender);
     if !at.is_some() {
         return false;
@@ -1209,7 +1215,7 @@ pub fn partner_marks_defender(pos: &Position, defender: Slot) -> bool {
         if s == NO_SLOT || is_home_slot(s) == is_home_slot(defender) {
             continue;
         }
-        if pos.board.state(s).is_some_and(|st| st.has_tacklezones()) && pos.players[s as usize].has_skill(SkillId::ASneakyPair) {
+        if pos.board.state(s).is_some_and(|st| st.has_tacklezones()) && pos.players[s as usize].has_skill(skill) {
             n += 1;
         }
     }

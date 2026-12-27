@@ -766,6 +766,9 @@ too, so the map is narrower than the step's real dialog). See Known gaps.
 
 ### What the fixed arms list now
 
+- **MoveDodge, since m32**: the step's `ARM_BAR_WAIT` bit decides. Set: SELECT_PLAYER of each
+  Arm Bar player and SELECT_NONE. Clear: the re-roll answers only. The text below is the
+  pre-m32 rule.
 - **MoveDodge** (`legal.rs`, `StepId::MoveDodge`): with fewer than two Arm Bar players next to
   the square left, the re-roll answers only. With two or more: where the wait can only be the
   Arm Bar choice (`prompt::arm_bar_wait`: a re-roll used, or no offer open), SELECT_PLAYER of
@@ -907,10 +910,25 @@ Unit tests: `the_shadowing_and_tentacles_choices_name_the_offered_players_only`,
 - **InitSelecting** (BlitzBlockSkill, MultiBlockTargets): the selection shares its state with
   the activation's move list; the union is the rule there.
 
-### Designs for the two waits that need a step bit (not implemented: they go in with the certification re-record)
+### Designs for the two waits that need a step bit (implemented in m32, the certification re-record)
 
 Both change a step payload, so the step hash, `compare_view` and the cache's slow key change:
 they belong in the next re-record, not in a list round.
+
+**Implemented in m32** (see COVERAGE_STATUS.md, m32). The recording now keeps the engine's open
+dialog (`View::dialog`, cache format `FFBDIFF3`). `runner::dialog_loads` sets the bits from it on
+the live path and the cached path alike. Where m32 differs from the designs below:
+- BlockRoll: the bit is computed when the step starts waiting
+  (`block_roll::defender_chooses` / `attacker_re_rolls`, the actual re-roll properties plus
+  `actionToSource` of the newest revision). The engine does not show a dialog again after the
+  attacker declines (`after_team_reroll_prompt`), so its last dialog stays the attacker's. The
+  fast step keeps the bit as it was, and with the bit clear the list still holds BLOCK_CHOICE
+  next to the re-roll answers: the post-decline wait needs it, and the payload cannot tell it
+  from the offer.
+- The loader reads `choosingTeamId` (the block dialog has no `teamId`; before m32 the dialog
+  probe read `teamId`, so it labelled every negative-count dialog "(defender die)").
+- MoveDodge: as designed. The offer lists the re-roll answers only, and the Arm Bar wait lists
+  the Arm Bar players and SELECT_NONE.
 
 **1. MoveDodge, the Arm Bar choice vs the re-roll offer.**
 - *Bit*: `ARM_BAR_WAIT = 1 << 12` in the `ROLL` word (`move_dodge.rs`: bits 0-3 the roll,

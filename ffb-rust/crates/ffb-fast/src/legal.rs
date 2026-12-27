@@ -1772,6 +1772,13 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             }
             l.skill_uses();
         }
+        // StepBlockRoll waiting for the defender's die (`block_roll::PH_DEFENDER_DIE`): the
+        // defender's dialog, the die only.
+        StepId::BlockRoll if e.phase & crate::steps::block_roll::PH_DEFENDER_DIE != 0 => {
+            for i in 0..3 {
+                l.try_kind(act::BLOCK_CHOICE, i, 0);
+            }
+        }
         StepId::BlockRoll => {
             for i in 0..3 {
                 l.try_kind(act::BLOCK_CHOICE, i, 0);
@@ -2892,26 +2899,19 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         // other coach's ARM_BAR player choice (DialogPlayerChoice of those players, at most one,
         // none allowed). The step takes either answer at either wait (a SELECT_NONE at the
         // offer declines it and cancels the Arm Bar; SELECT_PLAYER names anybody): only the
-        // dialog's answers are listed. Where the payload cannot tell a declined offer's Arm Bar
-        // wait from the offer (`prompt::arm_bar_wait` false), the list holds both dialogs'
-        // answers (`docs/fast/SEARCH_API.md`, Known gaps).
+        // open dialog's answers are listed, the Arm Bar players and nobody at the Arm Bar wait
+        // (`move_dodge::ARM_BAR_WAIT`), the re-roll answers at the offer.
         StepId::MoveDodge => {
-            let arm_bar = arm_bar_players(&ctx.pos, e);
-            let choice = arm_bar.count_ones() >= 2;
-            let only_choice = choice && prompt::arm_bar_wait(&ctx.pos, e);
-            if !only_choice {
-                l.rerolls();
-            }
-            if choice {
+            if prompt::arm_bar_wait(&ctx.pos, e) {
+                let arm_bar = arm_bar_players(&ctx.pos, e);
                 for slot in 0..SLOTS as u8 {
                     if arm_bar & 1 << slot != 0 {
                         l.try_kind(act::SELECT_PLAYER, slot as i16, 0);
                     }
                 }
-                // The empty choice is the Arm Bar dialog's "nobody"; at the ambiguous wait it
-                // stays listed, since the agents give it there when the wait is the choice
-                // (skill set: 5 answers).
                 l.try_kind(act::SELECT_NONE, 0, 0);
+            } else {
+                l.rerolls();
             }
         }
         // The re-roll and skill-use prompts and every other waiting step: the answers their
@@ -3235,17 +3235,13 @@ mod tests {
         let two = [(40u8, Coord::new(4, 5)), (41, Coord::new(4, 4))];
         let kinds = |l: &[Action], k: u8| l.iter().filter(|a| a.kind == k).count();
         let sel = |l: &[Action], s: i16| l.contains(&Action::new(act::SELECT_PLAYER, s, 0));
-        // The re-roll offer (or a declined offer's Arm Bar choice).
+        // The re-roll offer: its answers only (the decline leads to the Arm Bar wait).
         let (m, ctx) = base(&two, true);
         assert!(!prompt::arm_bar_wait(&ctx.pos, m.current().unwrap()));
         let l = listed(&m, &ctx);
-        // (The decline is not listed: it leads to the Arm Bar wait, whose payload is the
-        // offer's, so the trial sees no change.)
-        assert!(l.contains(&Action::new(act::USE_RE_ROLL, 0, 0)), "{l:?}");
-        assert!(sel(&l, 40) && sel(&l, 41), "{l:?}");
-        assert_eq!(kinds(&l, act::SELECT_PLAYER), 2, "{l:?}");
-        assert_eq!(kinds(&l, act::SELECT_NONE), 1, "{l:?}");
-        // The Arm Bar choice alone.
+        assert!(l.contains(&Action::new(act::USE_RE_ROLL, 0, 0)) && l.contains(&Action::new(act::DECLINE_RE_ROLL, 0, 0)), "{l:?}");
+        assert_eq!(kinds(&l, act::SELECT_PLAYER) + kinds(&l, act::SELECT_NONE), 0, "{l:?}");
+        // The Arm Bar choice alone (no re-roll left: `ARM_BAR_WAIT` set).
         let (m, ctx) = base(&two, false);
         assert!(prompt::arm_bar_wait(&ctx.pos, m.current().unwrap()));
         let l = listed(&m, &ctx);

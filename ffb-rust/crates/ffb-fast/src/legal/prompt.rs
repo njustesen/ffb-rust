@@ -173,29 +173,6 @@ fn owner(_pos: &Position, slot: Slot) -> Option<bool> {
     }
 }
 
-/// StepBlockRoll: a re-roll of the block is still open to the attacker (the engine asks him
-/// before the die choice): no re-roll used on it yet, and a team re-roll, Pro or Brawler with a
-/// Both Down among the dice.
-fn block_re_roll_open(pos: &Position, e: &Entry) -> bool {
-    use crate::steps::block_roll::{BLOCK_ROLL, NR_OF_DICE, RR_SHIFT, STATE};
-    if crate::reroll::action_of(e.p[STATE], RR_SHIFT) == crate::reroll::action::BLOCK {
-        return false;
-    }
-    let slot = pos.acting.slot;
-    if slot == NO_SLOT {
-        return false;
-    }
-    if crate::reroll::team_available(pos, slot) == Some(true) || crate::reroll::pro_available(pos, slot) == Some(true) {
-        return true;
-    }
-    let n = e.p[NR_OF_DICE].unsigned_abs() as usize;
-    let both_down = (0..n.min(5)).any(|i| crate::steps::packed_die(e.p[BLOCK_ROLL], i) == 2);
-    // `evaluateBrawlerAvailability`: never in a blitz.
-    both_down
-        && !crate::steps::pushback::is_blitzing(pos.acting.action)
-        && crate::reroll::has_unused_skill_with(pos, slot, crate::props::prop::CAN_REROLL_SINGLE_BOTH_DOWN)
-}
-
 /// Whether StepFollowup waits on the defender's Fend or Taunt question (a skill he has and has
 /// not answered) rather than on the attacker's follow-up choice.
 pub(crate) fn followup_question(pos: &Position, e: &Entry) -> bool {
@@ -208,49 +185,10 @@ pub(crate) fn followup_question(pos: &Position, e: &Entry) -> bool {
 }
 
 /// StepMoveDodge waits on the Arm Bar choice (`fail_dodge` with several opposing Arm Bar
-/// players next to the square left, no choice made yet), not on the re-roll offer. The payload
-/// is the same in both waits once the offer is declined (DODGE re-rolled, no source); the two
-/// are told apart where the offer cannot be the wait: a re-roll was used, or no re-roll offer
-/// is open (`reroll::offer` from this position). A declined offer with a re-roll still open
-/// stays the acting coach's (`docs/fast/SEARCH_API.md`, Known gaps).
-pub(crate) fn arm_bar_wait(pos: &Position, e: &Entry) -> bool {
-    use crate::steps::move_dodge::{ARM_BAR_CHOICE, ARM_BAR_MASK, FROM, OFFERED, RE_ROLL_USED, ROLL};
-    let slot = pos.acting.slot;
-    if slot == NO_SLOT || e.p[ROLL] & (ARM_BAR_CHOICE | ARM_BAR_MASK) != 0 || e.p[FROM] == 0 {
-        return false;
-    }
-    let from = crate::steps::word_sq(e.p[FROM]);
-    if from.is_none() {
-        return false;
-    }
-    let opp_home = !is_home_slot(slot);
-    let mut n = 0;
-    for c in from.neighbours() {
-        if !c.is_on_pitch() {
-            continue;
-        }
-        let s = pos.board.player_at(c);
-        if s != NO_SLOT
-            && is_home_slot(s) == opp_home
-            && s != pos.g.thrower
-            && pos.board.state(s).is_some_and(|st| st.has_tacklezones() && st.is_able_to_move())
-            && pos.players[s as usize].has_prop(crate::props::prop::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_DODGE)
-        {
-            n += 1;
-        }
-    }
-    if n < 2 {
-        return false;
-    }
-    let w = e.p[RE_ROLL_USED];
-    if w & 1 != 0 {
-        return true;
-    }
-    if w & OFFERED != 0 {
-        return false;
-    }
-    let canceled = crate::steps::move_dodge::dodge_skill_canceled(pos, from);
-    crate::reroll::offer(pos, crate::reroll::action::DODGE, canceled) == crate::reroll::Offer::None
+/// players next to the square left, the ARM_BAR player-choice dialog shown), not on the re-roll
+/// offer: the step's `move_dodge::ARM_BAR_WAIT` bit.
+pub(crate) fn arm_bar_wait(_pos: &Position, e: &Entry) -> bool {
+    e.p[crate::steps::move_dodge::ROLL] & crate::steps::move_dodge::ARM_BAR_WAIT != 0
 }
 
 /// The coach who answers the current decision: `true` the home coach. With no decision, the
@@ -259,10 +197,11 @@ pub fn decider(m: &Machine<Action>, pos: &Position) -> bool {
     let home = pos.g.home_playing;
     let Some(e) = m.current() else { return home };
     match e.step {
-        // The die choice after the re-roll offer: the defender's coach when he chooses.
+        // The block dialog's choosing team: the other team's coach while the step waits for the
+        // defender's die (`block_roll::PH_DEFENDER_DIE`), else the playing coach.
         StepId::BlockRoll => {
-            if e.p[crate::steps::block_roll::NR_OF_DICE] < 0 && !block_re_roll_open(pos, e) {
-                owner(pos, pos.g.defender).map_or(!home, |h| h)
+            if e.phase & crate::steps::block_roll::PH_DEFENDER_DIE != 0 {
+                !home
             } else {
                 home
             }
@@ -362,7 +301,7 @@ pub fn decider(m: &Machine<Action>, pos: &Position) -> bool {
             !home
         }
         // The Arm Bar choice of a failed dodge with several Arm Bar players (`fail_dodge`): the
-        // other coach. Told from the re-roll offer by the offer itself: none is open.
+        // other coach (`move_dodge::ARM_BAR_WAIT`).
         StepId::MoveDodge if arm_bar_wait(pos, e) => !home,
         // A catch re-roll: the catcher's coach.
         StepId::CatchScatterThrowIn if kind_of(e, pos) == PromptKind::ReRoll && e.p[crate::steps::catch_scatter_throw_in::CATCHER] > 0 => {
@@ -726,28 +665,43 @@ mod tests {
             assert_eq!(p.kind, PromptKind::BlockDice);
             assert_eq!(p.subject, att);
             assert_eq!(p.block, Some(BlockDice { n: 2, faces: [1, 6, 0, 0, 0], chooser_home: home, attacker_chooses: true }));
+            use crate::steps::block_roll::{defender_chooses, PH_DEFENDER_DIE};
+            // The step's wait records the dialog's choosing team (`PH_DEFENDER_DIE`, set by the
+            // step from `defender_chooses`).
+            let with_bit = |e: Entry, pos: &Position| {
+                let mut e = e;
+                if defender_chooses(pos, &e) == Some(true) {
+                    e.phase |= PH_DEFENDER_DIE;
+                }
+                e
+            };
             let against = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, -2).with(BLOCK_ROLL, crate::steps::pack_dice(&[3, 5]));
-            let (m, c) = at(against, pos);
-            assert_eq!(crate::reroll::team_available(&c.pos, att), Some(false), "a blank position holds no team re-roll");
+            assert_eq!(crate::reroll::team_available(&pos, att), Some(false), "a blank position holds no team re-roll");
+            let (m, c) = at(with_bit(against, &pos), pos);
             assert_eq!(decider(&m, &c.pos), !home, "the defender's coach picks the die");
             let b = prompt(&m, &c).block.unwrap();
             assert_eq!((b.n, b.chooser_home, b.attacker_chooses), (2, !home, false));
             assert_eq!(&b.faces[..2], &[3, 5]);
-            // Pro open to the attacker: he is asked first.
+            // Pro unused: the dialog lists it (SINGLE_DIE_PER_ACTIVATION), the attacker's coach.
             let mut skills = SkillSet([0; 4]);
             skills.insert(SkillId::Pro);
             let mut pro = pos;
             pro.players[att as usize].set_skills(skills);
-            let (m, c) = at(against, pro);
-            if crate::reroll::pro_available(&c.pos, att) == Some(true) {
-                assert_eq!(decider(&m, &c.pos), home);
-                // Once the block is re-rolled, the die is the defender's coach's.
-                let rerolled = against.with(crate::steps::block_roll::STATE, crate::reroll::action::BLOCK << crate::steps::block_roll::RR_SHIFT);
-                if crate::reroll::action_of(rerolled.p[crate::steps::block_roll::STATE], crate::steps::block_roll::RR_SHIFT) == crate::reroll::action::BLOCK {
-                    let (m, c) = at(rerolled, pro);
-                    assert_eq!(decider(&m, &c.pos), !home);
-                }
-            }
+            let (m, c) = at(with_bit(against, &pro), pro);
+            assert_eq!(decider(&m, &c.pos), home);
+            // Once the block is re-rolled, the dialog lists nothing: the defender's coach.
+            let rerolled = against.with(crate::steps::block_roll::STATE, crate::reroll::action::BLOCK << crate::steps::block_roll::RR_SHIFT);
+            let (m, c) = at(with_bit(rerolled, &pro), pro);
+            assert_eq!(decider(&m, &c.pos), !home);
+            // A team re-roll in the bank: the attacker's.
+            let mut trr = pos;
+            trr.turn[!home as usize].rerolls = 1;
+            let (m, c) = at(with_bit(against, &trr), trr);
+            assert_eq!(decider(&m, &c.pos), home);
+            // Pro used this activation: no longer listed.
+            let mut used = pro;
+            used.acting.used_skills.insert(SkillId::Pro);
+            assert_eq!(defender_chooses(&used, &against), Some(true));
         }
     }
 

@@ -215,6 +215,7 @@ fn canonical_block(select_cur: Entry, select_rest: &Stack, blitz: bool) -> Promp
     p.cur = cur;
     p.cur.p[block_roll::NR_OF_DICE] = 0;
     p.cur.p[block_roll::BLOCK_ROLL] = 0;
+    p.cur.phase &= !block_roll::PH_DEFENDER_DIE;
     p.rest.set_mark(0);
     p.ok = deliveries(&p.rest, ParamKey::OldDefenderState, old.0 as i32, &mut p.old_state, &mut p.n_old_state, &mut p.old_state_consumed)
         && deliveries(&p.rest, ParamKey::DefenderPosition, square.pack() as i32, &mut p.position, &mut p.n_position, &mut p.position_consumed);
@@ -1590,6 +1591,16 @@ fn block_roll_prompt<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, c: &Pro
         i += 1;
     }
     e.p[block_roll::BLOCK_ROLL] = crate::steps::pack_dice(&dice[..count]);
+    // The dialog's choosing team (`block_roll::PH_DEFENDER_DIE`), as the step's run sets it.
+    let defender = block_roll::defender_chooses(&ctx.pos, &e);
+    if defender == Some(true) {
+        e.phase |= block_roll::PH_DEFENDER_DIE;
+    }
+    if defender.is_none() {
+        // The machine holds the rolled step, not waiting (`Machine::run` on `Flow::Unported`).
+        m.resume_at(e);
+        return Ok(Halt::Unported(StepId::BlockRoll));
+    }
     m.wait_at(e);
     Ok(Halt::Decision)
 }

@@ -2441,6 +2441,77 @@ fn loaded(os: &OracleStack, map: &SlotMap, pushback_locked: bool) -> Result<(Sta
     Ok((stack, current))
 }
 
+/// The waiting step's facts that only the engine's open dialog shows (`View::dialog`, m32): the
+/// MoveDodge Arm Bar wait (`move_dodge::ARM_BAR_WAIT`: the ARM_BAR player choice, no choice
+/// made), the BlockRoll defender's die (`block_roll::PH_DEFENDER_DIE`: the block dialog with a
+/// negative count names the other team), the LookIntoMyEyes information dialog
+/// (`look_into_my_eyes::PH_ACK`: the "Look Into My Eyes" information dialog), the
+/// ApothecaryMultiple keyword question (`apothecary_multiple::load_keyword_question`: the
+/// SELECT_KEYWORD dialog's player and keywords). The engine keeps a dialog until another
+/// replaces it or a step hides it; each of these waits shows its own dialog when it starts
+/// waiting, and the steps' other waits show another one, so the open dialog is the wait's.
+/// `compare_view` compares the loaded bits with the fast core's.
+pub(crate) fn dialog_loads(
+    dialog: &Result<Option<Value>, String>,
+    pos: &ffb_fast::state::Position,
+    e: &mut Entry,
+    map: &SlotMap,
+) -> Result<(), String> {
+    if !matches!(e.step, StepId::MoveDodge | StepId::BlockRoll | StepId::ApothecaryMultiple | StepId::LookIntoMyEyes) {
+        return Ok(());
+    }
+    let d = match dialog {
+        Ok(d) => d.as_ref(),
+        Err(m) => return Err(format!("{:?}: the engine's dialog: {m}", e.step)),
+    };
+    let key = |k: &str| d.and_then(|v| v.get(k));
+    let text = |k: &str| key(k).and_then(Value::as_str);
+    let id = text("dialogId");
+    match e.step {
+        StepId::MoveDodge => {
+            use ffb_fast::steps::move_dodge::{ARM_BAR_CHOICE, ARM_BAR_MASK, ARM_BAR_WAIT, ROLL};
+            if id == Some("playerChoice") && text("playerChoiceMode") == Some("armBar") && e.p[ROLL] & (ARM_BAR_CHOICE | ARM_BAR_MASK) == 0 {
+                e.p[ROLL] |= ARM_BAR_WAIT;
+            }
+        }
+        StepId::BlockRoll => {
+            use ffb_fast::steps::block_roll::PH_DEFENDER_DIE;
+            if id == Some("blockRollProperties") {
+                let nr = key("nrOfDice").and_then(Value::as_i64).ok_or("BlockRoll: the block dialog has no dice count")?;
+                let team = text("choosingTeamId").ok_or("BlockRoll: the block dialog names no team")?;
+                let acting = &map.teams[if pos.g.home_playing { 0 } else { 1 }];
+                if nr < 0 && team != acting {
+                    e.phase |= PH_DEFENDER_DIE;
+                }
+            } else {
+                return Err(format!("BlockRoll waits with another dialog open ({id:?})"));
+            }
+        }
+        StepId::LookIntoMyEyes => {
+            use ffb_fast::steps::look_into_my_eyes::look_into_my_eyes::PH_ACK;
+            if id == Some("informationOkay") && text("text") == Some("Look Into My Eyes") {
+                e.phase |= PH_ACK;
+            }
+        }
+        StepId::ApothecaryMultiple => {
+            use ffb_fast::steps::multi_block::apothecary_multiple::load_keyword_question;
+            if id == Some("selectKeyword") {
+                let player = text("playerId").and_then(|p| map.slot(p)).ok_or("ApothecaryMultiple: the keyword question's player")?;
+                let mut keywords = 0u64;
+                for k in key("keywords").and_then(Value::as_array).ok_or("ApothecaryMultiple: the keyword question's keywords")? {
+                    let i = k.as_str().and_then(|n| map.keyword(n)).ok_or("ApothecaryMultiple: a keyword of the question is not held")?;
+                    keywords |= 1 << i;
+                }
+                if !load_keyword_question(pos, e, player, keywords) {
+                    return Err("ApothecaryMultiple: no attacker offers the keyword question's keywords".into());
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// The `Entry::phase` bits of a GoForIt entry loaded from JSON (`go_for_it::BUILT`, with
 /// `BALL_AND_CHAIN` for the step given BALL_AND_CHAIN_GFI), from the two steps that run after
 /// it; 0 when they do not say. A sequence's steps lie together on the stack in their order
@@ -2651,15 +2722,9 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
     if current.step == StepId::Bribes && !ffb_fast::steps::bribes::load_waiting(&pos, &mut current) {
         return Err("Bribes: the argue state is not in the stack JSON".into());
     }
-    // `StepLookIntoMyEyes::awaiting_ack` has no JSON key: a waiting step waits in its dialog
-    // unless it holds an offer before the skill was marked used
-    // (`look_into_my_eyes::waiting_in_dialog`).
-    if current.step == StepId::LookIntoMyEyes {
-        use ffb_fast::steps::look_into_my_eyes::look_into_my_eyes::{waiting_in_dialog, PH_ACK};
-        if waiting_in_dialog(&pos, &current) {
-            current.phase |= PH_ACK;
-        }
-    }
+    // What only the engine's open dialog shows (`dialog_loads`): the Arm Bar wait, the
+    // defender's die, `StepLookIntoMyEyes::awaiting_ack`, the keyword question.
+    dialog_loads(&view.dialog, &pos, &mut current, map)?;
     // `StepAllYouCanEat` writes no JSON: a waiting one waits for the answer to its only offer,
     // with the team re-roll as source (`all_you_can_eat::waiting`).
     if current.step == StepId::AllYouCanEat {
@@ -2735,7 +2800,7 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
     // stack is one the position admits (`pushback::loaded_chains`); the fast step's must be
     // among them (it is the only one when one fits). Without a locked square it is empty, and
     // the fast step's must be too (the loaded word is 0).
-    let engine_current = {
+    let mut engine_current = {
         use ffb_fast::steps::pushback::{loaded_chains, CHAIN, PH_LOCKED};
         let (_, current) = sv.loaded.as_ref().map_err(Clone::clone)?;
         current.as_ref().map(|a| {
@@ -2752,6 +2817,10 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
             a
         })
     };
+    // What only the engine's open dialog shows, as `enter_view` loads it.
+    if let Some(a) = engine_current.as_mut() {
+        dialog_loads(&view.dialog, &want, a, map)?;
+    }
     // The squares matter only while a step holds a path (the payloads say which do).
     let want = sv.path.clone()?;
     if !want.is_empty() && want != f.ctx.path {
@@ -2768,12 +2837,6 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         if e.step == StepId::ApothecaryMultiple {
             use ffb_fast::steps::multi_block::apothecary_multiple as am;
             p = am::read_view(&f.ctx.pos, e).p;
-            // In the keyword question the engine's JSON holds no result (the loader's note).
-            if e.phase & am::PH_KEYWORD_ASKED != 0 {
-                let acting = p[am::RESULTS + 1] & am::ACTING;
-                p = [0; ffb_fast::stack::PAYLOAD];
-                p[am::RESULTS + 1] = acting;
-            }
         }
         if e.step == StepId::EndSelecting {
             p[ffb_fast::steps::end_selecting::MOVE] &= 1;
@@ -2822,6 +2885,14 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         StepId::BlockRollMultiple => e.phase & ffb_fast::steps::multi_block::block_roll_multiple::PH_CONSUME,
         // The block defender (`blockDefenderId`, slot + 1).
         StepId::EndSelecting => e.phase,
+        // From the engine's open dialog (`dialog_loads`): the defender's die, the information
+        // dialog, the keyword question (with the regeneration mark of the JSON).
+        StepId::BlockRoll => e.phase & ffb_fast::steps::block_roll::PH_DEFENDER_DIE,
+        StepId::LookIntoMyEyes => e.phase & ffb_fast::steps::look_into_my_eyes::look_into_my_eyes::PH_ACK,
+        StepId::ApothecaryMultiple => {
+            use ffb_fast::steps::multi_block::apothecary_multiple::{PH_KEYWORD_ASKED, PH_REGEN_DONE};
+            e.phase & (PH_KEYWORD_ASKED | PH_REGEN_DONE)
+        }
         _ => 0,
     };
     let same = |a: &Entry, b: &Entry| {
@@ -3193,6 +3264,103 @@ impl Ledger {
         for d in &self.differences {
             println!("DIFF {d}");
         }
+    }
+}
+
+/// `dialog_loads`, one loader at a time (m32).
+#[cfg(test)]
+mod dialog_load_tests {
+    use super::*;
+    use ffb_fast::state::Position;
+    use serde_json::json;
+
+    fn map() -> SlotMap {
+        let mut ids = vec![String::new(); ffb_fast::board::SLOTS];
+        ids[1] = "h1".into();
+        ids[40] = "a0".into();
+        SlotMap { ids, teams: ["home".into(), "away".into()], customs: Vec::new(), raise: Default::default() }
+    }
+
+    fn home_playing() -> Position {
+        let mut pos = Position::blank();
+        pos.g.home_playing = true;
+        pos
+    }
+
+    /// The Arm Bar wait: set from the ARM_BAR player choice with no choice made; not from
+    /// another dialog, nor with a choice made.
+    #[test]
+    fn the_arm_bar_wait_loads_from_the_player_choice() {
+        use ffb_fast::steps::move_dodge::{ARM_BAR_CHOICE, ARM_BAR_WAIT, ROLL};
+        let (m, pos) = (map(), home_playing());
+        let arm_bar = Ok(Some(json!({"dialogId": "playerChoice", "teamId": "away", "playerChoiceMode": "armBar", "playerIds": ["a0"]})));
+        let mut e = Entry::new(StepId::MoveDodge);
+        dialog_loads(&arm_bar, &pos, &mut e, &m).unwrap();
+        assert_eq!(e.p[ROLL] & ARM_BAR_WAIT, ARM_BAR_WAIT);
+        let mut e = Entry::new(StepId::MoveDodge);
+        e.p[ROLL] |= ARM_BAR_CHOICE;
+        dialog_loads(&arm_bar, &pos, &mut e, &m).unwrap();
+        assert_eq!(e.p[ROLL] & ARM_BAR_WAIT, 0);
+        let mut e = Entry::new(StepId::MoveDodge);
+        dialog_loads(&Ok(Some(json!({"dialogId": "reRollProperties"}))), &pos, &mut e, &m).unwrap();
+        dialog_loads(&Ok(None), &pos, &mut e, &m).unwrap();
+        assert_eq!(e.p[ROLL] & ARM_BAR_WAIT, 0);
+        assert!(dialog_loads(&Err("bad".into()), &pos, &mut e, &m).is_err());
+    }
+
+    /// The defender's die: the block dialog with a negative count naming the other team; the
+    /// attacker's dialog, a positive count, or no block dialog do not set it (the last refuses).
+    #[test]
+    fn the_defender_die_loads_from_the_block_dialog() {
+        use ffb_fast::steps::block_roll::PH_DEFENDER_DIE;
+        let (m, pos) = (map(), home_playing());
+        let block = |nr: i64, team: &str| Ok(Some(json!({"dialogId": "blockRollProperties", "choosingTeamId": team, "nrOfDice": nr, "blockRoll": [1, 2]})));
+        let load = |d: Result<Option<Value>, String>| {
+            let mut e = Entry::new(StepId::BlockRoll);
+            dialog_loads(&d, &pos, &mut e, &m).map(|_| e.phase & PH_DEFENDER_DIE)
+        };
+        assert_eq!(load(block(-2, "away")), Ok(PH_DEFENDER_DIE));
+        assert_eq!(load(block(-2, "home")), Ok(0));
+        assert_eq!(load(block(2, "home")), Ok(0));
+        assert!(load(Ok(Some(json!({"dialogId": "reRollProperties"})))).is_err());
+        let mut away = pos;
+        away.g.home_playing = false;
+        let mut e = Entry::new(StepId::BlockRoll);
+        dialog_loads(&block(-2, "home"), &away, &mut e, &m).unwrap();
+        assert_eq!(e.phase & PH_DEFENDER_DIE, PH_DEFENDER_DIE);
+    }
+
+    /// Look Into My Eyes: the information dialog of the step sets PH_ACK; a re-roll dialog not.
+    #[test]
+    fn the_look_into_my_eyes_dialog_loads() {
+        use ffb_fast::steps::look_into_my_eyes::look_into_my_eyes::PH_ACK;
+        let (m, pos) = (map(), home_playing());
+        let mut e = Entry::new(StepId::LookIntoMyEyes);
+        let info = json!({"dialogId": "informationOkay", "text": "Look Into My Eyes", "confirm": false, "messageArray": ["Look Into My Eyes failed, you may continue your action"]});
+        dialog_loads(&Ok(Some(info)), &pos, &mut e, &m).unwrap();
+        assert_eq!(e.phase & PH_ACK, PH_ACK);
+        let mut e = Entry::new(StepId::LookIntoMyEyes);
+        dialog_loads(&Ok(Some(json!({"dialogId": "reRollProperties"}))), &pos, &mut e, &m).unwrap();
+        assert_eq!(e.phase & PH_ACK, 0);
+    }
+
+    /// The keyword question: the dialog's player and keywords go to
+    /// `apothecary_multiple::load_keyword_question` (its own test loads one on a position with
+    /// the attacker); no attacker that offers the keywords, or a player not in the match,
+    /// refuses; another dialog leaves the step as loaded.
+    #[test]
+    fn the_keyword_question_loads_from_the_select_keyword_dialog() {
+        use ffb_fast::steps::multi_block::apothecary_multiple::{PH_KEYWORD_ASKED, PH_REGEN_DONE};
+        let (m, pos) = (map(), home_playing());
+        let question = |player: &str| Ok(Some(json!({"dialogId": "selectKeyword", "keywordChoiceMode": "GETTING_EVEN", "keywords": ["Undead", "Human"], "playerId": player})));
+        let mut e = Entry::new(StepId::ApothecaryMultiple);
+        e.phase |= PH_REGEN_DONE;
+        let err = dialog_loads(&question("a0"), &pos, &mut e, &m).unwrap_err();
+        assert!(err.contains("no attacker offers"), "{err}");
+        let err = dialog_loads(&question("nobody"), &pos, &mut e, &m).unwrap_err();
+        assert!(err.contains("player"), "{err}");
+        dialog_loads(&Ok(Some(json!({"dialogId": "apothecaryChoice"}))), &pos, &mut e, &m).unwrap();
+        assert_eq!(e.phase & PH_KEYWORD_ASKED, 0);
     }
 }
 

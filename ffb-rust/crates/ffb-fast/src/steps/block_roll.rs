@@ -82,6 +82,13 @@ pub const SUCCESSFUL_DAUNTLESS: i16 = 1;
 pub const RR_SHIFT: u8 = 1;
 /// `Entry::phase`: `double_target_strength`.
 pub const PH_DOUBLE_TARGET_STRENGTH: u8 = 1 << 0;
+/// `Entry::phase`: the step waits for the defender's die, the block dialog of the wait names the
+/// other team as its choosing team (`showBlockRollDialog`: a negative dice count and no re-roll
+/// listed for the attacker, or a re-roll used on the block: [`defender_chooses`]). Set or
+/// cleared at every wait the step's run ends in; the decline leaves it (the engine shows no
+/// dialog then), the die choice clears it. No JSON key: the bridge loads it from the engine's
+/// open dialog.
+pub const PH_DEFENDER_DIE: u8 = 1 << 1;
 
 /// `BlockResult`, in the engine's order; the value of a BLOCK_RESULT parameter.
 pub mod result {
@@ -366,11 +373,130 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     run(ctx, e, fx, None)
 }
 
+/// [`roll_pass`], and at the wait it ends in the dialog's choosing team ([`PH_DEFENDER_DIE`]).
+fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Option<(i16, i16)>) -> Flow {
+    let flow = roll_pass(ctx, e, fx, multi);
+    if flow != Flow::Continue {
+        return flow;
+    }
+    match defender_chooses(&ctx.pos, e) {
+        Some(true) => e.phase |= PH_DEFENDER_DIE,
+        Some(false) => e.phase &= !PH_DEFENDER_DIE,
+        None => return Flow::Unported,
+    }
+    Flow::Continue
+}
+
+/// bb2025 `showBlockRollDialog(noReRollUsed)`'s choosing team at a wait of the step: the other
+/// team's when the dice count is negative and either a re-roll was used on the block (a source
+/// held: the dialog lists nothing; none: `noReRollUsed`) or the dialog lists the attacker no
+/// re-roll ([`attacker_re_rolls`]). `None`: not decided here.
+pub fn defender_chooses(pos: &Position, e: &Entry) -> Option<bool> {
+    if e.p[NR_OF_DICE] >= 0 {
+        return Some(false);
+    }
+    let w = e.p[STATE];
+    if reroll::action_of(w, RR_SHIFT) == action::BLOCK || source(w) != src::NONE {
+        return Some(true);
+    }
+    Some(!attacker_re_rolls(pos, e)?)
+}
+
+/// Whether the block dialog shown with no re-roll source held lists the attacker a re-roll
+/// (EXPLICIT_TEAM_RE_ROLL_SOURCES, the newest revision): an actual re-roll property
+/// (`find_team_re_roll_properties`: the team re-roll, the Team Mascot; `reroll::team_offer`) or
+/// an entry of `actionToSource`: the single block die chain (would be knocked down, during a
+/// blitz, once per period, Working in Tandem with a partner marking the defender), an unused
+/// skill registering SINGLE_DIE (Thinking Man's Troll, Halfling Luck), MULTI_BLOCK_DICE
+/// (Savage Blow) or SINGLE_DIE_PER_ACTIVATION (Pro), Brawler on a Both Down outside a blitz,
+/// Hatred on a Skull against a hated keyword. A skill is unused when it is in neither the
+/// player's used set nor the activation's. `None`: not decided (a turn mode in which the re-roll
+/// team decides; a hated keyword not held).
+pub fn attacker_re_rolls(pos: &Position, e: &Entry) -> Option<bool> {
+    let slot = pos.acting.slot;
+    if slot == NO_SLOT || slot as usize >= SLOTS {
+        return Some(false);
+    }
+    let p = &pos.players[slot as usize];
+    let unused = |s: SkillId| p.has_skill(s) && !pos.used[slot as usize].has(s) && !pos.acting.used_skills.has(s);
+    let unused_with = |pr: crate::props::Prop| {
+        if !p.has_prop(pr) {
+            return false;
+        }
+        let mut i = 0;
+        while i < SkillId::COUNT {
+            let s = SkillId::ALL[i];
+            i += 1;
+            if unused(s) && crate::props::skill_props(s).has(pr) {
+                return true;
+            }
+        }
+        false
+    };
+    let blitzing = crate::steps::pushback::is_blitzing(pos.acting.action);
+    let n = (e.p[NR_OF_DICE].unsigned_abs() as usize).min(5);
+    let (mut skull, mut both_down) = (false, false);
+    let mut i = 0;
+    while i < n {
+        match result_for_roll(packed_die(e.p[BLOCK_ROLL], i)) {
+            result::SKULL => skull = true,
+            result::BOTH_DOWN => both_down = true,
+            _ => {}
+        }
+        i += 1;
+    }
+    // `blockWouldKnockDownAttacker` with the defender choosing: any die that knocks him down.
+    let safe = p.has_prop(prop::PREVENT_FALL_ON_BOTH_DOWN)
+        || p.has_prop(prop::CAN_TAKE_DOWN_PLAYERS_WITH_HIM_ON_BOTH_DOWN)
+        || (blitzing && p.has_prop(prop::CAN_CONVERT_BOTH_DOWN_TO_PUSH));
+    let knocked_down = skull || (both_down && !safe);
+    let d = pos.g.defender;
+    let tandem = p.tandem == crate::state::tandem::BLOCK
+        && d != NO_SLOT
+        && (d as usize) < SLOTS
+        && crate::injury::partner_marks_defender_with(pos, d, SkillId::WorkingInTandem);
+    let single = (knocked_down && unused_with(prop::CAN_REROLL_SINGLE_BLOCK_DIE_WHEN_WOULD_BE_KNOCKED_DOWN))
+        || (blitzing && unused_with(prop::CAN_REROLL_SINGLE_BLOCK_DIE_DURING_BLITZ))
+        || unused_with(prop::CAN_REROLL_SINGLE_BLOCK_DIE_ONCE_PER_PERIOD)
+        || (tandem && unused_with(prop::CAN_REROLL_SINGLE_BLOCK_DIE_WHEN_PARTNER_IS_MARKING));
+    let sources = unused(SkillId::ThinkingMansTroll)
+        || unused(SkillId::HalflingLuck)
+        || unused(SkillId::SavageBlow)
+        || unused(SkillId::Pro);
+    if single || sources {
+        return Some(true);
+    }
+    // `find_team_re_roll_properties` lists the team re-roll / mascot to a player of the re-roll
+    // team only (`team_offer_any`: none for one of the other team).
+    match reroll::team_offer_any(pos, slot) {
+        reroll::Offer::Asked => return Some(true),
+        reroll::Offer::None => {}
+        reroll::Offer::Unknown => return None,
+    }
+    // `evaluateBrawlerAvailability`: the skill with `canRerollSingleBothDown`, outside a blitz,
+    // with the option or unused, a Both Down among the dice, and Brawler unused (its source).
+    if p.has_prop(prop::CAN_REROLL_SINGLE_BOTH_DOWN) {
+        let brawler = reroll::only_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_BOTH_DOWN)?;
+        let allowed = !blitzing && (pos.g.options & opt::ALLOW_BRAWLER_ON_BOTH_BLOCKS != 0 || brawler.is_some_and(unused));
+        if allowed && both_down && unused(SkillId::Brawler) {
+            return Some(true);
+        }
+    }
+    // `evaluateHatredAvailability`: a Skull against a defender with a hated keyword, Hatred
+    // unused (its source).
+    if p.has_prop(prop::CAN_REROLL_SINGLE_SKULL) && skull && unused(SkillId::Hatred) && d != NO_SLOT && (d as usize) < SLOTS {
+        if p.hatred_of(&pos.players[d as usize])? {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
 /// `execute_step`. `multi`: the dice indexes of the `CLIENT_USE_MULTI_BLOCK_DICE_RE_ROLL` this
 /// pass answers ([`pack_indexes`]); the engine keeps them in `dice_indexes`, which its JSON does
 /// not show, so a later pass with the Savage Blow source and without them is not decided here
 /// unless the re-roll cannot work.
-fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Option<(i16, i16)>) -> Flow {
+fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Option<(i16, i16)>) -> Flow {
     let pos = &mut ctx.pos;
     if e.p[BLOCK_RESULT] != 0 {
         if pos.g.home_playing {
@@ -584,6 +710,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 return Flow::Unported;
             }
             e.p[DICE_INDEX] = a.a;
+            e.phase &= !PH_DEFENDER_DIE;
             let roll = packed_die(e.p[BLOCK_ROLL], a.a as usize);
             if roll != 0 {
                 e.p[BLOCK_RESULT] = result_for_roll(roll) as i16 + 1;
@@ -725,6 +852,41 @@ mod tests {
             out.push((p.key, p.v));
         }
         out
+    }
+
+    /// PH_DEFENDER_DIE: set at a wait whose dialog names the defender's team (two dice against,
+    /// nothing listed for the attacker), kept by the decline (no dialog is shown), cleared by the
+    /// die choice; not set with a team re-roll in the bank (the attacker's dialog) or a positive
+    /// count.
+    #[test]
+    fn the_defender_die_bit_follows_the_dialog() {
+        let against = |rerolls: i8| {
+            let mut c = game();
+            place(&mut c, DEF_MATE, 4, 5);
+            c.pos.turn[0].rerolls = rerolls;
+            c
+        };
+        let mut c = against(0);
+        let mut e = Entry::new(StepId::BlockRoll);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!((e.p[NR_OF_DICE], e.phase & PH_DEFENDER_DIE), (-2, PH_DEFENDER_DIE));
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Continue);
+        assert_eq!(e.phase & PH_DEFENDER_DIE, PH_DEFENDER_DIE);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK_CHOICE, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(e.phase & PH_DEFENDER_DIE, 0);
+        // A team re-roll: the attacker's dialog; used, the re-shown dialog is the defender's.
+        let mut c = against(1);
+        let mut e = Entry::new(StepId::BlockRoll);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!(e.phase & PH_DEFENDER_DIE, 0);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!(e.phase & PH_DEFENDER_DIE, PH_DEFENDER_DIE);
+        // One die for the attacker: never.
+        let mut c = game();
+        let mut e = Entry::new(StepId::BlockRoll);
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!((e.p[NR_OF_DICE], e.phase & PH_DEFENDER_DIE), (1, 0));
     }
 
     /// mechanics/block.rs tests: the count from the two totals.

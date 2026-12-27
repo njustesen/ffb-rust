@@ -136,8 +136,54 @@ pub(crate) fn report_rows(id: &str, json: Option<&serde_json::Value>, out: &mut 
             }
             _ => {}
         }
+        skill_evidence(v, out);
+    }
+    // The reports that only one skill's rule makes (`mechanic/bb2025/state_mechanic.rs`: the
+    // Leader re-roll given or taken back; StepSteadyFooting's roll; the Fumblerooski drop).
+    for (rid, skill) in [("leader", "Leader"), ("steadyFootingRoll", "SteadyFooting"), ("fumblerooskie", "Fumblerooski")] {
+        if id == rid {
+            out.push(("skillrep", skill.to_string()));
+        }
     }
     out.push(("report", id.to_string()));
+}
+
+/// The skills a report names (12-27): every name of a `...Modifiers` list (roll, armour,
+/// injury, casualty modifiers), the `reRollSource` and the `skill` of a report that is a bb2025
+/// skill's name (`RULESET_SKILL_NAMES`), as `skillrep` rows by the skill's id (`{SkillId:?}`).
+/// The skill touches (`ffb_model::skill_touch`) do not see a skill the engine reads through the
+/// modifier factories or by a direct `has_skill` (Two Heads, Extra Arms, Claws, Accurate,
+/// Leader, ...); the report is the engine's own record that the skill took part in the roll.
+/// `--ledger-merge` counts these rows with the touches of the skill (kept apart, so the
+/// touch counts stay as they were).
+fn skill_evidence(v: &serde_json::Value, out: &mut Vec<(&'static str, String)>) {
+    use std::collections::HashMap as Map;
+    use std::sync::OnceLock;
+    static NAMES: OnceLock<Map<&'static str, String>> = OnceLock::new();
+    let names = NAMES.get_or_init(|| {
+        ffb_model::factory::ruleset_skill_names::RULESET_SKILL_NAMES
+            .iter()
+            .filter(|(r, _, _)| *r == ffb_model::enums::Rules::Bb2025)
+            .map(|(_, name, id)| (*name, format!("{id:?}")))
+            .collect()
+    });
+    let Some(obj) = v.as_object() else { return };
+    let mut push = |name: &str| {
+        if let Some(id) = names.get(name) {
+            out.push(("skillrep", id.clone()));
+        }
+    };
+    for (k, x) in obj {
+        if k.ends_with("Modifiers") {
+            for name in x.as_array().into_iter().flatten().filter_map(|n| n.as_str()) {
+                push(name);
+            }
+        } else if k == "reRollSource" || k == "skill" {
+            if let Some(name) = x.as_str() {
+                push(name);
+            }
+        }
+    }
 }
 
 // The inducement rows (`set_counts`, `inducement_rows`, `ledger_id`) live in `cache.rs`: a
@@ -192,6 +238,10 @@ pub(crate) fn account(pre: &Interval, intervals: &[Interval], natives: &BTreeSet
         }
         cov.add("decision", "all", native, 1);
         cov.add("prompt", &iv.prompt, native, 1);
+        // The skill a SkillUse question is about (`skillrep`, as `skill_evidence`).
+        if let Some(skill) = iv.prompt.strip_prefix("SkillUse ") {
+            cov.add("skillrep", skill, native, 1);
+        }
         for (k, n) in &iv.steps {
             cov.add("step", k, native, *n as u64);
         }

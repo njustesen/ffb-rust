@@ -116,7 +116,10 @@ pub fn offer(gs: &GameState) -> Option<Offer> {
     // defender's (the die only).
     let block_dialog = |name: &mut String| -> Kinds {
         let nr = json["nrOfDice"].as_i64().unwrap_or(0);
-        let team = json["teamId"].as_str().unwrap_or("");
+        // `DialogBlockRollPropertiesParameter` names its team `choosingTeamId` (m32: this read
+        // `teamId`, which the dialog does not have, so every negative count read as the
+        // defender's dialog).
+        let team = json["choosingTeamId"].as_str().unwrap_or("");
         let acting_team = if game.home_playing { &game.team_home.id } else { &game.team_away.id };
         if nr > 0 {
             BLOCK_RE_ROLLS.or(k(&[act::BLOCK_CHOICE]))

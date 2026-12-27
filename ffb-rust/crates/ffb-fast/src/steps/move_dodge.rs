@@ -87,6 +87,11 @@ pub const ROLL_MASK: i16 = (1 << ROLL_BITS) - 1;
 pub const ARM_BAR_CHOICE: i16 = 1 << ROLL_BITS;
 pub const ARM_BAR_SHIFT: u8 = ROLL_BITS + 1;
 pub const ARM_BAR_MASK: i16 = 0x7f << ARM_BAR_SHIFT;
+/// Bit 12 of the [`ROLL`] word: the step waits for the other coach's Arm Bar choice
+/// (`fail_dodge` with several Arm Bar players, the ARM_BAR player-choice dialog shown). Set at
+/// that wait, cleared by the choice (SELECT_PLAYER, SELECT_NONE) and by a re-roll offer shown
+/// again. No JSON key: the bridge loads it from the engine's open dialog.
+pub const ARM_BAR_WAIT: i16 = 1 << 12;
 pub const USING_DIVING_TACKLE: usize = 4;
 /// Bit 0: re-roll used. From [`RR_SHIFT`]: the re-roll state (`reroll` payload convention).
 pub const RE_ROLL_USED: usize = 5;
@@ -293,7 +298,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         if !(0..=crate::board::SLOTS as i16).contains(&named) {
             return Flow::Unported;
         }
-        e.p[ROLL] |= ARM_BAR_CHOICE | named << ARM_BAR_SHIFT;
+        e.p[ROLL] = (e.p[ROLL] & !ARM_BAR_WAIT) | ARM_BAR_CHOICE | named << ARM_BAR_SHIFT;
         if was_action == action::DODGE && !(offered && was_source == source::NONE) {
             return fail_dodge(ctx, e, fx);
         }
@@ -500,6 +505,7 @@ fn dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, do_roll: bool) -
             reroll::set_action(&mut e.p[RE_ROLL_USED], RR_SHIFT, action::DODGE);
         }
         e.p[RE_ROLL_USED] |= OFFERED;
+        e.p[ROLL] &= !ARM_BAR_WAIT;
         fx.publish(ParamKey::ModifierChoiceOffered, 1);
         return Flow::Continue;
     }
@@ -531,6 +537,7 @@ fn dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, do_roll: bool) -
                     e.p[RE_ROLL_USED] |= OFFERED;
                     fx.publish(ParamKey::ModifierChoiceOffered, 1);
                 }
+                e.p[ROLL] &= !ARM_BAR_WAIT;
                 return Flow::Continue;
             }
             Choice::None => {}
@@ -597,6 +604,7 @@ fn fail_dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
     }
     if several {
+        e.p[ROLL] |= ARM_BAR_WAIT;
         return Flow::Continue;
     }
     let t = if arm_bar == NO_SLOT { fall::DODGE } else { fall::dodge_for_spp(arm_bar) };
@@ -757,7 +765,8 @@ mod tests {
         // Two: the step waits for the other coach's choice (`fail_dodge`, the ARM_BAR dialog).
         let mut e = entry();
         assert_eq!(run(&mut c, &mut e), Flow::Continue);
-        assert_eq!((e.p[ROLL], state(&e)), (2, (0, action::DODGE, source::NONE)));
+        // ARM_BAR_WAIT is set at the wait (the ARM_BAR dialog); the choice clears it.
+        assert_eq!((e.p[ROLL], state(&e)), (2 | ARM_BAR_WAIT, (0, action::DODGE, source::NONE)));
         // `handle_command_1121` SelectPlayer: the player named is the fall's arm bar player;
         // with DODGE as the re-rolled action the dodger falls on the die that lies.
         let waiting = (c.pos.clone(), e);
@@ -830,7 +839,7 @@ mod tests {
             let mut e = entry();
             set_param(&mut e, &Param { key: ParamKey::ReRollUsed, v: 1 });
             assert_eq!(run(&mut c, &mut e), Flow::Continue);
-            assert_eq!((e.p[ROLL], state(&e)), (2, (1, action::NONE, source::NONE)));
+            assert_eq!((e.p[ROLL], state(&e)), (2 | ARM_BAR_WAIT, (1, action::NONE, source::NONE)));
             let mut fx = Box::new(Fx::new());
             assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_PLAYER, 40, 0), &mut fx), flow);
             assert_eq!(c.dice.main_calls(), 2);
@@ -857,6 +866,36 @@ mod tests {
         let mut c = ctx(&[2]);
         assert_eq!(run(&mut c, &mut entry()), Flow::Goto(Label::STEADY_FOOTING));
         assert_eq!(c.dice.main_calls(), 1);
+    }
+
+    /// ARM_BAR_WAIT: not set at the re-roll offer; set when the declined offer leads to the
+    /// Arm Bar choice of two players; cleared by the choice, and by a re-roll offer shown again.
+    #[test]
+    fn the_arm_bar_wait_bit_is_set_and_cleared() {
+        let two = || {
+            let mut c = dodger_with(&[2], None, 2);
+            opponent(&mut c, 40, Coord::new(4, 5), Some(SkillId::ArmBar));
+            opponent(&mut c, 41, Coord::new(4, 4), Some(SkillId::ArmBar));
+            c.pos.board.set_state(40, PState(STANDING | crate::pstate::BIT_ACTIVE));
+            c.pos.board.set_state(41, PState(STANDING | crate::pstate::BIT_ACTIVE));
+            c
+        };
+        let mut c = two();
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert_eq!(e.p[ROLL] & ARM_BAR_WAIT, 0);
+        // The offer shown with the bit set clears it.
+        let mut c2 = two();
+        let mut e2 = entry();
+        e2.p[ROLL] |= ARM_BAR_WAIT;
+        assert_eq!(run(&mut c2, &mut e2), Flow::Continue);
+        assert_eq!(e2.p[ROLL] & ARM_BAR_WAIT, 0);
+        // The decline: the Arm Bar choice waits.
+        assert_eq!(answer(&mut c, &mut e, act::DECLINE_RE_ROLL).0, Flow::Continue);
+        assert_eq!(e.p[ROLL] & ARM_BAR_WAIT, ARM_BAR_WAIT);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_PLAYER, 40, 0), &mut fx), Flow::Goto(Label::STEADY_FOOTING));
+        assert_eq!(e.p[ROLL] & ARM_BAR_WAIT, 0);
     }
 
     fn dodger_with(rolls: &'static [i32], skill: Option<SkillId>, rerolls: i8) -> Box<Ctx<Fixed>> {
