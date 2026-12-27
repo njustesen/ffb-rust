@@ -15,11 +15,15 @@
 //! push onto the ball or a ball knocked loose said to keep it), restores the old defender
 //! state, turns a FALLING attacker MOVING, and goes to the success label (or on).
 //!
-//! Unported: a player with the property and without the skill Steady Footing (Ball and
-//! Chain), a re-roll offer or use that
-//! `reroll` does not decide, the success of a Special Effect step loaded from the engine
-//! (`revertEndTurn` is not in its JSON), a command other than the three answers, a context
-//! without a player, and a context of another kind (`Recv::Unknown`).
+//! A player without the skill Steady Footing (the one bb2025 skill that registers
+//! `canAvoidFallingDown`; Ball and Chain only names it as a conflict) has no skill to use and
+//! falls; so does a step with no player (m37, 12-27).
+//!
+//! The success of a Special Effect step loaded from the engine (`revertEndTurn` is not in its
+//! JSON) reads the value off the label END_SPECIAL_EFFECT, which only that sequence gives.
+//!
+//! Unported: a re-roll use that `reroll` does not decide, a command other than the three
+//! answers, and a context of another kind (`Recv::Unknown`).
 //!
 //! The context is taken (consumed) when the step has no mode or the context's mode, and rests
 //! in word 5 and above the `skip` bit of word 4 until the step's `start`. That is mostly the
@@ -143,19 +147,17 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         None => ctx.pos.acting.slot,
         Some(d) => d.injury.defender,
     };
+    // No player (a context without one and no acting player): the engine's step falls.
     if slot == NO_SLOT {
-        return Flow::Unported;
+        return fail(ctx, e, fx, c);
     }
     let pos = &mut ctx.pos;
     let p = &pos.players[slot as usize];
-    let skilled = p.has_prop(prop::CAN_AVOID_FALLING_DOWN);
+    // The engine looks for a skill that registers `canAvoidFallingDown`: Steady Footing is the
+    // only bb2025 one (Ball and Chain lists it as a conflicting property only), so anyone
+    // else has no skill and falls.
+    let skilled = p.has_prop(prop::CAN_AVOID_FALLING_DOWN) && p.has_skill(SkillId::SteadyFooting);
     if !skip(e) && skilled {
-        // The engine looks for the skill in the property lists of all editions, the table here
-        // is BB2025's (which gives the property to Ball and Chain too): only Steady Footing
-        // itself is taken.
-        if !p.has_skill(SkillId::SteadyFooting) {
-            return Flow::Unported;
-        }
         // `is_during_activation`; in a bomb turn only the original bombardier's. The stalling
         // rock (the injury result with commands) is no part of the activation.
         let mode = pos.g.turn_mode;
@@ -229,13 +231,12 @@ fn succeed(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot) -> Flow {
         pos.g.modified[i] = 0;
     }
     let success = Label::from_u8((e.p[GOTO_ON_SUCCESS] & LABEL_MASK) as u8);
-    // `revertEndTurn` is not in the engine's JSON. Only the Special Effect sequence builds
-    // the step with `false` (and the success label END_SPECIAL_EFFECT): such a step that does
-    // not hold the bit was loaded from the engine, and nobody here knows its value.
-    if success == Label::END_SPECIAL_EFFECT && e.phase & PH_KEEP_END_TURN == 0 {
-        return Flow::Unported;
-    }
-    if e.phase & PH_KEEP_END_TURN == 0 && pos.is_active_team(slot) {
+    // `revertEndTurn` is not in the engine's JSON. The Special Effect sequence, the only bb2025
+    // generator with the success label END_SPECIAL_EFFECT, builds the step with `false` on the
+    // newest revision (BOMB_TURNOVER_WHEN_DOWN): a step with that label loaded from the engine
+    // keeps the turnover too.
+    let keep_end_turn = e.phase & PH_KEEP_END_TURN != 0 || success == Label::END_SPECIAL_EFFECT;
+    if !keep_end_turn && pos.is_active_team(slot) {
         fx.publish(ParamKey::EndTurn, 0);
         fx.publish(ParamKey::EndPlayerAction, 0);
     }
@@ -721,10 +722,13 @@ mod tests {
         c.pos.g.turn_mode = TurnMode::BombAwayBlitz;
         c.pos.g.original_bombardier = 3;
         assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
-        // A Special Effect step loaded from the engine is not held.
+        // A Special Effect step loaded from the engine (no REVERT_END_TURN bit): the label says
+        // `revertEndTurn` is false, nothing is taken back.
         let (mut c, mut e) = steady(&[6]);
         give(&mut e, ParamKey::GotoLabelOnSuccess, Label::END_SPECIAL_EFFECT as i32);
-        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, 0), &mut Fx::new()), Flow::Unported);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, 0), &mut fx), Flow::Goto(Label::END_SPECIAL_EFFECT));
+        assert!(!published(&fx).iter().any(|p| p.0 == ParamKey::EndTurn));
     }
 
     /// `succeed` drops the context, and with it the alternate result of an injury modification
@@ -773,7 +777,9 @@ mod tests {
         }
     }
 
-    /// `skip` falls without the roll; a step with no player is not held.
+    /// `skip` falls without the roll; so does a step with no player (`player_id` None:
+    /// `fail`), and a Ball and Chain player without Steady Footing (no skill registers
+    /// `canAvoidFallingDown` for him).
     #[test]
     fn skip_falls_without_the_roll() {
         let mut c = Ctx { pos: Position::blank(), dice: SeededDice::new(0), path: Path::EMPTY };
@@ -790,11 +796,24 @@ mod tests {
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
         give(&mut e, ParamKey::AttackerAlreadyDown, 1);
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
-        // No acting player to fall.
+        // A Ball and Chain player: the fall, no question.
+        let mut skills = crate::state::SkillSet::EMPTY;
+        skills.insert(crate::enums::SkillId::BallAndChain);
+        c.pos.players[3].set_skills(skills);
+        let mut e = Entry::new(StepId::SteadyFooting);
+        give(&mut e, ParamKey::GotoLabelOnFailure, Label::FALL_DOWN as i32);
+        give(&mut e, ParamKey::SteadyFootingContext, Sfc::Type(fall::GFI).pack());
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Goto(Label::FALL_DOWN));
+        assert_eq!(published(&fx), vec![(ParamKey::InjuryTypeName, fall::GFI)]);
+        // No acting player: the fall.
         c.pos.acting.slot = NO_SLOT;
         let mut e = Entry::new(StepId::SteadyFooting);
+        give(&mut e, ParamKey::GotoLabelOnFailure, Label::FALL_DOWN as i32);
         give(&mut e, ParamKey::SteadyFootingContext, Sfc::Type(fall::GFI).pack());
-        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Unported);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Goto(Label::FALL_DOWN));
+        assert_eq!(published(&fx), vec![(ParamKey::InjuryTypeName, fall::GFI)]);
     }
 
     /// `set_parameter_old_defender_state_requires_defender_mode`, `..._rejected_without_mode`.

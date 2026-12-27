@@ -767,6 +767,18 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
             Err(Unported(_)) => Flow::Unported,
         };
     }
+    // STAND_UP, STAND_UP_BLITZ and KICK_EM_BLITZ (12-27): the general tail. Each is its own
+    // dispatch; KICK_EM_BLITZ is `forceDispatch` (`force_goto_on_dispatch`); no target is read.
+    if matches!(declared, PlayerAction::StandUp | PlayerAction::StandUpBlitz | PlayerAction::KickEmBlitz) {
+        if pos.target.is_some() {
+            return Flow::Unported;
+        }
+        if declare_targetless(pos, e, slot, declared).is_err() {
+            return Flow::Unported;
+        }
+        e.p[FORCE_GOTO] = (declared == PlayerAction::KickEmBlitz) as i16;
+        return execute_step(pos, e, fx, NO_PLAYER, false);
+    }
     if declared == PlayerAction::Gaze {
         // A gaze declared without a victim (the agents found nobody to gaze at): the
         // declaration GAZE_MOVE with its stalling check, then the deselect, which resets the
@@ -1242,6 +1254,12 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
             PlayerAction::MultipleBlock,
             // FURIOUS_OUTBURST (12-26): EndSelecting pushes its sequence alone.
             PlayerAction::FuriousOutburst,
+            // STAND_UP, STAND_UP_BLITZ and KICK_EM_BLITZ: the dispatch alone (EndSelecting
+            // ends the stand-up, pushes the Select sequence for the stand-up blitz, the Move
+            // sequence for the Kick 'em blitz).
+            PlayerAction::StandUp,
+            PlayerAction::StandUpBlitz,
+            PlayerAction::KickEmBlitz,
         ] {
             if e.p[DISPATCH] == dispatch_word(a) {
                 fx.publish(ParamKey::DispatchPlayerAction, a as i32);
@@ -1540,6 +1558,35 @@ mod tests {
             assert_eq!(published(&fx), vec![(ParamKey::DispatchPlayerAction, PlayerAction::Treacherous as i32)]);
             assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (1, dispatch_word(PlayerAction::Treacherous)));
             assert_eq!(c.pos.g.original_bombardier, NO_SLOT);
+        }
+    }
+
+    /// The general arm for STAND_UP, STAND_UP_BLITZ and KICK_EM_BLITZ (the engine step's
+    /// `kick_em_blitz_declaration_force_dispatches_kick_em_blitz` and the general tail): the action is declared, it
+    /// is its own dispatch (forced for KICK_EM_BLITZ only), the bombardier is reset; a prone
+    /// player goes on to the Select sequence's stand-up, a standing one to the label. A folded
+    /// target is never published.
+    #[test]
+    fn the_stand_up_and_kick_em_declarations_dispatch_themselves() {
+        for declared in [PlayerAction::StandUp, PlayerAction::StandUpBlitz, PlayerAction::KickEmBlitz] {
+            for prone in [false, true] {
+                let mut c = game();
+                c.pos.g.original_bombardier = ATT;
+                if prone {
+                    c.pos.board.set_state(ATT, PState(PRONE | BIT_ACTIVE));
+                }
+                let mut e = step();
+                let mut fx = Box::new(Fx::new());
+                let a = Action::new(act::ACTIVATE, ATT as i16, declared as i16);
+                let want = if prone { Flow::Next } else { Flow::Goto(Label::END_SELECTING) };
+                assert_eq!(command(&mut c, &mut e, &a, &mut fx), want, "{declared:?} {prone}");
+                assert_eq!((c.pos.acting.slot, c.pos.acting.action), (ATT, Some(declared)));
+                assert_eq!(published(&fx), vec![(ParamKey::DispatchPlayerAction, declared as i32)]);
+                let forced = (declared == PlayerAction::KickEmBlitz) as i16;
+                assert_eq!((e.p[FORCE_GOTO], e.p[DISPATCH]), (forced, dispatch_word(declared)));
+                assert_eq!(c.pos.g.original_bombardier, NO_SLOT);
+                assert_eq!(c.pos.acting.flag(ap::STANDING_UP), prone);
+            }
         }
     }
 

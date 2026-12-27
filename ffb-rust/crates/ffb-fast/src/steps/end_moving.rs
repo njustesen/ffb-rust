@@ -16,8 +16,8 @@
 //! 0) and the block defender (bits 8 to 14), feeding allowed (the value + 1; 0 = `None`),
 //! whether a move stack is held (the squares are `Ctx::path`), check forgo, the dispatched
 //! action. `move_start` has no JSON key: it lives in `Entry::phase` ([`start_word`]). Not held:
-//! the thrown player, the chainsaw and block kind flags; a parameter that sets one answers
-//! `Recv::Unknown`.
+//! the thrown player, the chainsaw and block kind flags, which no fast-core step sets while an
+//! EndMoving is on the stack (class a, debug assertions in `set_param`).
 
 use crate::acting::Unported;
 use crate::board::{is_home_slot, NO_SLOT};
@@ -135,7 +135,7 @@ fn dispatch<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 
 /// `push_sequence_for_player_action(action, .., block_defender_id)`: `Some` when the action
 /// has a sequence of its own (pushed), `None` when it has none. The step's chainsaw flag, block kinds and thrown player are
-/// never held (a parameter that sets one answers `Recv::Unknown`): false / none.
+/// never set in the fast core (class a): false / none.
 fn push_for_action(e: &Entry, fx: &mut Fx, action: PlayerAction, defender: Slot) -> Option<Flow> {
     match action {
         PlayerAction::ViciousVines | PlayerAction::Block => {
@@ -446,10 +446,16 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
                 return Recv::Unknown;
             }
         }
+        // (m37 round 4, class a) A thrown player never reaches EndMoving in the fast core: its
+        // one bb2025 publisher is InitMoving's CLIENT_THROW_TEAM_MATE / CLIENT_KICK_TEAM_MATE
+        // arm, which the fast InitMoving does not have (the command is refused at the decision);
+        // the other publishers (InitSelecting for EndSelecting, InitThrowTeamMate,
+        // InitScatterPlayer, Swoop, PlaceCarriedPlayer, RaidingParty) run in sequences pushed
+        // after the EndMoving of the action was popped, or at the head of EndPlayerAction. A
+        // debug assertion (off in the unit tests); the player is ignored.
         ParamKey::ThrownPlayerId => {
-            if v != NO_PLAYER {
-                return Recv::Unknown;
-            }
+            #[cfg(not(test))]
+            debug_assert!(v == NO_PLAYER, "EndMoving: THROWN_PLAYER_ID {v}");
         }
         // The engine stores `Some(id)` whatever the id; a value that is no slot is not held.
         ParamKey::BlockDefenderId => {
@@ -458,14 +464,23 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             }
             e.p[END_PLAYER_ACTION] = e.p[END_PLAYER_ACTION] & !DEFENDER_MASK | (v + 1) << DEFENDER_SHIFT;
         }
+        // (m37 round 4, class a) USING_CHAINSAW and the four block kinds reach EndMoving true only
+        // from InitMoving's CLIENT_BLOCK / CLIENT_FOUL with a block kind or the chainsaw
+        // (`Action::BlockKind`, `Action::FoulWithChainsaw`, the GUI's commands), which neither
+        // agent sends and the fast core has no action for; the fast InitMoving publishes
+        // USING_CHAINSAW false. The steps that publish them true (InitBlocking, InitFouling,
+        // FoulChainsaw, PileDriver, FirstMoveFuriousOutburst) run in Block, Foul, Pile Driver and
+        // Furious Outburst sequences, which hold no EndMoving and are pushed after the action's
+        // EndMoving was popped. A debug assertion (off in the unit tests); the flag is ignored.
         ParamKey::UsingChainsaw => {
-            if v != 0 {
-                return Recv::Unknown;
-            }
+            #[cfg(not(test))]
+            debug_assert!(v == 0, "EndMoving: USING_CHAINSAW true");
         }
         // Stored by the engine, not consumed.
         ParamKey::UsingStab | ParamKey::UsingVomit | ParamKey::UsingBreatheFire | ParamKey::UsingChomp => {
-            return if v != 0 { Recv::Unknown } else { Recv::Pass };
+            #[cfg(not(test))]
+            debug_assert!(v == 0, "EndMoving: a block kind true");
+            return Recv::Pass;
         }
         _ => return Recv::Pass,
     }
@@ -993,7 +1008,11 @@ mod tests {
         assert_eq!(give(ParamKey::FeedingAllowed, 0), Recv::Consumed);
         assert_eq!(give(ParamKey::UsingChainsaw, 0), Recv::Consumed);
         assert_eq!(give(ParamKey::UsingStab, 0), Recv::Pass);
-        assert_eq!(give(ParamKey::UsingStab, 1), Recv::Unknown);
+        // (class a) The flags true and a thrown player, which cannot come, change nothing.
+        assert_eq!(give(ParamKey::UsingStab, 1), Recv::Pass);
+        assert_eq!(give(ParamKey::UsingChomp, 1), Recv::Pass);
+        assert_eq!(give(ParamKey::UsingChainsaw, 1), Recv::Consumed);
+        assert_eq!(give(ParamKey::ThrownPlayerId, 3), Recv::Consumed);
         assert_eq!(give(ParamKey::BlockDefenderId, NO_PLAYER as i32), Recv::Unknown);
         assert_eq!(give(ParamKey::BlockDefenderId, 4), Recv::Consumed);
         assert_eq!(give(ParamKey::BloodLustAction, NONE as i32), Recv::Consumed);

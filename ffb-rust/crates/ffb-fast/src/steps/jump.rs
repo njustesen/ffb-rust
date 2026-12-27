@@ -513,11 +513,14 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
         ParamKey::GotoLabelOnFailure => e.p[GOTO_ON_FAILURE] = p.v as i16,
         ParamKey::MoveStart => e.p[MOVE_START] = crate::steps::sq_word(Coord::unpack(p.v as i16)),
-        // `Some(v)`: the payload has no word for it.
+        // `Some(v)`: the payload has no word for it. (m37 round 4, class a) True never comes:
+        // USING_DIVING_TACKLE is published by DivingTackle and by the Jump step itself, and both
+        // reach only the steps after the Jump of their Move sequence (the Jump was popped); the
+        // steps above a Jump (InitMoving to Tentacles) do not publish it. A debug assertion (off
+        // in the unit tests); the value is ignored.
         ParamKey::UsingDivingTackle => {
-            if p.v != 0 {
-                return Recv::Unknown;
-            }
+            #[cfg(not(test))]
+            debug_assert!(p.v == 0, "Jump: USING_DIVING_TACKLE true");
         }
         _ => {}
     }
@@ -894,7 +897,8 @@ mod tests {
         assert_eq!(give(ParamKey::GotoLabelOnFailure, Label::STEADY_FOOTING as i32), Recv::Pass);
         assert_eq!(give(ParamKey::MoveStart, Coord::new(5, 5).pack() as i32), Recv::Pass);
         assert_eq!(give(ParamKey::UsingDivingTackle, 0), Recv::Pass);
-        assert_eq!(give(ParamKey::UsingDivingTackle, 1), Recv::Unknown);
+        // (class a) True, which cannot come, is ignored.
+        assert_eq!(give(ParamKey::UsingDivingTackle, 1), Recv::Pass);
         assert_eq!(e.p[..3], [Label::STEADY_FOOTING as i16, Coord::new(5, 5).pack() + 1, 0]);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::MoveStart, v: Coord::NONE.pack() as i32 }), Recv::Pass);
         assert_eq!(e.p[MOVE_START], 0);

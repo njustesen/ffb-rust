@@ -251,10 +251,13 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::UsingVomit => set_flag(e, F_USING_VOMIT, on),
         ParamKey::UsingBreatheFire => set_flag(e, F_USING_BREATHE_FIRE, on),
         ParamKey::UsingChomp => set_flag(e, F_USING_CHOMP, on),
+        // (m37 round 4, class a) No bb2025 step or sequence sends a player here: the one
+        // publisher of MULTI_BLOCK_DEFENDER_ID is the bb2016 Block generator
+        // (`generator/bb2016/block.rs`); bb2025's multiple block names its targets in BLOCK_TARGETS.
+        // A debug assertion (off in the unit tests); the player is ignored.
         ParamKey::MultiBlockDefenderId => {
-            if p.v != NO_PLAYER as i32 {
-                return Recv::Unknown;
-            }
+            #[cfg(not(test))]
+            debug_assert!(p.v == NO_PLAYER as i32, "InitBlocking: MULTI_BLOCK_DEFENDER_ID {}", p.v);
         }
         ParamKey::AskForBlockKind => set_flag(e, F_ASK_FOR_BLOCK_KIND, on),
         ParamKey::PublishDefender => set_flag(e, F_PUBLISH_DEFENDER, on),
@@ -535,7 +538,10 @@ mod tests {
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::BlockDefenderId, v: 0 }), Recv::Pass);
         assert_eq!(e.p[DEFENDER], 1);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::MultiBlockDefenderId, v: NO_PLAYER as i32 }), Recv::Pass);
-        assert_eq!(set_param(&mut e, &Param { key: ParamKey::MultiBlockDefenderId, v: 3 }), Recv::Unknown);
+        // (class a) A player, which cannot come in bb2025, is ignored.
+        let before = e;
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::MultiBlockDefenderId, v: 3 }), Recv::Pass);
+        assert_eq!(e, before);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::BlockDefenderId, v: NO_PLAYER as i32 }), Recv::Unknown);
         // The bits of the table are the bits of the flags.
         for f in FIELDS.iter().filter(|f| f.at == FLAGS) {

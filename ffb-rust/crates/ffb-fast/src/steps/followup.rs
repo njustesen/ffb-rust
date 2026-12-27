@@ -72,14 +72,23 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, answered: Opti
         return Flow::Unported;
     }
     let action = pos.acting.action;
-    if action == Some(PlayerAction::MultipleBlock) {
-        return Flow::Unported;
-    }
+    // (m37 round 4, class a) A MULTIPLE_BLOCK never reaches a Followup step: only the Block and
+    // Blitz Block sequences hold one, and the fast core pushes them for a blitz (InitSelecting's
+    // CLIENT_BLOCK with a target selection, InitMoving, EndMoving), a declared Block / Vicious
+    // Vines, or EndBlocking's Frenzy block, which a multiple block never gets; the multiple
+    // block's own sequences (`seqs::multi_block`, `multiple_block_fork`, `block_evaluation`)
+    // have none, and the CLIENT_BLOCK of a parked player that dispatches BLOCK under any
+    // declaration is refused at InitSelecting. A debug assertion (off in the unit tests); the
+    // engine's answer is then "no follow-up", which the arm below gives as it does for a pinned
+    // attacker.
+    let multiple = action == Some(PlayerAction::MultipleBlock);
+    #[cfg(not(test))]
+    debug_assert!(!multiple, "Followup in a MULTIPLE_BLOCK");
     let defender = pos.g.defender;
     // A pinned attacker (rooted or chomped), or one using Vicious Vines (12-26: the engine's one
     // `is_pinned() || ViciousVines` arm), cannot follow up: the choice is "no", whatever a
     // parameter or a command gave, and neither Fend nor Taunt is asked.
-    if pos.board.state(attacker).is_some_and(|s| s.is_pinned()) || action == Some(PlayerAction::ViciousVines) {
+    if pos.board.state(attacker).is_some_and(|s| s.is_pinned()) || action == Some(PlayerAction::ViciousVines) || multiple {
         if let Some(choice) = answered {
             fx.publish(ParamKey::FollowupChoice, choice as i32);
         }
@@ -593,9 +602,13 @@ mod tests {
         // (m37) Squig Rage is refused at entry: the site is asserted.
         crate::entry::assert_refused_at_entry((Flow::Unported, vec![]), || run(&mut raging, &mut step()));
         let mut cases = vec![];
-        let mut c = game();
-        c.pos.acting.action = Some(PlayerAction::MultipleBlock);
-        cases.push(c);
+        // (class a) A MULTIPLE_BLOCK attacker, which cannot reach the step, does not follow up.
+        let mut multiple = game();
+        multiple.pos.acting.action = Some(PlayerAction::MultipleBlock);
+        let mut e = step();
+        let (flow, out) = run(&mut multiple, &mut e);
+        assert_eq!((flow, out[0]), (Flow::Next, (ParamKey::FollowupChoice, 0)));
+        assert_eq!(multiple.pos.board.coord(ATT), FROM);
         let mut c = game();
         c.pos.acting.slot = NO_SLOT;
         cases.push(c);

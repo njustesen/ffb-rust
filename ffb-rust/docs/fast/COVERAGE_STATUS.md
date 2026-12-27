@@ -192,6 +192,103 @@ Plan for the rest of m37:
   `use_source_of` are total), so their arms are `debug_assert!`s with the natural answer (the
   failure / no offer). Table 843 → 831 sites, early stop 30 → 32 (BoneHead, FoulAppearance).
 
+### Lane S, round 3 (the block and move families classified; branch fast-core-start)
+
+- **The stand-up and Kick 'em declarations at InitSelecting**: `ActivatePlayer` with StandUp,
+  StandUpBlitz or KickEmBlitz converts to `act::ACTIVATE` in the bridge (`runner.rs action_of`,
+  `legal_bridge.rs` candidates); `init_selecting::activate` dispatches them alone (unit test
+  `the_stand_up_and_kick_em_declarations_dispatch_themselves`). convert.rs is not changed.
+- **KICK_EM_BLITZ at InitMoving**: the self-block check before the Blood Lust take, a BLITZ_MOVE
+  path arm, and the block of a blitzing player (DispatchPlayerAction, UsingChainsaw false,
+  BlockDefenderId, then the goto; tests `a_block_of_a_blitzing_player_is_dispatched`,
+  `a_blitz_move_takes_its_path`). m37s_blockgate live (240 games): 0 differences, 0 OUTs.
+- **More than three argued / failed-bribe players** (EndTurn): the two sets are a 17-bit mask a
+  team, both teams, both sets: 68 bits in p[2..6] plus W1 bits 11-15 and W0 bit 15 (the
+  Position does not grow). The failed-bribe set can hold both teams: it is cleared only when a
+  team's bribe question closes with an answer, so an away player stays in it while home is asked
+  (the first argue run's 4 OUTs). A player in team slot 17 or up refuses the step (class c: a
+  team of more than 17). Tests `the_state_round_trips_through_the_payload` (every bit, slots 17
+  and 31 refused), `the_sets_share_the_words`. Reached by `m37s_argue` (goblinsw with the argue
+  option against human and dwarf, seeds 78391-78480): without `--coverage-bias` 180 games,
+  0 differences, 0 OUTs, argued sets up to 7 a team (247 gates over 3); with it 0 differences,
+  4 OUTs, all at Prayer (not this family), a failed set of one away player stored.
+- **SteadyFooting**: no player falls to the failure (the engine's `player_id None`); the
+  property without the skill cannot happen (only Steady Footing has it); the special-effect label
+  keeps the turnover (only the SpecialEffect generator uses it, with RevertEndTurn false).
+- **Apothecary**: the waiting statuses at execute and a type 0 are `debug_assert!`s.
+- **GoForIt: a jumping BLITZ** past MA + 1 counts the square at each of its two rolls (the
+  repeat clears the re-rolled action, as in the engine); the refusal is gone (test in
+  `the_block_of_a_blitz_counts_a_square_and_uses_the_blitz`).
+- **Probes after merging origin/fast-core-legal** (595912c83, merge 37a9058d8; 480 vampire games,
+  0 differences, 0 OUTs): EndFeeding's pass-continuation branch is entered (68,934 times with
+  the thrower not passing, 627 passing) but the continuation itself never; EndPassing's not-fed
+  Blood Lust branch is reached 17 times.
+- **The f1 self-play stop** ("unported HandleDropPlayerContext", 1 of 720 debug games) does not
+  come back: f1_matchups18 debug engine self-play 720 games, 0 differences, 0 STOPS, 0 OUTs.
+- **Classes**: every post-die site of the block family (18 kinds: 109 sites, 56 own, 53 helper)
+  and of the move family (19 kinds: 122 sites, 76 own, 46 helper) now has a class; none is
+  unclassified (59 and 73 before). Left (b): block 55, move 66, most of them helper answers
+  owned by the reroll / injury / select / moves lanes (`use_skill`, `use_source`, `handle_*`,
+  `change_player_action`, `update_move_squares`, `drop_player` of a Ball and Chain player). Neither
+  family is free of post-die sites outside (c) / (d) yet. Table: 850 sites, early stop 29 kinds.
+- Gate: tests of ffb-fast (1,536 passed, 6 ignored), ffb-fast-bridge, ffb-fast-io and
+  ffb-fast-start green; skill_dir, forced2, forced3 from cache2 with `--cache-only` 0 differences,
+  0 OUTs, 100 % hits; engine self-play k1_scope (200) and f1_matchups18 (720) 0 differences,
+  0 STOPS; `--verify-fastpath` lineman 0 mismatches. `m37s_argue` recorded into
+  `D:/ffb_fast/cache_m37s` (fast build, `--inducement-cash 2000000`, key 68e88fcdec740811):
+  180 games, 0 differences, 0 OUTs, 1 known Juggernaut agent-loop STOP.
+
+### Lane S, round 4 (Prayer OUTs, payload limits of the block and move families)
+
+- **The 4 Prayer OUTs of `m37s_argue --coverage-bias`** (seeds 78437 and 78477, both agents):
+  Intensive Training choosing Dirty Player, which `prayer::learn` refused as a valued skill. In
+  bb2025 Dirty Player is a static +1 on armour and on injury (`bb2025/DirtyPlayer.java`,
+  `armor_modifier_factory.rs`, `injury_modifier_factory.rs`); its value is never read, so it is
+  learned (Animosity, Hatred, Working in Tandem stay refused). Test
+  `intensive_training_teaches_dirty_player`. m37s_argue with `--coverage-bias 1
+  --inducement-cash 2000000` live (debug): 180 games, 0 differences, 0 OUTs.
+- **Payload limits closed as (a)** (debug assertion off in the unit tests, the engine's
+  behaviour for the value that cannot come, no site any more):
+  - EndBlocking, a third player hit: TARGET_PLAYER_ID reaches an EndBlocking only from
+    BlockRollMultiple's `next_step`, once a roll, two rolls at most; no Frenzy block follows a
+    multiple block.
+  - Followup in a MULTIPLE_BLOCK: no multiple-block sequence holds a Followup; Block and Blitz
+    Block sequences come from a blitz, a declared Block / Vicious Vines or the Frenzy block.
+  - InitBlocking, MULTI_BLOCK_DEFENDER_ID: only the bb2016 Block generator sends one.
+  - EndMoving and PickUp, THROWN_PLAYER_ID: the one bb2025 publisher with such a step below it is
+    InitMoving's team-mate throw command arm, which the fast InitMoving refuses at the decision.
+  - EndMoving, USING_CHAINSAW / USING_STAB / VOMIT / BREATHE_FIRE / CHOMP true: only the GUI's
+    `BlockKind` / `FoulWithChainsaw` commands at InitMoving set them (no agent action).
+  - MoveDodge and DivingTackle, USING_BREAK_TACKLE / USING_MODIFYING_SKILL /
+    SELECTED_DODGE_MODIFIER_SKILLS true: only after the modifier-skill answer (no agent action);
+    DivingTackle's Break Tackle re-check is off under OPTIONAL_DODGE_MODIFIERS.
+  - CatchScatterThrowIn, USING_MODIFYING_SKILL false: no bb2025 step publishes false.
+  - Jump, USING_DIVING_TACKLE true: DivingTackle and the Jump step publish it only to the steps
+    after the Jump of their Move sequence.
+- **Payload limits left (b), with the argument** (tsv notes): the fifth knocked-down player of one
+  EndBlocking can occur (a push block gives at most 3 by itself; Spiked Ball stabs of failed
+  catches add one each); the engine's list is unbounded, and holding more needs a list kind
+  `FieldKind::PlayerRun` does not have (phase and word 4's high bits are free). Two players on the
+  two trap doors (13 squares apart) need a push chain of 14 players in one sequence. Neither was
+  forced.
+- **Item 4**: the failed-bribe set with more than 3 players is the 17-bit mask of round 3 (no
+  count anywhere; a set of one stored in play, more in the unit test), nothing to class. The
+  EndFeeding continuation (cont = true) is reachable: a Blood Lust vampire still suffering passes
+  to a team-mate (EndPassing path 5 publishes END_PLAYER_ACTION false), then feeds on a thrall;
+  InitFeeding republishes END_PLAYER_ACTION false and END_TURN false and EndFeeding pushes the
+  Pass sequence. The agents decline FEED, and the fast InitFeeding refuses a named victim (the
+  bite: InjuryTypeBitten has no injury.rs helper), so it is blocked on the injury lane, not forced.
+- **Counts**: block family 105 sites, b 52, unclassified 0; move family 114 sites, b 60,
+  unclassified 0. DivingTackle has no own site left and joins the early-stop kinds. Table: 839
+  sites, early stop 30 kinds.
+- Gate: tests of the four crates green; skill_dir (862), forced2 (760), forced3 (460) from cache2
+  with `--cache-only` 0 differences, 0 OUTs, 100 % hits (known agent-loop STOPs only); debug engine
+  self-play k1_scope (200) and f1_matchups18 (720) 0 differences, 0 STOPS; `--verify-fastpath`
+  lineman 0 mismatches; m37s_blockgate live debug with `--coverage-bias 1` 240 games,
+  0 differences, 0 OUTs, 0 panics (no debug assertion fired). `m37s_argue` with `--coverage-bias 1
+  --inducement-cash 2000000` recorded into `D:/ffb_fast/cache_m37s` (fast build, key
+  4151eb96526d72ac): 180 games, 0 differences, 0 OUTs.
+
 ## 12-27 The certification build (m36)
 
 The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit

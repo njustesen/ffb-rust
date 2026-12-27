@@ -631,10 +631,15 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::ModifierChoiceOffered => {
             e.p[RE_ROLL_USED] = (e.p[RE_ROLL_USED] & !OFFERED) | if p.v != 0 { OFFERED } else { 0 };
         }
+        // (m37 round 4, class a) Never true in the fast core: the engine's MoveDodge publishes
+        // them true only after the answer that chooses modifier skills
+        // (`ReRollModifierChoice`), which neither agent sends and the fast core has no action
+        // for, and DivingTackle's USING_BREAK_TACKLE true comes from its Break Tackle re-check,
+        // which the newest revision (OPTIONAL_DODGE_MODIFIERS, the flow this step follows)
+        // skips. A debug assertion (off in the unit tests); the value is ignored.
         ParamKey::UsingBreakTackle | ParamKey::UsingModifyingSkill | ParamKey::SelectedDodgeModifierSkills => {
-            if p.v != 0 {
-                return Recv::Unknown;
-            }
+            #[cfg(not(test))]
+            debug_assert!(p.v == 0, "MoveDodge: {:?} true", p.key);
         }
         _ => {}
     }
@@ -1458,11 +1463,14 @@ mod tests {
     }
 
     #[test]
-    fn parameters_the_payload_cannot_hold_are_unknown_when_set() {
+    fn parameters_the_payload_does_not_hold_change_nothing() {
         let mut e = entry();
+        // (class a) True cannot come; either value is ignored.
         for key in [ParamKey::UsingBreakTackle, ParamKey::UsingModifyingSkill, ParamKey::SelectedDodgeModifierSkills] {
+            let before = e;
             assert_eq!(set_param(&mut e, &Param { key, v: 0 }), Recv::Pass);
-            assert_eq!(set_param(&mut e, &Param { key, v: 1 }), Recv::Unknown);
+            assert_eq!(set_param(&mut e, &Param { key, v: 1 }), Recv::Pass);
+            assert_eq!(e, before);
         }
         // MODIFIER_CHOICE_OFFERED is held, beside the re-roll state of its word.
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::ModifierChoiceOffered, v: 1 }), Recv::Pass);

@@ -18,6 +18,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::BoneHead
         | StepId::CoinChoice
         | StepId::DedicatedFans
+        | StepId::DivingTackle
         | StepId::EatTeamMate
         | StepId::EjectPlayer
         | StepId::EndGame
