@@ -428,7 +428,8 @@ mod tests {
         assert!(<R as Steps>::ported(StepId::HailMaryPass));
         assert!(<R as Steps>::ported(StepId::BalefulHex));
         assert!(<R as Steps>::ported(StepId::Treacherous));
-        assert!(!<R as Steps>::ported(StepId::LookIntoMyEyes));
+        assert!(<R as Steps>::ported(StepId::LookIntoMyEyes));
+        assert!(!<R as Steps>::ported(StepId::KickTeamMate));
     }
 
     /// step_init_selecting.rs `set_parameter`: the label, END_TURN and END_PLAYER_ACTION are

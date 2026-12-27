@@ -877,6 +877,23 @@ fn catch_of_the_day_build(seq: &mut Builder) {
     seq.add_labelled(StepId::CatchOfTheDay, end, &[(K::GotoLabelOnFailure, Label::END_SELECTING as i32)]);
 }
 
+/// `generator/bb2025/look_into_my_eyes.rs` `LookIntoMyEyes::build_sequence` as StepEndSelecting
+/// pushes it (PUSH_SELECT, no end label): the activation (failure END), INIT_LOOK_INTO_MY_EYES,
+/// FOUL_APPEARANCE (failure END), TRICKSTER (STAR_PLAYER_RULE; TRICKSTER_GAZE is on),
+/// LOOK_INTO_MY_EYES (END).
+pub fn look_into_my_eyes(fx: &mut Fx) {
+    emit(fx, &templates!(1)[0], look_into_my_eyes_build);
+}
+
+fn look_into_my_eyes_build(seq: &mut Builder) {
+    let end = Label::END;
+    Activation::new(end).add_to(seq);
+    seq.add(StepId::InitLookIntoMyEyes, &[]);
+    seq.add(StepId::FoulAppearance, &[(K::GotoLabelOnFailure, end as i32)]);
+    seq.add(StepId::Trickster, &[(K::TricksterTrigger, trickster_trigger::STAR_PLAYER_RULE)]);
+    seq.add_labelled(StepId::LookIntoMyEyes, end, &[(K::PushSelect, 1)]);
+}
+
 /// `generator/bb2025/then_i_started_blastin.rs` `ThenIStartedBlastin::build_sequence`: the
 /// activation (failure END), THEN_I_STARTED_BLASTIN (end END), STEADY_FOOTING (success END),
 /// HANDLE_DROP_PLAYER_CONTEXT, APOTHECARY (DEFENDER), CATCH_SCATTER_THROW_IN,
@@ -1502,6 +1519,7 @@ mod tests {
         check("raiding_party", &[(), ()], |_| 0, |seq, _| raiding_party_build(seq));
         check("throw_keg", &slots, |t| (*t != none) as usize, |seq, t| throw_keg_build(seq, *t));
         check("baleful_hex", &[(), ()], |_| 0, |seq, _| baleful_hex_build(seq));
+        check("look_into_my_eyes", &[(), ()], |_| 0, |seq, _| look_into_my_eyes_build(seq));
         check("then_i_started_blastin", &[(), ()], |_| 0, |seq, _| then_i_started_blastin_build(seq));
         let pick_ups: Vec<(Slot, Label)> = slots.iter().filter(|s| **s != none).flat_map(|s| [(*s, Label::END_SELECTING), (*s, Label::END)]).collect();
         check("raiding_party::pick_up", &pick_ups, |_| 0, |seq, p| crate::steps::raiding_party::pick_up_build(seq, p.0, p.1));
@@ -1892,6 +1910,22 @@ mod tests {
         assert_eq!(s[..13], activation[..]);
         assert_eq!((s[13].step, s[13].label), (StepId::BalefulHex, Label::END));
         assert_eq!(s[13].p[crate::steps::baleful_hex::FAILURE], Label::END_SELECTING as i16);
+    }
+
+    /// engine: look_into_my_eyes.rs (generator bb2025): the activation, INIT_LOOK_INTO_MY_EYES,
+    /// FOUL_APPEARANCE (failure END), TRICKSTER (STAR_PLAYER_RULE), LOOK_INTO_MY_EYES [END].
+    #[test]
+    fn the_look_into_my_eyes_sequence_has_the_engines_shape() {
+        use crate::steps::look_into_my_eyes::look_into_my_eyes::{FLAGS, F_PUSH_SELECT, GOTO_ON_END};
+        let activation = whole(|seq| Activation::new(Label::END).add_to(seq));
+        let mut fx = Box::new(Fx::new());
+        look_into_my_eyes(&mut fx);
+        let s = fx.pushed().to_vec();
+        assert_eq!(s.len(), 17);
+        assert_eq!(s[..13], activation[..]);
+        let id: Vec<StepId> = s[13..].iter().map(|e| e.step).collect();
+        assert_eq!(id, [StepId::InitLookIntoMyEyes, StepId::FoulAppearance, StepId::Trickster, StepId::LookIntoMyEyes]);
+        assert_eq!((s[16].label, s[16].p[FLAGS] & F_PUSH_SELECT, s[16].p[GOTO_ON_END]), (Label::END, F_PUSH_SELECT, 0));
     }
 
     /// engine: auto_gaze_zoat.rs::auto_gaze_zoat_last_step_labelled_end

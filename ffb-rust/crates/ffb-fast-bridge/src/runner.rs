@@ -1763,12 +1763,14 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
                 | PlayerActionChoice::BlackInk
                 | PlayerActionChoice::BalefulHex
                 | PlayerActionChoice::CatchOfTheDay
+                | PlayerActionChoice::LookIntoMyEyes
                 | PlayerActionChoice::ThenIStartedBlastin
                 | PlayerActionChoice::Treacherous
                 | PlayerActionChoice::MultipleBlock),
             block_defender_id: _,
         } => {
             let declared = match choice {
+                PlayerActionChoice::LookIntoMyEyes => ffb_fast::enums::PlayerAction::LookIntoMyEyes,
                 PlayerActionChoice::MultipleBlock => ffb_fast::enums::PlayerAction::MultipleBlock,
                 PlayerActionChoice::Treacherous => ffb_fast::enums::PlayerAction::Treacherous,
                 PlayerActionChoice::WisdomOfTheWhiteDwarf => ffb_fast::enums::PlayerAction::WisdomOfTheWhiteDwarf,
@@ -2337,6 +2339,11 @@ fn loaded(os: &OracleStack, map: &SlotMap, pushback_locked: bool) -> Result<(Sta
         }
     }
     let mut current = os.current.as_ref().map(|s| load_payload(s, map)).transpose()?;
+    // `StepLookIntoMyEyes::push_select` has no JSON key: the end label tells the two pushers
+    // apart (`look_into_my_eyes::load_push_select`).
+    for e in stack.entries_mut().iter_mut().chain(current.iter_mut()) {
+        ffb_fast::steps::look_into_my_eyes::look_into_my_eyes::load_push_select(e);
+    }
     // `StepApothecaryMultiple::acting_team` has no JSON key: the MultiBlock sequence pushes the
     // other team's step above the acting team's, so of two the upper is the other team's and a
     // lone one (the other ran) the acting team's.
@@ -2598,6 +2605,15 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
     // them (`bribes::load_waiting`). (Below a waiting step it has not run yet and holds none.)
     if current.step == StepId::Bribes && !ffb_fast::steps::bribes::load_waiting(&pos, &mut current) {
         return Err("Bribes: the argue state is not in the stack JSON".into());
+    }
+    // `StepLookIntoMyEyes::awaiting_ack` has no JSON key: a waiting step waits in its dialog
+    // unless it holds an offer before the skill was marked used
+    // (`look_into_my_eyes::waiting_in_dialog`).
+    if current.step == StepId::LookIntoMyEyes {
+        use ffb_fast::steps::look_into_my_eyes::look_into_my_eyes::{waiting_in_dialog, PH_ACK};
+        if waiting_in_dialog(&pos, &current) {
+            current.phase |= PH_ACK;
+        }
     }
     // `StepAllYouCanEat` writes no JSON: a waiting one waits for the answer to its only offer,
     // with the team re-roll as source (`all_you_can_eat::waiting`).
@@ -3713,7 +3729,7 @@ mod tests {
         assert!(load(&step(serde_json::json!({"gotoLabel": "next", "other": 0}))).is_err());
         assert!(load(&step(serde_json::json!({"gotoLabel": "next", "other": true}))).is_err());
         // An unported kind is taken as it is.
-        let unported = OracleStep { entry: Entry::new(StepId::LookIntoMyEyes), json: serde_json::json!({"other": 3}) };
+        let unported = OracleStep { entry: Entry::new(StepId::KickTeamMate), json: serde_json::json!({"other": 3}) };
         assert!(load(&unported).is_ok());
     }
 

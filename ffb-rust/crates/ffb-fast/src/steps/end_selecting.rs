@@ -514,6 +514,12 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             seqs::catch_of_the_day(fx);
             Flow::Next
         }
+        // The LookIntoMyEyes sequence alone, with PUSH_SELECT: its step pushes the Select
+        // sequence after the dialog (12-26).
+        PlayerAction::LookIntoMyEyes => {
+            seqs::look_into_my_eyes(fx);
+            Flow::Next
+        }
         // The Select sequence, then the ThenIStartedBlastin sequence over it.
         PlayerAction::ThenIStartedBlastin => {
             seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false });
@@ -1048,6 +1054,17 @@ mod tests {
         assert_eq!(last.p[crate::steps::catch_of_the_day::FAILURE], crate::enums::Label::END_SELECTING as i16);
     }
 
+    /// The engine's LOOK_INTO_MY_EYES arm (`StepEndSelecting` :674-683): the LookIntoMyEyes
+    /// sequence alone (PUSH_SELECT, no end label), no Select sequence under it.
+    #[test]
+    fn look_into_my_eyes_pushes_its_sequence_alone() {
+        let mut c = acting(PlayerAction::Move);
+        let (flow, pushed) = run(&mut c, &mut dispatching(PlayerAction::LookIntoMyEyes));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(pushed[..], pushed_by(seqs::look_into_my_eyes)[..]);
+        assert_eq!(pushed.last().map(|e| e.step), Some(StepId::LookIntoMyEyes));
+    }
+
     /// The engine's THEN_I_STARTED_BLASTIN arm (`StepEndSelecting` :728-737): the Select
     /// sequence, then the ThenIStartedBlastin sequence.
     #[test]
@@ -1115,6 +1132,7 @@ mod tests {
             PlayerAction::ThrowKeg,
             PlayerAction::BalefulHex,
             PlayerAction::CatchOfTheDay,
+            PlayerAction::LookIntoMyEyes,
             PlayerAction::ThenIStartedBlastin,
             PlayerAction::Treacherous,
             PlayerAction::MultipleBlock,
