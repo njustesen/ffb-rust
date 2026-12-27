@@ -13,6 +13,7 @@ src/injury.rs	drop_player	ball and chain placed prone	b	Ball & Chain placed pron
 src/injury.rs	stun_player	ball and chain stunned	b	Ball & Chain stunned: the same
 src/select.rs	is_considered_stalling	stalling route search in a kick-off return	b	the stalling test's route search in a kick-off return (home half as the field)
 src/select.rs	staller_check	pick-up partners	b	the stalling test of a player who can carry a partner
+src/select.rs	is_considered_stalling	squig rage carrier stalling	c	Squig Rage: no bb2025 position or star has it (ffb-fast-start data25.rs), so the entry refuses a team with it
 src/init_selecting.rs	grant_enhancement	a tracked skill enhancement the table does not hold	b	a tracked skill enhancement the players table does not hold
 src/steps/end_feeding.rs	remove_tracked_effects	a tracked skill enhancement in a table a raise led to	b	tracked enhancement removal in a table a raise led to
 src/steps/end_turn.rs	ask_for_secret_weapon_bribes	bribes that are not the one inducement	b	bribes held as something other than the one Bribes inducement (the inducement set's representation)
