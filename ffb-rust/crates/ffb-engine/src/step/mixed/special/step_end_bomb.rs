@@ -279,6 +279,13 @@ impl Step for StepEndBomb {
         self.end_turn = j.bool("endTurn");
     }
 
+    /// m34: `fBombExploded` is not saved; written here for the fast-core bridge only
+    /// (`DriverGameState::step_stack_unsaved_json`). No `init_unsaved_json`: a reload loses it
+    /// as before.
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("bombExploded".into(), self.bomb_exploded.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

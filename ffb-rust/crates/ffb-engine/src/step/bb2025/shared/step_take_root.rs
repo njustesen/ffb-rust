@@ -109,6 +109,13 @@ impl Step for StepTakeRoot {
         self.re_rolled_action = action;
         self.re_roll_source = source;
     }
+
+    /// m34: `old_player_state` (the activation's OLD_PLAYER_STATE parameter) has no JSON key;
+    /// written here for the fast-core bridge only (`DriverGameState::step_stack_unsaved_json`).
+    /// No `init_unsaved_json`: a reload loses it as before.
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("oldPlayerState".into(), self.old_player_state.map(|s| s.id()).into());
+    }
 }
 
 impl StepTakeRoot {

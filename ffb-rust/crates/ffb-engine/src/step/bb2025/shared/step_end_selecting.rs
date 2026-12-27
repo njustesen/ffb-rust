@@ -194,6 +194,13 @@ impl Step for StepEndSelecting {
         self.using_chomp = j.bool("usingChomp");
     }
 
+    /// m34: `moveStart` has no key in Java's `toJsonValue`; written here for the fast-core
+    /// bridge only (`DriverGameState::step_stack_unsaved_json`). No `init_unsaved_json`: a
+    /// reload loses it as before.
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("moveStart".into(), crate::step::step_json::coordinate(self.move_start));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

@@ -768,6 +768,16 @@ impl Step for StepBuyInducements {
         self.parallel = j.bool("inducementsSelectedParallel");
     }
 
+    /// m34: the used gold and the prayers bought have no key in Java's `toJsonValue`; written
+    /// here for the fast-core bridge only (`DriverGameState::step_stack_unsaved_json`). No
+    /// `init_unsaved_json`: a reload loses them as before.
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("usedInducementGoldHome".into(), self.used_inducement_gold_home.into());
+        obj.insert("usedInducementGoldAway".into(), self.used_inducement_gold_away.into());
+        obj.insert("prayersBoughtHome".into(), self.prayers_bought_home.into());
+        obj.insert("prayersBoughtAway".into(), self.prayers_bought_away.into());
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }

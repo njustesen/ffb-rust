@@ -93,6 +93,13 @@ impl Step for StepLookIntoMyEyes {
         self.goto_on_end = j.label("gotoLabelOnEnd");
     }
 
+    /// m34: `pushSelect` has no key in Java's `toJsonValue`; written here for the fast-core
+    /// bridge only (`DriverGameState::step_stack_unsaved_json`). No `init_unsaved_json`: a
+    /// reload loses it as before.
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("pushSelect".into(), self.push_select.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

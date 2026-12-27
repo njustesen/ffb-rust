@@ -1367,6 +1367,20 @@ impl DriverGameState {
         (current, steps, self_on_stack)
     }
 
+    /// FAST_CORE_SPEC §F (read-only accessor for `ffb-fast-bridge`, m34): what each step holds
+    /// outside its JSON (`Step::unsaved_json`), in the order of [`Self::step_stack_json`]: the
+    /// current step, then the stack top first. Read only; nothing of the game changes.
+    pub fn step_stack_unsaved_json(&self) -> (Option<serde_json::Map<String, serde_json::Value>>, Vec<serde_json::Map<String, serde_json::Value>>) {
+        let one = |e: &DriverStepEntry| {
+            let mut obj = serde_json::Map::new();
+            e.step.unsaved_json(&mut obj);
+            obj
+        };
+        let current = self.current.as_ref().map(one);
+        let steps = self.stack.steps.iter().rev().map(one).collect();
+        (current, steps)
+    }
+
     /// FINISH_BACKLOG R5.4e: save this game state as Java's JSON (`to_json_value`) and load it
     /// back in place (Java `GameState.initFrom` :515-575): the Game from its JSON
     /// (`Game::from_java_json`), the GameState keys, the step stack and the current step from

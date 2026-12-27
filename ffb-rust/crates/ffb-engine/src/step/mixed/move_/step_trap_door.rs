@@ -317,6 +317,14 @@ impl Step for StepTrapDoor {
         self.player_was_pushed = j.bool("playerWasPushed");
     }
 
+    /// m34: `enteringSquareIds` has no key in Java's `toJsonValue`; written here for the
+    /// fast-core bridge only (`DriverGameState::step_stack_unsaved_json`), in the order the
+    /// parameters arrived. No `init_unsaved_json`: a reload loses it as before.
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("enteringSquareIds".into(),
+            serde_json::Value::Array(self.entering_square_ids.iter().map(|id| serde_json::Value::from(id.as_str())).collect()));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

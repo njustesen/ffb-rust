@@ -964,6 +964,24 @@ impl Step for StepApothecaryMultiple {
         obj.insert("availableKeywordsMap".into(), Value::Object(keywords));
     }
 
+    /// m34: what the step holds outside Java's `toJsonValue`, for the fast-core bridge only
+    /// (`DriverGameState::step_stack_unsaved_json`): the ACTING_TEAM parameter, the whole
+    /// getting-even list (the JSON writes only the entries still in `injuryResults`) and the
+    /// keyword map by defender id (sorted). No `init_unsaved_json`: a reload loses them as before.
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use serde_json::Value;
+        obj.insert("actingTeam".into(), self.acting_team.into());
+        obj.insert("gettingEvenResults".into(),
+            Value::Array(self.getting_even_results.iter().map(|id| Value::from(id.as_str())).collect()));
+        let mut ids: Vec<&String> = self.available_keywords_map.keys().collect();
+        ids.sort();
+        let mut keywords = serde_json::Map::new();
+        for id in ids {
+            keywords.insert(id.clone(), Value::Array(self.available_keywords_map[id].iter().map(|k| Value::from(k.get_name())).collect()));
+        }
+        obj.insert("availableKeywordsByPlayer".into(), Value::Object(keywords));
+    }
+
     /// Java bb2025 `StepApothecaryMultiple.initFrom` (:765-781): the inverse of `json_fields`. All
     /// results are read into `injury_results` (a regenerated one cannot be told apart, as in
     /// Java's single list); dead / getting-even results become their defender ids; keyword map
