@@ -2031,6 +2031,137 @@ and conversion key `f8b7266eced94a18`. There were 0 differences and 0 panics eve
   - ffb-fast-start: 6.
   - ffb-fast-io: 1.
 
+## 12-27 EndPassing with a ball snatcher, the Re-record list (start lane, ninth hand-back)
+
+**EndPassing with a ball snatcher** (forced2 seed 46064, decision 337).
+- What happens in the game:
+  - A PASS_BLOCK window is open. An away pass blocker moves, and home_04's Tentacles holds him;
+    the Tentacles re-roll is declined.
+  - The pass is then caught (CATCH, team re-roll accepted). The engine's stack is
+    CatchScatterThrowIn (waiting), then ResetToMove(endPassing), then EndPassing.
+  - EndPassing holds `playerId` = "home_04", the ball snatcher: the PLAYER_ID that the
+    Tentacles path published.
+  - So after the re-roll the fast EndPassing started with a snatcher set and refused. That was
+    the "EndPassing on UseReRoll" OUT. The engine is not waiting in EndPassing; the command
+    goes to the catch, and EndPassing then runs in the same apply.
+- What the engine does with a snatcher (`step_end_passing.rs`):
+  - :309-348 and :430 are the statistics (not held) and the interception's ball placement
+    (already ported through `PH_SNATCHER_SET`).
+  - :457-462 is the only rule effect: with a snatcher that is not "", the stored `catcherId`
+    (if that player exists), not the player under the ball, is the catcher for the thrower's
+    turnover check.
+- Ported exactly that in `steps/end_passing.rs`. The snatcher refusal is removed.
+- Tests:
+  - New: `a_ball_snatcher_makes_the_stored_catcher_decide_the_turnover`. A team-mate catcher
+    keeps the turn with the ball under an opponent; an opponent or no catcher ends it with the
+    ball under a team-mate; without a snatcher the ball under an opponent ends it.
+  - The snatcher line in `the_unported_branches_and_the_parameters` is gone.
+- forced2: OUTs 2 → 1 (Jump).
+
+Runs: `D:/ffb_fast/runs_start/r10_*`, with `--threads 5 --ledger --cache D:/ffb_fast/cache2`
+and conversion key `f8b7266eced94a18`. There were 0 differences and 0 panics everywhere.
+- OUTs:
+  - full 0, bias 1, skill_dir 1, options 1, star 19
+  - inducement 0, inducement_same 0
+  - forced 5 (PassBlock 3, InitSelecting 2)
+  - forced2 2 → 1 (Jump)
+  - options2 3
+- Every set other than forced2 is unchanged from r9.
+- Tests:
+  - ffb-fast 1449 + 4 ignored, source_checks 3.
+  - bridge 99 + 5 ignored, bridge_source_checks 2.
+  - start 6, io 1.
+- SPEED: apply 154.5 ns, engine 82,618 ns, ratio 534.7, fastpath 87.5 %. The machine was
+  shared.
+
+**The forced set's 3 PassBlock "old player state" OUTs.**
+- (a) Why the fast core re-enters there: each one is a re-entry after an earlier OUT in the
+  same game, namely the StepInitSelecting CLIENT_PASS refusal (the parked thrower's throw).
+  This lane does not have that port; it is the forced set's "InitSelecting 2". The star set's
+  "InitSelecting 1" is probably the same; that was not checked.
+- The m28 section of the integrated fast-core (`git show origin/fast-core:...`) says so:
+  "the three forced PassBlock OUTs were re-entries after that refusal and are gone with it".
+  m29 lists forced as LookIntoMyEyes 2 only, and those were ported in the seventh hand-back.
+- So after the merge the forced set should have 0 PassBlock OUTs. The loader below is still
+  needed for a re-entry inside a window for any other reason.
+
+### Re-record list
+
+Items that need the engine's side of a recording to carry more facts. Each one changes the slow
+key (`view.rs`, `stack_convert.rs` or `cache.rs` are in `SLOW_FILES`; an engine edit is in the
+engine group), so they should go in together, with one full re-record.
+
+1. **The StepPassBlock window's instance fields** (refusal `runner.rs` :2534-2544, "PassBlock:
+   the thrower's old player state is not in the stack JSON").
+   - Engine fields (`step/mixed/pass/step_pass_block.rs` :54-63, none written by
+     `json_fields`):
+     - `old_acting_player_state: Option<PlayerState>`. Saved at :285 under
+       PASS_BLOCK_KEEPS_OLD_PLAYER_STATE, restored at :205.
+     - The dump-off window only (DUMP_OFF_PASS_BLOCK, :276-278, restored :185-201):
+       - `old_acting_player: Option<ActingPlayer>`
+       - `old_defender_id: Option<String>`
+       - `old_target_selection_state: Option<TargetSelectionState>`
+   - Reaching them: the bridge cannot. `GameState` keeps the stack private, and `dyn Step` has
+     no Debug and no downcast. So this item needs one read-only engine accessor, which is
+     outside this lane's rules (ffb-engine is not edited here). The proposal:
+     - A `Step` trait method `fn bridge_fields(&self, _obj: &mut Map<String, Value>) {}`,
+       defaulting to nothing.
+     - `StepPassBlock` implements it with four keys:
+       - `oldActingPlayerState`: the PlayerState id, or null.
+       - `oldActingPlayer`: the ActingPlayer as `Game::to_json_value` writes `actingPlayer`, or
+         null.
+       - `oldDefenderId`: a string or null.
+       - `oldTargetSelectionState`: as the field model writes it, or null.
+     - `GameState::step_stack_bridge_json()` returns those objects in the order of
+       `step_stack_json`.
+     - Java's JSON and `json_fields` stay unchanged, so the engine's parity is not touched.
+   - `stack_convert.rs` `raw_stack`: merge each step's bridge object into its JSON under one
+     key `"_bridge"`. Recordings keep the step JSON as strings, so `cache.rs` needs no format
+     change; the slow key moves because `stack_convert.rs` and the engine change.
+   - `runner.rs`:
+     - `pass_block_states` grows into a `pass_block_save(os, map)` that also reads `_bridge`:
+       - `old_acting_state = PState::to_word(id)`
+       - `old_acting` through the ActingPlayer conversion `convert.rs` already does for
+         `Position::acting`, applied to the parsed object
+       - `old_defender` as a slot through the SlotMap
+       - `old_target` through the `TargetSel` conversion of `position_of`
+     - `StackView::pass_block` carries the whole `PassBlockSave`.
+     - `enter_view` writes it into `pos.pass_block`.
+     - `compare_view` compares it whole, not only `states`: the newly loaded fields must be
+       compared, not masked.
+     - The refusal at :2534-2544 goes.
+   - Test: an engine game held inside a window (forced, the PASS_BLOCK cells), loaded at every
+     decision of the window, with 0 differences.
+2. **MoveDodge: the Arm Bar dialog bit** (the 5 DECIDER mismatches of `--legal` skill_dir).
+   - The decider at a MoveDodge that waits on the Arm Bar question needs to know whether the
+     engine's dialog is open. Neither the position nor the step JSON says so.
+   - Record per view: `game.dialog_parameter.map(|p| p.to_json_value(rules))`. Both are public
+     in ffb-model, so no engine edit is needed.
+   - `view.rs` `facts()` gets a `dialog: Option<Value>` field. `cache.rs` `ViewRec` gets
+     `dialog: Option<u32>`, a string index like the step JSON, and `script_facts` reads it back.
+   - The legal and decider code reads the dialog's id and its player.
+3. **BlockRoll: the defender's-die dialog bit.** The same recorded dialog (item 2). At a
+   BlockRoll whose dialog is the defender's die choice, the deciding coach is the defender's.
+4. **ApothecaryMultiple: the keyword question** (OUT "ApothecaryMultiple.availableKeywordsMap
+   is set", options2).
+   - The step JSON writes `availableKeywordsMap` keyed by the index into `injuryResults`
+     (`step_apothecary_multiple.rs` :959-964), and "-1" when the player has no result there.
+     So the player of the open SELECT_KEYWORD question is not named.
+   - The recorded dialog (item 2) names him: `show_getting_even_dialog(game, defender_id,
+     keywords)`.
+   - With it, `runner::loaded` can load the step waiting on the question: the player from the
+     dialog, the keywords from the map.
+5. **Skill-touch telemetry for the 19 invisible skills.** The ledger counts a skill only where
+   the engine calls `ffb_model::skill_touch` (`cache.rs` :611-639, :921-949). Passive skills,
+   and skills read outside the touch hooks, stay at 0 even when they are played. Two ways:
+   - (a) A `skill_touch::touch(SkillId)` at each read site of those skills in the engine group
+     (ffb-model / ffb-mechanics / ffb-engine). This is the engine owner's edit, and the slow key
+     moves with it.
+   - (b) Bridge only: count them from the roll-modifier names of the report stream that a
+     recording already keeps per interval. That needs no re-record, but only for skills that
+     appear as a modifier.
+   - (a) is the exact one. Do it with items 1-4 so there is one re-record.
+
 ### What `legal.rs` must list for Look Into My Eyes (audit lane; legal.rs is not edited here)
 
 1. **The declaration.**

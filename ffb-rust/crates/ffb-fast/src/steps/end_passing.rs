@@ -9,7 +9,8 @@
 //! who caught the bomb as its catcher) and passes BOMB_OUT_OF_BOUNDS on.
 //!
 //! Unported, each at its branch: blood lust with a blood-lust action; the animosity re-try (a
-//! new Pass sequence for the same player); a ball snatcher. A
+//! new Pass sequence for the same player). A ball snatcher (a player id, not "") makes the
+//! stored catcher, not the player under the ball, decide the thrower's turnover. A
 //! successful interception puts the ball on the interceptor and stops it (the statistic is not
 //! held).
 //!
@@ -139,9 +140,6 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if animosity && !end_player_action && pos.g.pass_coordinate == Coord::NONE {
         return Flow::Unported;
     }
-    if e.p[SNATCHER] != 0 {
-        return Flow::Unported;
-    }
     let thrower_is_acting = thrower == pos.acting.slot;
     let other_team = |s: Slot| thrower != NO_SLOT && s != NO_SLOT && is_home_slot(s) != is_home_slot(thrower);
     if flag(e, F_END_TURN) || end_player_action || (thrower_is_acting && blood_lust && !pos.acting.flag(ap::HAS_FED)) {
@@ -168,8 +166,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         pos.g.defender_action = None;
         return Flow::Next;
     }
-    // The catcher is the player under the ball.
-    let catcher = pos.board.player_at(pos.g.ball);
+    // The catcher is the player under the ball, or the stored catcher when a ball snatcher
+    // (not "") is set (step_end_passing.rs :457-462).
+    let catcher = if e.p[SNATCHER] != 0 {
+        if e.p[CATCHER] == 0 { NO_SLOT } else { (e.p[CATCHER] - 1) as Slot }
+    } else {
+        pos.board.player_at(pos.g.ball)
+    };
     let turn_over = check_touchdown(pos)
         || catcher == NO_SLOT
         || other_team(catcher)
@@ -413,6 +416,35 @@ mod tests {
         assert!(same_pushes(&fx, &ended(true, true)));
     }
 
+    /// step_end_passing.rs `set_parameter_player_id_is_ball_snatcher` and :457-462: with a ball
+    /// snatcher (a player, here a Tentacles holder) the stored catcher decides the thrower's
+    /// turnover, not the player under the ball. A team-mate catcher keeps the turn even with
+    /// the ball under an opponent; an opponent catcher or no catcher ends it even with the ball
+    /// under a team-mate.
+    #[test]
+    fn a_ball_snatcher_makes_the_stored_catcher_decide_the_turnover() {
+        let mut c = game(PlayerAction::Pass);
+        c.pos.g.ball = Coord::new(12, 7);
+        let mut e = step(&[(ParamKey::CatcherId, MATE as i32), (ParamKey::PlayerId, OPP as i32)]);
+        assert_eq!((e.p[SNATCHER], e.phase), (OPP as i16 + 1, PH_SNATCHER_SET));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert!(same_pushes(&fx, &ended(true, false)));
+        for catcher in [OPP as i32, NO_PLAYER as i32] {
+            let mut c = game(PlayerAction::Pass);
+            let mut e = step(&[(ParamKey::CatcherId, catcher), (ParamKey::PlayerId, OPP as i32)]);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+            assert!(same_pushes(&fx, &ended(true, true)));
+        }
+        // Without a snatcher the ball under the opponent ends the turn.
+        let mut c = game(PlayerAction::Pass);
+        c.pos.g.ball = Coord::new(12, 7);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(&[(ParamKey::CatcherId, MATE as i32)]), &mut fx), Flow::Next);
+        assert!(same_pushes(&fx, &ended(true, true)));
+    }
+
     /// engine: step_end_passing.rs::bloodlust_not_suffering_does_not_reset_has_passed: a
     /// blood-lust action with a thrower who is not suffering Blood Lust takes no blood-lust
     /// branch; `has_passed` stays set.
@@ -491,7 +523,6 @@ mod tests {
     /// The branches that are not played here, and the parameters.
     #[test]
     fn the_unported_branches_and_the_parameters() {
-        assert_eq!(start(&mut game(PlayerAction::Pass), &mut step(&[(ParamKey::PlayerId, OPP as i32)]), &mut Fx::new()), Flow::Unported);
         let mut c = game(PlayerAction::Pass);
         c.pos.acting.set_flag(ap::SUFFERING_ANIMOSITY, true);
         c.pos.g.pass_coordinate = Coord::NONE;
