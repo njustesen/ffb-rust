@@ -5241,6 +5241,21 @@ mod tests {
             let double = if rolls[0] == rolls[1] { FOUL_INJURY_DOUBLE } else { 0 };
             assert_eq!(d, FOUL_NO_ARMOUR_ROLL | double);
             assert_eq!(b.dice.main_calls() as usize, if base == BADLY_HURT { 4 } else { 2 });
+            // jd002_referee.rs `jd002_missing_armour_roll_stalls_by_default_...` (the defect
+            // left in): StepReferee, given this result and these doubles, parks without a
+            // prompt, rolling and publishing nothing (Java's NullPointerException).
+            use crate::steps::referee;
+            let mut e = crate::stack::Entry::new(crate::enums::StepId::Referee);
+            let p = |key, v| crate::machine::Param { key, v };
+            referee::set_param(&mut e, &p(ParamKey::GotoLabelOnEnd, crate::enums::Label::END_FOULING as i32));
+            assert_eq!(referee::set_param(&mut e, &p(ParamKey::FoulDoubles, d)), crate::machine::Recv::Consumed);
+            assert_eq!(referee::set_param(&mut e, &p(ParamKey::InjuryResult, i.pack())), crate::machine::Recv::Pass);
+            b.pos.acting.slot = A;
+            let calls = b.dice.main_calls();
+            let mut fx = crate::machine::Fx::new();
+            assert_eq!(referee::start(&mut b, &mut e, &mut fx), crate::machine::Flow::Continue, "{rolls:?}");
+            assert!(fx.published(0).is_none());
+            assert_eq!(b.dice.main_calls(), calls);
         }
     }
 

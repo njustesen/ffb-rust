@@ -196,11 +196,11 @@ src/steps/mod.rs	set_param	opaque_receiver	a	a parameter delivered to an unporte
 #   m37 round 3, Ball & Chain reach (debug probe in injury::ball_and_chain_props, bnc + bnc2 =
 #   360 games, harnessForce=targetbnc aims Block / Stab / Vomit / Breathe Fire at an opposing B&C):
 #   handle_fall 10, stab 3, vomit 11; breathe fire, crowd push, sabotage and the TTM hit 0; the
-#   escape offer 36 (all team re-roll, 0 by the thrown player's single-die skill). Believed
-#   impossible: a prone / stunned block on a B&C player (placed prone is an injury roll, STUNNED a
-#   KO); but a foul on one IS reached: debug self-play f1 goblin v snotling seed 61099 stops at
-#   StepReferee's JD-002 wait (an armour broken without a roll, F_NO_ARMOUR_ROLL), so some path
-#   leaves a B&C player prone: not yet found. Kick Team-Mate is dead in bb2025.
+#   escape offer 36 (all team re-roll, 0 by the thrown player's single-die skill). A foul on a
+#   prone B&C player is possible: JD-002 (the engine's StepReferee waits without a prompt, as
+#   Java crashes; debug self-play f1 goblin v snotling seed 61099); the fast foul matches up to
+#   that wait (injury.rs a_foul_rolls_with_its_assists_and_dirty_player, referee.rs
+#   a_broken_armour_without_a_roll_parks_the_step). Kick Team-Mate is dead in bb2025.
 src/steps/init_feeding.rs	run	drop_player	a	m37: the bitten victim dropped: drop_player refuses only a Ball & Chain player, and no thrall or opponent of strength 3 or less has Ball & Chain in bb2025 (debug-asserted)
 src/steps/end_throw_team_mate.rs	start	move_due_to_bloodlust	c	not fielded: a team-mate thrower who suffers Blood Lust (no bb2025 position or star has Blood Lust with Throw Team-Mate or Kick Team-Mate, and both are traits no advancement gives); entry gate: a player with Blood Lust and Throw Team-Mate / Kick Team-Mate
 src/steps/init_scatter_player.rs	start	negative swoopDistance option is refused	c	not fielded: a negative swoopDistance game option (the swoop branch's only None since the helper lane); entry gate swoopDistance < 0
