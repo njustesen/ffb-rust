@@ -194,6 +194,34 @@ struct KindCost {
     cmp_ns: u128,
     /// `legal()` again on the same game, hot: the fastest of four.
     legal_hot_ns: u128,
+    /// One more `legal()` with the trials counted and timed (round 4): refused trials,
+    /// accepted trials that drew a die, the ticks inside the trials and in the whole call.
+    refused: u64,
+    rolled: u64,
+    trial_ticks: u128,
+    legal_ticks: u128,
+}
+
+/// The time stamp counter's ticks per ns, measured once against `Instant`.
+fn ticks_per_ns() -> f64 {
+    static TPN: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *TPN.get_or_init(|| {
+        let t = Instant::now();
+        let k = tsc();
+        while t.elapsed().as_millis() < 20 {}
+        (tsc() - k) as f64 / t.elapsed().as_nanos() as f64
+    })
+}
+
+fn tsc() -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        unsafe { core::arch::x86_64::_rdtsc() }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        0
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -292,6 +320,15 @@ fn kinds_game(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed: 
             }
             cmp_ns = cmp_ns.min(t.elapsed().as_nanos() / 4);
         }
+        // The trials of one more list, counted and timed.
+        b.s.refused = 0;
+        b.s.rolled = 0;
+        b.s.trial_ticks = 0;
+        b.s.time_trials = true;
+        let k0 = tsc();
+        std::hint::black_box(g.legal(&mut b.buf, &mut b.s));
+        let legal_ticks = tsc() - k0;
+        b.s.time_trials = false;
         *g.dice_mut() = SeededDice::new(dice_seed);
         let t2 = Instant::now();
         g.apply(action, &mut b.fx);
@@ -319,6 +356,10 @@ fn kinds_game(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed: 
         e.trial_ns += trial_ns;
         e.cmp_ns += cmp_ns;
         e.legal_hot_ns += legal_hot_ns;
+        e.refused += b.s.refused;
+        e.rolled += b.s.rolled;
+        e.trial_ticks += b.s.trial_ticks as u128;
+        e.legal_ticks += legal_ticks as u128;
         if searched {
             e.searches += 1;
             e.route_ns += route_ns;
@@ -357,16 +398,21 @@ fn kinds_report(all: &BTreeMap<String, KindCost>) -> String {
         total.trial_ns += v.trial_ns;
         total.cmp_ns += v.cmp_ns;
         total.legal_hot_ns += v.legal_hot_ns;
+        total.refused += v.refused;
+        total.rolled += v.rolled;
+        total.trial_ticks += v.trial_ticks;
+        total.legal_ticks += v.legal_ticks;
     }
+    let tpn = ticks_per_ns();
     let mut rows: Vec<(&String, &KindCost)> = all.iter().collect();
     rows.sort_by(|a, b| b.1.legal_ns.cmp(&a.1.legal_ns));
     let mut s = String::from(
-        "KINDS step\tdecisions\tshare%\tavg_n\tavg_trials\tlegal_ns\ttime_share%\tcopy_ns\tapply_ns\thash_ns\tapply_hot_ns\tapply_hot_share%\tsquares\tsearch%\troute_ns\tcells\tlayers\tmove_sq_ns\ttrial_ns\tcmp_ns\tlegal_hot_ns\tlegal_hot_share%\n",
+        "KINDS step\tdecisions\tshare%\tavg_n\tavg_trials\tlegal_ns\ttime_share%\tcopy_ns\tapply_ns\thash_ns\tapply_hot_ns\tapply_hot_share%\tsquares\tsearch%\troute_ns\tcells\tlayers\tmove_sq_ns\ttrial_ns\tcmp_ns\tlegal_hot_ns\tlegal_hot_share%\trefused\trolled\tns_per_trial\ttrial_time%\n",
     );
     let d = |x: u128, n: u64| x as f64 / n.max(1) as f64;
     for (k, v) in rows.iter().chain(std::iter::once(&(&"TOTAL".to_string(), &total))) {
         s.push_str(&format!(
-            "KINDS {k}\t{}\t{:.1}\t{:.1}\t{:.1}\t{:.0}\t{:.1}\t{:.0}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.1}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.0}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\n",
+            "KINDS {k}\t{}\t{:.1}\t{:.1}\t{:.1}\t{:.0}\t{:.1}\t{:.0}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.1}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.0}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.1}\t{:.1}\t{:.0}\t{:.1}\n",
             v.decisions,
             v.decisions as f64 * 100.0 / total.decisions.max(1) as f64,
             d(v.codes as u128, v.decisions),
@@ -388,6 +434,10 @@ fn kinds_report(all: &BTreeMap<String, KindCost>) -> String {
             d(v.cmp_ns, v.decisions),
             d(v.legal_hot_ns, v.decisions),
             v.legal_hot_ns as f64 * 100.0 / total.legal_hot_ns.max(1) as f64,
+            d(v.refused as u128, v.decisions),
+            d(v.rolled as u128, v.decisions),
+            v.trial_ticks as f64 / tpn / v.trials.max(1) as f64,
+            v.trial_ticks as f64 * 100.0 / v.legal_ticks.max(1) as f64,
         ));
     }
     s

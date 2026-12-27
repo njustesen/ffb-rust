@@ -547,3 +547,203 @@ list, so it is low priority. The trial count is where the time is.
 - Item 5 (PGO) and item 6 (scaling 1/2/4/8): no time left after the parity runs. The plan and the install step are as in round 2. For shipping target-cpu, the
   smallest change is to leave `-Ctarget-cpu` out of the slow key in build.rs: the engine's
   results do not depend on it, and LLVM forms no FMA without fast-math flags.
+
+## Round 4 (12-27): the legal lane merged, fewer and cheaper trials in `legal()`
+
+`origin/fast-core-legal` merged into fast-core-start (clean merge, local commit). Executables
+under `D:/ffb_fast/runs_start/`:
+- `p4_bench_A.exe`: the merge, as merged;
+- `p4_bench_B.exe`: A plus trial counters (`Scratch::refused`, `rolled`, `trial_ticks`);
+- `p4_bench_C.exe`: B plus the kick-off player sets;
+- `p4_bench_D.exe`: C plus the activation masks and the trial machine copy;
+- `p4_bench_F.exe`: D plus the team-mate throw snapshot;
+- `p4_bench_G.exe`: the kept state (F without the temporary section probes).
+
+### Where the trials were (exe B, `--kinds 1`: one counted and timed `legal()` per decision)
+
+`ns/trial` is the time inside `trial` (copy + apply + compare), read off the time stamp
+counter. `rolled` counts accepted trials that drew a die.
+
+k1_scope (200 games, 45,003 decisions):
+
+| kind | share of `legal()` | legal_hot ns | trials | refused | rolled | ns/trial | trial time |
+|---|---|---|---|---|---|---|---|
+| InitThrowTeamMate | 41.7 % | 106,958 | 57.8 | 0 | 55.8 | 1,843 | 96 % |
+| InitSelecting (select) | 13.9 % | 5,626 | 0.8 | 0.8 | 0 | | 14 % |
+| BlockRoll | | 2,643 | 9.0 | 1.3 | 1.3 | 295 | 93 % |
+| InitBlocking | | 29,080 | 23.4 | 1.0 | 20.4 | 1,233 | 97 % |
+| InitSelecting (declared) | | 45,154 | 61.9 | 4.4 | 7.7 | 550 | 74 % |
+| ApplyKickoffResult | | 143,876 | 273.7 | 0.8 | 15.6 | 466 | |
+| Pushback | | 11,352 | 50.6 | 0 | 0 | 217 | 92 % |
+| TOTAL | 100 % | 9,818 | 9.9 | 0.9 | 3.5 | 807 | 78 % |
+
+Lineman 1-20 (reps 10, exe A): legal_hot TOTAL 5,124-5,373 ns. ApplyKickoffResult 175 µs
+(218 trials, 14 % of the time) on 0.4 % of the decisions; InitSelecting (select) 4.6 µs with
+no trials (21 %); BlockRoll 2.5 µs (9 trials, 18 %).
+
+Refused trials are rare (0.9 of 9.9 a decision). Most trials are accepted, and most of those
+drew a die: the cost is the trial count and the length of the run after a die is drawn, not
+the compare.
+
+### Changes (legal.rs, kickoff.rs; neither is in a cache key)
+
+1. **The kick-off player sets** (`Lister::filter_kickoff_sets`, ApplyKickoffResult's
+   KICKOFF_CHOICE in the regular turn mode, direct arm). `apply_kickoff_result::command`
+   reads a set only through: empty or not; `selected_word` (none: unported); for a Solid
+   Defence its size against `allowed` (more: unported). Every other effect is the same for
+   each set of a class: the chosen players boxed, or the others' activation taken. So the
+   lister decides the unported sets by the step's own predicates (`chosen_bits`, made `pub`,
+   and `selected_word`) and tries one set per class (empty, valid non-empty). The other sets
+   take that outcome (`put_alike`: debug builds and the oracle try each set).
+   Lineman: 218 → 21.8 trials, 153 → 24 µs.
+2. **The activation masks** (`activations_direct`): the slot loop walks the bits of the
+   players on the pitch. `composite_target` is read off masks built once: the standing players
+   once a decision; the others one step and up to two steps away once a player. The order of
+   the codes is unchanged, and debug builds compare each mask bit with `composite_target`.
+3. **The trial's machine** (`Scratch::m2`): `trial` copies the live stack entries into a
+   machine kept in the scratch (`Machine::copy_from`) instead of copying the whole 3,368-byte
+   machine. All trials get cheaper: BlockRoll 307 → 287 ns a trial.
+4. **The team-mate throw snapshot** (InitThrowTeamMate, a square in range, direct arm).
+   Before: one band trial, and when that trial went past the throw (the usual case), a whole
+   trial per square. Now each band is run once up to the throw:
+   - a rule set `UpToThrow` is Bb25 with StepThrowTeamMate unported, so the run halts just
+     before that step starts;
+   - this snapshot is kept only when the run got there and holds the square as
+     `pass_coordinate`;
+   - each square of the band then runs from a copy of the snapshot with its own coordinate
+     (`trial_from_throw`, `run_tailed`) and is judged as a trial is;
+   - a continuation that stops with the throw not made still sets the band outcome, as
+     before.
+
+   Debug builds try every square in full and assert the same outcome. A debug self-play of
+   the 200 k1_scope games passed with every assert on. 1,843 → 1,473 ns a trial.
+
+### Before and after (`legal_hot`, ns per decision, TOTAL row; `--kinds 1`, one thread)
+
+Back to back on a quieter machine, during the work:
+
+| set | before | after | change |
+|---|---|---|---|
+| lineman 1-20, reps 10 | A 5,373 | C 4,828, D 4,594 (G's code) | −14.5 % |
+| k1_scope, 200 games | B 9,818 | D 9,225, E 8,519, F 8,474 (G's code) | −13.7 % |
+
+The final pairs, A and G alternated (A G, then G A). The machine was loaded by the full
+`--legal` run and other lanes, about 1.5× slower:
+
+| set | A | G | A | G | mean A → G |
+|---|---|---|---|---|---|
+| lineman | 8,002 | 6,651 | 8,070 | 6,843 | 8,036 → 6,747 (−16 %) |
+| k1_scope | 15,564 | 13,234 | 15,504 | 13,539 | 15,534 → 13,387 (−14 %) |
+
+Per kind (k1_scope, quiet run, B → F): InitThrowTeamMate 106,958 → 88,724; ApplyKickoffResult
+143,876 → 23,855 (273.7 → 21.6 trials); BlockRoll 2,643 → 2,476. Lineman: ApplyKickoffResult
+153,110 → 21,130.
+
+Lineman is under 5 µs on the quiet machine (4,594). k1_scope is cut by about 14 % in
+`legal_hot`. The legal lane's 24 µs for k1 was `legal_ns` with 5 threads on a shared machine;
+the same column here went 11,099 → 10,584 single-threaded. What is left there is the trials
+that draw a die (3.4 a decision, more than 1 µs each at InitThrowTeamMate and InitBlocking),
+and those cannot be cut without proving that nothing later is unported.
+
+What a trial costs after a die is drawn (a team-mate throw that lands, a block that resolves)
+is the run to the next decision, and that is the same work the chosen command will do. An
+accepted trial that rolled could stop at the die if nothing later could be unported. That
+cannot be proved for every path, and the lists must keep the unported exclusions, so it is
+not done.
+
+### Parity of the kept state (exe G)
+
+- Tests:
+  - ffb-fast: 1,510 passed and 6 ignored, plus 3, in debug (the new asserts included) and in
+    release;
+  - ffb-fast-bridge: 102 passed, 6 ignored, plus 2 (release);
+  - ffb-fast-start: 8 passed, 1 ignored;
+  - ffb-fast-io: 2.
+- `--legal-oracle` skill_dir (cache_p3, 0 recorded): 655,160 checks, 655,153 equal,
+  0 missing, 7 extra unported, 0 differences. The same as the legal lane's final numbers.
+- `--legal` (cache_p3, every game a hit, 0 recorded, 0 reconverted; conversion key
+  `2a7ecf0131a1b9ef`, unchanged by the merge):
+
+| set | decisions | differences | agent misses | sound_refused |
+|---|---|---|---|---|
+| skill_dir | 655,604 | 0 | 0 | 0 |
+| forced | 497,443 | 0 | 0 | 0 |
+| forced2 | 534,282 | 0 | 0 | 0 |
+| full | 10,310,090 | 0 | 0 | 0 |
+
+  full: 13,612 games, 0 panics, 0 OUTs, wall 1,406 s; listed 10,290,455, unsupported 19,616,
+  overflow 19. The legal lane's q1_b had 1 miss on full; this run has none.
+
+  forced2 also ran on exe A (the merge only). Every list column is equal: listed 532,631,
+  unsupported 1,534, overflow 117, sound_ok 215,279,494, sound_unported 608, avg_n 404.2. Only
+  avg_trials (11.2 → 11.0) and the times differ.
+- Engine self-play (`--legal-engine-selfplay --no-cache`, agent random): k1_scope 200 games,
+  44,062 decisions, 0 differences; f1_matchups18 720 games, 158,326 decisions, 0 differences,
+  0 panics.
+- `--verify-fastpath`, 0 mismatches: lineman (18,885 decisions), nurgle_sk mirror (9,548), the
+  star games (108,986).
+
+### Item 4: target-cpu x86-64-v3 (round 3's open checks)
+
+- Build: `RUSTFLAGS=-Ctarget-cpu=x86-64-v3`, into `D:/ffb_fast/target_start_cpu`, saved as
+  `p4_bench_G_v3.exe` (the G sources). It was used with no cache: the slow key hashes
+  RUSTFLAGS.
+- FMA/float check. `llvm-objdump -d` (the gnu toolchain's llvm-tools) over both executables:
+  0 `vfmadd`/`vfmsub`/`vfnmadd` instructions in either. The v3 build has 87,616 ymm lines
+  against 125 in G, so AVX2 is used, but LLVM contracts no multiply-add, because Rust gives it
+  no fast-math or contract flags. The float results cannot differ from the plain build.
+- Parity of the v3 build:
+  - engine self-play k1_scope: 44,062 decisions, 0 differences;
+  - engine self-play f1_matchups18: 158,326 decisions, 0 differences;
+  - `--verify-fastpath` lineman: 0 mismatches.
+
+  The decision counts are the same as G's.
+
+### Item 5: PGO
+
+- The windows-gnu toolchain cannot instrument: its std has no `profiler_builtins` (`E0463` on
+  the first crate).
+- What worked:
+  - `llvm-tools` was added to the non-active `stable-x86_64-pc-windows-gnu` toolchain only;
+  - both toolchains are rustc 1.95.0 with LLVM 22.1.2, so the msvc build instruments
+    (`-Cprofile-generate`, `D:/ffb_fast/target_pgo_gen`);
+  - the gnu `llvm-profdata` merges the profile;
+  - the msvc build uses it (`-Cprofile-use=D:/ffb_fast/pgo_merged.profdata`,
+    `D:/ffb_fast/target_pgo_use`), saved as `p4_bench_G_pgo.exe`.
+- Training: lineman self-play (reps 3), k1_scope self-play, lineman `--speed` (reps 3).
+- Parity of the PGO build:
+  - engine self-play k1_scope: 44,062 decisions, 0 differences;
+  - `--verify-fastpath` lineman: 0 mismatches.
+
+### Timing of the three builds (items 4 and 5)
+
+Lineman self-play, 1-20, reps 20 (94,460 decisions a run), end to end (start + legal + pick +
+apply, one thread). Three rounds, the order rotated (G V P, P V G, V G P). The machine was
+shared with the full `--legal` run (5 threads) and other lanes, so the absolute numbers are
+high. All builds ran under the same load.
+
+| build | run 1 | run 2 | run 3 | mean ns/decision | change |
+|---|---|---|---|---|---|
+| G (plain release) | 11,879 | 12,502 | 11,888 | 12,090 | |
+| G_v3 (x86-64-v3) | 12,609 | 12,749 | 13,641 | 13,000 | +7.5 % |
+| G_pgo (PGO) | 9,429 | 10,910 | 11,060 | 10,466 | −13.4 % |
+
+- target-cpu v3 is not faster end to end (round 3 saw the same in its wall numbers). It is
+  not worth a key change.
+- PGO is the one build-level gain. Shipping it needs:
+  - a training run in the build;
+  - the slow cache key to leave `-Cprofile-use` out (the engine's results do not depend on it);
+  - llvm-tools, here taken from the gnu toolchain.
+
+### Not done in round 4
+
+- The `move_squares_into` hunk (d). Its expected gain is about 40 ns per mover list, under
+  0.3 % of InitMoving. The time went to the trial count instead.
+- InitSelecting (select): 4.6-5.6 µs with almost no trials. It is the per-player loop over
+  the 35 declarations (the masks took the target loops out of it). A per-decision table of
+  the declarations that pass `limits::allows`, and a per-player skill mask, would cut more;
+  not measured.
+- BlockRoll (9 trials, 0.3 µs each) and InitBlocking (23 trials, 20 of them accepted with
+  dice): the command runs the whole block, so there is no exact predicate short of the run.
+- Core scaling at 1/2/4/8 threads (3): the machine stayed at 53-100 % load (other lanes and
+  the full `--legal` run), so a scaling figure would not mean anything. Not run.

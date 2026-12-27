@@ -1334,7 +1334,7 @@ pub mod apply_kickoff_result {
 
     /// The eligible bits of the players a KICKOFF_CHOICE names (`selected_players.extend` keeps
     /// the eligible ones only).
-    fn chosen_bits(pos: &Position, a: &Action, eligible: u32) -> u32 {
+    pub fn chosen_bits(pos: &Position, a: &Action, eligible: u32) -> u32 {
         let mut bits = 0u32;
         for c in a.path.as_slice() {
             bits |= team_bit(pos, c.x as i16);
