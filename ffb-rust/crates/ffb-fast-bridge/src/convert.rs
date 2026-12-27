@@ -997,7 +997,7 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         move_squares.add(sq);
     }
     let mut players = [PlayerData::EMPTY; SLOTS];
-    let mut used = [SkillSet::EMPTY; SLOTS];
+    let mut used = [ffb_fast::state::UsedSet::EMPTY; SLOTS];
     let mut grant: Option<(ffb_fast::players::Grant, PlayerData)> = None;
     let mut wisdom: Option<(ffb_fast::players::Grant, PlayerData)> = None;
     for s in 0..SLOTS {
@@ -1022,7 +1022,8 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
                 return Err("more player overlay entries than the position holds".into());
             }
         }
-        used[s] = player_used(p);
+        let all = player_used(p);
+        used[s] = ffb_fast::state::UsedSet::of(&all).ok_or_else(|| format!("used skills without a used-set bit: {all:?}"))?;
     }
     let raise = raise_of(game, map, &players, &g)?;
     let mut pos = Position {

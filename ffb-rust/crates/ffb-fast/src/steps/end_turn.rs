@@ -434,14 +434,9 @@ pub(crate) fn refresh_players_for_turn_start(pos: &mut Position) -> Result<(), U
     if pos.players.wisdom().is_some() && !pos.players.unwisdom() {
         return Err(Unported("wisdom of the white dwarf removal"));
     }
-    let mut s = 0;
-    while s < SLOTS {
-        let mut w = 0;
-        while w < 4 {
-            pos.used[s].0[w] &= !PER_TURN_SKILLS.0[w];
-            w += 1;
-        }
-        s += 1;
+    const PER_TURN_USED: crate::state::UsedSet = crate::state::UsedSet::of_lossy(&PER_TURN_SKILLS);
+    for u in pos.used.iter_mut() {
+        u.remove_all(&PER_TURN_USED);
     }
     // The slots with a state, in slot order (a pass sets states and takes none away).
     let mut left = pos.board.state_slots();
@@ -1715,7 +1710,7 @@ mod tests {
         place(pos, 33, 11, 1, STANDING);
         place(pos, 34, 12, 1, FALLING);
         place(pos, 35, 13, 1, HIT_ON_GROUND);
-        let mut used = SkillSet::EMPTY;
+        let mut used = crate::state::UsedSet::EMPTY;
         used.insert(SkillId::Dodge);
         used.insert(SkillId::Swoop);
         used.insert(SkillId::Leader);
@@ -1732,7 +1727,7 @@ mod tests {
         assert_eq!(st(33), STANDING | BIT_ACTIVE);
         assert_eq!(st(34), STANDING | BIT_ACTIVE);
         assert_eq!(st(35), STANDING | BIT_ACTIVE);
-        let mut left = SkillSet::EMPTY;
+        let mut left = crate::state::UsedSet::EMPTY;
         left.insert(SkillId::Leader);
         assert_eq!(c.pos.used[33], left);
     }

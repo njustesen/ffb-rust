@@ -40,7 +40,7 @@ use crate::state::ind;
 use crate::steps::end_turn;
 use crate::reroll::skill_roll_successful;
 use crate::steps::stand_up::MINIMUM_MOVE_TO_STAND_UP;
-use crate::geom::{Coord, FIELD_WIDTH, SQUARES};
+use crate::geom::{Coord, FIELD_HEIGHT, FIELD_WIDTH};
 use crate::machine::{Fx, Halt, Machine, Tail};
 use crate::moves::{find_tacklezones, is_next_move_going_for_it, is_next_move_possible};
 use crate::props::prop;
@@ -792,10 +792,80 @@ fn end_action(pos: &mut Position) {
     debug_assert!(retired.is_ok());
 }
 
+/// `Action::Move` with a path of any length (F15 round 3): [`plain_square`] square by square.
+/// The machine, given a path, runs the Move sequence of its first square and, at the next
+/// InitMoving, the next square without a decision; after a plain square the fast path leaves
+/// exactly that InitMoving with the rest of the path in `ctx.path`, so the next square is
+/// judged and made the same way. The command ends at the InitMoving after the last square, or
+/// at the re-roll dialog of a failed dodge (with the squares after it still in the path). A
+/// square that is not plain leaves the whole command to the machine: machine, position, path
+/// and dice are put back as they were.
+#[inline]
+fn plain_route<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w: &Waits, at_select: bool) -> Result<Halt, Miss> {
+    if a.path.len() <= 1 {
+        return plain_square(m, ctx, a, w, at_select);
+    }
+    if a.path.len() > MAX_ROUTE {
+        return Err(Miss::PathLength);
+    }
+    // InitMoving takes the path cut where a later square would need a roll (a dodge, a rush, a
+    // square not next to the one before: `trim_unsafe_move_stack`), judged on the position it
+    // meets. That is this position, but for a mover the Select sequence stands up on the way:
+    // left to the machine.
+    let pos = &ctx.pos;
+    let slot = pos.acting.slot;
+    if slot == NO_SLOT {
+        return Err(Miss::NoActingPlayer);
+    }
+    if at_select && pos.acting.flags & (ap::STANDING_UP | ap::HAS_MOVED) == ap::STANDING_UP {
+        return Err(Miss::PathLength);
+    }
+    let Ok(taken) = crate::moves::trim_unsafe_move_stack(pos, pos.board.coord(slot), &a.path, pos.acting.flag(ap::JUMPING)) else {
+        return Err(Miss::PathLength);
+    };
+    let mut cur = *a;
+    cur.path = taken;
+    if taken.len() <= 1 {
+        return plain_square(m, ctx, &cur, w, at_select);
+    }
+    let (m0, pos0, path0, dice0) = (*m, ctx.pos, ctx.path, ctx.dice.snapshot());
+    let mut first = true;
+    loop {
+        let why = match plain_square(m, ctx, &cur, w, first && at_select) {
+            // The last square.
+            Ok(h) if ctx.path.is_empty() => return Ok(h),
+            Ok(_) if m.current() == Some(&w.move_cur) => {
+                cur.path = ctx.path;
+                first = false;
+                continue;
+            }
+            // The dodge dialog with squares left: the stack under MoveDodge then carries the
+            // count of the squares left (EndMoving's move stack), which the fast path's dialog
+            // stack does not hold. Left to the machine.
+            Ok(_) => Miss::PathLength,
+            // Nothing changed by a first square that is not plain.
+            Err(why) if first => return Err(why),
+            Err(why) => why,
+        };
+        *m = m0;
+        ctx.pos = pos0;
+        ctx.path = path0;
+        if let Some(d) = dice0 {
+            ctx.dice = d;
+        }
+        return Err(why);
+    }
+}
+
+/// The longest route [`plain_route`] takes (any route a mover can make: MA 9 and three rushes
+/// with Sprint is 12 squares).
+const MAX_ROUTE: usize = 16;
+
 /// `Action::Move` with one square, for a plain mover (see [`plain_mover`]) whose step neither
 /// dodges nor rushes. Besides `plain_mover`, left to the machine:
 ///
-/// - a path that is not exactly one square; a square that is off the pitch, not next to the
+/// - an empty path (a longer one comes through [`plain_route`], one square at a time); a
+///   square that is off the pitch, not next to the
 ///   mover or not free; square (0, 0) as either end (its packed word is the steps' "none");
 /// - a mover without a state, pinned (rooted, chomped), without a move left, whose step is a
 ///   rush, or who stands in an opposing tackle zone (a dodge; with it go Tentacles, Shadowing
@@ -841,7 +911,8 @@ fn plain_step<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w:
     if pos.acting.flags & (ap::STANDING_UP | ap::HAS_MOVED) == ap::STANDING_UP {
         return Err(Miss::ActingFlags);
     }
-    if a.path.len() != 1 {
+    // The first square of the path ([`plain_route`] gives the others one by one).
+    if a.path.is_empty() {
         return Err(Miss::PathLength);
     }
     let to = a.path.as_slice()[0];
@@ -1174,8 +1245,9 @@ fn plain_activation<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Acti
 /// - a player with a state that has to miss the turn by the table, or any player under the
 ///   Baleful Hex (`ov::HEX`: the step removes it from the players it does not set active; the
 ///   wider test hands more positions back);
-/// - a player with a state that stands team-mates up (PickMeUp asks a coach when one of them
-///   has a prone team-mate near; without such a player the step finds nobody);
+/// - a player of the team that is not playing who stands team-mates up and has a prone
+///   team-mate near (PickMeUp's own search, `pick_me_up::eligible`: then the step asks a coach;
+///   without one it finds nobody and passes);
 /// - a player marked as a stab or block target (EndSelecting's `clear_multi_block_targets`).
 #[inline]
 fn turn_end_players(pos: &Position) -> Result<(), Miss> {
@@ -1185,9 +1257,14 @@ fn turn_end_players(pos: &Position) -> Result<(), Miss> {
     while s < SLOTS {
         let p = &pos.players[s];
         let on = with_state >> s & 1 == 1;
-        held |= p.wisdom_granted | (on & (p.has_prop(prop::HAS_TO_MISS_TURN) | p.has_prop(prop::CAN_STAND_UP_TEAM_MATES)));
+        held |= p.wisdom_granted | (on & p.has_prop(prop::HAS_TO_MISS_TURN));
         s += 1;
     }
+    // A Pick-me-up player (canStandUpTeamMates) of the team that is not playing is the
+    // machine's only when PickMeUp finds a prone team-mate to stand up (the step's own search;
+    // with none it passes and changes nothing). The touchdown and turn-8 tests that come first
+    // in the step are left to the machine by `turn_end` already.
+    held |= crate::steps::pick_me_up::eligible(pos) != 0;
     // The Baleful Hex as the overlay holds it (`ov::HEX`), for any player.
     held |= pos.g.overlay.any() && pos.g.overlay.entries().iter().any(|x| x.kind == crate::state::ov::HEX);
     if held {
@@ -1799,7 +1876,7 @@ pub fn fast_or_why<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Actio
             return Err(Miss::Stack);
         }
         if a.kind == act::MOVE {
-            plain_square(m, ctx, a, w, false)
+            plain_route(m, ctx, a, w, false)
         } else {
             plain_end(m, ctx, w)
         }
@@ -1811,7 +1888,7 @@ pub fn fast_or_why<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Actio
             return Err(Miss::Stack);
         }
         if a.kind == act::MOVE {
-            plain_square(m, ctx, a, w, true)
+            plain_route(m, ctx, a, w, true)
         } else if a.kind == act::END_TURN {
             plain_end_turn(m, ctx, w)
         } else if a.kind == act::ACTIVATE_BLOCK {
@@ -1908,17 +1985,37 @@ pub fn same_position(a: &Position, b: &Position) -> bool {
     {
         return false;
     }
-    let mut s = 0;
-    while s < SLOTS {
+    // (The players of one shared table are the same without a look: `trial` compares a fork
+    // with its source, and they share the table unless a step changed it.)
+    let shared = core::ptr::eq::<crate::players::Table>(&**players, &*b.players);
+    // F15 round 3: a board equal word for word answers every reader the same (the refused
+    // trial's case: a copy nothing wrote to), so only the players remain to be compared. A
+    // board that differs in some word goes through the readers, as before.
+    if board.same_words(&b.board) {
+        let same = (shared || (0..SLOTS).all(|s| players[s] == b.players[s]))
+            && players.grant() == b.players.grant()
+            && players.wisdom() == b.players.wisdom()
+            && players.base_player() == b.players.base_player()
+            && players.wisdom_base_player() == b.players.wisdom_base_player();
+        debug_assert!(same == same_rest_by_readers(a, b, shared), "the word compare and the readers disagree");
+        return same;
+    }
+    same_rest_by_readers(a, b, shared)
+}
+
+/// The part of [`same_position`] after the plain fields: the players and the board through its
+/// readers.
+fn same_rest_by_readers(a: &Position, b: &Position, shared: bool) -> bool {
+    let (board, players) = (&a.board, &a.players);
+    for s in 0..SLOTS {
         let slot = s as Slot;
-        if players[s] != b.players[s]
+        if (!shared && players[s] != b.players[s])
             || board.coord(slot) != b.board.coord(slot)
             || board.state(slot) != b.board.state(slot)
             || board.arrival(slot) != b.board.arrival(slot)
         {
             return false;
         }
-        s += 1;
     }
     if board.arrival_counter() != b.board.arrival_counter()
         || board.state_slots() != b.board.state_slots()
@@ -1934,15 +2031,13 @@ pub fn same_position(a: &Position, b: &Position) -> bool {
     {
         return false;
     }
-    let mut i = 0;
-    while i < SQUARES {
-        let c = Coord::from_index(i);
-        if board.player_at(c) != b.board.player_at(c) || board.count_at(c) != b.board.count_at(c) {
-            return false;
-        }
-        i += 1;
-    }
-    true
+    // (Iterator loops: the `while` loops of the first version took about twice as long.)
+    (0..FIELD_WIDTH).all(|x| {
+        (0..FIELD_HEIGHT).all(|y| {
+            let c = Coord::new(x, y);
+            board.player_at(c) == b.board.player_at(c) && board.count_at(c) == b.board.count_at(c)
+        })
+    })
 }
 
 #[cfg(test)]
@@ -1950,13 +2045,161 @@ mod tests {
     use super::*;
     use crate::board::is_home_slot;
     use crate::dice::SeededDice;
-    use crate::geom::Path;
+    use crate::geom::{Path, SQUARES};
     use crate::moves::tests::{random_position, Rng};
     use crate::pstate::{PState, BIT_ACTIVE, MOVING, STANDING};
     use crate::rules::Bb25;
     use crate::state::SkillSet;
 
     type R = Bb25<SeededDice>;
+
+    /// `same_position` as it was written first: every reader, slot by slot and square by square,
+    /// with an early exit.
+    fn same_position_reference(a: &Position, b: &Position) -> bool {
+        let Position { target, folded_blitz_target, g, acting, turn, board, players, used, move_squares, pass_block } = a;
+        if *target != b.target
+            || *folded_blitz_target != b.folded_blitz_target
+            || *g != b.g
+            || *acting != b.acting
+            || *turn != b.turn
+            || *used != b.used
+            || move_squares.as_slice() != b.move_squares.as_slice()
+            || *pass_block != b.pass_block
+        {
+            return false;
+        }
+        for s in 0..SLOTS {
+            let slot = s as Slot;
+            if players[s] != b.players[s]
+                || board.coord(slot) != b.board.coord(slot)
+                || board.state(slot) != b.board.state(slot)
+                || board.arrival(slot) != b.board.arrival(slot)
+            {
+                return false;
+            }
+        }
+        if board.arrival_counter() != b.board.arrival_counter()
+            || board.state_slots() != b.board.state_slots()
+            || board.blocked_or_moving() != b.board.blocked_or_moving()
+            || board.occupied_squares() != b.board.occupied_squares()
+            || board.tacklezone_squares(true) != b.board.tacklezone_squares(true)
+            || board.tacklezone_squares(false) != b.board.tacklezone_squares(false)
+            || board.chomps() != b.board.chomps()
+            || players.grant() != b.players.grant()
+            || players.wisdom() != b.players.wisdom()
+            || players.base_player() != b.players.base_player()
+            || players.wisdom_base_player() != b.players.wisdom_base_player()
+        {
+            return false;
+        }
+        (0..SQUARES).all(|i| {
+            let c = Coord::from_index(i);
+            board.player_at(c) == b.board.player_at(c) && board.count_at(c) == b.board.count_at(c)
+        })
+    }
+
+    /// The branch-free `same_position` answers as the reference on random positions and on
+    /// copies with one change each: a player moved, a state, an arrival, a used skill, a stat,
+    /// the ball, the acting player, the move counter, a slot off the board.
+    #[test]
+    fn same_position_is_the_reference() {
+        let mut r = Rng(0x5A3E_9051_0000_0001);
+        let (mut equal, mut differ) = (0u32, 0u32);
+        for i in 0..20_000u32 {
+            let a = random_position(&mut r);
+            let mut b = a;
+            let slot = r.below(SLOTS as u64) as Slot;
+            match r.below(10) {
+                0 => {}
+                1 => {
+                    let c = Coord::new(r.below(26) as i8, r.below(15) as i8);
+                    if b.board.player_at(c) == NO_SLOT {
+                        b.board.set_coord(slot, c);
+                    }
+                }
+                2 => {
+                    if let Some(st) = b.board.state(slot) {
+                        b.board.set_state(slot, PState(st.0 ^ 1 << r.below(12)));
+                    }
+                }
+                3 => b.used[slot as usize].0[r.below(2) as usize] ^= 1 << r.below(64),
+                4 => b.players[slot as usize].stats[r.below(5) as usize] += 1,
+                5 => b.g.ball = Coord::new(r.below(26) as i8, r.below(15) as i8),
+                6 => b.acting.slot = slot,
+                7 => b.acting.current_move += 1,
+                8 => {
+                    if b.board.coord(slot).is_on_pitch() {
+                        b.board.set_coord(slot, Coord::NONE);
+                    }
+                }
+                _ => b.turn[r.below(2) as usize].turn_nr ^= 1,
+            }
+            let (want, got) = (same_position_reference(&a, &b), same_position(&a, &b));
+            assert_eq!(got, want, "case {i}");
+            assert!(same_position(&a, &a) && same_position(&b, &b), "case {i}");
+            if want {
+                equal += 1;
+            } else {
+                differ += 1;
+            }
+        }
+        assert!(equal > 2_000 && differ > 10_000, "{equal} {differ}");
+    }
+
+    #[test]
+    #[ignore]
+    fn probe_same_position_cost() {
+        let mut r = Rng(7);
+        let mut best = u128::MAX;
+        let mut parts = [u128::MAX; 4];
+        let mut reference = u128::MAX;
+        for _ in 0..200 {
+            let a = random_position(&mut r);
+            let b = a;
+            let t = std::time::Instant::now();
+            for _ in 0..64 {
+                std::hint::black_box(same_position(std::hint::black_box(&a), std::hint::black_box(&b)));
+            }
+            best = best.min(t.elapsed().as_nanos() / 64);
+            let t = std::time::Instant::now();
+            for _ in 0..64 {
+                std::hint::black_box(std::hint::black_box(&a).used == std::hint::black_box(&b).used);
+            }
+            parts[0] = parts[0].min(t.elapsed().as_nanos() / 64);
+            let t = std::time::Instant::now();
+            for _ in 0..64 {
+                std::hint::black_box(same_position_reference(std::hint::black_box(&a), std::hint::black_box(&b)));
+            }
+            reference = reference.min(t.elapsed().as_nanos() / 64);
+            let t = std::time::Instant::now();
+            for _ in 0..64 {
+                std::hint::black_box(same_position(std::hint::black_box(&a), std::hint::black_box(&b)));
+            }
+            best = best.min(t.elapsed().as_nanos() / 64);
+            let t = std::time::Instant::now();
+            for _ in 0..64 {
+                let (x, y) = (std::hint::black_box(&a), std::hint::black_box(&b));
+                std::hint::black_box((0..SLOTS).all(|s| x.players[s] == y.players[s]));
+            }
+            parts[1] = parts[1].min(t.elapsed().as_nanos() / 64);
+            let t = std::time::Instant::now();
+            for _ in 0..64 {
+                let (x, y) = (std::hint::black_box(&a), std::hint::black_box(&b));
+                std::hint::black_box(x.g == y.g && x.acting == y.acting && x.turn == y.turn && x.pass_block == y.pass_block);
+            }
+            parts[2] = parts[2].min(t.elapsed().as_nanos() / 64);
+            let t = std::time::Instant::now();
+            for _ in 0..64 {
+                let (x, y) = (std::hint::black_box(&a), std::hint::black_box(&b));
+                std::hint::black_box((0..SQUARES).all(|i| {
+                    let c = Coord::from_index(i);
+                    x.board.player_at(c) == y.board.player_at(c) && x.board.count_at(c) == y.board.count_at(c)
+                }));
+            }
+            parts[3] = parts[3].min(t.elapsed().as_nanos() / 64);
+        }
+        println!("PROBE same_position {best} ns (reference {reference}); used {} players {} scalars {} squares {}", parts[0], parts[1], parts[2], parts[3]);
+    }
 
     thread_local! {
         static STEPS_LEFT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -2198,9 +2441,17 @@ mod tests {
         }
         match r.below(12) {
             0..=6 => Action { kind: act::MOVE, a: 0, b: 0, path: Path::from_slice(&[step(r, at)]).unwrap() },
+            // A route of two to seven squares (F15 round 3: `plain_route`), mostly a walk from
+            // square to neighbouring square.
             7 => {
-                let first = step(r, at);
-                Action { kind: act::MOVE, a: 0, b: 0, path: Path::from_slice(&[first, step(r, first)]).unwrap() }
+                let mut squares = [Coord::NONE; 7];
+                let mut c = at;
+                let n = 2 + r.below(6) as usize;
+                for s in squares.iter_mut().take(n) {
+                    c = step(r, c);
+                    *s = c;
+                }
+                Action { kind: act::MOVE, a: 0, b: 0, path: Path::from_slice(&squares[..n]).unwrap() }
             }
             8 => Action { kind: act::MOVE, a: 0, b: 0, path: Path::from_slice(&[Coord::new(r.below(26) as i8, r.below(15) as i8)]).unwrap() },
             9 | 10 => Action::new(act::END_PLAYER_ACTION, 0, 0),
@@ -2235,6 +2486,9 @@ mod tests {
         let mut turn_ends = 0u32;
         // Squares with a dodge roll: all, with a negatrait roll before it, at InitSelecting.
         let mut dodges = [0u32; 3];
+        // Routes of several squares the fast path made: [stopped at a dodge dialog, whole], and
+        // their squares.
+        let (mut routes, mut route_squares) = ([0u32; 2], 0u32);
         for i in 0..120_000u32 {
             let pos = position(&mut r);
             let a = command(&mut r, &pos);
@@ -2296,6 +2550,13 @@ mod tests {
                     // with Bone Head or Take Root still open, who has it marked afterwards.
                     // Or for the dodge roll of a square left in an opposing tackle zone (the
                     // mover is then marked as dodging), or for both.
+                    // A route of several squares (`plain_route`): the machine's verdict above is
+                    // the whole check (its dodges and rolls are per square).
+                    if a.kind == act::MOVE && a.path.len() > 1 {
+                        routes[(c.path.is_empty()) as usize] += 1;
+                        route_squares += (a.path.len() - c.path.len()) as u32;
+                        continue;
+                    }
                     let dodged = a.kind == act::MOVE && c.pos.acting.flag(ap::DODGING);
                     if a.kind == act::MOVE {
                         assert_eq!(dodged, find_tacklezones(&ctx0.pos, ctx0.pos.acting.slot) != 0, "case {i}: a dodge without a tackle zone, or none in one");
@@ -2391,6 +2652,8 @@ mod tests {
         );
         assert!(dodges[0] > 60 && dodges[1] > 3 && dodges[2] > 25, "{dodges:?}");
         assert!(misses[Miss::DodgeFailed as usize] > 50 && misses[Miss::DodgeNeighbour as usize] > 20, "{misses:?}");
+        println!("FASTPATH random routes of several squares [to a dodge dialog, whole]: {routes:?}, {route_squares} squares");
+        assert!(routes[1] > 100 && route_squares > 300, "{routes:?} {route_squares}");
     }
 
     /// The failed dodge of a plain square with its re-roll dialog: random movers next to an
@@ -2420,6 +2683,9 @@ mod tests {
         // dodge, with nothing to re-roll with.
         let mut left = [0u32; 4];
         let mut answers = [0u32; 2];
+        // Dialogs with squares of a route still in the path: [made by the fast path (none: the
+        // stack under MoveDodge counts the squares left), routes left to the machine].
+        let mut route_prompts = [0u32; 2];
         for i in 0..300_000u32 {
             let mut pos = position(&mut r);
             let slot = pos.acting.slot;
@@ -2460,7 +2726,14 @@ mod tests {
                 }
             }
             pos.players[slot as usize].stats[stat::AG] = 2 + r.below(4) as i8;
-            let a = Action { kind: act::MOVE, a: 0, b: 0, path: Path::from_slice(&[step(&mut r, at)]).unwrap() };
+            // One in three a route (`plain_route`): the dodge is the first square's, the squares
+            // after it stay in the path at the dialog.
+            let mut squares = [step(&mut r, at); 4];
+            let len = if r.below(3) == 0 { 2 + r.below(3) as usize } else { 1 };
+            for k in 1..len {
+                squares[k] = step(&mut r, squares[k - 1]);
+            }
+            let a = Action { kind: act::MOVE, a: 0, b: 0, path: Path::from_slice(&squares[..len]).unwrap() };
             let at_select = r.below(2) == 0;
             let (cur, rest) = if at_select { (w.select_cur, w.select_rest) } else { (w.move_cur, w.move_rest) };
             let m0: Machine<Action> = Machine::at_decision(rest, cur);
@@ -2474,6 +2747,7 @@ mod tests {
                 Err(why) => {
                     assert!(same_machine(&m, &m0) && same_position(&c.pos, &ctx0.pos) && c.path == ctx0.path, "case {i}: changed and gave up");
                     assert!(c.dice == ctx0.dice, "case {i}: rolled and gave up");
+                    route_prompts[1] += (why == Miss::PathLength && a.path.len() > 1) as u32;
                     if why == Miss::DodgeFailed {
                         // Every failed dodge whose dialog is raised without more ado is taken.
                         left[0] += 1;
@@ -2506,6 +2780,7 @@ mod tests {
                         continue;
                     }
                     prompts[at_select as usize] += 1;
+                    route_prompts[0] += !c.path.is_empty() as u32;
                     let roll = e.p[move_dodge::ROLL] as usize;
                     assert!((1..=5).contains(&roll), "case {i}: a failed {roll}");
                     by_roll[roll] += 1;
@@ -2542,6 +2817,8 @@ mod tests {
         assert!(after_negatrait > 5 && carried > 30 && mascot > 10 && edge > 30 && stood > 10, "{after_negatrait} {carried} {mascot} {edge} {stood}");
         assert!(answers.iter().all(|k| *k > 100), "{answers:?}");
         assert!(left.iter().all(|k| *k > 50), "{left:?}");
+        println!("FASTPATH failed dodges: routes [with a dialog by the fast path, left to the machine]: {route_prompts:?}");
+        assert!(route_prompts[0] == 0 && route_prompts[1] > 30, "{route_prompts:?}");
     }
 
     /// The end of a blitzer's action after his block ([`plain_end`] with the action BLITZ):
@@ -2989,6 +3266,24 @@ mod tests {
             }
             if r.below(2) == 0 {
                 pos.g.last_defender = other;
+            }
+            if r.below(10) == 0 {
+                // A Pick-me-up player of the team not playing next to a prone team-mate:
+                // PickMeUp has someone to ask for (`pick_me_up::eligible`), the turn end is the
+                // machine's.
+                let base = if pos.g.home_playing { TEAM_SLOTS } else { 0 };
+                let picker = (base + r.below(TEAM_SLOTS as u64) as usize) as Slot;
+                let mate = (base + (picker as usize - base + 1) % TEAM_SLOTS) as Slot;
+                if picker != slot && mate != slot {
+                    let c = Coord::new(1 + r.below(24) as i8, 1 + r.below(13) as i8);
+                    pos.board.set_coord(picker, c);
+                    pos.board.set_state(picker, PState(STANDING));
+                    pos.board.set_coord(mate, Coord::new(c.x + 1, c.y));
+                    pos.board.set_state(mate, PState(PRONE));
+                    let mut skills = SkillSet::EMPTY;
+                    skills.insert(SkillId::PickMeUp);
+                    pos.players[picker as usize] = crate::state::PlayerData::new([1, 3, 3, 4, 9], skills, crate::props::PropSet::EMPTY);
+                }
             }
             let shape = r.below(END_SHAPES as u64) as usize;
             let (mut cur, mut rest) = (w.end_cur, w.ends[shape]);

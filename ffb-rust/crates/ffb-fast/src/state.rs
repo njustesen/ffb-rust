@@ -49,6 +49,145 @@ impl SkillSet {
     }
 }
 
+/// The skills a player's used set can hold, by bit (F15 round 3): first the skills whose
+/// usage type is not `REGULAR` (`props::SKILLS_USAGE_REGULAR`; the steps keep a regular skill
+/// in the activation's set), then the regular skills the engines mark used by name, then
+/// regular skills the engines mark through a property or a choice. 127 entries; bit 127 is
+/// [`UsedSet::OVERFLOW`].
+pub const USED_ORDER: [SkillId; 127] = {
+    use SkillId::*;
+    [
+        SureFeet, Swoop, BrutalBlock, BurstOfSpeed, ConsummateProfessional, DwarfenScourge,
+        ExcuseMeAreYouAZoat, FrenziedRush, GhostlyFlames, Incorporeal, LordOfChaos, MasterAssassin,
+        MesmerizingDance, PumpUpTheCrowd, PutridRegurgitation, TheBallista, ThenIStartedBlastin,
+        WhirlingDervish, WisdomOfTheWhiteDwarf, Yoink, BalefulHex, LookIntoMyEyes, Slayer,
+        ToxinConnoisseur, Dodge, Leader, LoneFouler, Pro, BlastinSolvesEverything, DwarvenScourge,
+        KrumpAndSmash, MesmerisingDance, SlashingNails, WoodlandFury, AllYouCanEat, BeerBarrelBash,
+        BlackInk, BoundingLeap, CatchOfTheDay, CrushingBlow, FuriousOutburst, FuryOfTheBloodGod,
+        GoredByTheBull, HalflingLuck, IllCarryYou, Indomitable, Kaboom, KickEmWhileTheyReDown,
+        MaximumCarnage, OldPro, PrimalSavagery, QuickBite, RaidingParty, Ram, SavageBlow,
+        SavageMauling, ShotToNothing, StarOfTheShow, StrongPassingGame, SwiftAsTheBreeze, TastyMorsel,
+        TheFlashingBlade, ThinkingMansTroll, Treacherous, ViciousVines, WatchOut, DwarfenGrit, Block,
+        Catch, Dauntless, Horns, JumpUp, Pass, Sprint, SureHands, AnimalSavagery, Animosity,
+        Bombardier, BoneHead, Brawler, BreakTackle, BreatheFire, Chainsaw, HitAndRun, HypnoticGaze,
+        Leap, PilingOn, ProjectileVomit, ReallyStupid, Stab, BlastIt, TwoForOne, IronHardSkin,
+        SafePass, UnchannelledFury, AlwaysHungry, BloodLust, Frenzy, TakeRoot, WildAnimal, Bullseye,
+        Hatred, Juggernaut, Kick, Punt, BlindRage, IllBeBack, UnstoppableMomentum, SquigRage,
+        SteadyFooting, Fumblerooskie, Fumblerooski, PickMeUp, Shadowing, DivingTackle, SideStep,
+        Sidestep, Trickster, Grab, SneakyGit, QuickFoul, PutTheBootIn, Taunt, GiveAndGo,
+        ViolentInnovator, MultipleBlock, PileDriver,
+    ]
+};
+
+/// By `SkillId` number its bit in a [`UsedSet`]; [`NO_USED_BIT`] for a skill of none.
+pub const USED_BIT: [u8; SkillId::COUNT] = {
+    let mut t = [NO_USED_BIT; SkillId::COUNT];
+    let mut i = 0;
+    while i < USED_ORDER.len() {
+        assert!(t[USED_ORDER[i] as usize] == NO_USED_BIT, "a skill twice in USED_ORDER");
+        t[USED_ORDER[i] as usize] = i as u8;
+        i += 1;
+    }
+    t
+};
+
+/// [`USED_BIT`] of a skill no used set holds.
+pub const NO_USED_BIT: u8 = 0xFF;
+
+/// `Player.used_skills` of one player, in 16 bytes (F15 round 3: a [`SkillSet`] per slot was
+/// 2,048 of the position's bytes). Bit [`USED_BIT`]`[s]` for skill `s`. A skill without a bit
+/// is not expected to be marked used: marking one sets [`UsedSet::OVERFLOW`] (and fails a
+/// debug build), and the bridge refuses to convert an engine set holding one.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub struct UsedSet(pub [u64; 2]);
+
+impl UsedSet {
+    pub const EMPTY: UsedSet = UsedSet([0; 2]);
+    /// Bit 127: a skill without a bit was marked used.
+    pub const OVERFLOW: u32 = 127;
+
+    #[inline]
+    pub const fn has(&self, s: SkillId) -> bool {
+        let b = USED_BIT[s as usize] as usize;
+        b != NO_USED_BIT as usize && self.0[b >> 6] >> (b & 63) & 1 == 1
+    }
+
+    #[inline]
+    pub fn insert(&mut self, s: SkillId) {
+        let mut b = USED_BIT[s as usize] as u32;
+        if b == NO_USED_BIT as u32 {
+            debug_assert!(false, "{s:?} has no used-set bit (state::USED_ORDER)");
+            b = Self::OVERFLOW;
+        }
+        self.0[(b >> 6) as usize] |= 1 << (b & 63);
+    }
+
+    #[inline]
+    pub fn remove(&mut self, s: SkillId) {
+        let b = USED_BIT[s as usize] as usize;
+        if b != NO_USED_BIT as usize {
+            self.0[b >> 6] &= !(1 << (b & 63));
+        }
+    }
+
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.0[0] | self.0[1] == 0
+    }
+
+    /// The set holding the skills of `s` that have a bit (the others are dropped).
+    pub const fn of_lossy(s: &SkillSet) -> UsedSet {
+        let mut u = UsedSet::EMPTY;
+        let mut i = 0;
+        while i < USED_ORDER.len() {
+            if s.has(USED_ORDER[i]) {
+                u.0[i >> 6] |= 1 << (i & 63);
+            }
+            i += 1;
+        }
+        u
+    }
+
+    /// The same skills as `s`; `None` when `s` holds a skill without a bit.
+    pub fn of(s: &SkillSet) -> Option<UsedSet> {
+        let u = UsedSet::of_lossy(s);
+        (u.to_set() == *s).then_some(u)
+    }
+
+    /// The skills as a [`SkillSet`] (without [`UsedSet::OVERFLOW`]).
+    pub fn to_set(&self) -> SkillSet {
+        let mut s = SkillSet::EMPTY;
+        for (i, k) in USED_ORDER.iter().enumerate() {
+            if self.0[i >> 6] >> (i & 63) & 1 == 1 {
+                s.insert(*k);
+            }
+        }
+        s
+    }
+
+    /// `self` without the skills of `mask` (`mask` built by [`UsedSet::of_lossy`]).
+    #[inline]
+    pub fn remove_all(&mut self, mask: &UsedSet) {
+        self.0[0] &= !mask.0[0];
+        self.0[1] &= !mask.0[1];
+    }
+}
+
+impl std::fmt::Debug for UsedSet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut l = f.debug_set();
+        for (i, k) in USED_ORDER.iter().enumerate() {
+            if self.0[i >> 6] >> (i & 63) & 1 == 1 {
+                l.entry(k);
+            }
+        }
+        if self.0[1] >> 63 & 1 == 1 {
+            l.entry(&"OVERFLOW");
+        }
+        l.finish()
+    }
+}
+
 /// `TurnData` flags, one bit each.
 pub mod td {
     pub const FIRST_TURN_AFTER_KICKOFF: u16 = 1 << 0;
@@ -518,7 +657,7 @@ impl PlayerData {
     /// `Player::has_unused_skill_property`: an unused skill with the property, or a temporary
     /// property grant. `used` is the player's own used skills (`Position::used` of his slot);
     /// [`Position::has_unused_prop`] asks by slot.
-    pub fn has_unused_prop(&self, used: &SkillSet, p: Prop) -> bool {
+    pub fn has_unused_prop(&self, used: &UsedSet, p: Prop) -> bool {
         if self.temp_props.has(p) {
             return true;
         }
@@ -1355,7 +1494,7 @@ pub struct Position {
     /// (`players.rs`). Read as an array: `pos.players[slot]`.
     pub players: Players,
     /// `Player.used_skills`, by slot.
-    pub used: [SkillSet; crate::board::SLOTS],
+    pub used: [UsedSet; crate::board::SLOTS],
     pub move_squares: MoveSquares,
     /// `StepPassBlock`'s saved states while its window runs.
     pub pass_block: PassBlockSave,
@@ -1495,7 +1634,7 @@ impl Position {
             turn: [TurnData::BLANK; 2],
             board: Board::new(id_rank),
             players: Players::blank(),
-            used: [SkillSet::EMPTY; crate::board::SLOTS],
+            used: [UsedSet::EMPTY; crate::board::SLOTS],
             move_squares: MoveSquares::EMPTY,
             pass_block: PassBlockSave::EMPTY,
         }
@@ -1633,6 +1772,59 @@ mod tests {
         assert!(!s.intersects(&o));
         s.remove(first);
         assert!(s.is_empty());
+    }
+
+    /// F15 round 3: every skill whose usage type is not `REGULAR` has a used-set bit; a used set
+    /// holds what a skill set holds, skill for skill, and refuses a skill without a bit.
+    #[test]
+    fn a_used_set_holds_the_markable_skills_as_a_skill_set_does() {
+        let regular = SkillSet(crate::props::SKILLS_USAGE_REGULAR);
+        for s in SkillId::ALL {
+            if !regular.has(s) {
+                assert_ne!(USED_BIT[s as usize], NO_USED_BIT, "{s:?}");
+            }
+        }
+        let mut r = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = || {
+            r ^= r << 13;
+            r ^= r >> 7;
+            r ^= r << 17;
+            r
+        };
+        for _ in 0..20_000 {
+            let mut set = SkillSet::EMPTY;
+            let mut used = UsedSet::EMPTY;
+            for _ in 0..next() % 6 {
+                let k = USED_ORDER[(next() % USED_ORDER.len() as u64) as usize];
+                set.insert(k);
+                used.insert(k);
+            }
+            if next() % 3 == 0 {
+                let k = USED_ORDER[(next() % USED_ORDER.len() as u64) as usize];
+                set.remove(k);
+                used.remove(k);
+            }
+            assert_eq!(UsedSet::of(&set), Some(used));
+            assert_eq!(used.to_set(), set);
+            assert_eq!(used.is_empty(), set.is_empty());
+            for s in SkillId::ALL {
+                assert_eq!(used.has(s), set.has(s), "{s:?}");
+            }
+        }
+        let mut unmarkable = SkillSet::EMPTY;
+        unmarkable.insert(SkillId::Guard);
+        assert_eq!(USED_BIT[SkillId::Guard as usize], NO_USED_BIT);
+        assert_eq!(UsedSet::of(&unmarkable), None);
+        assert!(!UsedSet([!0, !0]).has(SkillId::Guard));
+    }
+
+    /// The copy size of a position (F15): the used sets are 16 bytes a slot; the rest of the
+    /// position, its player table apart (a test build holds the table in the position), is
+    /// 3,496 bytes with the two references (16 bytes) the release build holds.
+    #[test]
+    fn a_position_is_3496_bytes() {
+        assert_eq!(std::mem::size_of::<UsedSet>(), 16);
+        assert_eq!(std::mem::size_of::<Position>() - std::mem::size_of::<Players>() + 16, 3_496);
     }
 
     #[test]

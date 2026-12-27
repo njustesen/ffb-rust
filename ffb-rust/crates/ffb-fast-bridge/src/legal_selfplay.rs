@@ -172,15 +172,68 @@ struct KindCost {
     legal_ns: u128,
     copy_ns: u128,
     apply_ns: u128,
+    /// `Game::hash` of the decision's game (timed apart, before the copy).
+    hash_ns: u128,
+    /// The same apply hot, as `--speed` times it: the fastest of four batches of eight forks
+    /// applied on the same dice, less the fastest batch of the forks alone.
+    apply_hot_ns: u128,
+    /// The squares of the action's path (a move code names its whole route).
+    squares: u64,
+    /// With an acting player on the pitch: one route search of his (`Routes::search` through
+    /// the ball, hot: the fastest of four batches of four), its cells and layers, and the move
+    /// squares the step computes (`moves::update_move_squares` on a copy of the position, hot).
+    searches: u64,
+    route_ns: u128,
+    cells: u64,
+    layers: u64,
+    move_squares_ns: u128,
+    /// One `legal::trial` of the picked command on the decision's game, hot (what `legal()`
+    /// pays per tried code), and the comparison a refused trial ends with on two equal games
+    /// (`fastpath::same_machine` and `same_position`, the longest it takes), hot.
+    trial_ns: u128,
+    cmp_ns: u128,
+    /// `legal()` again on the same game, hot: the fastest of four.
+    legal_hot_ns: u128,
+    /// One more `legal()` with the trials counted and timed (round 4): refused trials,
+    /// accepted trials that drew a die, the ticks inside the trials and in the whole call.
+    refused: u64,
+    rolled: u64,
+    trial_ticks: u128,
+    legal_ticks: u128,
 }
 
-fn kinds_game(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed: u64, max: u32, pick: Pick, b: &mut Bufs, out: &mut BTreeMap<String, KindCost>) {
+/// The time stamp counter's ticks per ns, measured once against `Instant`.
+fn ticks_per_ns() -> f64 {
+    static TPN: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *TPN.get_or_init(|| {
+        let t = Instant::now();
+        let k = tsc();
+        while t.elapsed().as_millis() < 20 {}
+        (tsc() - k) as f64 / t.elapsed().as_nanos() as f64
+    })
+}
+
+fn tsc() -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        unsafe { core::arch::x86_64::_rdtsc() }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        0
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn kinds_game(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed: u64, max: u32, pick: Pick, by_action: bool, b: &mut Bufs, out: &mut BTreeMap<String, KindCost>) {
     use ffb_fast::dice::SeededDice;
     use ffb_fast::game::Status as GameStatus;
     use ffb_fast::legal::selfplay::{pick_at, Rng};
     use ffb_fast::legal::Status;
     let Ok((mut g, _)) = ffb_fast_start::start_game(home, away, options, seed) else { return };
     let mut copy = g.clone();
+    let mut hot = g.clone();
+    let mut routes = Box::new(ffb_fast::legal::Routes::new());
     let mut rng = Rng(seed ^ 0x5e1f_91a7);
     for _ in 0..max {
         let step = match g.status() {
@@ -203,20 +256,125 @@ fn kinds_game(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed: 
         if step == StepId::InitSelecting {
             key.push_str(if g.pos().acting.slot == ffb_fast::board::NO_SLOT { " (select)" } else { " (declared)" });
         }
+        if by_action && matches!(step, StepId::InitSelecting | StepId::InitMoving) {
+            key.push_str(&format!(" act {}", action.kind));
+            let n = action.path.len();
+            if n > 0 {
+                key.push_str(match n {
+                    1 => " 1 sq",
+                    2..=3 => " 2-3 sq",
+                    _ => " 4+ sq",
+                });
+            }
+        }
+        // The hash of the decision's game, hot: the fastest of four batches of sixteen (the
+        // clock's own cost is about that of one hash; a loaded machine preempts some batches).
+        let mut hash_ns = u128::MAX;
+        for _ in 0..4 {
+            let th = Instant::now();
+            for _ in 0..16 {
+                std::hint::black_box(std::hint::black_box(&g).hash());
+            }
+            hash_ns = hash_ns.min(th.elapsed().as_nanos() / 16);
+        }
+        // The acting player's route search and move squares, hot.
+        let acting = g.pos().acting.slot;
+        let searched = acting != ffb_fast::board::NO_SLOT && g.pos().board.coord(acting).is_on_pitch() && g.pos().board.state(acting).is_some();
+        let (mut route_ns, mut ms_ns) = (u128::MAX, u128::MAX);
+        if searched {
+            routes.through_ball = true;
+            for _ in 0..4 {
+                let t = Instant::now();
+                for _ in 0..4 {
+                    routes.search(std::hint::black_box(g.pos()));
+                }
+                route_ns = route_ns.min(t.elapsed().as_nanos() / 4);
+                let t = Instant::now();
+                for _ in 0..4 {
+                    let mut squares = *std::hint::black_box(g.pos());
+                    let _ = std::hint::black_box(ffb_fast::moves::update_move_squares(&mut squares, false));
+                }
+                ms_ns = ms_ns.min(t.elapsed().as_nanos() / 4);
+            }
+        }
         let t1 = Instant::now();
         copy.copy_from(std::hint::black_box(&g));
         let copy_ns = t1.elapsed().as_nanos();
+        // A trial of the picked command, and the comparison of two equal games, hot. The
+        // list again, hot (the fastest of four).
+        let (mut trial_ns, mut cmp_ns, mut legal_hot_ns) = (u128::MAX, u128::MAX, u128::MAX);
+        for _ in 0..4 {
+            let t = Instant::now();
+            std::hint::black_box(g.legal(&mut b.buf, &mut b.s));
+            legal_hot_ns = legal_hot_ns.min(t.elapsed().as_nanos());
+            let t = Instant::now();
+            for _ in 0..4 {
+                std::hint::black_box(ffb_fast::legal::trial(g.machine(), g.ctx(), std::hint::black_box(action), &mut b.s));
+            }
+            trial_ns = trial_ns.min(t.elapsed().as_nanos() / 4);
+            let t = Instant::now();
+            for _ in 0..4 {
+                let same = ffb_fast::fastpath::same_machine(std::hint::black_box(copy.machine()), g.machine())
+                    && ffb_fast::fastpath::same_position(std::hint::black_box(copy.pos()), g.pos());
+                std::hint::black_box(same);
+            }
+            cmp_ns = cmp_ns.min(t.elapsed().as_nanos() / 4);
+        }
+        // The trials of one more list, counted and timed.
+        b.s.refused = 0;
+        b.s.rolled = 0;
+        b.s.trial_ticks = 0;
+        b.s.time_trials = true;
+        let k0 = tsc();
+        std::hint::black_box(g.legal(&mut b.buf, &mut b.s));
+        let legal_ticks = tsc() - k0;
+        b.s.time_trials = false;
         *g.dice_mut() = SeededDice::new(dice_seed);
         let t2 = Instant::now();
         g.apply(action, &mut b.fx);
         let apply_ns = t2.elapsed().as_nanos();
+        // The same apply hot, forked from the decision's game (`copy`) as a search does.
+        let (mut best, mut fork_only) = (u128::MAX, u128::MAX);
+        for _ in 0..4 {
+            let t = Instant::now();
+            for _ in 0..8 {
+                hot.copy_from(std::hint::black_box(&copy));
+                *hot.dice_mut() = SeededDice::new(dice_seed);
+                std::hint::black_box(hot.apply(std::hint::black_box(action), &mut b.fx));
+            }
+            best = best.min(t.elapsed().as_nanos() / 8);
+            let t = Instant::now();
+            for _ in 0..8 {
+                hot.copy_from(std::hint::black_box(&copy));
+                *hot.dice_mut() = SeededDice::new(dice_seed);
+                std::hint::black_box(&hot);
+            }
+            fork_only = fork_only.min(t.elapsed().as_nanos() / 8);
+        }
         let e = out.entry(key).or_default();
+        e.apply_hot_ns += best.saturating_sub(fork_only);
+        e.trial_ns += trial_ns;
+        e.cmp_ns += cmp_ns;
+        e.legal_hot_ns += legal_hot_ns;
+        e.refused += b.s.refused;
+        e.rolled += b.s.rolled;
+        e.trial_ticks += b.s.trial_ticks as u128;
+        e.legal_ticks += legal_ticks as u128;
+        if searched {
+            e.searches += 1;
+            e.route_ns += route_ns;
+            e.cells += routes.len() as u64;
+            e.layers += routes.layers as u64;
+            e.move_squares_ns += ms_ns;
+        }
+        e.squares += action.path.len() as u64;
         e.decisions += 1;
         e.codes += b.buf.n as u64;
         e.trials += b.buf.trials as u64;
         e.legal_ns += legal_ns;
         e.copy_ns += copy_ns;
         e.apply_ns += apply_ns;
+        e.hash_ns += hash_ns;
     }
 }
 
@@ -229,14 +387,32 @@ fn kinds_report(all: &BTreeMap<String, KindCost>) -> String {
         total.legal_ns += v.legal_ns;
         total.copy_ns += v.copy_ns;
         total.apply_ns += v.apply_ns;
+        total.hash_ns += v.hash_ns;
+        total.apply_hot_ns += v.apply_hot_ns;
+        total.squares += v.squares;
+        total.searches += v.searches;
+        total.route_ns += v.route_ns;
+        total.cells += v.cells;
+        total.layers += v.layers;
+        total.move_squares_ns += v.move_squares_ns;
+        total.trial_ns += v.trial_ns;
+        total.cmp_ns += v.cmp_ns;
+        total.legal_hot_ns += v.legal_hot_ns;
+        total.refused += v.refused;
+        total.rolled += v.rolled;
+        total.trial_ticks += v.trial_ticks;
+        total.legal_ticks += v.legal_ticks;
     }
+    let tpn = ticks_per_ns();
     let mut rows: Vec<(&String, &KindCost)> = all.iter().collect();
     rows.sort_by(|a, b| b.1.legal_ns.cmp(&a.1.legal_ns));
-    let mut s = String::from("KINDS step\tdecisions\tshare%\tavg_n\tavg_trials\tlegal_ns\ttime_share%\tcopy_ns\tapply_ns\n");
+    let mut s = String::from(
+        "KINDS step\tdecisions\tshare%\tavg_n\tavg_trials\tlegal_ns\ttime_share%\tcopy_ns\tapply_ns\thash_ns\tapply_hot_ns\tapply_hot_share%\tsquares\tsearch%\troute_ns\tcells\tlayers\tmove_sq_ns\ttrial_ns\tcmp_ns\tlegal_hot_ns\tlegal_hot_share%\trefused\trolled\tns_per_trial\ttrial_time%\n",
+    );
     let d = |x: u128, n: u64| x as f64 / n.max(1) as f64;
     for (k, v) in rows.iter().chain(std::iter::once(&(&"TOTAL".to_string(), &total))) {
         s.push_str(&format!(
-            "KINDS {k}\t{}\t{:.1}\t{:.1}\t{:.1}\t{:.0}\t{:.1}\t{:.0}\t{:.0}\n",
+            "KINDS {k}\t{}\t{:.1}\t{:.1}\t{:.1}\t{:.0}\t{:.1}\t{:.0}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.1}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.0}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.1}\t{:.1}\t{:.0}\t{:.1}\n",
             v.decisions,
             v.decisions as f64 * 100.0 / total.decisions.max(1) as f64,
             d(v.codes as u128, v.decisions),
@@ -245,6 +421,23 @@ fn kinds_report(all: &BTreeMap<String, KindCost>) -> String {
             v.legal_ns as f64 * 100.0 / total.legal_ns.max(1) as f64,
             d(v.copy_ns, v.decisions),
             d(v.apply_ns, v.decisions),
+            d(v.hash_ns, v.decisions),
+            d(v.apply_hot_ns, v.decisions),
+            v.apply_hot_ns as f64 * 100.0 / total.apply_hot_ns.max(1) as f64,
+            d(v.squares as u128, v.decisions),
+            v.searches as f64 * 100.0 / v.decisions.max(1) as f64,
+            d(v.route_ns, v.searches),
+            d(v.cells as u128, v.searches),
+            d(v.layers as u128, v.searches),
+            d(v.move_squares_ns, v.searches),
+            d(v.trial_ns, v.decisions),
+            d(v.cmp_ns, v.decisions),
+            d(v.legal_hot_ns, v.decisions),
+            v.legal_hot_ns as f64 * 100.0 / total.legal_hot_ns.max(1) as f64,
+            d(v.refused as u128, v.decisions),
+            d(v.rolled as u128, v.decisions),
+            v.trial_ticks as f64 / tpn / v.trials.max(1) as f64,
+            v.trial_ticks as f64 * 100.0 / v.legal_ticks.max(1) as f64,
         ));
     }
     s
@@ -261,6 +454,8 @@ pub fn selfplay_bench(args: &[String]) {
         ("lineman:lineman".to_string(), (1u64, 20u64), 1usize, 20_000u32, Pick::Guided, 1u32);
     let mut out_dir = None::<String>;
     let mut kinds = 0u32;
+    let mut by_action = false;
+    let mut scaling: Vec<usize> = Vec::new();
     let mut i = 0;
     while i < args.len() {
         let v = args.get(i + 1).cloned().unwrap_or_default();
@@ -274,6 +469,16 @@ pub fn selfplay_bench(args: &[String]) {
             "--max" => max = v.parse().expect("--max N"),
             "--reps" => reps = v.parse().expect("--reps N"),
             "--kinds" => kinds = v.parse().expect("--kinds N"),
+            // `--kinds` rows split by the command's kind and route length at InitSelecting and
+            // InitMoving (a flag: no value).
+            "--kinds-by-action" => {
+                by_action = true;
+                i += 1;
+                continue;
+            }
+            // F15.7: games/s at each thread count (`1,2,4,8`): every thread plays the whole job
+            // list `--reps` times, no check, all threads at once.
+            "--scaling" => scaling = v.split(',').map(|t| t.parse().expect("--scaling N,N,..")).collect(),
             "--out" => out_dir = Some(v),
             "--pick" => {
                 pick = match v.as_str() {
@@ -393,13 +598,55 @@ pub fn selfplay_bench(args: &[String]) {
             s * 1e9 / decisions.max(1) as f64
         ));
     }
+    // Pass 2b (`--scaling N,N,..`): the same loop on N threads at once; decisions per second.
+    let mut base_rate = 0f64;
+    for &n in &scaling {
+        let t0 = Instant::now();
+        let counts: Vec<(u64, u64)> = std::thread::scope(|s| {
+            let hs: Vec<_> = (0..n.max(1))
+                .map(|_| {
+                    std::thread::Builder::new()
+                        .stack_size(64 << 20)
+                        .spawn_scoped(s, || {
+                            let mut b = Bufs::new();
+                            let (mut d, mut g) = (0u64, 0u64);
+                            for _ in 0..reps.max(1) {
+                                for (h, a, o, seed, _) in &jobs {
+                                    if let Ok(p) = play(h, a, &pairs(o), *seed, max, pick, false, &mut b) {
+                                        d += p.decisions as u64;
+                                        g += 1;
+                                    }
+                                }
+                            }
+                            (d, g)
+                        })
+                        .expect("spawn")
+                })
+                .collect();
+            hs.into_iter().map(|h| h.join().expect("a worker died")).collect()
+        });
+        let s = t0.elapsed().as_secs_f64();
+        let d: u64 = counts.iter().map(|c| c.0).sum();
+        let g: u64 = counts.iter().map(|c| c.1).sum();
+        let rate = d as f64 / s;
+        if base_rate == 0.0 {
+            base_rate = rate / n.max(1) as f64;
+        }
+        report.push_str(&format!(
+            "SELFPLAY-SCALING threads={n} games={g} decisions={d} wall={s:.3}s games/s={:.1} decisions/s={:.0} per_thread={:.0} efficiency={:.2}\n",
+            g as f64 / s,
+            rate,
+            rate / n.max(1) as f64,
+            rate / n.max(1) as f64 / base_rate
+        ));
+    }
     // Pass 3 (`--kinds N`): one thread, N times, the cost per waiting step.
     if kinds > 0 && !jobs.is_empty() {
         let mut b = Bufs::new();
         let mut all: BTreeMap<String, KindCost> = BTreeMap::new();
         for _ in 0..kinds {
             for (h, a, o, seed, _) in &jobs {
-                kinds_game(h, a, &pairs(o), *seed, max, pick, &mut b, &mut all);
+                kinds_game(h, a, &pairs(o), *seed, max, pick, by_action, &mut b, &mut all);
             }
         }
         report.push_str(&kinds_report(&all));
@@ -482,6 +729,57 @@ mod tests {
                 eprintln!("  stack {:?} phase {} p {:?}", e.step, e.phase, e.p);
             }
         }
+    }
+
+    /// F15 (hash and fork): at every decision of random games on the legal lists a fork
+    /// (`Game::copy_from` into a game of an earlier decision) hashes as its source, and a fork
+    /// whose stack lost its fast-path mark (the same entries) hashes the same.
+    #[test]
+    fn a_fork_hashes_as_its_source_at_every_decision_of_random_games() {
+        use ffb_fast::game::Status as GameStatus;
+        use ffb_fast::legal::selfplay::{pick_at, Rng};
+        use ffb_fast::legal::Status;
+        let options = ffb_fast_start::data25::BASELINE_OPTIONS;
+        let mut b = Bufs::new();
+        let (mut checked, mut marked) = (0u64, 0u64);
+        let mut games = vec![(TeamSpec::lineman("home", "lineman"), TeamSpec::lineman("away", "lineman"))];
+        for (h, a) in [("human", "orc"), ("skaven", "lizardman"), ("undead", "chaos")] {
+            games.push((team(h, "home"), team(a, "away")));
+        }
+        for (home, away) in &games {
+            for seed in 1..=3u64 {
+                let Ok((mut g, _)) = ffb_fast_start::start_game(home, away, options, seed) else { continue };
+                let mut rng = Rng(seed ^ 0x5e1f_91a7);
+                let mut fork = g.clone();
+                for _ in 0..3_000 {
+                    let step = match g.status() {
+                        GameStatus::Decision(d) => d.step,
+                        _ => break,
+                    };
+                    let h = g.hash();
+                    fork.copy_from(&g);
+                    assert_eq!(fork.hash(), h, "seed {seed}: a fork hashes apart");
+                    if g.machine().stack.mark() != 0 {
+                        marked += 1;
+                        fork.parts_mut().0.stack.set_mark(0);
+                        assert_eq!(fork.hash(), h, "seed {seed}: an unmarked copy of a marked stack hashes apart");
+                    }
+                    checked += 1;
+                    let action = match g.legal(&mut b.buf, &mut b.s) {
+                        Status::Listed if b.buf.n > 0 => {
+                            let code = pick_at(b.buf.as_slice(), g.pos(), step, Pick::Guided, &mut rng);
+                            ffb_fast::legal::decode(code, &b.buf)
+                        }
+                        Status::Unsupported(StepId::BuyInducements) => ffb_fast::rules::Action::new(ffb_fast::rules::act::BUY_NOTHING, 0, 0),
+                        _ => break,
+                    };
+                    *g.dice_mut() = ffb_fast::dice::SeededDice::new(rng.next());
+                    g.apply(action, &mut b.fx);
+                }
+            }
+        }
+        eprintln!("hash checks {checked}, of them at a marked stack {marked}");
+        assert!(checked > 2_000 && marked > 150, "checked {checked} marked {marked}");
     }
 
     /// Whole games from the standalone start on the legal lists alone: lineman v lineman and a

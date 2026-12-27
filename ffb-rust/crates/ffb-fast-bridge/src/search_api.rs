@@ -123,7 +123,7 @@ mod tests {
             // The used skills of a slot that holds no player (no square, no state).
             for s in 0..SLOTS {
                 if p.board.coord(s as Slot).is_none() && p.board.state(s as Slot).is_none() {
-                    q.used[s] = ffb_fast::state::SkillSet::EMPTY;
+                    q.used[s] = ffb_fast::state::UsedSet::EMPTY;
                 }
             }
             q.board = *board;

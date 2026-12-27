@@ -439,9 +439,10 @@ fn board(h: &mut H, pos: &Position) {
         h.w(coord(c) | ostate(st) << 16 | (slot as u64) << 56);
         // The player's used skills (`Position::used`), when he used any.
         let u = &pos.used[slot as usize];
-        if (u.0[0] | u.0[1] | u.0[2] | u.0[3]) != 0 {
+        if (u.0[0] | u.0[1]) != 0 {
             h.w(slot as u64 | 0x3C << 8);
-            skills(h, u);
+            h.w(u.0[0]);
+            h.w(u.0[1]);
         }
         let shared = if c.is_none() {
             false
@@ -744,7 +745,7 @@ mod tests {
             }),
             ("used skills", |g| g.pos.used[40].insert(SkillId::Block)),
             ("used skills of another player", |g| {
-                g.pos.used[3] = SkillSet::EMPTY;
+                g.pos.used[3] = crate::state::UsedSet::EMPTY;
                 g.pos.used[5].insert(SkillId::Dodge)
             }),
             ("move square order", |g| {

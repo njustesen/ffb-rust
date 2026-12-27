@@ -123,6 +123,27 @@ impl Board {
         &self.chomps[..self.n_chomps as usize]
     }
 
+    /// Every field the same, unused entries included (F15 round 3). Implies that every reader
+    /// answers the same; the converse need not hold (a slot without a state may keep an old
+    /// word), so a `false` says nothing. For the refused-trial comparison: its common case, two
+    /// boards copied from one another and not written, answered in one pass of word compares.
+    #[inline]
+    pub fn same_words(&self, o: &Board) -> bool {
+        self.has_state == o.has_state
+            && self.arrival_counter == o.arrival_counter
+            && self.busy == o.busy
+            && self.n_chomps == o.n_chomps
+            && self.coord == o.coord
+            && self.state == o.state
+            && self.arrival == o.arrival
+            && self.id_rank == o.id_rank
+            && self.top == o.top
+            && self.count == o.count
+            && self.tz == o.tz
+            && self.occ == o.occ
+            && self.chomps == o.chomps
+    }
+
     /// Some chomper holds `chompee`.
     pub fn is_held(&self, chompee: Slot) -> bool {
         self.chomps().iter().any(|&p| p as u8 == chompee)

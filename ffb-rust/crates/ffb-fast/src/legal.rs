@@ -118,14 +118,38 @@ impl Default for LegalBuf {
 /// The apply scratch of the verified lists.
 pub struct Scratch {
     fx: Fx,
+    /// The trial's machine: [`Machine::copy_from`] copies the live entries only (a whole
+    /// machine is mostly empty stack slots).
+    m2: Machine<Action>,
     /// Every list made by trial, the direct arms off: the test oracle the direct lists are
     /// checked against (`fast-bench --legal-oracle`).
     pub oracle: bool,
+    /// Counters over every trial since the caller last set them to 0 (round 4 measurement):
+    /// refused trials, and accepted trials whose apply drew a die (their outcome was known
+    /// once the die was drawn; only an unported branch could still turn them away).
+    pub refused: u64,
+    pub rolled: u64,
+    /// With `time_trials`, `trial_ticks` sums the time stamp counter over the trials.
+    pub time_trials: bool,
+    pub trial_ticks: u64,
 }
 
 impl Scratch {
     pub const fn new() -> Scratch {
-        Scratch { fx: Fx::new(), oracle: false }
+        Scratch { fx: Fx::new(), m2: Machine::new(), oracle: false, refused: 0, rolled: 0, time_trials: false, trial_ticks: 0 }
+    }
+}
+
+/// The time stamp counter (0 off x86_64): for [`Scratch::time_trials`].
+#[inline(always)]
+fn ticks() -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        unsafe { core::arch::x86_64::_rdtsc() }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        0
     }
 }
 
@@ -490,25 +514,121 @@ pub fn trial<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, a: Action, s: &
 /// other halt).
 #[inline]
 fn trial_and<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, a: Action, s: &mut Scratch, look: impl Fn(&Machine<Action>) -> bool) -> (Trial, bool) {
-    let mut m2 = *m;
+    if s.time_trials {
+        let t0 = ticks();
+        let r = trial_inner(m, ctx, a, s, look);
+        s.trial_ticks += ticks().wrapping_sub(t0);
+        return r;
+    }
+    trial_inner(m, ctx, a, s, look)
+}
+
+#[inline(always)]
+fn trial_inner<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, a: Action, s: &mut Scratch, look: impl Fn(&Machine<Action>) -> bool) -> (Trial, bool) {
+    let m2 = &mut s.m2;
+    m2.copy_from(m);
     let mut c2 = Ctx { pos: ctx.pos, dice: ctx.dice.clone(), path: ctx.path };
     match m2.apply::<Bb25<D>>(&mut c2, a, &mut s.fx) {
         Halt::Unported(_) | Halt::Overflow => (Trial::Unported, false),
         Halt::Decision => {
             // (The cheap tests first: a die rolled or the path changed answers at once.)
-            let t = if c2.dice.main_calls() == ctx.dice.main_calls()
-                && c2.path == ctx.path
-                && same_machine(&m2, m)
-                && same_position(&c2.pos, &ctx.pos)
-            {
+            let rolled = c2.dice.main_calls() != ctx.dice.main_calls();
+            let m2 = &s.m2;
+            let t = if !rolled && c2.path == ctx.path && same_machine(m2, m) && same_position(&c2.pos, &ctx.pos) {
+                s.refused += 1;
                 Trial::Refused
             } else {
+                s.rolled += rolled as u64;
                 Trial::Accepted
             };
-            (t, look(&m2))
+            (t, look(&s.m2))
         }
         Halt::Empty | Halt::Finished => (Trial::Accepted, false),
     }
+}
+
+/// The rule set of [`throw_snapshot`]: [`Bb25`] by the step machine alone (no shortcut, no
+/// tail), StepThrowTeamMate unported, so a run halts just before the throw starts (the halted
+/// step left as the current one, about to start).
+struct UpToThrow<D>(core::marker::PhantomData<D>);
+
+impl<D: Dice> crate::machine::Steps for UpToThrow<D> {
+    type Ctx = Ctx<D>;
+    type Action = Action;
+
+    fn ported(step: StepId) -> bool {
+        step != StepId::ThrowTeamMate && <Bb25<D> as crate::machine::Steps>::ported(step)
+    }
+    fn start(ctx: &mut Ctx<D>, e: &mut crate::stack::Entry, fx: &mut Fx) -> crate::machine::Flow {
+        <Bb25<D> as crate::machine::Steps>::start(ctx, e, fx)
+    }
+    fn command(ctx: &mut Ctx<D>, e: &mut crate::stack::Entry, a: &Action, fx: &mut Fx) -> crate::machine::Flow {
+        <Bb25<D> as crate::machine::Steps>::command(ctx, e, a, fx)
+    }
+    fn set_param(ctx: &mut Ctx<D>, e: &mut crate::stack::Entry, p: &crate::machine::Param) -> crate::machine::Recv {
+        <Bb25<D> as crate::machine::Steps>::set_param(ctx, e, p)
+    }
+    fn takes(step: StepId, key: crate::enums::ParamKey) -> bool {
+        <Bb25<D> as crate::machine::Steps>::takes(step, key)
+    }
+    fn on_push(ctx: &mut Ctx<D>, seq: &[crate::stack::Entry]) {
+        <Bb25<D> as crate::machine::Steps>::on_push(ctx, seq)
+    }
+    fn finished(ctx: &Ctx<D>) -> bool {
+        <Bb25<D> as crate::machine::Steps>::finished(ctx)
+    }
+}
+
+/// A team-mate throw's square in range, run up to the throw: the machine and context just
+/// before StepThrowTeamMate starts, when the run gets there without a halt and holds the square
+/// as the pass coordinate (the first thing that reads it, and only for its distance band). For
+/// every square of the band the run up to there is alike but for that coordinate.
+fn throw_snapshot<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, a: Action, c: Coord, s: &mut Scratch) -> Option<(Machine<Action>, Ctx<D>)> {
+    let mut m2 = Machine::new();
+    m2.copy_from(m);
+    let mut c2 = Ctx { pos: ctx.pos, dice: ctx.dice.clone(), path: ctx.path };
+    match m2.apply::<UpToThrow<D>>(&mut c2, a, &mut s.fx) {
+        Halt::Unported(StepId::ThrowTeamMate) if m2.current().is_some_and(|e| e.step == StepId::ThrowTeamMate) && c2.pos.g.pass_coordinate == c => {
+            Some((m2, c2))
+        }
+        _ => None,
+    }
+}
+
+/// [`trial`] of a team-mate throw to `c` from its band's [`throw_snapshot`]: the rest of the run
+/// with `c` as the pass coordinate, judged against the decision as a trial is; and whether it
+/// stopped with the throw not made ([`Lister::try_before_throw`]).
+fn trial_from_throw<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, snap: &(Machine<Action>, Ctx<D>), c: Coord, s: &mut Scratch) -> (Trial, bool) {
+    let t0 = if s.time_trials { ticks() } else { 0 };
+    let m2 = &mut s.m2;
+    m2.copy_from(&snap.0);
+    let mut c2 = Ctx { pos: snap.1.pos, dice: snap.1.dice.clone(), path: snap.1.path };
+    c2.pos.g.pass_coordinate = c;
+    let r = match m2.run_tailed::<Bb25<D>>(&mut c2, &mut s.fx) {
+        Halt::Unported(_) | Halt::Overflow => (Trial::Unported, false),
+        Halt::Decision => {
+            let rolled = c2.dice.main_calls() != ctx.dice.main_calls();
+            let t = if !rolled && c2.path == ctx.path && same_machine(&s.m2, m) && same_position(&c2.pos, &ctx.pos) {
+                s.refused += 1;
+                Trial::Refused
+            } else {
+                s.rolled += rolled as u64;
+                Trial::Accepted
+            };
+            (t, before_throw(&s.m2))
+        }
+        Halt::Empty | Halt::Finished => (Trial::Accepted, false),
+    };
+    if s.time_trials {
+        s.trial_ticks += ticks().wrapping_sub(t0);
+    }
+    r
+}
+
+/// A machine stopped with the team-mate throw not made: StepThrowTeamMate waits or is still on
+/// the stack.
+fn before_throw(m2: &Machine<Action>) -> bool {
+    m2.current().is_some_and(|e| e.step == StepId::ThrowTeamMate) || m2.stack.entries().iter().any(|e| e.step == StepId::ThrowTeamMate)
 }
 
 /// What [`Lister::put_subsets`] did.
@@ -678,6 +798,57 @@ impl<D: Dice + Clone> Lister<'_, D> {
         self.buf.n = kept;
     }
 
+    /// [`Lister::filter_from`] for the KICKOFF_CHOICE player sets of the regular (not Solid
+    /// Defence) turn mode. `apply_kickoff_result::command` reads a set only as: empty or not,
+    /// its `selected_word` (none: unported) and, for a Solid Defence, its size against
+    /// `allowed` (more: unported); every other effect of a set is the same for every set of its
+    /// class (the chosen players boxed, or the others' activation taken). So one trial per
+    /// class (empty, a valid non-empty set) stands for every set of that class
+    /// ([`Lister::put_alike`]: debug builds and the oracle try every set itself).
+    fn filter_kickoff_sets(&mut self, first: usize, elig: u32, allowed: i32, solid: bool) {
+        use crate::steps::kickoff::apply_kickoff_result::{chosen_bits, selected_word};
+        let mut kept = first;
+        let mut class: [Option<Trial>; 2] = [None, None];
+        for i in first..self.buf.n {
+            let c = self.buf.codes[i];
+            let a = decode(c, self.buf);
+            let chosen = chosen_bits(&self.ctx.pos, &a, elig);
+            let valid = selected_word(elig, chosen).is_some() && !(solid && chosen.count_ones() as i32 > allowed);
+            let t = if !valid {
+                self.skip(a);
+                self.buf.unported += 1;
+                continue;
+            } else {
+                let k = (chosen != 0) as usize;
+                match class[k] {
+                    Some(t) => {
+                        #[cfg(debug_assertions)]
+                        {
+                            let own = trial(self.m, self.ctx, a, self.s);
+                            debug_assert_eq!(own, t, "a kick-off set read alike differs: {:?}", a);
+                        }
+                        t
+                    }
+                    None => {
+                        self.buf.trials += 1;
+                        let t = trial(self.m, self.ctx, a, self.s);
+                        class[k] = Some(t);
+                        t
+                    }
+                }
+            };
+            match t {
+                Trial::Accepted => {
+                    self.buf.codes[kept] = c;
+                    kept += 1;
+                }
+                Trial::Unported => self.buf.unported += 1,
+                Trial::Refused => {}
+            }
+        }
+        self.buf.n = kept;
+    }
+
     /// Lists `kind(a, b)` without a trial.
     #[inline]
     fn put_kind(&mut self, kind: u8, a: i16, b: i16) {
@@ -702,16 +873,36 @@ impl<D: Dice + Clone> Lister<'_, D> {
         t
     }
 
+    /// [`Lister::try_`] for a team-mate throw's square in range by [`trial_from_throw`] (its
+    /// band's run up to the throw, `snap`); debug builds check it against the whole trial.
+    fn take_from_throw(&mut self, a: Action, snap: &(Machine<Action>, Ctx<D>), c: Coord) -> (Trial, bool) {
+        let Some(code) = encode(&a) else { return (Trial::Refused, false) };
+        self.buf.trials += 1;
+        let (t, before) = trial_from_throw(self.m, self.ctx, snap, c, self.s);
+        #[cfg(debug_assertions)]
+        {
+            let own = trial(self.m, self.ctx, a, self.s);
+            debug_assert_eq!(own, t, "a team-mate throw from its band's snapshot differs: {:?}", a);
+        }
+        match t {
+            Trial::Accepted => {
+                if !self.buf.push(code) {
+                    self.overflow = true;
+                }
+            }
+            Trial::Refused => {}
+            Trial::Unported => self.buf.unported += 1,
+        }
+        (t, before)
+    }
+
     /// [`Lister::try_`] for a team-mate throw's square, and whether the trial stopped at a
     /// decision before the throw was made: StepThrowTeamMate waits (its re-roll offer) or is
     /// still on the stack below the waiting step.
     fn try_before_throw(&mut self, a: Action) -> (Trial, bool) {
         let Some(c) = encode(&a) else { return (Trial::Refused, false) };
         self.buf.trials += 1;
-        let (t, before) = trial_and(self.m, self.ctx, a, self.s, |m2| {
-            m2.current().is_some_and(|e| e.step == StepId::ThrowTeamMate)
-                || m2.stack.entries().iter().any(|e| e.step == StepId::ThrowTeamMate)
-        });
+        let (t, before) = trial_and(self.m, self.ctx, a, self.s, before_throw);
         match t {
             Trial::Accepted => {
                 if !self.buf.push(c) {
@@ -1144,9 +1335,25 @@ impl<D: Dice + Clone> Lister<'_, D> {
         // predicates they call are the same).
         let on = on_pitch_mask(pos);
         let move_only = move_only_turn(pos);
-        for slot in 0..SLOTS as u8 {
+        // The standing players on the pitch ([`composite_target`]'s `standing`, read once).
+        let standing_on = {
+            let mut bits = on;
+            let mut out = 0u64;
+            while bits != 0 {
+                let t = bits.trailing_zeros() as u8;
+                bits &= bits - 1;
+                if pos.board.state(t).is_some_and(|s| s.is_standing()) {
+                    out |= 1 << t;
+                }
+            }
+            out
+        };
+        // (`on_pitch` holds for the bits of `on` only: the other slots are skipped.)
+        let mut on_left = on;
+        while on_left != 0 {
+            let slot = on_left.trailing_zeros() as u8;
+            on_left &= on_left - 1;
             if !pos.is_active_team(slot)
-                || !on_pitch(pos, slot)
                 || !pos.board.state(slot).is_some_and(|s| s.is_active())
                 || crate::init_selecting::interrupted_by_dump_off(pos, slot)
             {
@@ -1182,6 +1389,25 @@ impl<D: Dice + Clone> Lister<'_, D> {
             let others = on & !(1u64 << slot);
             let home_bits = (1u64 << TEAM_SLOTS) - 1;
             let mates = others & if is_home_slot(slot) { home_bits } else { !home_bits };
+            // The others one step away and up to two ([`composite_target`]'s distance rules,
+            // read once a player).
+            let (near1, near2) = {
+                let from = pos.board.coord(slot);
+                let mut bits = others;
+                let (mut n1, mut n2) = (0u64, 0u64);
+                while bits != 0 {
+                    let t = bits.trailing_zeros() as u8;
+                    bits &= bits - 1;
+                    let d = pos.board.coord(t).distance_in_steps(from);
+                    if d == 1 {
+                        n1 |= 1 << t;
+                    }
+                    if d <= 2 {
+                        n2 |= 1 << t;
+                    }
+                }
+                (n1, n2)
+            };
             for &a in DECLARABLE {
                 if !crate::limits::allows(pos, slot, Some(a)) || (move_only && a != PlayerAction::Move) {
                     continue;
@@ -1198,17 +1424,40 @@ impl<D: Dice + Clone> Lister<'_, D> {
                 if let Some(team_mates) = composite_side(pos, slot, a) {
                     // `composite_target` holds a target on the pitch, not `slot`, on the side
                     // asked (any side for ALL_YOU_CAN_EAT): only those bits are read.
-                    let mut cand = if a == PlayerAction::AllYouCanEat {
+                    let side = if a == PlayerAction::AllYouCanEat {
                         others
                     } else if team_mates {
                         mates
                     } else {
                         others & !mates
                     };
+                    // [`composite_target`] by the masks read above.
+                    let mut cand = side
+                        & match a {
+                            PlayerAction::Foul => !standing_on,
+                            PlayerAction::Stab
+                            | PlayerAction::BreatheFire
+                            | PlayerAction::Chainsaw
+                            | PlayerAction::Chomp
+                            | PlayerAction::ProjectileVomit
+                            | PlayerAction::TheFlashingBlade => standing_on & near1,
+                            PlayerAction::KickEmBlock => near1,
+                            PlayerAction::ViciousVines => near2,
+                            _ => !0,
+                        };
+                    #[cfg(debug_assertions)]
+                    {
+                        let mut all = side;
+                        while all != 0 {
+                            let t = all.trailing_zeros() as u8;
+                            all &= all - 1;
+                            debug_assert_eq!(cand >> t & 1 == 1, composite_target(pos, slot, a, t, team_mates), "composite mask {:?} {} {}", a, slot, t);
+                        }
+                    }
                     while cand != 0 {
                         let t = cand.trailing_zeros() as u8;
                         cand &= cand - 1;
-                        if composite_target(pos, slot, a, t, team_mates) {
+                        {
                             // The Flashing Blade (12-26 merge, once a game), Kick 'Em Block and
                             // Vicious Vines (round 5): tried.
                             if matches!(a, PlayerAction::TheFlashingBlade | PlayerAction::KickEmBlock | PlayerAction::ViciousVines) {
@@ -2869,6 +3118,11 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 // offer, or at a decision of the activation before it) stands for every square of
                 // its band.
                 let mut band: [Option<Trial>; 2] = [None, None];
+                // A band whose trial goes past the throw: its run up to the throw, once
+                // ([`throw_snapshot`]; `false` once tried without one), for the rest of the run
+                // of each square ([`trial_from_throw`]; debug builds try every square itself).
+                let mut snap: [Option<(Machine<Action>, Ctx<D>)>; 2] = [None, None];
+                let mut snap_tried = [false; 2];
                 for i in 0..SQUARES {
                     let c = Coord::from_index(i);
                     let framed = if home { c } else { c.transform() };
@@ -2881,8 +3135,17 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                         (true, Some(d)) if (d as usize) < band.len() => match band[d as usize] {
                             Some(t) => l.put_alike(a, t),
                             None => {
-                                if let (t, true) = l.try_before_throw(a) {
-                                    band[d as usize] = Some(t);
+                                let d = d as usize;
+                                if !snap_tried[d] {
+                                    snap_tried[d] = true;
+                                    snap[d] = throw_snapshot(l.m, l.ctx, a, c, l.s);
+                                }
+                                if let Some(sn) = &snap[d] {
+                                    if let (t, true) = l.take_from_throw(a, sn, c) {
+                                        band[d] = Some(t);
+                                    }
+                                } else if let (t, true) = l.try_before_throw(a) {
+                                    band[d] = Some(t);
                                 }
                             }
                         },
@@ -2988,7 +3251,9 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                                 Subsets::Unencodable => return Status::Unsupported(step),
                             }
                         }
-                        if fit {
+                        if fit && direct && !sd_mode {
+                            l.filter_kickoff_sets(first, elig, allowed(e), solid);
+                        } else if fit {
                             l.filter_from(first);
                         } else {
                             l.buf.n = first;
