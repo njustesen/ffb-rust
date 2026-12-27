@@ -1465,11 +1465,22 @@ fn load_multi_block(e: &mut Entry, obj: &serde_json::Map<String, Value>, map: &S
         })(),
         StepId::ApothecaryMultiple => (|| {
             use apothecary_multiple::*;
-            only(&["injuryResults"])?;
-            let bad = || format!("ApothecaryMultiple.injuryResults: {:?}", obj.get("injuryResults"));
             // `regenerationFailedResults` is not null once the regeneration pass ran (it is then
             // empty: its results moved to `injuryResults`).
             let regen_done = obj.get("injuryResultsRegenerationFailed").is_some_and(|v| !v.is_null());
+            // The keyword question of Getting Even: every result applied (`injuryResults`
+            // empty), the keyword map set (under index -1; the getting-even list, written as
+            // entries of the empty list, is empty). The JSON names no player: the entry loads
+            // without results (the fast step's are not compared there), and an answer to it is
+            // not ported. (The position question looks the same with or without the map.)
+            let applied = obj.get("injuryResults").and_then(Value::as_array).is_some_and(Vec::is_empty);
+            let keyword_map = obj.get("availableKeywordsMap").and_then(Value::as_object).is_some_and(|m| !m.is_empty());
+            if regen_done && applied && keyword_map {
+                only(&["injuryResults", "availableKeywordsMap"])?;
+            } else {
+                only(&["injuryResults"])?;
+            }
+            let bad = || format!("ApothecaryMultiple.injuryResults: {:?}", obj.get("injuryResults"));
             if regen_done {
                 e.phase |= PH_REGEN_DONE;
             }
@@ -2703,7 +2714,14 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         let mut p = e.p;
         // `StepApothecaryMultiple` before its start: the results it reads (`read_view`).
         if e.step == StepId::ApothecaryMultiple {
-            p = ffb_fast::steps::multi_block::apothecary_multiple::read_view(&f.ctx.pos, e).p;
+            use ffb_fast::steps::multi_block::apothecary_multiple as am;
+            p = am::read_view(&f.ctx.pos, e).p;
+            // In the keyword question the engine's JSON holds no result (the loader's note).
+            if e.phase & am::PH_KEYWORD_ASKED != 0 {
+                let acting = p[am::RESULTS + 1] & am::ACTING;
+                p = [0; ffb_fast::stack::PAYLOAD];
+                p[am::RESULTS + 1] = acting;
+            }
         }
         if e.step == StepId::EndSelecting {
             p[ffb_fast::steps::end_selecting::MOVE] &= 1;

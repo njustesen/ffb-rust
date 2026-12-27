@@ -841,10 +841,11 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     {
         return Flow::Unported;
     }
-    // The keyword to get even with: only StepApothecary reads it (StepGettingEven runs again on
-    // any command).
+    // The keyword to get even with: only StepApothecary and StepApothecaryMultiple read it
+    // (StepGettingEven runs again on any command).
     if matches!(a.kind, crate::rules::act::KEYWORD_SELECTION | crate::rules::act::POSITION_SELECTION)
         && !matches!(e.step, StepId::Apothecary | StepId::GettingEven)
+        && !(a.kind == crate::rules::act::KEYWORD_SELECTION && e.step == StepId::ApothecaryMultiple)
     {
         return Flow::Unported;
     }
