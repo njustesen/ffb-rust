@@ -1139,7 +1139,11 @@ InitSelecting (declared) 124,169 → 115,575 ns. `--speed --verify-fastpath`: 9,
   stood ten squares away; the step takes any slot, the client (`canPlayerGetHandOver`) only an
   adjacent team-mate with tackle zones while the thrower holds the ball. It is an agent command
   outside the dialog. The list now uses the client's rule in both forms (`hand_off_target`), so
-  that miss stays, by the dialog rule.
+  that miss stays, by the dialog rule. The same rule turns the scripted agent's hand-offs to a
+  prone team-mate into misses: forced2 (`q1_legal_forced2b`) 68 misses, all HAND_OFF to a
+  prone receiver. 0 differences and 0 refused there. WeatherMage on forced2: 1.9 codes per
+  decision, down from 7.0. Plain differential with this build: forced 497,443 decisions,
+  forced2 534,282, 0 differences on both.
 
 ## Known gaps
 
