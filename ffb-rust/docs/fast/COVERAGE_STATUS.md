@@ -6,6 +6,82 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-27 What never ran natively, classified (fast-core-ind, forced3)
+
+Branch `fast-core-ind`: m29 (`origin/fast-core`) merged, then Look Into My Eyes ported and the
+skill evidence of the reports put into the ledger. All eleven sets run on the final build
+(`--ledger --cache D:/ffb_fast/cache2 --threads 5 --agent both`; runs `D:/ffb_fast/runs_ind/t2_*`,
+merged ledger `D:/ffb_fast/runs_ind/t2_ledger.tsv`).
+
+What changed:
+- **Look Into My Eyes ported** (`steps/look_into_my_eyes.rs`: StepInitLookIntoMyEyes and the
+  bb2025 StepLookIntoMyEyes, the steal roll, the re-roll offer, the "failed" dialog with
+  PUSH_SELECT, the cancel of the action). Also: `seqs::look_into_my_eyes`, the dispatch in
+  StepEndSelecting, the declaration in StepInitSelecting and in the legal list, ACKNOWLEDGE
+  allowed at the step, the runner's command map. No new Position bytes: the dialog wait and
+  "started by the fast core" are `Entry::phase` bits. The runner does not compare `phase` for
+  this step; nothing else is skipped. PUSH_SELECT is not in the engine's JSON either, so it is
+  derived: true exactly when the step has no end label.
+- **Skill evidence from the reports** (`ledger.rs` `skill_evidence`, `--ledger-merge`): a skill
+  named in a report's `...Modifiers` list, `reRollSource` or `skill`, or asked about in a
+  `SkillUse` prompt, is booked as a `skillrep` row. The merge counts these rows with the skill's
+  own touches. This is the engine's own record that the skill took part in a roll, for the skills
+  the touch telemetry misses (read through modifier factories or a direct `has_skill`). The
+  merge prints these skills as `SKILLREP` lines.
+- ApothecaryMultiple: the Getting Even keyword answers are in the legal list (m29 list and
+  decider kept).
+
+| set | games | OUTs m29 | OUTs now |
+|---|---|---|---|
+| full | 13,612 | 0 | 0 |
+| bias | 492 | 0 | 0 |
+| skill_dir | 862 | 0 | 0 |
+| options | 1,000 | 0 | 0 |
+| star | 6,560 | 9 | 0 |
+| inducement | 200 | 1 | 1 (TrapDoor) |
+| inducement_same | 20 | 1 | 1 (TrapDoor) |
+| forced | 720 | 2 | 0 |
+| forced2 | 760 | 8 | 6 (Tentacles 4, EndPassing, TrapDoor) |
+| options2 | 280 | 5 | 2 (ThrowARock 2) |
+| forced3 (new) | 460 | – | 2 (TrapDoor) |
+
+0 differences and 0 panics in every set. Ledger (eleven sets): **steps 168/178** (m29 166),
+**skills 167/176** (m29 152, 15 of them native by reports only), options 102/103,
+inducements 16/17, stars 63/63, prayers 16/16, kick-off results 11/11.
+
+forced3 (`docs/fast/tools/gen_forced_matchups.py --third`, seeds 48001-48230, run as forced2):
+Boa Kon'ssstriktr against human, dwarf and orc (100 seeds; Look Into My Eyes ran natively 4
+times, so INIT_LOOK_INTO_MY_EYES and LOOK_INTO_MY_EYES are now native). Puggy Baconbreath on two
+throwing teams (60; Right Stuff 313 native, none handed back). Griff Oberwald, Jordell
+Freshbreeze ×2 (70; Jump native, the star set's Jump OUT is gone).
+
+What stays at zero native, and why:
+
+| kind | id | class | reason |
+|---|---|---|---|
+| step | INIT_KICK_TEAM_MATE, KICK_TEAM_MATE, KICK_TM_DOUBLE_ROLLED, END_KICK_TEAM_MATE | dead in bb2025 | only bb2016 pushes the KickTeamMate sequence; bb2025 `step_end_selecting.rs` :423-431 sends a kick down the TTM chain |
+| step | MULTI_BLOCK_FORK | name only | the step runs as MultipleBlockFork (native); the ledger's name list has the old spelling |
+| step | INIT_START_GAME, SPECTATORS, WEATHER, PETTY_CASH, BUY_INDUCEMENTS | before the first decision | run before any decision, so the diff books them to the engine total only (11,354 each). Ported (`init_start_game.rs`, `spectators.rs`, `weather.rs`, `petty_cash.rs`, `buy_inducements.rs`) and played natively by the stand-alone start (m29_standalone_full, 13,612 games, 0 differences) |
+| skill | AgilityIncrease, ArmourIncrease, MovementIncrease, PassingIncrease, StrengthIncrease | pregame only | touched only while the team is built (engine total 80); the fast core gets them as stats |
+| skill | BugmansXXXXXX | dead | bb2025 `step_buy_inducements.rs` :105-114 is skipped by the return at :98-104 |
+| skill | Insignificant | dead | a SkillDef only (`ffb-mechanics skills/mod.rs` :163); no rule reads it |
+| skill | WhirlingDervish | fielded, never triggered | the Ball & Chain direction re-roll is asked only when the activation carries a re-roll setting (bb2025 DODGE_BLOCK_SETTING guard, `step_move_ball_and_chain.rs` :138-142); the agents send none. The fast step refuses a setting (`move_ball_and_chain.rs`) |
+| skill | SwiftAsTheBreeze | fielded, never triggered | read only when Jordell's leap fails by its modifiers but not without them (`step_jump.rs` :414-422); no game rolled that. The after-roll option dialog is still unported in `jump.rs` (`ignore_after_roll_option`) |
+| option | rulesVersion | n/a | selects the ruleset; every game is bb2025 |
+| inducement | prayers | dead | bb2025 `step_buy_inducements.rs` :416-417 removes it from the list |
+
+OUTs left, by owner: TrapDoor (mascot path), ThrowARock, EndPassing, Tentacles (reach lane).
+
+Speed (`--speed --verify-fastpath`, lineman v lineman, seeds 1-20, reps 100, shared machine):
+apply_mean 129.2 ns, copy+apply 192.4 ns, ratio 462.9; FASTPATH 87.5 %, 0 mismatches. Sizes:
+Position 4,520, Machine 3,368, Ctx 4,648 bytes (this lane added none).
+
+Tests: ffb-fast 1473 passed (4 ignored) + source checks 3; ffb-fast-io and ffb-fast-start
+green; bridge source checks 2; ffb-fast-bridge 100 passed, 1 failed:
+`moves_tests::move_squares_equal_the_engines`, whose coverage floor `two_heads_or_titchy > 20`
+read 19 (no square differed). It plays the engine with the Random agent only and does not touch
+the files of this lane.
+
 ## 12-27 The reach, star and legal lanes merged into fast-core (m29)
 
 Merged on top of m28 (`99727e8ac`): `fast-core-start` (Catch of the Day, Blast It, Star of the
