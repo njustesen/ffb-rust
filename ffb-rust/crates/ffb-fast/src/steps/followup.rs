@@ -13,7 +13,8 @@
 //! - no acting player; the Multiple Block action (it forces "no"; with a pinned attacker
 //!   twice). The Vicious Vines action forces "no" as a pinned attacker does (12-26);
 //! - a defender who has one of the two properties without the skill Fend / Taunt, or no state
-//!   on the pitch, or Fend without an old defender state;
+//!   on the pitch (Fend without an old defender state is impossible by construction, m37: a
+//!   debug assertion);
 //! - an attacker who moves randomly and has Squig Rage while no choice is held (the Squig Rage
 //!   rule of the forced follow-up; a Ball & Chain player without it is played as any other);
 //! - any command but the follow-up choice.
@@ -121,9 +122,9 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, answered: Opti
             }
         }
         let old = crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]);
-        if fend && e.p[OLD_DEFENDER_STATE] == 0 {
-            return Flow::Unported;
-        }
+        // (Class a, m37) Followup is only in the Block and BlitzBlock sequences, after
+        // InitBlocking, which published the old defender state on every path here.
+        debug_assert!(!fend || e.p[OLD_DEFENDER_STATE] != 0, "Followup with Fend and no old defender state");
         let (mut using_fend, mut using_taunt) = (e.p[USING_FEND], e.p[USING_TAUNT]);
         // Fend: asked of a defender on his feet before and after the push, unless a blitzing
         // (or moving and blocking) Juggernaut cancels it or he had no tackle zones.

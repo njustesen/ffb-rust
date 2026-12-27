@@ -90,7 +90,8 @@
 //! ONLY_ONE_BRIBE_PER_SEND_OFF the player is not offered again), the I'll be back! skill spent
 //! in place of the first send-off; then the weapons still marked are BANNED and boxed.
 //!
-//! Unported, where it is met (see `start`, `command` and `drive_end_is_held`): an accepted Star
+//! Unported, where it is met (see `start`, `command`, `drive_end_unzap_is_held` and
+//! `drive_end_is_fielded`, the latter class c: not fielded in bb2025): an accepted Star
 //! of the Show at a drive end whose secret-weapon gates wait (the second pass does not know the
 //! team whose turn ended; the prompt and its answer are ported, 12-26); a zapped player at a drive end whose original the table does not
 //! hold (`unzap_is_held`; the held ones are put back by `unzap_players`, 12-26); an end of the game in a
@@ -569,7 +570,19 @@ fn rest<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, mut s: State, tou
         new_half = pos.turn[own].turn_nr + 1 >= 8 && pos.turn[other].turn_nr >= 8;
     }
     let drive_end = touchdown || new_half;
-    if drive_end && !drive_end_is_held(pos, touchdown, new_half) {
+    // (Class a, m37) A half ends without a touchdown only at the end of a REGULAR turn: the
+    // turn counters grow only there (and at the end of a kick-off, whose receiving team cannot
+    // have played its eighth turn while the kicking team has, nor can a touchdown's kick-off
+    // follow both teams' eighth turns: that is the half's end), and the skipped modes never
+    // come here.
+    debug_assert!(!new_half || touchdown || pos.g.turn_mode == TurnMode::Regular, "a half ending in {:?}", pos.g.turn_mode);
+    // (Class c) The drive end of a game no bb2025 comparison fields: conceded or in admin mode,
+    // a bb2020 partner (Two for One) or once-per-half skill used.
+    if drive_end && !drive_end_is_fielded(pos, new_half) {
+        return Flow::Unported;
+    }
+    // The zapped players' unzap table (the position's representation).
+    if drive_end && !drive_end_unzap_is_held(pos) {
         return Flow::Unported;
     }
     // (The skipped modes took BLITZ.)
@@ -1124,24 +1137,23 @@ fn draw_with_overtime(pos: &Position) -> bool {
     pos.g.options & opt::OVERTIME != 0 && pos.g.score[0] == pos.g.score[1]
 }
 
-/// Whether the end of this drive is made of state `Position` holds. Not held, and so unported:
-/// a zapped player whose unzap is not held (`unzap_is_held`); an end of the game (the second half not drawn with overtime, the end of
-/// overtime, a golden goal) in a conceded game or in admin mode;
-/// at a new half a used skill whose usage type
-/// the generated table may not list, and the partner enhancement
-/// (`reducesLonerRollIfPartnerIsHurt`); a half that ends outside REGULAR mode without a
-/// touchdown.
-fn drive_end_is_held(pos: &Position, touchdown: bool, new_half: bool) -> bool {
-    if pos.g.drive_end_unheld || !unzap_is_held(pos) {
-        return false;
-    }
+/// Whether the unzap of this drive end is held: not, and so unported, for a zapped player whose
+/// unzap the table does not hold (`unzap_is_held`, `Scalars::drive_end_unheld`).
+fn drive_end_unzap_is_held(pos: &Position) -> bool {
+    !pos.g.drive_end_unheld && unzap_is_held(pos)
+}
+
+/// Whether this drive end is one a bb2025 comparison fields (m37, class c): `false` for an end
+/// of the game (the second half not drawn with overtime, the end of overtime, a golden goal) in
+/// a conceded or admin-mode game, and at a new half for a Two for One partner
+/// (`reducesLonerRollIfPartnerIsHurt`, a bb2020 star skill) or a used skill whose ONCE_PER_HALF
+/// is the hand-kept fallback's (Ghostly Flames, Then I Started Blastin', I'll Carry You: no
+/// bb2025 skill table has them).
+fn drive_end_is_fielded(pos: &Position, new_half: bool) -> bool {
     if new_half {
         // The second half ends the game unless it is drawn with overtime; overtime ends it.
         let ends_game = pos.g.half > 2 || (pos.g.half == 2 && !draw_with_overtime(pos));
         if ends_game && pos.g.end_unheld {
-            return false;
-        }
-        if !touchdown && pos.g.turn_mode != TurnMode::Regular {
             return false;
         }
         let mut s = 0;

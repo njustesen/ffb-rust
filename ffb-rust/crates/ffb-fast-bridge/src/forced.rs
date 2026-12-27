@@ -21,6 +21,14 @@
 //! - `bloodlust` (m37): the answer to the Blood Lust action-change dialog is "change" (the
 //!   agents keep the declared action), so the alternate action reaches StepEndSelecting /
 //!   StepEndBlocking. A new name: the lines without it are unchanged, so [`VERSION`] stays.
+//! - `standup` (m37): a prone player with Blood Lust activated to move or blitz declares
+//!   STAND_UP / STAND_UP_BLITZ instead (the agents never pick them), so his Blood Lust dialog
+//!   is the Select sequence's and a "change" reaches StepEndSelecting.
+//! - `takerootpass` (m37): a Take Root player activated to move declares PASS_MOVE instead, so
+//!   a failed Take Root makes it his pass (the action then ends with END_PLAYER_ACTION true:
+//!   StepEndFeeding's pass continuation is not reached this way, m37 probe).
+//! - `kickemblitz` (m37): a Kick 'em while they're down! player activated to blitz declares
+//!   KICK_EM_BLITZ (the GUI's declaration), whose block StepEndBlocking ends.
 //!
 //! This file is not part of the cache keys: the games it changes are named by their option,
 //! whose [`VERSION`] moves when a rewrite changes.
@@ -28,7 +36,7 @@
 use crate::harness::AgentKind;
 use crate::jobs::{live_for, GameSpec};
 use crate::runner::{diff_game_on, Ledger};
-use ffb_engine::action::{Action as EngineAction, InducementPurchase, WizardSpellChoice};
+use ffb_engine::action::{Action as EngineAction, InducementPurchase, PlayerActionChoice, WizardSpellChoice};
 use ffb_engine::step::GameState;
 use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
 use ffb_model::prompts::AgentPrompt;
@@ -42,6 +50,9 @@ pub mod force {
     pub const PASTRIES: u32 = 4;
     pub const ROOKIES2: u32 = 8;
     pub const BLOODLUST: u32 = 16;
+    pub const STANDUP: u32 = 32;
+    pub const TAKEROOT_PASS: u32 = 64;
+    pub const KICKEM_BLITZ: u32 = 128;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -69,6 +80,9 @@ pub fn forces(spec: &GameSpec) -> u32 {
                 "pastries" => force::PASTRIES,
                 "rookies2" => force::ROOKIES2,
                 "bloodlust" => force::BLOODLUST,
+                "standup" => force::STANDUP,
+                "takerootpass" => force::TAKEROOT_PASS,
+                "kickemblitz" => force::KICKEM_BLITZ,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
             };
         }
@@ -119,6 +133,35 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
             EngineAction::WizardSpell { spell: WizardSpellChoice::Zap, coord }
         }
         EngineAction::BloodlustAction { change: false } if f & force::BLOODLUST != 0 => EngineAction::BloodlustAction { change: true },
+        // A prone Blood Lust player activated to move or blitz declares the stand-up form
+        // (STAND_UP / STAND_UP_BLITZ), whose Blood Lust dialog is in the Select sequence.
+        EngineAction::ActivatePlayer { player_id, player_action, block_defender_id }
+            if f & force::STANDUP != 0
+                && matches!(player_action, PlayerActionChoice::Move | PlayerActionChoice::Blitz)
+                && block_defender_id.is_none()
+                && gs.game.field_model.player_state(&player_id).is_some_and(|s| s.base() == ffb_model::enums::PS_PRONE)
+                && gs.game.player(&player_id).is_some_and(|p| p.has_skill(ffb_model::enums::SkillId::BloodLust)) =>
+        {
+            let player_action = if matches!(player_action, PlayerActionChoice::Move) { PlayerActionChoice::StandUp } else { PlayerActionChoice::StandUpBlitz };
+            EngineAction::ActivatePlayer { player_id, player_action, block_defender_id }
+        }
+        // A Kick 'em while they're down! player activated to blitz declares KICK_EM_BLITZ (the
+        // GUI's declaration; the agents never offer it): no target selection, the BlitzMove
+        // sequence, and its block ends in StepEndBlocking as KICK_EM_BLITZ.
+        EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Blitz, .. }
+            if f & force::KICKEM_BLITZ != 0
+                && gs.game.player(&player_id).is_some_and(|p| p.has_skill(ffb_model::enums::SkillId::KickEmWhileTheyReDown)) =>
+        {
+            EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::KickEmBlitz, block_defender_id: None }
+        }
+        // A Take Root player activated to move declares a pass (PASS_MOVE) instead, so a failed
+        // Take Root turns it into its pass (StepTakeRoot).
+        EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Move, block_defender_id: None }
+            if f & force::TAKEROOT_PASS != 0
+                && gs.game.player(&player_id).is_some_and(|p| p.has_skill(ffb_model::enums::SkillId::TakeRoot)) =>
+        {
+            EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::PassMove, block_defender_id: None }
+        }
         EngineAction::BuyInducements {
             home,
             mut purchases,

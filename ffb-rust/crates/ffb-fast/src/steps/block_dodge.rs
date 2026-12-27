@@ -15,9 +15,8 @@
 //! the risk of the question is read from the grab squares (every free square next to the
 //! defender; the multiple-block target squares they skip are empty in every entered game).
 //!
-//! Unported:
-//! - a defender with Dodge or an unused Watch Out and no old defender state;
-//! - any command but the skill-use answer.
+//! Unported: any command but the skill-use answer. (A missing old defender state is impossible
+//! by construction, m37: every path here published one; a debug assertion.)
 //!
 //! Not carried: the coach setting `setting.dodgeBlock` (the bridge refuses a game that has
 //! one), the dialog, the report.
@@ -118,9 +117,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let d = &pos.players[defender as usize];
         d.has_skill(SkillId::Dodge) || (d.has_skill(SkillId::WatchOut) && !pos.used[defender as usize].has(SkillId::WatchOut))
     };
-    if dodging && e.p[OLD_DEFENDER_STATE] == 0 {
-        return Flow::Unported;
-    }
+    // (Class a, m37) Every path to this step published the old defender state: InitBlocking
+    // publishes it whenever its sequence goes on to the block roll (its other ends jump to the
+    // end label), and the multiple block publishes each target's before its BlockEvaluation.
+    debug_assert!(!dodging || e.p[OLD_DEFENDER_STATE] != 0, "BlockDodge without an old defender state");
     let old = word_state(e.p[OLD_DEFENDER_STATE]);
     let mut using = e.p[USING_DODGE];
     if using == 0 && dodging {

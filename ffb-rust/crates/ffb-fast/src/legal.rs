@@ -4449,7 +4449,12 @@ mod tests {
         pos.acting.action = Some(PlayerAction::Block);
         place_with(&mut pos, 40, Coord::new(7, 5), Some(SkillId::Fend));
         pos.g.defender = 40;
-        let (m, ctx) = at(StepId::Followup, pos);
+        // (m37) InitBlocking published the old defender state (a Followup never runs without).
+        let mut e = Entry::new(StepId::Followup);
+        e.p[crate::steps::followup::OLD_DEFENDER_STATE] =
+            pos.board.state(40).and_then(|s| crate::pstate::PState::to_word(s.0 as i32)).unwrap_or(0);
+        let m = Machine::at_decision(Stack::new(), e);
+        let ctx = Ctx { pos, dice: SeededDice::new(7), path: crate::geom::Path::EMPTY };
         assert!(prompt::followup_question(&ctx.pos, m.current().unwrap()));
         let l = listed(&m, &ctx);
         assert!(l.iter().all(|a| a.kind != act::FOLLOWUP), "{l:?}");
@@ -5336,8 +5341,8 @@ mod tests {
         let no = Action::new(act::USE_SKILL, 0, SkillId::Juggernaut as i16);
         let yes = Action::new(act::USE_SKILL, 1, SkillId::Juggernaut as i16);
         let ctx = Ctx { pos, dice: SeededDice::new(7), path: crate::geom::Path::EMPTY };
-        let m = Machine::at_decision(Stack::new(), Entry::new(StepId::Juggernaut));
-        assert_eq!(checked(&m, &ctx, false), vec![no]);
+        // (m37) The Block and BlitzBlock sequences give the step its label and InitBlocking the
+        // old defender state; an entry without them is impossible (a debug assertion).
         let mut e = Entry::new(StepId::Juggernaut);
         e.p[OLD_DEFENDER_STATE] = 1;
         e.p[GOTO_ON_SUCCESS] = crate::enums::Label::END_BLOCKING as i16;
