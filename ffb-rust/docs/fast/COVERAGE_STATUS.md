@@ -6,6 +6,218 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-27 The engine's prompt in every recording, the masks removed (m33)
+
+The second certification re-record. The recording changes went in together (commit
+`4f87b8a36`), then every set was recorded once (`--threads 5`, one set at a time). The legal
+lane's last two commits were merged before verification (`43a16cf21`, `ff243e713`).
+
+What changed:
+- **The recording keeps the engine's prompt.** `View::prompt` / `Facts::prompt` hold the serde
+  JSON of `current_prompt` next to the dialog (`view.rs` `prompt_json`). `ViewRec.prompt`
+  stores it. The cache format is now `FFBDIFF4`. `view.rs` is in the slow key, so every game
+  was a miss and was recorded again. The conversion key `955629022686dde5` is unchanged.
+- **BlockRoll's three waits, from the prompt, with no mask.** The engine shows the attacker's
+  offer in up to three prompts: ReRollOffer (the team re-roll), BlockSkillReRoll (a skill re-roll
+  such as Pro), BlockChoice (the die). `block_roll.rs` keeps which one waits in `Entry::phase`:
+  `PH_DEFENDER_DIE` (1 << 1), `PH_SKILL_HALF` (1 << 2), `PH_OWN_DIE` (1 << 3); none set = the
+  team offer.
+  - `wait_half` gives the first wait; `declined_half` gives the wait after a decline (team offer
+    → skill offer if a skill re-roll is held → the die); `set_half` writes it.
+  - The fast path (`fastpath::block_roll_prompt`) uses the same functions. BLOCK_CHOICE clears
+    all three bits.
+  - `runner::dialog_loads` sets the bits from the recorded prompt. `compare_view` compares all
+    three bits (`PH_PROMPT` joins `decided`).
+  - The list: at the team or skill offer, BLOCK_CHOICE is listed only when the dice count is not
+    negative (the attacker may then answer the offer with a die). At the defender's die,
+    BLOCK_CHOICE only. So the list is the prompt's list at every wait.
+- **Weather Mage: the sum is loaded from the dialog** (`weather_mage::kept_sum`, `NOT_OFFERED`).
+  The SUM mask is gone.
+- **Apothecary `ST_NEW` is loaded** from `DialogApothecaryChoiceParameter.playerStateNew`
+  (`apothecary::new_code`, now `pub const`). The `enter_view` refusal "Apothecary choice between
+  two results" and the `ST_NEW` mask are gone.
+- **AllYouCanEat: the wait is loaded from the prompt** (a `reRollOffer` prompt →
+  `all_you_can_eat::waiting`). The unconditional `waiting()` call and the RR mask are gone.
+- **ApothecaryMultiple ACTING** (commit `7e62b9e57`): for the waiting step, from the
+  `useApothecaries` prompt's `team_id` (home or away against `home_playing`). Steps lower in the
+  stack keep the stack-order inference (below).
+- **TrapDoor / Tentacles: the single-die skill re-roll offer is ported** (forced3 seed 48138).
+  - The trace: decision 156, ReRollOffer { source TRR, action TRAP_DOOR, `re_roll_skill`
+    Some(HalflingLuck), `team_re_roll_option` true }, answered UseSkillReRoll { HalflingLuck }.
+    The player is slot 13, the acting player on a Move. The engine's bb2025 `re_roll_offer`
+    raises the offer for an unused CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD skill.
+  - `reroll::other_offer` now returns `Offer::Asked` for that skill (it returned `Unknown`, a
+    hand-back). The decider gives the TrapDoor player's coach. `legal::rerolls` tries the
+    TrapDoor player's named skills. `prompt::subject_of` names him.
+  - Tests: `trap_door::a_single_die_skill_raises_the_offer` (a named accept re-rolls and spends
+    the skill; a bare accept falls; a used skill raises no offer). The Tentacles pass-block test
+    checks the same offer, and `what_is_unported` lists ThinkingMansTroll as continuing.
+  - The probe (`m33_trap.txt`, the one game): 0 OUTs.
+- **Tests**:
+  - `block_roll::the_prompt_halves_follow_the_engine`;
+  - `prompt::the_block_dice_go_to_the_chooser` (re-rolled → defender; re-shown with Pro unused
+    → the attacker's skill offer);
+  - `runner.rs`: `the_block_roll_prompt_half_loads_from_the_prompt`,
+    `the_weather_mage_sum_loads_from_the_dialog`,
+    `the_apothecary_choice_and_the_all_you_can_eat_offer_load`;
+  - the TrapDoor and Tentacles tests above.
+- **Totals**:
+  - ffb-fast 1,511 passed, 4 ignored (+ 3 source checks);
+  - ffb-fast-bridge 107 passed, 6 ignored (+ 2 source checks);
+  - ffb-fast-io 8 passed;
+  - ffb-fast-start 2 passed, 1 ignored.
+- No layout change in `state.rs` / `players.rs` / `codec.rs`. `convert.rs` is untouched. Sizes
+  are unchanged: Position 4,520, Machine 3,368, Ctx 4,648. The new bits sit in `Entry::phase`.
+
+Re-record (`--diff --ledger --cache D:/ffb_fast/cache2 --threads 5 --agent both`, the m32 flags
+per set, `D:/ffb_fast/runs/m33_<set>`): every game a miss, recorded, 0 failed. Then every set
+was played again from the cache with the final build (`m33v_<set>`): every game a hit, the same
+numbers.
+
+| set | games | decisions | slow key | differences | panics | OUTs | stops |
+|---|---|---|---|---|---|---|---|
+| full | 13,612 | 10,310,090 | `da9db1a414f989c7` | 0 | 0 | 0 | 123 |
+| bias | 492 | 339,903 | `d66dacfe8a0c11f1` | 0 | 0 | 0 | 8 |
+| skill_dir | 862 | 655,604 | `3e7a493c445b352a` | 0 | 0 | 0 | 38 |
+| options | 1,000 | 762,361 | `da9db1a414f989c7` | 0 | 0 | 0 | 8 |
+| star | 6,560 | 4,994,937 | `3e7a493c445b352a` | 0 | 0 | 0 | 68 |
+| inducement | 200 | 149,218 | `919676a56ca3ef01` | 0 | 0 | 0 | 20 |
+| inducement_same | 20 | 14,177 | `b2ad74d345c2f073` | 0 | 0 | 0 | 0 |
+| forced | 720 | 497,443 | `3f0dd72b4059acc1` | 0 | 0 | 0 | 8 |
+| forced2 | 760 | 534,282 | `919676a56ca3ef01` | 0 | 0 | 0 | 15 |
+| options2 | 280 | 228,187 | `919676a56ca3ef01` | 0 | 0 | 0 | 22 |
+| forced3 | 460 | 328,688 | `919676a56ca3ef01` | 0 | 0 | **0** (m32: 1 TrapDoor) | 14 |
+
+- The stops are the random agent's stalls, as in m32: Juggernaut, Saboteur, Kick, SafePass,
+  Kaboom, TeamSetup, and 4 star games where the engine has no prompt and the game is not
+  finished. They are not hand-backs.
+- Recording wall times: full 2,240 s, star 1,070 s, forced 179 s, bias 92 s. From the cache:
+  full 90 s, star 44 s.
+
+Ledger (`m33_ledger_all`, the eleven sets): steps 168 / 178, skills 167 / 176, options
+102 / 103, stars 63 / 63, inducements 16 / 17, prayers 16 / 16, kick-off results 11 / 11,
+prompts never native 0 / 88, reports never native 2 / 126. These are the same counts as m32. The
+zero-native rows are the ones classified in m32 below.
+
+What is still inferred or skipped, and exactly what it would need:
+- **Not loaded, because the engine keeps it only outside its JSON.** Each field below is a plain
+  struct field of an ffb-engine step. That step writes it in neither `json_fields` nor
+  `unsaved_json`. `DriverGameState::step_stack_json` returns `json_fields` only, and the stack
+  is private. Recording any of them needs two ffb-engine changes, not done here (ffb-engine is
+  read-only for this lane):
+  1. the step writes the field in `unsaved_json`;
+  2. a public accessor returns each stack entry's `unsaved_json` (for example,
+     `step_stack_json` also returning it).
+
+  | fast field | engine field | today |
+  |---|---|---|
+  | EndSelecting MOVE above bit 0 | `StepEndSelecting::move_start` | `compare_view` skips it |
+  | TakeRoot `OLD_BASE` | `StepTakeRoot::old_player_state` | skipped |
+  | EndBomb `F_EXPLODED` | `StepEndBomb::bomb_exploded` | skipped; a waiting EndBomb is refused |
+  | BuyInducements `HIDDEN` / `USED_*` | `StepBuyInducements` gold used, prayers, Josef Bugman | skipped; a waiting second team is refused |
+  | TrapDoor `HIDDEN` | `StepTrapDoor::entering_square_ids` | skipped; a waiting TrapDoor with players still to enter is refused |
+  | LookIntoMyEyes push select | `StepLookIntoMyEyes::push_select` | inferred from the end label, exact by construction |
+  | ApothecaryMultiple ACTING below the top | the step's acting team | inferred from stack order; the waiting step's is loaded from the prompt |
+  | players waiting behind the keyword question | `gettingEvenResults` | inferred; two waiting players would show as a difference, and no set reaches that |
+
+  The other refusals of the same kind are not reached by any set (each would be an OUT, and
+  there are 0). They are InitFeeding `endPlayerAction`, PassBlock old state, ResolvePass
+  interception, the Pushback chain, Bribes argue state and InitPunt answer.
+- **No mask is left on dialog or prompt data.** BlockRoll, Weather Mage, Apothecary `ST_NEW`
+  and AllYouCanEat are loaded and compared in full.
+
+Other checks (final build):
+- **Stand-alone full matrix** (`m33_standalone_full`): 13,612 games, 0 differences, 0 OUTs, 0
+  panics, 123 stops. Every game was a cache hit.
+- **`--cache-confirm`**: inducement_same 20 / 20 confirmed, bias 492 / 492, 0 mismatches.
+- **`--legal`** (0 sound refused everywhere; the agent's off-dialog hand-offs are counted
+  apart since the legal lane's `AGENT_OFF_DIALOG`):
+
+  | set | decisions | agent miss | agent off-dialog | decider mismatches | BLOCKDICE |
+  |---|---|---|---|---|---|
+  | skill_dir (live) | 655,604 | **0** (m32: 1) | 34 | 1,726 (BlockChoice opponent) | 12,867 / 0 |
+  | forced (live) | 497,443 | **0** (m32: 1) | 59 | 2,144 (the same) | 10,535 / 0 |
+  | forced2 (live) | 534,282 | **0** (m32: 4) | 68 | 1,910 (the same) | 10,603 / 0 |
+  | full (cache) | 10,310,090 | **0** (m32: 32) | 391 | (no live engine) | n/a |
+
+  full: 3,628,271,201 codes, 0 refused, 161 unported, 19,616 unsupported, 19 overflows.
+
+  - The agent's off-dialog hand-offs are the scripted agent's HAND_OFF at InitMoving and gaze at
+    a kick-off return, which no client sends (see the legal lane's q1 round).
+  - The route oracle is unchanged from m32: skill_dir 2 of 314,208 routes differ, forced 4,216
+    of 242,421, forced2 14,822 of 250,280. Sound unported: skill_dir 7, forced2 608.
+  - forced2's MVP list now overflows (107, m32: 5) instead of being Unsupported (m32: 102). This
+    comes from the legal lane's player sets past slot 20, merged here.
+- **The decider mismatches are one engine-side cause** (a suspected Rust-engine defect,
+  reported and not fixed). After the attacker declines the block re-roll, Java re-runs
+  `executeStep`, which calls `showBlockRollDialog(noReRollUsed = true)` (bb2025 `StepBlockRoll`
+  :192-196, :349-355). With a negative dice count that dialog goes to the defender. The Rust
+  engine's `after_team_reroll_prompt` raises the right prompt (BlockChoice
+  `own_choice: false`) but does not show the dialog again. So `game.dialog_parameter` still
+  names the attacker. The server's addressee (`decider_ref`, a copy of ffb-server
+  `bot::addressee`, routing by the dialog's `choosingTeamId`) therefore hands the defender's die
+  to the attacker. The fast decider follows the prompt and Java: `PH_DEFENDER_DIE` → the
+  defender. In m32 the fast decider followed the stale dialog (0 mismatches). The m33 numbers
+  are exactly m32's post-decline count (skill_dir 1,726, k1_scope 1,073). `decider_ref` is kept
+  as the server's copy, so the mismatch stays visible until the engine shows the dialog again.
+- **`--legal-oracle` on skill_dir** (`m33_oracle_skill_dir`): 655,160 checks, 655,153 equal, 0
+  missing, 0 extra refused, 7 extra unported (PassMove HAND_OFF kind 30, as in m31 and m32).
+- **`--legal-dialog`** (live):
+
+  | set | decisions | off-dialog rows | decider mismatches | BLOCKDICE |
+  |---|---|---|---|---|
+  | k1_scope (400 games) | 308,488 | **0** (m32: BlockRoll 1,162 + 1,073, SelectBlitzTarget) | 1,073 (post-decline, above) | 6,036 / 0 |
+  | skill_dir | 655,604 | 1: RightStuff 243 | 1,726 (the same) | 12,867 / 0 |
+  | star slice 300 (600 games) | 458,802 | 13 rows, 290 decisions (below) | 1,912 (the same) | 9,156 / 0 |
+
+  Every BlockRoll off-dialog row is gone: the team offer, the skill offer, the die and the
+  defender's die each list exactly the prompt's answers. The agent played none of the
+  off-dialog codes left (agent 0 on every row). The rows left, all from the legal lane's
+  "left for the star lane's merge" checklist (LEGAL_ACTIONS.md):
+  - RightStuff, re-roll modifier dialog (skill_dir 243, star 209): USE_SKILL codes from
+    `skill_uses()`, which the engine's step accepts (Java `StepRightStuff` takes
+    CLIENT_USE_SKILL for Swoop) but the RIGHT_STUFF dialog does not offer.
+  - AnimalSavagery re-roll offer, USE_SKILL (19, kept on purpose: the Primal Savagery question
+    shares the state). The Primal Savagery question lists re-rolls and a player (1).
+  - UnchannelledFury re-roll offer, USE_SKILL (19). GoForIt's star rush skill, USE_SKILL (3).
+  - Star player-choice dialogs that list ends or players outside the dialog: AutoGazeZoat (11),
+    BalefulHex (2 + 1), BlackInk (1), RaidingParty (9 + 9), WisdomOfTheWhiteDwarf (2 + 3),
+    ThenIStartedBlastin (2).
+- **Engine self-play** (`--legal-engine-selfplay --agent random`): 0 differences, 0 out of
+  sync, 0 class A, **0 class B, 0 capped** in all three sets (m32: 8 / 9 / 10 class B).
+
+  | set | seeds | decisions | over | other |
+  |---|---|---|---|---|
+  | a `f1_matchups18` | 61001-61720 | 151,930 | 720 | none |
+  | b `f1_matchups18b` | 62001-62720 | 153,699 | 719 | 1: goblin v snotling 62083, Referee, no listed code (JD-002) |
+  | c `m31_matchups18c` | 63001-63720 | 152,579 | 719 | 1: goblin v snotling 63086, Referee, no listed code (JD-002) |
+
+  The two stops are the known JD-002 shape: a foul on the goblin Ball & Chain player (home_06)
+  lying prone, Java's NPE in the Sneaky Git referee hook. The fast core and the engine both
+  wait with no prompt. "No engine inverse" (a listed code the engine has no command for) is
+  2,591 / 2,589 / 2,632 (m32: 2,566 on a).
+- **Speed** (`--speed --verify-fastpath`, lineman v lineman, seeds 1-20, ×100, one
+  run, no other run of mine on the machine): 18,885 decisions, 0 differences, 0 unconfirmed.
+
+  | apply_mean | apply_min | copy | copy+apply | engine alone_mean | ratio (apply) | ratio (copy+apply) |
+  |---|---|---|---|---|---|---|
+  | 117.0 ns | 113.1 ns | 46.5 ns | 163.5 ns | 63.0 µs | **538.5** | 385.3 |
+
+  m32 measured 137.9 ns and a ratio of 520 on a shared machine. FASTPATH 87.5 %, 0 mismatches.
+  Sizes are unchanged: Position 4,520, Machine 3,368, Ctx 4,648.
+
+Open before certification:
+- The ffb-engine changes in the table above (`unsaved_json` for seven steps plus a public
+  accessor), then one re-record, to remove the last five skipped fields and the three
+  inferences.
+- The Rust engine's BlockRoll decline that does not show the dialog again (the decider
+  mismatch above). This is a suspected defect against Java, to be decided on the engine side.
+- The star rows of `--legal-dialog` and RightStuff's USE_SKILL (the star lane's merge).
+- The random agent's stalls (Juggernaut / Saboteur / Kick / SafePass / Kaboom loops, 123 stops
+  on full) end games early. They are not parity faults, but they cut what those games cover.
+- The 4 star games where "the engine has no prompt and the game is not finished" (the same 4
+  as in m32) were not traced in this round.
+
 ## 12-27 The certification re-record: the engine's dialog in every recording (m32)
 
 The one round where the slow-key bridge files (`view.rs`, `cache.rs`) change. Every
