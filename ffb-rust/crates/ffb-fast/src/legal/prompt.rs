@@ -202,7 +202,7 @@ fn block_re_roll_open(pos: &Position, e: &Entry) -> bool {
 /// are told apart where the offer cannot be the wait: a re-roll was used, or no re-roll offer
 /// is open (`reroll::offer` from this position). A declined offer with a re-roll still open
 /// stays the acting coach's (`docs/fast/SEARCH_API.md`, Known gaps).
-fn arm_bar_wait(pos: &Position, e: &Entry) -> bool {
+pub(crate) fn arm_bar_wait(pos: &Position, e: &Entry) -> bool {
     use crate::steps::move_dodge::{ARM_BAR_CHOICE, ARM_BAR_MASK, FROM, OFFERED, RE_ROLL_USED, ROLL};
     let slot = pos.acting.slot;
     if slot == NO_SLOT || e.p[ROLL] & (ARM_BAR_CHOICE | ARM_BAR_MASK) != 0 || e.p[FROM] == 0 {

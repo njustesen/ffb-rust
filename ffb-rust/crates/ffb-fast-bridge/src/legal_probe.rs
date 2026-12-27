@@ -85,6 +85,88 @@ fn trial_changes(m: &Machine<Action>, ctx: &Ctx<SeededDice>, a: Action) -> Strin
 static ON: AtomicBool = AtomicBool::new(false);
 static ORACLE: AtomicBool = AtomicBool::new(false);
 static TIMING: AtomicBool = AtomicBool::new(false);
+static DIALOG: AtomicBool = AtomicBool::new(false);
+
+/// The dialog audit (`--legal-dialog`, live games only): at every decision, the listed codes
+/// whose kind (or player) the engine's dialog does not offer (`legal_dialog.rs`), and the
+/// agents' answers the dialog does not offer. No soundness trials, no oracle, no routes.
+pub fn enable_dialog() {
+    DIALOG.store(true, Ordering::Relaxed);
+}
+
+/// The dialog audit's counts per (fast step, engine dialog, kind): listed codes off the
+/// dialog, decisions with such codes, the agent's answers off the dialog, samples.
+#[derive(Default)]
+struct OffDialog {
+    codes: u64,
+    decisions: u64,
+    agent: u64,
+    samples: Vec<String>,
+}
+
+static OFF: Mutex<BTreeMap<String, OffDialog>> = Mutex::new(BTreeMap::new());
+/// Per (fast step, engine dialog): decisions seen, decisions with an off-dialog code.
+static DIALOG_SEEN: Mutex<BTreeMap<String, [u64; 2]>> = Mutex::new(BTreeMap::new());
+
+/// The dialog check of one decision.
+fn check_dialog(m: &Machine<Action>, ctx: &Ctx<SeededDice>, buf: &LegalBuf, listed: bool, agent: Option<&Action>, gs: &GameState) {
+    let Some(o) = crate::legal_dialog::offer(gs) else { return };
+    let step = m.current().map(|e| e.step);
+    let base = format!("{step:?} | {}", o.name);
+    let mut per_kind: BTreeMap<u8, (u64, Option<Action>)> = BTreeMap::new();
+    if listed {
+        for &c in buf.as_slice() {
+            let a = decode(c, buf);
+            if !crate::legal_dialog::offers(&o, &a) {
+                let e = per_kind.entry(a.kind).or_insert((0, None));
+                e.0 += 1;
+                if e.1.is_none() {
+                    e.1 = Some(a);
+                }
+            }
+        }
+    }
+    let agent_off = agent.filter(|a| !crate::legal_dialog::offers(&o, a)).copied();
+    {
+        let mut seen = DIALOG_SEEN.lock().unwrap();
+        let s = seen.entry(base.clone()).or_default();
+        s[0] += 1;
+        s[1] += (!per_kind.is_empty()) as u64;
+    }
+    let mut all = OFF.lock().unwrap();
+    for (kind, (n, first)) in per_kind {
+        let d = all.entry(format!("{base} | listed kind {kind}")).or_default();
+        d.codes += n;
+        d.decisions += 1;
+        if d.samples.len() < 2 {
+            if let Some(a) = first {
+                d.samples.push(format!("{} CHANGES {}", describe(&a), trial_changes(m, ctx, a)));
+            }
+        }
+    }
+    if let Some(a) = agent_off {
+        let d = all.entry(format!("{base} | agent kind {}", a.kind)).or_default();
+        d.agent += 1;
+        if d.samples.len() < 3 {
+            d.samples.push(format!("agent {} in list {}", describe(&a), listed && contains(buf, &a, &ctx.pos)));
+        }
+    }
+}
+
+/// The dialog audit's report lines (`DIALOG ...`).
+fn dialog_report(out: &mut String) {
+    let seen = DIALOG_SEEN.lock().unwrap();
+    for (k, [n, off]) in seen.iter() {
+        writeln!(out, "DIALOG_SEEN {k}: decisions {n} with_off_dialog_codes {off}").unwrap();
+    }
+    let all = OFF.lock().unwrap();
+    for (k, d) in all.iter() {
+        writeln!(out, "DIALOG_OFF {k}: codes {} decisions {} agent {}", d.codes, d.decisions, d.agent).unwrap();
+        for s in &d.samples {
+            writeln!(out, "DIALOG_SAMPLE {k}: {s}").unwrap();
+        }
+    }
+}
 
 /// Turns the probe on for this process (before the run starts).
 pub fn enable() {
@@ -377,6 +459,39 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
             Status::NoDecision => return,
         }
         let timing = TIMING.load(Ordering::Relaxed);
+        // The dialog audit: the off-dialog codes and answers, and completeness; nothing else.
+        if DIALOG.load(Ordering::Relaxed) {
+            if let Some(gs) = g {
+                check_dialog(m, ctx, buf, status == Status::Listed, agent, gs);
+            }
+            if status == Status::Listed {
+                st.codes = buf.n as u64;
+                st.max_n = buf.n as u64;
+            }
+            match agent {
+                None => st.agent_unmapped = 1,
+                Some(a) => match trial(m, ctx, *a, scratch) {
+                    Trial::Unported => st.agent_unported = 1,
+                    Trial::Refused => st.agent_refused = 1,
+                    Trial::Accepted if status == Status::Listed => {
+                        let (n, composite) = normalized(a);
+                        if contains(buf, a, &ctx.pos) {
+                            st.agent_in = 1;
+                        } else if contains(buf, &n, &ctx.pos) {
+                            st.agent_in = 1;
+                            st.composite = composite as u64;
+                        } else {
+                            st.agent_miss = 1;
+                            sample(&mut st, format!("miss {} (n {}) {}", describe(a), buf.n, why(ctx, buf, a)));
+                        }
+                    }
+                    Trial::Accepted => {}
+                },
+            }
+            let mut all = STATS.lock().unwrap();
+            merge(all.entry(key).or_default(), st);
+            return;
+        }
         if timing {
             if status == Status::Listed {
                 st.codes = buf.n as u64;
@@ -894,6 +1009,8 @@ pub fn report() -> String {
     for x in &blk.2 {
         writeln!(out, "BLOCKDICE_SAMPLE {x}").unwrap();
     }
+    drop(blk);
+    dialog_report(&mut out);
     writeln!(
         out,
         "SIZES machine {} position {} ctx {}",

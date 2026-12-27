@@ -697,6 +697,143 @@ prompt). Not changed: `view.rs` and the other slow-key files (no re-record), no 
 
 A list that would pass a capacity returns `Status::Overflow` (never a cut list).
 
+## The dialog rule (12-26, round n1)
+
+**Rule.** At each wait the list holds the answers that the dialog of that wait offers to the
+coach who is asked, as a real client (the Java client's `Dialog*Handler`, or its client state
+for a wait without a dialog) could send them. It does not hold every command the waiting
+step's `command` happens to accept. A step that takes an off-dialog command (most do: `_ =>
+execute_step`, or an answer filed against the wrong question) would otherwise hand a search
+moves no coach can make, some of them better than any real answer.
+
+The reference is the existing engine's prompt at the same decision: `AgentPrompt` plus the Java
+dialog parameter (`Game::dialog_parameter`: dialog id, `nrOfDice`, `teamId`, `minSelects`, the
+players it names). `crates/ffb-fast-bridge/src/legal_dialog.rs` maps each prompt to the set of
+fast action kinds its dialog offers (and the players, where the dialog names them). The waits
+without a dialog (activation, the move, set-up, target squares) are kept broad on purpose; the
+dialogs are mapped exactly.
+
+Where the fast state cannot tell two dialogs apart (same step payload, same position), the list
+holds the union of both dialogs' answers, minus answers that would only be real at one of the
+two and harmful at the other (MoveDodge below). Soundness stays: every listed code is accepted
+by a trial.
+
+**Probe.** `fast-bench --diff --legal-dialog --no-cache` (live games only; `legal_probe.rs`
+`check_dialog`): at every decision it takes the list and the engine's offer, and for each
+listed code whose kind the dialog does not offer (or a player kind naming a player the dialog
+does not list) it counts `DIALOG_OFF <step> | <prompt>/<dialog> | listed kind k: codes,
+decisions`, with two `DIALOG_SAMPLE` lines (what the code changes, by trial). The agent's own
+answer, when off-dialog by the same map, is counted as `agent kind k` with whether it is in
+the list. `DIALOG_SEEN` gives decisions per (step, prompt) and how many had an off-dialog code.
+Completeness is still measured (the agent's answer must be listed); soundness, oracle and
+routes are left to `--legal`. No slow-key file is touched.
+
+### Audit: off-dialog rows before the fix (exe `n1_base.exe`)
+
+Counts are decisions with at least one such code (codes in brackets), skill set
+(`skill_dir.txt`, 862 games) / star slice (`k1_star300.txt`, 600 games) / forced set
+(`forced.txt`, 720 games). Kinds by number: 3 END_PLAYER_ACTION, 4 END_TURN, 7 DECLINE_RE_ROLL,
+8 PUSH_TO, 9 FOLLOWUP, 10 SELECT_PLAYER, 15 USE_RE_ROLL, 17 TOUCHBACK, 24 SAVAGERY_TARGET,
+25 USE_SKILL, 26 SELECT_NONE, 34 SHADOW_CHOICE, 41 PICK_UP_CHOICE, 42/43 USE_BRAWLER/PRO_BLOCK.
+
+| Step / wait (dialog) | Kinds listed | Kinds the dialog offers | Off-dialog kinds listed, and what they do | skill / star / forced | Fixed |
+|---|---|---|---|---:|---|
+| MoveDodge, the dodge re-roll (ReRollModifierChoice DODGE) | re-rolls, SELECT_PLAYER (every player), SELECT_NONE | DECLINE, USE_RE_ROLL[source] | SELECT_PLAYER x: decline + Arm Bar applied with player x, adjacent or not, Arm Bar or not. SELECT_NONE: decline + the opponents' Arm Bar cancelled | 3,380 [70,808 + 3,380] / 2,346 / 3,217 | yes |
+| MoveDodge, the Arm Bar choice (PlayerChoice ARM_BAR, other coach) | re-rolls, SELECT_PLAYER (every player), SELECT_NONE | SELECT_PLAYER (the Arm Bar players), SELECT_NONE | SELECT_PLAYER of a non-Arm-Bar player: applies Arm Bar with him; USE_RE_ROLL: the other coach spends the dodger's re-roll | 8 / 5 / 0 | yes where the wait is known (`prompt::arm_bar_wait`); else the union, see below |
+| GoForIt, the rush re-roll (ReRollProperties GFI) | re-rolls, USE_SKILL (all skills), SELECT_PLAYER, SELECT_NONE, ends | re-rolls; USE_SKILL of the skill that ignores the rush modifiers | ends, SELECT_PLAYER, USE_SKILL of another skill: `_ => execute_step`, i.e. the recorded team re-roll is spent: a duplicate of USE_RE_ROLL | 2,669 / 1,887 / 2,200 | yes |
+| BreatheFire, HypnoticGaze, PuntDirection, PuntDistance, Dauntless re-roll | as GoForIt | re-rolls | as GoForIt (duplicates of the re-roll) | 12+22+4+4+1 / 8+13+2+2+9 / 0+3+0+0+10 | yes |
+| SelectBlitzTarget (selectBlitzTarget) | SELECT_PLAYER of every player on the pitch | SELECT_PLAYER of the blitzer (end) or a valid blitz target (opponent who can be blocked, with a path) | a team-mate or a fallen opponent as the blitz target | 7,405 [145,553] / 5,184 / 6,589 | yes (path not checked) |
+| Pushback, the Stand Firm / Side Step question (SkillUse) | PUSH_TO squares, USE_SKILL | USE_SKILL | PUSH_TO: skips the defender's question and pushes to the square named (by whoever answers) | 911 [37,854] / 690 / 985 | yes |
+| BlockRoll, the defender's die (`nrOfDice < 0`), the attacker's re-roll dialog and the defender's die dialog | block re-rolls, BLOCK_CHOICE | attacker: block re-rolls only; defender: BLOCK_CHOICE only | the attacker can choose the defender's die (BLOCK_CHOICE while a re-roll is open = decline + the die of the attacker's pick); the defender's coach can be listed re-rolls | 2,027 + 1,887 + 40 / 2,205 + 2,100 + 17 / 2,754 + 2,599 + 25 | no: same fast state for both dialogs (needs a step bit, `block_roll.rs`) |
+| Followup, the Fend / Taunt question (SkillUse) | FOLLOWUP, USE_SKILL | USE_SKILL | FOLLOWUP: the defender's coach answers the follow-up | 157+79 / 92+34 / 98+0 | no (left; see Known gaps) |
+| Pass re-roll (ReRollProperties PASS) | re-rolls, USE_SKILL | re-rolls | USE_SKILL: the Pass-skill / Safe Pass answer at the re-roll offer | 664 / 425 / 340 | no (the step's other waits need USE_SKILL) |
+| RightStuff re-roll | re-rolls, USE_SKILL, SELECT_PLAYER, ends | re-rolls | duplicates of the re-roll | 243 / 209 / 304 | no (left) |
+| Touchback, Shadowing / Tentacles, Animal Savagery, DivingTackle, Catch choice, Charge / Solid Defence | the player kind for every player on the pitch | the players the dialog names | a player the dialog does not name | 418, 333+74, 124+523, 112, 31, 154+132 / 260, 150+44, 122+546, 66, 10, 98+135 / 344, 145+133, 248+1,007, 69, 1, 126+123 | no (left; partly the probe's map) |
+
+The search scope (`k1_scope.txt`, human v human, 200 games) before the fix: MoveDodge offer
+2,033 decisions, GoForIt 1,205, SelectBlitzTarget 3,635, BlockRoll defender's die 1,193 +
+1,162, Pass re-roll 166, Touchback 195, Charge / Solid Defence 71 + 84, PickUp 228 (kind 41 at
+the re-roll: the probe map's ReRollModifierChoice does not include the pick-up choice). After
+(`n1_dialog_scope_fix`): MoveDodge 0, GoForIt 0, SelectBlitzTarget the probe-map residue only
+(34,810 codes, from 72,350). The BlockRoll rows also flag the agent's own DECLINE at the
+attacker's re-roll offer as "defender die": the probe map reads the dialog's `teamId`, which
+there already names the defender while the engine prompt is still the attacker's re-roll offer;
+that row is the map's limit.
+
+The rows marked "left" were not reached in this round; some are the probe map's limits rather
+than list faults (the Charge / Solid Defence and Bribes rows: the agent's own answer is flagged
+too, so the map is narrower than the step's real dialog). See Known gaps.
+
+### What the fixed arms list now
+
+- **MoveDodge** (`legal.rs`, `StepId::MoveDodge`): with fewer than two Arm Bar players next to
+  the square left, the re-roll answers only. With two or more: where the wait can only be the
+  Arm Bar choice (`prompt::arm_bar_wait`: a re-roll used, or no offer open), SELECT_PLAYER of
+  each Arm Bar player and SELECT_NONE, no re-roll. Otherwise (the offer, or a declined offer's
+  Arm Bar choice, which the payload cannot tell apart): the re-roll answers, SELECT_PLAYER of
+  each Arm Bar player and SELECT_NONE (the agents answer "nobody" at that wait when it is the
+  choice: leaving it out cost 5 misses on the skill set). Residual: at a real offer,
+  SELECT_PLAYER(x) (x an Arm Bar player) = decline + the choice of x, and SELECT_NONE = decline
+  + the Arm Bar cancelled, both made by the dodging coach. Players without Arm Bar and
+  non-adjacent players are no longer listed (70,808 codes on the skill set). The
+  DECLINE itself is not listed there: it leads to the Arm Bar wait, whose payload equals the
+  offer's, so the trial sees no change (as before).
+- **GoForIt, BreatheFire, HypnoticGaze, PuntDirection, PuntDistance, Dauntless**: the re-roll
+  answers; GoForIt also USE_SKILL no/yes of the acting player's skill with
+  `CAN_CHOOSE_TO_IGNORE_RUSH_MODIFIER_AFTER_ROLL`.
+- **SelectBlitzTarget** (direct and oracle): SELECT_PLAYER of the blitzer and of the opposing
+  players on the pitch who can be blocked (`blitz_targets`). The client's path condition is not
+  checked: an unreachable target is still listed.
+- **Pushback**: with `pushback::hooks` asking Stand Firm, Side Step or Grab, USE_SKILL only.
+
+Unit tests: `a_failed_dodge_lists_the_dialogs_answers_only`,
+`a_failed_rush_lists_the_re_roll_answers_only`,
+`a_blitz_target_names_the_blitzer_or_a_standing_opponent`,
+`a_push_with_the_stand_firm_question_open_lists_the_answers_only`.
+
+### After the fix (exe `n1_fix2.exe`)
+
+- **Dialog probe, skill set** (`n1_dialog_skill_fix`, exe `n1_fix` before the SELECT_NONE was
+  put back at the ambiguous MoveDodge wait): MoveDodge 7 + 5 decisions with off-dialog codes
+  (the union at the ambiguous wait: SELECT_PLAYER of an Arm Bar player at an offer, USE_RE_ROLL
+  at an Arm Bar choice), GoForIt / BreatheFire / HypnoticGaze / Punt / Dauntless 0, Pushback 0.
+  SelectBlitzTarget still shows 7,405 decisions [69,209 codes, from 145,553]: the engine's
+  `BlitzTarget` prompt names only the adjacent opponents (the parity runner's pick), while the
+  client also sends the blitzer himself and reachable opponents further away. That residue is
+  the probe map, not the list.
+- **`--legal` from cache2**: skill set (`n1_legal_skill2`) 655,603 decisions, 0 refused, 1 miss
+  (the known Fumblerooskie no-op), the same as before. (With the first fix the MoveDodge
+  Arm Bar choice had 5 misses: the opponent's "nobody" at the ambiguous wait; SELECT_NONE is
+  listed there again.) Full matrix (`n1_legal_full`, 13,612 games): 10,310,090 decisions,
+  0 refused of 3,629,766,408 codes tried, 32 misses (all the Fumblerooskie no-op, as before;
+  the earlier Pushback miss stays fixed), 178 unported, 19,616 unsupported (BuyInducements),
+  19 overflows: unchanged apart from the codes no longer listed (avg list 352.7).
+- **`--legal-oracle` on the skill set** (`n1_oracle_skill`): 654,812 of 655,159 lists equal, 3
+  missing, 849 extra-unported, 0 extra refused: the same as the baseline (`k1_oracle_b2`).
+  "Equal" is unchanged in form: the oracle is the same arm with every candidate tried. The dialog
+  filters (Arm Bar players, blitz targets, the open Pushback question, the re-roll-only steps)
+  sit in the arms both paths share, so the oracle tries only the dialog's candidates; soundness
+  is still checked on every listed code (sound_refused 0).
+- **Engine self-play** (`--legal-engine-selfplay`, random picks): set a (`f1_matchups18`) 720
+  games, 156,521 decisions, 700 over, 20 class B (23 before), **1 out of sync** and **1
+  positions differ**; set b 720 / 158,684 / 694 over / 25 + 1 class B (25 + 1), 0 out of sync;
+  set c 720 / 156,643 / 699 over / 20 + 1 class B (18 + 1), 0 out of sync; the scope
+  (`k1_scope.txt`) 200 games, 44,276 decisions, 200 over, nothing else. 0 class A. The two new
+  events in set a come from new random paths (the lists changed, so the random picks did), not
+  from a list code the fast core refuses: goblin v snotling seed 61085 decision 179, the
+  agent's PUSH_TO (7,5) is `Unported(EndBlocking)` in the fast core while the engine goes on;
+  lizardman v skaven seed 61143 decision 258, ACTIVATE_BLOCK (a 36, b 1): "EndSelecting
+  .blockDefenderId is set" differs after the code. Both are fast-core findings for the step
+  lane.
+- **Tests**: ffb-fast 1,415 + 3, ffb-fast-bridge 98 + 2, ffb-fast-io 2, ffb-fast-start 4, all
+  pass. `--speed --verify-fastpath` (lineman v lineman, seeds 1-20, reps 100, while a `--legal`
+  run used 5 threads): 18,885 decisions, 0 differences, fast paths 87.5 %, 0 mismatches; apply
+  277 ns mean (no apply code changed).
+- Files: `legal.rs` (the four arms, `blitz_targets`, `arm_bar_players`, tests),
+  `legal/prompt.rs` (`arm_bar_wait` pub(crate)), `steps/pushback.rs` (`Outcome` and `hooks`
+  made `pub`), bridge `legal_dialog.rs` (new), `legal_probe.rs`, `lib.rs`, `bin/fast_bench.rs`
+  (`--legal-dialog`). No slow-key file, no new `Position` state, list format unchanged.
+
 ## Known gaps
 
 - **Fast-core gaps, not list gaps**: the list holds a code only when the fast core plays it,
@@ -774,6 +911,8 @@ fast-bench.exe --diff --legal --no-cache --matchups <set> --agent both --threads
 fast-bench.exe --diff --legal-oracle --cache D:/ffb_fast/cache_legal --cache-only --matchups <set> --agent both --threads 3 --out <dir>
 # cost per list, one thread
 fast-bench.exe --diff --legal-timing --cache D:/ffb_fast/cache_legal --cache-only --matchups <set> --agent both --threads 1 --out <dir>
+# listed codes the engine's dialog does not offer (live engine only)
+fast-bench.exe --diff --legal-dialog --no-cache --matchups <set> --agent both --threads 5 --out <dir>
 # every 25th decision, 8 codes applied on the existing engine
 fast-bench.exe --diff --legal-bridge 25 --no-cache --matchups <set> --agent both --threads 3 --out <dir>
 ```

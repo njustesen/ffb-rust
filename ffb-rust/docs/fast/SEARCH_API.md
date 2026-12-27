@@ -272,6 +272,45 @@ g.apply_code(&mut self, code: Code, buf: &LegalBuf, seed: u64, fx: &mut Fx) -> g
 g.apply_code_own(&mut self, code: Code, buf: &LegalBuf, fx: &mut Fx) -> game::Status          // decode + apply on the game's own dice
 ```
 
+**What `legal()` guarantees (12-26, round n1, `LEGAL_ACTIONS.md` "The dialog rule"):**
+
+- *Sound*: every listed code is accepted by the fast core (a trial on a copy applies it and the
+  state changes). Measured on every decision of the verification sets: 0 refused.
+- *Complete for the agents*: every answer the recorded agents gave is listed, except the misses
+  `LEGAL_ACTIONS.md` explains (fast-core unported commands, the dialogs the fast state cannot
+  tell apart).
+- *Dialog-bound*: at the waits the audit fixed (MoveDodge, GoForIt and the re-roll-only steps,
+  SelectBlitzTarget, the Pushback skill question) the list holds only what the wait's dialog
+  offers to the coach who is asked. At the other waits the list is still "what the step
+  accepts", and the audit table in `LEGAL_ACTIONS.md` names the waits where that is more than
+  the dialog. It is not yet true everywhere.
+- *Not* a promise that every code is a rules-legal play. Where the dialog itself offers
+  something the rules would not, the list follows the dialog:
+  - **Weather Mage**: SELECT_WEATHER lists every weather; the rolled options are not kept.
+  - **SelectBlitzTarget**: any opposing player who can be blocked is listed, reachable or not
+    (the client also checks a path; an unreachable target ends the blitz without a block).
+  - **MoveDodge, two or more Arm Bar players, a re-roll open**: the offer and a declined
+    offer's Arm Bar choice have the same fast state, so the list holds the re-roll answers and
+    SELECT_PLAYER of each Arm Bar player and SELECT_NONE. At a real offer SELECT_PLAYER(x) is a
+    decline plus the opponent's Arm Bar choice of x, and SELECT_NONE a decline plus the Arm Bar
+    cancelled, both made by the dodging coach. SELECT_NONE stays because the opponent's
+    "nobody" at a declined offer's Arm Bar wait must be listed (completeness). **Exploitable**:
+    a search will prefer SELECT_NONE to DECLINE_RE_ROLL at the offer; treat SELECT_NONE /
+    SELECT_PLAYER at this wait as the other coach's answers (mask them for the dodging coach),
+    until a step bit in `move_dodge.rs` tells the two waits apart. Players without Arm Bar are
+    no longer listed at any MoveDodge wait.
+  - **BlockRoll, the defender's die (`NR_OF_DICE < 0`) while an attacker's re-roll is open**:
+    the engine asks the attacker's re-roll dialog (re-rolls only), then the defender's die
+    dialog (BLOCK_CHOICE only). The fast state is the same for both (a fast DECLINE changes
+    nothing), so the list holds both, and `decider()` names the attacker. Taken literally, the
+    attacker could pick the defender's die (BLOCK_CHOICE = decline + the die of his choice).
+    A search must treat BLOCK_CHOICE at this wait as the defender's answer: give it to the
+    other coach (`prompt().block.chooser_home`), not to `decider()`. This needs a step bit in
+    `block_roll.rs` to close; it was not changed in this round.
+  - **Followup, the Fend / Taunt question**: FOLLOWUP is listed next to the defender's
+    USE_SKILL answers; it lets the defender's coach answer the attacker's follow-up.
+  - **Pass re-roll**: USE_SKILL (the Pass / Safe Pass answers) is listed at the re-roll offer.
+
 A code is valid with the buffer of the list it came from (a move code names a square and a
 route length of that list's route table). `buf.prob(code)` is a move's route success
 probability. `Game::legal` on a game that is over, stopped or unported is `NoDecision` with an
@@ -422,6 +461,7 @@ What is left, until it reaches 0:
     - So no answer changes state differently from the engine: **not a fast-vs-engine parity hole**. It is a Java quirk, though, and the legal list does hold it. `legal()`'s default arm lists `players(SELECT_PLAYER)` and SELECT_NONE at every MoveDodge wait.
     - At a plain re-roll offer the acting coach can answer SELECT_NONE: the re-roll is declined *and* the opponents' Arm Bar is cancelled. He can also answer SELECT_PLAYER(x): Arm Bar is applied with any player x, even when nobody adjacent has Arm Bar.
     - A search will find SELECT_NONE better than DECLINE_RE_ROLL whenever an Arm Bar player stands next to the square left. Mask these answers if the search should play the GUI's rules.
+    - **Narrowed in the list (round n1)**: `legal()` no longer lists a non-Arm-Bar SELECT_PLAYER at any MoveDodge wait, nor SELECT_NONE / SELECT_PLAYER where there are fewer than two Arm Bar players; the re-roll answers are dropped where the wait can only be the choice. At the ambiguous wait the union stays (see "What `legal()` guarantees").
 - The other two cases from the first report are closed:
   - **The Diving Catch choice**: the step phase tells who is asked (ASK_ACTIVE for the acting
     team, ASK_PASSIVE for the other). The step asks the acting team first and the other team

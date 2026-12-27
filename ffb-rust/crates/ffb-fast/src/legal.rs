@@ -1607,6 +1607,56 @@ fn new_skills(seen: &mut SkillSet, skills: &SkillSet) -> SkillBits {
     SkillBits(new, 0)
 }
 
+/// The players the blitz target dialog lets the client name (`SelectBlitzTargetLogicModule`):
+/// the acting player (ends the move) and the opposing players on the pitch who can be blocked
+/// (`BlockLogicExtension.isValidBlitzTarget`). The client's further condition, a path to the
+/// target, is not checked (an unreachable target makes the blitz end without a block).
+fn blitz_targets(pos: &Position) -> u64 {
+    let slot = pos.acting.slot;
+    if slot == NO_SLOT || slot as usize >= SLOTS {
+        return 0;
+    }
+    let mut mask = 1u64 << slot;
+    for t in 0..SLOTS as u8 {
+        if is_home_slot(t) != is_home_slot(slot) && on_pitch(pos, t) && pos.board.state(t).is_some_and(|s| s.can_be_blocked()) {
+            mask |= 1 << t;
+        }
+    }
+    mask
+}
+
+/// The players StepMoveDodge's Arm Bar choice lists (`fail_dodge`): the opponents of the dodger
+/// next to the square left, with tackle zones, able to move, with the Arm Bar property, not the
+/// thrower; none once the choice is made. Bit `slot` of the mask.
+fn arm_bar_players(pos: &Position, e: &crate::stack::Entry) -> u64 {
+    use crate::steps::move_dodge::{ARM_BAR_CHOICE, ARM_BAR_MASK, FROM, ROLL};
+    let slot = pos.acting.slot;
+    if slot == NO_SLOT || e.p[ROLL] & (ARM_BAR_CHOICE | ARM_BAR_MASK) != 0 || e.p[FROM] == 0 {
+        return 0;
+    }
+    let from = crate::steps::word_sq(e.p[FROM]);
+    if from.is_none() {
+        return 0;
+    }
+    let opp_home = !is_home_slot(slot);
+    let mut mask = 0u64;
+    for c in from.neighbours() {
+        if !c.is_on_pitch() {
+            continue;
+        }
+        let s = pos.board.player_at(c);
+        if s != NO_SLOT
+            && is_home_slot(s) == opp_home
+            && s != pos.g.thrower
+            && pos.board.state(s).is_some_and(|st| st.has_tacklezones() && st.is_able_to_move())
+            && pos.players[s as usize].has_prop(prop::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_DODGE)
+        {
+            mask |= 1 << s;
+        }
+    }
+    mask
+}
+
 /// `UseSkill { Fumblerooskie, true }` changes the position (`init_moving::fumblerooskie`): a
 /// moving action, the ball held by the acting player, not dropped yet.
 fn fumblerooskie_drops(pos: &Position) -> bool {
@@ -1764,6 +1814,20 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 }
             }
         }
+        // StepPushback (the dialog rule): with a Stand Firm, Side Step or Grab question open
+        // (`pushback::hooks` asks) the wait is that skill's dialog, USE_SKILL only (a PUSH_TO
+        // there skips the question and pushes to the square named); else the push squares.
+        StepId::Pushback if {
+            let mut probe = *e;
+            use crate::steps::pushback::{hooks, Outcome};
+            matches!(hooks(&ctx.pos, &mut probe), Outcome::AskStandFirm | Outcome::AskSideStep | Outcome::AskGrab)
+        } => {
+            if direct {
+                l.skill_uses_by(|_, _| true);
+            } else {
+                l.skill_uses();
+            }
+        }
         StepId::Pushback => {
             l.squares_near(act::PUSH_TO, acting_at, 3);
             // A long chain: the player the coming push moves can stand three squares away,
@@ -1838,11 +1902,31 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                     l.skip(Action::new(act::BLOCK, slot as i16, 0));
                 }
             }
-            l.players(act::SELECT_PLAYER);
+            // The dialog rule: the client sends the target for the acting player himself (the
+            // end of the move) or a valid blitz target (`SelectBlitzTargetLogicModule`), not for
+            // a team-mate or a fallen opponent.
+            let targets = blitz_targets(&ctx.pos);
+            for slot in 0..SLOTS as u8 {
+                if targets & 1 << slot != 0 {
+                    l.try_kind(act::SELECT_PLAYER, slot as i16, 0);
+                }
+            }
             l.skip(Action::new(act::SELECT_NONE, 0, 0));
             l.skip(Action::new(act::END_PLAYER_ACTION, 0, 0));
             l.try_kind(act::END_TURN, 0, 0);
             l.skill_uses_by(|_, answer| answer == 0);
+        }
+        StepId::SelectBlitzTarget => {
+            l.players(act::BLOCK);
+            let targets = blitz_targets(&ctx.pos);
+            for slot in 0..SLOTS as u8 {
+                if targets & 1 << slot != 0 {
+                    l.try_kind(act::SELECT_PLAYER, slot as i16, 0);
+                }
+            }
+            l.try_kind(act::SELECT_NONE, 0, 0);
+            l.ends();
+            l.skill_uses();
         }
         // StepInitBlocking (`init_blocking::command`): BLOCK names the defender (the acting
         // player himself is turned away), the ends set their flags; SELECT_PLAYER and USE_SKILL
@@ -1877,7 +1961,7 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 }
             }
         }
-        StepId::SelectBlitzTarget | StepId::InitBlocking | StepId::InitFouling => {
+        StepId::InitBlocking | StepId::InitFouling => {
             l.players(act::BLOCK);
             l.players(act::SELECT_PLAYER);
             l.try_kind(act::SELECT_NONE, 0, 0);
@@ -2548,6 +2632,49 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 }
             }
         }
+        // The steps whose one wait is the re-roll dialog (DialogReRollProperties: decline, the
+        // sources it lists): the re-roll answers only. Their commands treat any other command
+        // as the use of the recorded source (`_ => execute_step`), so the ends, a player or a
+        // skill answer were duplicates of the re-roll no dialog sends. StepGoForIt's dialog
+        // lists the skill that ignores the rush modifiers too (USE_SKILL of that skill).
+        StepId::GoForIt | StepId::BreatheFire | StepId::HypnoticGaze | StepId::PuntDirection | StepId::PuntDistance | StepId::Dauntless => {
+            l.rerolls();
+            if e.step == StepId::GoForIt && acting != NO_SLOT && (acting as usize) < SLOTS {
+                for s in SkillBits(*ctx.pos.players[acting as usize].skills(), 0) {
+                    if crate::props::skill_props(s).has(prop::CAN_CHOOSE_TO_IGNORE_RUSH_MODIFIER_AFTER_ROLL) {
+                        l.try_kind(act::USE_SKILL, 0, s as i16);
+                        l.try_kind(act::USE_SKILL, 1, s as i16);
+                    }
+                }
+            }
+        }
+        // StepMoveDodge (the dialog rule): the re-roll dialog (DialogReRollProperties: decline,
+        // accept) and, with two or more opposing Arm Bar players next to the square left, the
+        // other coach's ARM_BAR player choice (DialogPlayerChoice of those players, at most one,
+        // none allowed). The step takes either answer at either wait (a SELECT_NONE at the
+        // offer declines it and cancels the Arm Bar; SELECT_PLAYER names anybody): only the
+        // dialog's answers are listed. Where the payload cannot tell a declined offer's Arm Bar
+        // wait from the offer (`prompt::arm_bar_wait` false), the list holds both dialogs'
+        // answers (`docs/fast/SEARCH_API.md`, Known gaps).
+        StepId::MoveDodge => {
+            let arm_bar = arm_bar_players(&ctx.pos, e);
+            let choice = arm_bar.count_ones() >= 2;
+            let only_choice = choice && prompt::arm_bar_wait(&ctx.pos, e);
+            if !only_choice {
+                l.rerolls();
+            }
+            if choice {
+                for slot in 0..SLOTS as u8 {
+                    if arm_bar & 1 << slot != 0 {
+                        l.try_kind(act::SELECT_PLAYER, slot as i16, 0);
+                    }
+                }
+                // The empty choice is the Arm Bar dialog's "nobody"; at the ambiguous wait it
+                // stays listed, since the agents give it there when the wait is the choice
+                // (skill set: 5 answers).
+                l.try_kind(act::SELECT_NONE, 0, 0);
+            }
+        }
         // The re-roll and skill-use prompts and every other waiting step: the answers their
         // commands read.
         _ => {
@@ -2777,6 +2904,15 @@ mod tests {
         buf.as_slice().iter().map(|&c| decode(c, &buf)).collect()
     }
 
+    /// The trial oracle's list at `m`.
+    fn oracle_list(m: &Machine<Action>, ctx: &Ctx<SeededDice>) -> Vec<Action> {
+        let mut buf = Box::new(LegalBuf::new());
+        let mut s = Box::new(Scratch::new());
+        s.oracle = true;
+        assert_eq!(legal(m, ctx, &mut buf, &mut s), Status::Listed);
+        buf.as_slice().iter().map(|&c| decode(c, &buf)).collect()
+    }
+
     /// A player holding a Wisdom of the White Dwarf enhancement while nobody acts: a MOVE given
     /// up at once takes it away (`cleanup_granted_skills_on_deselect`), so it is listed; without
     /// the enhancement it changes nothing and is not (round 5, star slice).
@@ -2802,6 +2938,186 @@ mod tests {
         assert!(list.contains(&move_0));
         // The bare keg does not deselect him: it changes nothing and is not listed.
         assert!(!list.contains(&Action::new(act::ACTIVATE, 0, PlayerAction::ThrowKeg as i16)));
+    }
+
+    /// StepMoveDodge, the dialog rule: a failed dodge away from two opposing Arm Bar players.
+    /// With a team re-roll open the wait is the re-roll dialog (or, after a decline, the Arm
+    /// Bar choice the payload cannot tell from it): the re-roll answers, the two Arm Bar
+    /// players and nobody (the choice's answers), never anybody else. With no re-roll open the
+    /// wait is the Arm Bar choice alone: the two players and nobody, no re-roll answer. One
+    /// Arm Bar player: no choice, the re-roll answers only.
+    #[test]
+    fn a_failed_dodge_lists_the_dialogs_answers_only() {
+        use crate::props::PropSet;
+        use crate::pstate::{PState, BIT_ACTIVE, STANDING};
+        use crate::steps::move_dodge;
+        let base = |arm_bars: &[(u8, Coord)], re_roll: bool| {
+            let mut pos = Position::blank();
+            pos.g.home_playing = true;
+            pos.board.set_coord(3, Coord::new(6, 5));
+            pos.board.set_state(3, PState(STANDING | BIT_ACTIVE));
+            pos.players[3] = crate::state::PlayerData::new([6, 3, 3, 4, 9], SkillSet([0; 4]), PropSet::EMPTY);
+            pos.acting.slot = 3;
+            pos.acting.action = Some(PlayerAction::Move);
+            pos.acting.set_flag(crate::state::ap::DODGING, true);
+            if re_roll {
+                pos.turn[0].rerolls = 1;
+            } else {
+                pos.active_turn().set_flag(crate::state::td::REROLL_USED, true);
+            }
+            // A player of the other team next to the square left without Arm Bar.
+            pos.board.set_coord(45, Coord::new(5, 6));
+            pos.board.set_state(45, PState(STANDING | BIT_ACTIVE));
+            for &(slot, at) in arm_bars {
+                let mut skills = SkillSet([0; 4]);
+                skills.insert(SkillId::ArmBar);
+                pos.board.set_coord(slot, at);
+                pos.board.set_state(slot, PState(STANDING | BIT_ACTIVE));
+                pos.players[slot as usize] = crate::state::PlayerData::new([6, 3, 3, 4, 9], skills, PropSet::EMPTY);
+            }
+            let mut e = Entry::new(StepId::MoveDodge);
+            for (key, v) in [
+                (crate::enums::ParamKey::GotoLabelOnFailure, crate::enums::Label::STEADY_FOOTING as i32),
+                (crate::enums::ParamKey::CoordinateFrom, Coord::new(5, 5).pack() as i32),
+                (crate::enums::ParamKey::CoordinateTo, Coord::new(6, 5).pack() as i32),
+            ] {
+                move_dodge::set_param(&mut e, &crate::machine::Param { key, v });
+            }
+            // A seed whose dodge fails: the step waits.
+            (1..400u64)
+                .find_map(|seed| {
+                    let mut c = Ctx { pos, dice: SeededDice::new(seed), path: crate::geom::Path::EMPTY };
+                    let mut e2 = e;
+                    let mut fx = Box::new(Fx::new());
+                    (move_dodge::start(&mut c, &mut e2, &mut fx) == crate::machine::Flow::Continue).then(|| (Machine::at_decision(Stack::new(), e2), c))
+                })
+                .expect("a failed dodge that waits")
+        };
+        let two = [(40u8, Coord::new(4, 5)), (41, Coord::new(4, 4))];
+        let kinds = |l: &[Action], k: u8| l.iter().filter(|a| a.kind == k).count();
+        let sel = |l: &[Action], s: i16| l.contains(&Action::new(act::SELECT_PLAYER, s, 0));
+        // The re-roll offer (or a declined offer's Arm Bar choice).
+        let (m, ctx) = base(&two, true);
+        assert!(!prompt::arm_bar_wait(&ctx.pos, m.current().unwrap()));
+        let l = listed(&m, &ctx);
+        // (The decline is not listed: it leads to the Arm Bar wait, whose payload is the
+        // offer's, so the trial sees no change.)
+        assert!(l.contains(&Action::new(act::USE_RE_ROLL, 0, 0)), "{l:?}");
+        assert!(sel(&l, 40) && sel(&l, 41), "{l:?}");
+        assert_eq!(kinds(&l, act::SELECT_PLAYER), 2, "{l:?}");
+        assert_eq!(kinds(&l, act::SELECT_NONE), 1, "{l:?}");
+        // The Arm Bar choice alone.
+        let (m, ctx) = base(&two, false);
+        assert!(prompt::arm_bar_wait(&ctx.pos, m.current().unwrap()));
+        let l = listed(&m, &ctx);
+        assert!(sel(&l, 40) && sel(&l, 41) && l.contains(&Action::new(act::SELECT_NONE, 0, 0)), "{l:?}");
+        assert_eq!(kinds(&l, act::SELECT_PLAYER), 2, "{l:?}");
+        assert_eq!(kinds(&l, act::DECLINE_RE_ROLL) + kinds(&l, act::USE_RE_ROLL), 0, "{l:?}");
+        // One Arm Bar player: the re-roll dialog only.
+        let (m, ctx) = base(&two[..1], true);
+        let l = listed(&m, &ctx);
+        assert!(l.iter().all(|a| matches!(a.kind, act::DECLINE_RE_ROLL | act::USE_RE_ROLL)) && !l.is_empty(), "{l:?}");
+    }
+
+    /// StepPushback, the dialog rule: with the defender's Stand Firm question open the list is
+    /// the skill answers only (a PUSH_TO there would skip the question); once declined, the
+    /// push squares (and no skill answer).
+    #[test]
+    fn a_push_with_the_stand_firm_question_open_lists_the_answers_only() {
+        use crate::geom::Dir;
+        use crate::machine::{Fx, Param};
+        use crate::pstate::{PState, BIT_ACTIVE, MOVING, STANDING};
+        use crate::steps::pushback;
+        let mut pos = Position::blank();
+        pos.g.home_playing = true;
+        pos.acting.slot = 1;
+        pos.acting.action = Some(PlayerAction::Block);
+        pos.g.defender = 40;
+        pos.board.set_coord(1, Coord::new(5, 5));
+        pos.board.set_state(1, PState(MOVING | BIT_ACTIVE));
+        pos.board.set_coord(40, Coord::new(6, 5));
+        pos.board.set_state(40, PState(STANDING | BIT_ACTIVE));
+        let mut skills = SkillSet([0; 4]);
+        skills.insert(SkillId::StandFirm);
+        pos.players[40].set_skills(skills);
+        let mut e = Entry::new(StepId::Pushback);
+        let square = pushback::square_word(Coord::new(6, 5), Dir::East, true, false, false);
+        pushback::set_param(&mut e, &Param { key: crate::enums::ParamKey::StartingPushbackSquare, v: square as i32 });
+        pushback::set_param(&mut e, &Param { key: crate::enums::ParamKey::OldDefenderState, v: (STANDING | BIT_ACTIVE) as i32 });
+        let mut ctx = Ctx { pos, dice: SeededDice::new(1), path: crate::geom::Path::EMPTY };
+        assert_eq!(pushback::start(&mut ctx, &mut e, &mut Box::new(Fx::new())), crate::machine::Flow::Continue);
+        let m = Machine::at_decision(Stack::new(), e);
+        let l = listed(&m, &ctx);
+        assert!(!l.is_empty() && l.iter().all(|a| a.kind == act::USE_SKILL), "{l:?}");
+        assert!(l.contains(&Action::new(act::USE_SKILL, 0, SkillId::StandFirm as i16)), "{l:?}");
+        // Declined: the squares.
+        let mut e2 = e;
+        let flow = pushback::command(&mut ctx, &mut e2, &Action::new(act::USE_SKILL, 0, SkillId::StandFirm as i16), &mut Box::new(Fx::new()));
+        assert_eq!(flow, crate::machine::Flow::Continue);
+        let l = listed(&Machine::at_decision(Stack::new(), e2), &ctx);
+        assert!(l.contains(&Action::new(act::PUSH_TO, Coord::new(7, 5).pack(), 0)), "{l:?}");
+        assert!(l.iter().all(|a| a.kind == act::PUSH_TO), "{l:?}");
+    }
+
+    /// StepSelectBlitzTarget, the dialog rule: the target names the acting player or an
+    /// opponent who can be blocked; never a team-mate or a fallen opponent.
+    #[test]
+    fn a_blitz_target_names_the_blitzer_or_a_standing_opponent() {
+        use crate::pstate::{PState, BIT_ACTIVE, PRONE, STANDING};
+        let mut pos = two_players();
+        pos.acting.slot = 0;
+        pos.acting.action = Some(PlayerAction::Blitz);
+        for (slot, x, st) in [(2u8, 9i8, STANDING), (40, 12, STANDING), (41, 14, PRONE)] {
+            pos.board.set_coord(slot, Coord::new(x, 7));
+            pos.board.set_state(slot, PState(st | BIT_ACTIVE));
+        }
+        let (m, ctx) = at(StepId::SelectBlitzTarget, pos);
+        let targets = blitz_targets(&ctx.pos);
+        assert!(targets & 1 << 0 != 0 && targets & 1 << 40 != 0);
+        assert!(targets & 1 << 2 == 0 && targets & 1 << 41 == 0);
+        for direct in [true, false] {
+            let l = if direct { listed(&m, &ctx) } else { oracle_list(&m, &ctx) };
+            for a in l.iter().filter(|a| a.kind == act::SELECT_PLAYER) {
+                assert!(targets & 1 << a.a != 0, "{a:?} (direct {direct})");
+            }
+        }
+    }
+
+    /// StepGoForIt, the dialog rule: a failed rush with a team re-roll lists the re-roll
+    /// answers only (no end, no player, no skill answer of a skill the dialog does not list).
+    #[test]
+    fn a_failed_rush_lists_the_re_roll_answers_only() {
+        use crate::machine::{Fx, Param};
+        use crate::pstate::{PState, BIT_ACTIVE, STANDING};
+        use crate::steps::go_for_it;
+        let mut pos = Position::blank();
+        pos.g.home_playing = true;
+        pos.turn[0].rerolls = 2;
+        pos.board.set_coord(3, Coord::new(5, 5));
+        pos.board.set_state(3, PState(STANDING | BIT_ACTIVE));
+        pos.players[3].stats[crate::state::stat::MA] = 6;
+        let mut skills = SkillSet([0; 4]);
+        skills.insert(SkillId::Block);
+        pos.players[3].set_skills(skills);
+        pos.board.set_coord(40, Coord::new(9, 9));
+        pos.board.set_state(40, PState(STANDING | BIT_ACTIVE));
+        pos.acting.slot = 3;
+        pos.acting.action = Some(PlayerAction::Move);
+        pos.acting.set_flag(crate::state::ap::GOES_FOR_IT, true);
+        pos.acting.current_move = 7;
+        let mut e = Entry::new(StepId::GoForIt);
+        go_for_it::set_param(&mut e, &Param { key: crate::enums::ParamKey::GotoLabelOnFailure, v: crate::enums::Label::STEADY_FOOTING as i32 });
+        let (m, ctx) = (1..400u64)
+            .find_map(|seed| {
+                let mut c = Ctx { pos, dice: SeededDice::new(seed), path: crate::geom::Path::EMPTY };
+                let mut e2 = e;
+                (go_for_it::start(&mut c, &mut e2, &mut Box::new(Fx::new())) == crate::machine::Flow::Continue).then(|| (Machine::at_decision(Stack::new(), e2), c))
+            })
+            .expect("a failed rush that waits");
+        let l = listed(&m, &ctx);
+        assert!(l.contains(&Action::new(act::DECLINE_RE_ROLL, 0, 0)) && l.contains(&Action::new(act::USE_RE_ROLL, 0, 0)), "{l:?}");
+        assert!(l.iter().all(|a| matches!(a.kind, act::DECLINE_RE_ROLL | act::USE_RE_ROLL)), "{l:?}");
+        assert_eq!(oracle_list(&m, &ctx).len(), l.len());
     }
 
     /// Savage Blow at StepBlockRoll: every non-empty set of the three dice, indexes increasing
