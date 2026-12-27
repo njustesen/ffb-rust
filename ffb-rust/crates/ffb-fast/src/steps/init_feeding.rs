@@ -13,8 +13,13 @@
 //! ends as above. The answer "nobody" (`SELECT_NONE`) ends the turn as above; any other command
 //! asks again, as the engine does.
 //!
-//! Unported: a named victim (the bite: an injury of its own type); a hungry player with
-//! tacklezones and no square.
+//! The bite (m37): a named victim the offer holds becomes the defender (an opponent marks the
+//! `canBiteOpponents` skill used), `InjuryTypeBitten` in the mode FEEDING
+//! (`injury::handle_bitten`) goes out as INJURY_RESULT, the victim is dropped (FEEDING), a
+//! team-mate victim with the ball ends the turn, the blood lust is gone and `has_fed` set; a
+//! named player the offer does not hold changes nothing.
+//!
+//! Unported: a hungry player with tacklezones and no square.
 //!
 //! Not carried: the dialog, the sound, the "failed to bite" report.
 //!
@@ -23,7 +28,7 @@
 //! does not either), so it can be neither loaded nor compared. The engine's
 //! `feed_on_player_choice` lives for one execution on every ported path.
 
-use crate::board::{is_home_slot, NO_SLOT};
+use crate::board::{is_home_slot, Slot, NO_SLOT};
 use crate::dice::Dice;
 use crate::enums::{Label, ParamKey};
 use crate::machine::{Flow, Fx, Param, Recv};
@@ -61,19 +66,33 @@ fn victim_adjacent(pos: &Position, bite_opponents: bool) -> Option<bool> {
             continue;
         }
         let s = pos.board.player_at(c);
-        if s == NO_SLOT {
-            continue;
-        }
-        let p = &pos.players[s as usize];
-        if is_home_slot(s) == pos.g.home_playing {
-            if p.thrall {
-                return Some(true);
-            }
-        } else if bite_opponents && !p.star && p.stats[crate::state::stat::ST] <= MAX_OPPONENT_STRENGTH {
+        if s != NO_SLOT && may_feed_on(pos, s, bite_opponents) {
             return Some(true);
         }
     }
     Some(false)
+}
+
+/// The player in `s` is one `find_victims` offers, when he stands next to the acting player: a
+/// thrall of the playing team, or (with `bite_opponents`) an opponent who is no star with a
+/// strength of 3 or less.
+fn may_feed_on(pos: &Position, s: Slot, bite_opponents: bool) -> bool {
+    let p = &pos.players[s as usize];
+    if is_home_slot(s) == pos.g.home_playing {
+        p.thrall
+    } else {
+        bite_opponents && !p.star && p.stats[crate::state::stat::ST] <= MAX_OPPONENT_STRENGTH
+    }
+}
+
+/// `find_victims(game).contains(victim)`: `victim` stands on a pitch square next to the acting
+/// player and is one he may feed on.
+fn is_victim(pos: &Position, victim: Slot) -> bool {
+    let (at, there) = (pos.board.coord(pos.acting.slot), pos.board.coord(victim));
+    if !at.is_some() || !there.is_some() || !there.is_on_pitch() || victim == pos.acting.slot || !at.is_adjacent(there) {
+        return false;
+    }
+    may_feed_on(pos, victim, has_unused_skill_with(pos, pos.acting.slot, prop::CAN_BITE_OPPONENTS))
 }
 
 /// `FeedingVictimService::MAX_OPPONENT_STRENGTH`.
@@ -93,12 +112,13 @@ pub const UNSET: &[&str] = &["feedOnPlayerChoice"];
 
 /// `start` → `execute_step`.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
-    run(ctx, e, fx, false)
+    run(ctx, e, fx, false, false)
 }
 
 /// `execute_step`; `nobody`: the FEED choice was answered with no victim
-/// (`feed_on_player_choice = Some(false)`).
-fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, nobody: bool) -> Flow {
+/// (`feed_on_player_choice = Some(false)`); `bite`: it named the victim, now the game's defender
+/// (`Some(true)`).
+fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, nobody: bool, bite: bool) -> Flow {
     let pos = &mut ctx.pos;
     if e.p[GOTO_ON_END] == Label::None as i16 {
         return Flow::Next;
@@ -112,8 +132,9 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, nobody: bool) -> F
     }
     // `feed_on_player_choice`: `None` at the start of every execution but the answer.
     let declined = e.p[FEEDING_ALLOWED] == 0 || nobody;
+    let bite = bite && e.p[FEEDING_ALLOWED] != 0;
     let state = pos.board.state(slot);
-    if state.is_some_and(|s| s.has_tacklezones()) && !declined {
+    if state.is_some_and(|s| s.has_tacklezones()) && !declined && !bite {
         // `game.defender_id = None`, then the victims.
         pos.g.defender = NO_SLOT;
         let bite_opponents = has_unused_skill_with(pos, slot, prop::CAN_BITE_OPPONENTS);
@@ -124,7 +145,30 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, nobody: bool) -> F
             Some(false) => {}
         }
     }
+    let defender = pos.g.defender;
+    if bite && defender != NO_SLOT {
+        // The bite (`InjuryTypeBitten`, mode FEEDING): the result, the victim dropped (FEEDING),
+        // the blood lust gone. A team-mate victim with the ball ends the turn.
+        let injury = crate::injury::handle_bitten(ctx, slot, defender);
+        if is_home_slot(slot) == is_home_slot(defender) && crate::select::has_ball(&ctx.pos, defender) {
+            e.p[END_TURN] = 1;
+        }
+        fx.publish(ParamKey::InjuryResult, injury.pack());
+        if crate::injury::drop_player(ctx, fx, defender, false, crate::enums::ApothecaryMode::Feeding).is_err() {
+            // (a) A thrall or a bitten opponent with Ball & Chain: none in bb2025 (a Ball &
+            // Chain player is no thrall and has a strength above 3).
+            debug_assert!(false, "a bitten Ball & Chain player");
+            return Flow::Unported;
+        }
+        let pos = &mut ctx.pos;
+        pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, false);
+        pos.acting.set_flag(ap::HAS_FED, true);
+        fx.publish(ParamKey::EndPlayerAction, end_player_action(e));
+        fx.publish(ParamKey::EndTurn, e.p[END_TURN] as i32);
+        return Flow::Next;
+    }
     // No bite: the turn ends.
+    let pos = &mut ctx.pos;
     e.p[END_TURN] = 1;
     if let Some(s) = state {
         if !s.is_casualty() && s.base() != KNOCKED_OUT && s.base() != RESERVE {
@@ -142,11 +186,34 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, nobody: bool) -> F
     Flow::Next
 }
 
-/// `handle_command`: the FEED choice with no victim declines; a command that is not the FEED
-/// choice runs `execute_step`. A named victim (the bite) is not ported.
+/// `handle_command` (FEEDING_VICTIM_SERVICE): the FEED choice with no victim declines; a named
+/// victim must be one `find_victims` offers, else nothing changes and the step waits (the
+/// engine's `cont()`); an offered opponent marks the acting player's `canBiteOpponents` skill
+/// used; the victim becomes the defender and the step bites. A command that is not the FEED
+/// choice runs `execute_step`.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     match a.kind {
-        act::SELECT_NONE => run(ctx, e, fx, true),
+        act::SELECT_NONE => run(ctx, e, fx, true, false),
+        act::SELECT_PLAYER => {
+            let pos = &mut ctx.pos;
+            let slot = pos.acting.slot;
+            if a.a < 0 || a.a as usize >= crate::board::SLOTS || slot == NO_SLOT || !is_victim(pos, a.a as Slot) {
+                return Flow::Continue;
+            }
+            let victim = a.a as Slot;
+            if is_home_slot(slot) != is_home_slot(victim) {
+                // `mark_property_used(CAN_BITE_OPPONENTS)`: the skill with the property.
+                if let Some(skill) = crate::enums::SkillId::ALL
+                    .iter()
+                    .copied()
+                    .find(|s| pos.players[slot as usize].has_skill(*s) && crate::props::skill_props(*s).has(prop::CAN_BITE_OPPONENTS))
+                {
+                    crate::reroll::mark_skill_used(pos, slot, skill);
+                }
+            }
+            pos.g.defender = victim;
+            run(ctx, e, fx, false, true)
+        }
         act::ACTIVATE | act::MOVE | act::END_PLAYER_ACTION | act::END_TURN => start(ctx, e, fx),
         _ => Flow::Unported,
     }
@@ -432,7 +499,13 @@ mod tests {
         assert!(fx.published(0).is_none());
         assert_eq!(e, step(true, true, false));
         assert_eq!(command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut fx), Flow::Continue);
-        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_PLAYER, 4, 0), &mut fx), Flow::Unported);
+        // A named player the offer does not hold (nobody on 5, the vampire himself): nothing.
+        for who in [5, VAMP as i16, 99] {
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_PLAYER, who, 0), &mut fx), Flow::Continue);
+            assert_eq!(e, step(true, true, false));
+            assert_eq!((c.pos.g.defender, c.pos.acting.flag(ap::HAS_FED), c.dice.calls), (NO_SLOT, false, 0));
+        }
+        assert!(fx.published(0).is_none());
         assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_NONE, 0, 0), &mut fx), Flow::Next);
         assert_eq!(fx.published(0), Some(Param { key: ParamKey::EndPlayerAction, v: 1 }));
         assert_eq!(fx.published(1), Some(Param { key: ParamKey::EndTurn, v: 1 }));
@@ -440,6 +513,32 @@ mod tests {
         assert!(c.pos.acting.flag(ap::SUFFERING_BLOOD_LUST));
         assert_eq!(c.pos.board.state(VAMP), Some(PState(MOVING | BIT_ACTIVE | BIT_CONFUSED)));
         assert_eq!(c.dice.calls, 0);
+    }
+
+    /// `handle_command` FEED with an offered thrall, `execute_step`'s bite: the thrall is the
+    /// defender, the bite (two injury dice, mode FEEDING, the vampire the attacker) goes out
+    /// first, he is dropped, the blood lust is gone, `has_fed` set, the turn goes on.
+    #[test]
+    fn biting_an_offered_thrall() {
+        let mut c = with_thrall();
+        let mut e = step(true, false, false);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_PLAYER, 4, 0), &mut fx), Flow::Next);
+        assert_eq!(c.dice.calls, 2);
+        let first = fx.published(0).unwrap();
+        assert_eq!(first.key, ParamKey::InjuryResult);
+        let injury = crate::injury::Injury::unpack(first.v).unwrap();
+        assert_eq!((injury.kind, injury.mode, injury.defender, injury.attacker, injury.armor_broken),
+            (crate::injury::kind::BITTEN, crate::enums::ApothecaryMode::Feeding, 4, VAMP, true));
+        assert!(matches!(injury.base, crate::pstate::STUNNED | KNOCKED_OUT | crate::pstate::BADLY_HURT));
+        assert_eq!(fx.published(1), Some(Param { key: ParamKey::EndPlayerAction, v: 0 }));
+        assert_eq!(fx.published(2), Some(Param { key: ParamKey::EndTurn, v: 0 }));
+        assert_eq!(c.pos.g.defender, 4);
+        assert_eq!(c.pos.board.state(4).map(|s| s.base()), Some(PRONE));
+        assert!(c.pos.acting.flag(ap::HAS_FED));
+        assert!(!c.pos.acting.flag(ap::SUFFERING_BLOOD_LUST));
+        assert_eq!(c.pos.board.state(VAMP), Some(PState(MOVING | BIT_ACTIVE)));
     }
 
     /// feeding_victim_service.rs `find_victims` / `find_opponents_to_feed_on` (no engine test of
@@ -475,8 +574,14 @@ mod tests {
         let next = Coord::new(6, 6);
         let mut fx = Box::new(Fx::new());
         let mut c = biter(weak, next, false);
-        assert_eq!(start(&mut c, &mut step(true, false, false), &mut fx), Flow::Continue);
+        let mut e = step(true, false, false);
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
         assert_eq!(c.pos.g.defender, NO_SLOT);
+        // `biting_an_opponent_marks_tasty_morsel_on_the_acting_player`: the offered opponent is
+        // bitten and the skill is marked used.
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_PLAYER, 40, 0), &mut fx), Flow::Next);
+        assert_eq!(c.pos.g.defender, 40);
+        assert!(!has_unused_skill_with(&c.pos, VAMP, prop::CAN_BITE_OPPONENTS));
         for (opp, at, used) in [(strong, next, false), (star, next, false), (weak, Coord::new(7, 7), false), (weak, next, true)] {
             let mut c = biter(opp, at, used);
             assert_eq!(start(&mut c, &mut step(true, false, false), &mut fx), Flow::Next);

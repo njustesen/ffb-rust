@@ -209,7 +209,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // Only StepEndPassing ends an action with END_PLAYER_ACTION false while the thrower
         // acts: a Blood Lust thrower who has not fed (its branch with a Blood Lust action is
         // unported there). A Take Root failure that makes a PASS_MOVE its pass ends with
-        // END_PLAYER_ACTION true (EndMoving / EndSelecting): m37 probe, 65 of 65.
+        // END_PLAYER_ACTION true (EndMoving / EndSelecting): m37 probe, 65 of 65. Reached since
+        // the InitFeeding bite (m37 probe, set m37t_feed with harnessForce=feed: 7 of 1,015 bites).
         seqs::pass(fx, &seqs::PassParams { target_coordinate: pos.g.pass_coordinate });
         return Flow::Next;
     }

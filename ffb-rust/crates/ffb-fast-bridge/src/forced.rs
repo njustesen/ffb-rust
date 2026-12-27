@@ -33,6 +33,9 @@
 //!   Chain player who is a legal block target declares, on that player, the first of Breathe
 //!   Fire, Projectile Vomit, Stab and Block the prompt offers him (the agents seldom pick the
 //!   Fanatic), so the Ball & Chain defender's injury branches are reached.
+//! - `feed` (m37): a Blood Lust player offered the FEED choice (the agents decline it) names the
+//!   first victim offered, so StepInitFeeding's bite is reached (and, after a pass that leaves
+//!   the action open, StepEndFeeding's pass continuation).
 //!
 //! This file is not part of the cache keys: the games it changes are named by their option,
 //! whose [`VERSION`] moves when a rewrite changes.
@@ -58,6 +61,7 @@ pub mod force {
     pub const TAKEROOT_PASS: u32 = 64;
     pub const KICKEM_BLITZ: u32 = 128;
     pub const TARGET_BNC: u32 = 256;
+    pub const FEED: u32 = 512;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -89,6 +93,7 @@ pub fn forces(spec: &GameSpec) -> u32 {
                 "takerootpass" => force::TAKEROOT_PASS,
                 "kickemblitz" => force::KICKEM_BLITZ,
                 "targetbnc" => force::TARGET_BNC,
+                "feed" => force::FEED,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
             };
         }
@@ -131,6 +136,15 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
         {
             if let Some(t) = &d.knockout_reserve_inducement {
                 return EngineAction::UseInducement { inducement_type: Some(t.clone()), card_id: None, player_ids: vec![player_id.clone()] };
+            }
+        }
+    }
+    // The FEED choice of a Blood Lust player (the agents decline it): the first victim offered.
+    if f & force::FEED != 0 {
+        if let Some(AgentPrompt::PlayerChoice { eligible_players, reason, .. }) = gs.current_prompt() {
+            // (`StepInitFeeding::handle_command` reads `SelectPlayer` only.)
+            if reason == "FEED" && !eligible_players.is_empty() {
+                return EngineAction::SelectPlayer { player_id: eligible_players[0].clone() };
             }
         }
     }

@@ -19,18 +19,18 @@ checks): no game reaches it, and it does not block the early-stop set.
 
 ## Totals
 
-795 sites; 33 class-c sites asserted at entry.
+796 sites; 33 class-c sites asserted at entry.
 
 | phase | a | b | c | d | unclassified | total |
 |---|---|---|---|---|---|---|
-| post-die | 68 | 108 | 39 | 0 | 261 | 476 |
+| post-die | 69 | 108 | 39 | 0 | 261 | 477 |
 | decision | 41 | 6 | 3 | 218 | 50 | 318 |
 | other | 0 | 0 | 0 | 0 | 1 | 1 |
-| all | 109 | 114 | 42 | 218 | 312 | 795 |
+| all | 110 | 114 | 42 | 218 | 312 | 796 |
 
 | kind | count |
 |---|---|
-| flow | 692 |
+| flow | 693 |
 | recv | 86 |
 | err | 17 |
 
@@ -39,7 +39,7 @@ goes when the helper's own sites go; `own`: the step's own condition):
 
 | phase | own | helper |
 |---|---|---|
-| post-die | 289 | 187 |
+| post-die | 289 | 188 |
 | decision | 272 | 46 |
 | other | 1 | 0 |
 
@@ -113,6 +113,7 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | ForgoneStalling | 3 | 72 |  |
 | HitAndRun | 3 | 163 |  |
 | InitBlocking | 3 | 182 |  |
+| InitFeeding | 3 | 169 |  |
 | InitMoving | 3 | 139 |  |
 | InitPassing | 3 | 29 |  |
 | Intercept | 3 | 110 |  |
@@ -160,7 +161,6 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | HypnoticGaze | 1 | 90 |  |
 | InitBomb | 1 | 42 |  |
 | InitEndGame | 1 | 4 |  |
-| InitFeeding | 1 | 59 |  |
 | InitFouling | 1 | 19 |  |
 | InitKickoff | 1 | 99 | Apothecary, CatchScatterThrowIn |
 | Juggernaut | 1 | 48 |  |
@@ -276,7 +276,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 |---|---|---|---|
 | OldDefenderState | 11 | 11 | `crate::steps::block_ball_and_chain::word_state(e.p[OLD_STATE`; `if e.phase & PH_OLD != 0 { crate::steps::block_ball_and_chai`; `old.0 as i32`; `old_state.0 as i32`; `s.0 as i32`; `state_param(states[0], 0)` (+2) |
 | CatcherId | 10 | 14 | `(catcher - 1) as i32`; `NO_PLAYER as i32`; `a.a as i32`; `catcher as i32`; `if catcher == NO_SLOT { NO_PLAYER as i32 } else { catcher as`; `params.catcher as i32` (+2) |
-| InjuryResult | 7 | 11 | `eaten(thrown).pack()`; `injury.pack()`; `result.pack()` |
+| InjuryResult | 7 | 12 | `eaten(thrown).pack()`; `injury.pack()`; `result.pack()` |
 | BlockTargets | 6 | 7 | `0`; `a.a as i32`; `t` |
 | BloodLustAction | 4 | 3 | `a as i32`; `e.p[ACTION] as i32 - 1`; `if e.p[ACTION] == 0 { NONE as i32 } else { e.p[ACTION] as i3` |
 | (none found) | 3 | 0 |  |
@@ -385,6 +385,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/fall_down.rs | 2 | 1 | 0 | 3 | 3 | 0 | 0 | 2 | 1 | 0 | 0 | 0 |
 | src/steps/foul.rs | 3 | 0 | 0 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
 | src/steps/hit_and_run.rs | 3 | 0 | 0 | 3 | 3 | 0 | 0 | 0 | 1 | 0 | 0 | 2 |
+| src/steps/init_feeding.rs | 3 | 0 | 0 | 3 | 2 | 1 | 0 | 1 | 0 | 0 | 1 | 1 |
 | src/steps/quick_bite.rs | 3 | 0 | 0 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
 | src/steps/referee.rs | 1 | 2 | 0 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
 | src/steps/second_move_furious_outburst.rs | 3 | 0 | 0 | 3 | 2 | 1 | 0 | 0 | 0 | 0 | 1 | 2 |
@@ -399,7 +400,6 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/end_furious_outburst.rs | 2 | 0 | 0 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 2 |
 | src/steps/end_selecting.rs | 2 | 0 | 0 | 2 | 2 | 0 | 0 | 0 | 0 | 2 | 0 | 0 |
 | src/steps/hypnotic_gaze.rs | 2 | 0 | 0 | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
-| src/steps/init_feeding.rs | 2 | 0 | 0 | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
 | src/steps/init_fouling.rs | 1 | 1 | 0 | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
 | src/steps/init_throw_team_mate.rs | 2 | 0 | 0 | 2 | 0 | 2 | 0 | 1 | 0 | 0 | 1 | 0 |
 | src/steps/move_.rs | 2 | 0 | 0 | 2 | 2 | 0 | 0 | 0 | 1 | 1 | 0 | 0 |
@@ -451,7 +451,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | b | a rule of the engine not ported (said so at the site) | 3 |
 | b | a skill's rule not ported (the skill or property the condition names) | 16 |
 | b | a re-roll offer or choice the fast core does not decide (`reroll.rs` `Offer::Unknown` / `Choice::Unknown`) | 12 |
-| (any) | by hand (`docs/fast/tools/unported_classes.tsv`) | 176 |
+| (any) | by hand (`docs/fast/tools/unported_classes.tsv`) | 177 |
 | unclassified | (none matched) | 312 |
 
 ## Sites
@@ -699,7 +699,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/end_feeding.rs | change_player_action_to_none | 135 | err | post-die | own | c (asserted) | `if pos.players[old as usize].has_skill(SkillId::SquigRage) && pos.acting.flag(ap::STANDING_UP) { debug_assert!(false, "Squig Rage is refused at entry (entry::class_c)"); return Err(Unported("squig rage retire"));` | m37: Squig Rage is in no bb2025 roster or star (refuse at entry: skill Squig Rage) |
 | src/steps/end_feeding.rs | start | 173 | flow | post-die | helper | unclassified | `if remove_tracked_effects(pos).is_err() { return Flow::Unported;` |  |
 | src/steps/end_feeding.rs | start | 186 | flow | post-die | helper | c (asserted) | `if change_player_action_to_none(pos).is_err() { debug_assert!(false, "a Squig Rage retire, refused at entry (entry::class_c)"); return Flow::Unported;` |  |
-| src/steps/end_feeding.rs | start | 225 | flow | post-die | helper | c (asserted) | `if change_player_action_to_none(pos).is_err() { debug_assert!(false, "a Squig Rage retire, refused at entry (entry::class_c)"); return Flow::Unported;` |  |
+| src/steps/end_feeding.rs | start | 226 | flow | post-die | helper | c (asserted) | `if change_player_action_to_none(pos).is_err() { debug_assert!(false, "a Squig Rage retire, refused at entry (entry::class_c)"); return Flow::Unported;` |  |
 | src/steps/end_fouling.rs | start | 53 | flow | post-die | own | unclassified | `if slot == NO_SLOT { return Flow::Unported;` |  |
 | src/steps/end_fouling.rs | set_param | 95 | recv | post-die | own | unclassified | `if p.v < NONE as i32 \|\| p.v >= i16::MAX as i32 { return Recv::Unknown;` |  |
 | src/steps/end_furious_outburst.rs | start | 36 | flow | post-die | helper | unclassified | `if pos.target.is_none() { return Flow::Unported;` |  |
@@ -808,8 +808,9 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/init_blocking.rs | execute_step | 207 | flow | post-die | own | c | `Err(()) => return Flow::Unported,` | two skills with CAN_USE_CHAINSAW_ON_DOWNED_OPPONENTS / CAN_USE_VOMIT_AFTER_BLOCK on one player: no bb2025 roster has it |
 | src/steps/init_blocking.rs | execute_step | 220 | flow | post-die | helper | b | `if change_player_action(pos, slot, PlayerAction::Blitz, jumping).is_err() { return Flow::Unported;` | helper: select::change_player_action refusals (select.rs lane) |
 | src/steps/init_blocking.rs | set_param | 245 | recv | post-die | own | a | `if p.v < 0 \|\| p.v >= SLOTS as i32 { return Recv::Unknown;` | BLOCK_DEFENDER_ID is published by the fast core only, a slot |
-| src/steps/init_feeding.rs | run | 121 | flow | post-die | helper | unclassified | `None => return Flow::Unported,` |  |
-| src/steps/init_feeding.rs | command | 151 | flow | decision | own | d | `_ => Flow::Unported,` |  |
+| src/steps/init_feeding.rs | run | 142 | flow | post-die | helper | unclassified | `None => return Flow::Unported,` |  |
+| src/steps/init_feeding.rs | run | 161 | flow | post-die | helper | a | `if crate::injury::drop_player(ctx, fx, defender, false, crate::enums::ApothecaryMode::Feeding).is_err() { debug_assert!(false, "a bitten Ball & Chain player"); return Flow::Unported;` | m37: the bitten victim dropped: drop_player refuses only a Ball & Chain player, and no thrall or opponent of strength 3 or less has Ball & Chain in bb2025 (debug-asserted) |
+| src/steps/init_feeding.rs | command | 218 | flow | decision | own | d | `_ => Flow::Unported,` |  |
 | src/steps/init_fouling.rs | command | 54 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
 | src/steps/init_fouling.rs | set_param | 102 | recv | post-die | own | unclassified | `} else { return Recv::Unknown;` |  |
 | src/steps/init_furious_outburst.rs | command | 93 | flow | decision | own | d | `if slot != NO_SLOT && ctx.pos.players[slot as usize].has_skill(SkillId::SquigRage) { return Flow::Unported;` |  |

@@ -551,6 +551,9 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
         Some("stabForSpp") => kind::STAB_FOR_SPP,
         // The Quick Bite, mode QUICK_BITE (the round trip refuses another).
         Some("quickBite") => kind::QUICK_BITE,
+        // The bite of a feeding player (`StepInitFeeding`), mode FEEDING (the round trip refuses
+        // another).
+        Some("bitten") => kind::BITTEN,
         // The vomit, mode DEFENDER or ATTACKER (checked below).
         Some("projectileVomit") => kind::PROJECTILE_VOMIT,
         // The fire, mode DEFENDER or ATTACKER (checked below). The "for SPP" type is not made.

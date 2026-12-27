@@ -478,10 +478,9 @@ Fast: `kickoff.rs` (modules dwarfen_wisdom, swarming, master_chef, init_kickoff,
 - a ("every other command and dispatch reports itself unported"): the_interrupted_player_cannot_be_selected_in_a_pass_block_from_the_switch_on, use_skill_with_stab_property_dispatches_treacherous, an_enforced_timeout_ends_the_turn, deselecting_a_committed_blitz_asks_to_confirm, remove_confusion_dispatches_nothing, a_jump_declared_at_a_parked_move_keeps_it_parked, throw_bomb_activation_without_target_deselects, gored_rule_uses_the_skill_on_a_one_die_blitz, use_skill_hail_mary_adds_report, kick_em_block_declaration_dispatches_a_chainsaw_block, kick_em_blitz_declaration_force_dispatches_kick_em_blitz, a_hail_mary_bomb_declaration_waits_for_the_pass_and_dispatches_itself, a_keg_declared_alone_waits_for_the_throw_keg_command, the_move_after_foul_continuation_keeps_an_unfouled_player_acting, a_declaration_after_an_enforced_timeout_ends_the_turn, a_parked_declaration_takes_a_special_skill, team_mates_wisdom_dispatches_from_a_parked_declaration, a_parked_foul_takes_the_foul_command_once_per_turn, a_parked_gaze_takes_the_gaze_command, a_parked_block_carries_the_block_kind_flags.
 - c: start_emits_activate_player_prompt (prompt), a_gui_declaration_keeps_the_game_defender, a_gui_declaration_parks_without_dispatching (GUI), pac_to_player_action_all_variants (enum mapping).
 
-**step_init_feeding.rs** (18: P 10, a 3, c 5). Fast: `init_feeding.rs` (cited).
+**step_init_feeding.rs** (18: P 13, c 5). Fast: `init_feeding.rs` (cited).
 - P: set_parameter_feeding_allowed, set_parameter_end_turn, no_acting_player_goes_to_label, not_blood_lusting_goes_to_label, already_fed_goes_to_label, feeding_not_allowed_bites_spectator_and_ends_turn, feeding_marks_has_fed_and_nothing_else, bite_spectator_sets_confused, knocked_out_vampire_gets_no_failed_to_bite_event, the_feed_offer_clears_the_defender.
-- a (closed 12-24): feed_on_player_clears_blood_lust_and_publishes_injury, feeding_victim_service_refuses_a_victim_not_offered (naming a victim is unported).
-- a: biting_an_opponent_marks_tasty_morsel_on_the_acting_player (naming the victim is unported; since 12-25 the offer of such an opponent is played, `a_player_who_bites_opponents_is_offered_the_weak_ones`: the opponents next to him who are no star with ST 3 or less, `PlayerData::star`).
+- P (m37 lane T, the bite ported): feed_on_player_clears_blood_lust_and_publishes_injury (`biting_an_offered_thrall`), feeding_victim_service_refuses_a_victim_not_offered (`the_feed_choice_is_offered_and_declined`), biting_an_opponent_marks_tasty_morsel_on_the_acting_player (`a_player_who_bites_opponents_is_offered_the_weak_ones`).
 - c: failed_to_bite_adds_player_event_report, player_event_not_added_when_feeding_succeeds, failed_feed_boxes_the_vampire_in_bb2016_and_only_confuses_it_later (BB2016), base_a_feed_choice_takes_any_team_mate (an older revision), json_round_trip_matches_java_keys.
 
 **step_steady_footing.rs** (26: P 26). Fast: `steady_footing.rs` (many cited).
@@ -884,7 +883,7 @@ The original list, for reference:
 - apothecary (5): eaten_player_can_use_apo_false_skips_regeneration_roll, use_apothecary_command_wrong_player_ignored, a_disabled_getting_even_option_pushes_nothing_from_the_switch_on, apothecary_choice_for_another_player_is_ignored, apothecary_choice_action_no_injury_result_noop
 - init_selecting (4): the_blitz_block_settles_the_blood_lust_move_stack_debt, activate_prone_player_blitz_no_target_suppresses_standup, a_chomped_gazer_declaring_move_ends_the_action, a_throw_team_mate_command_without_a_thrown_player_still_dispatches
 - handle_drop_player_context (2): goto_label_when_set, dropping_a_ball_and_chain_player_on_the_ball_publishes_scatter_ball
-- init_feeding (2): feed_on_player_clears_blood_lust_and_publishes_injury, feeding_victim_service_refuses_a_victim_not_offered
+- init_feeding (2, closed by m37 lane T: the bite is ported and both are cited): feed_on_player_clears_blood_lust_and_publishes_injury, feeding_victim_service_refuses_a_victim_not_offered
 - steady_footing (2): from_the_switch_revert_end_turn_false_keeps_the_turnover, seed48_injury_type_name_context_resolves_acting_player_and_rolls
 - catch_scatter_throw_in: spiked_ball_option_disabled_no_push
 - blood_lust: the_blood_lust_roll_commits_the_target_selection
