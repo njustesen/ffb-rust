@@ -26,10 +26,10 @@ each early-stopped trial to its end and hold it to the same verdict.
 
 | phase | a | b | c | d | unclassified | total |
 |---|---|---|---|---|---|---|
-| post-die | 299 | 29 | 79 | 8 | 0 | 415 |
+| post-die | 301 | 27 | 79 | 8 | 0 | 415 |
 | decision | 47 | 4 | 5 | 221 | 44 | 321 |
 | other | 1 | 0 | 0 | 0 | 0 | 1 |
-| all | 347 | 33 | 84 | 229 | 44 | 737 |
+| all | 349 | 31 | 84 | 229 | 44 | 737 |
 
 | kind | count |
 |---|---|
@@ -50,7 +50,7 @@ goes when the helper's own sites go; `own`: the step's own condition):
 
 (m37 r7) The post-die sites a release run of an entered game can reach (every class but a and
 c asserted). While any is left, `legal/early_stop.rs` `EARLY_STOP_ALL` is false: a trial's
-verdict is not settled at its first die. Left: 39.
+verdict is not settled at its first die. Left: 37.
 
 | file | blocking post-die sites |
 |---|---|
@@ -60,7 +60,6 @@ verdict is not settled at its first die. Left: 39.
 | src/steps/special_effect.rs | 3 |
 | src/steps/block_chainsaw.rs | 2 |
 | src/steps/end_turn.rs | 2 |
-| src/steps/jump.rs | 2 |
 | src/steps/pass_steps.rs | 2 |
 | src/init_selecting.rs | 1 |
 | src/select.rs | 1 |
@@ -93,7 +92,6 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | DropFallingPlayers | 5 | 129 |  |
 | Prayer | 5 | 86 |  |
 | SpecialEffect | 4 | 194 |  |
-| Jump | 3 | 227 |  |
 | BlockChainsaw | 2 | 134 |  |
 | EndTurn | 2 | 199 | Apothecary, ApplyKickoffResult, BlitzTurn, CatchScatterThrowIn, EndKickoff, InitKickoff, Kickoff, KickoffReturn ... |
 | Pass | 2 | 121 |  |
@@ -106,6 +104,7 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | Foul | 1 | 98 |  |
 | GettingEven | 1 | 113 |  |
 | InitSelecting | 1 | 88 |  |
+| Jump | 1 | 229 |  |
 | MoveDodge | 1 | 138 |  |
 | PuntDirection | 1 | 110 |  |
 | Pushback | 1 | 199 |  |
@@ -360,7 +359,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/end_turn.rs | 14 | 0 | 4 | 18 | 8 | 10 | 0 | 8 | 1 | 3 | 6 | 0 |
 | src/steps/prayer.rs | 16 | 2 | 0 | 18 | 13 | 5 | 0 | 8 | 3 | 0 | 7 | 0 |
 | src/steps/catch_scatter_throw_in.rs | 16 | 1 | 0 | 17 | 8 | 9 | 0 | 8 | 0 | 3 | 6 | 0 |
-| src/steps/jump.rs | 17 | 0 | 0 | 17 | 11 | 6 | 0 | 8 | 2 | 1 | 6 | 0 |
+| src/steps/jump.rs | 17 | 0 | 0 | 17 | 11 | 6 | 0 | 10 | 0 | 1 | 6 | 0 |
 | src/steps/handle_drop_player_context.rs | 12 | 1 | 0 | 13 | 9 | 4 | 0 | 9 | 0 | 0 | 4 | 0 |
 | src/steps/move_dodge.rs | 13 | 0 | 0 | 13 | 5 | 8 | 0 | 6 | 0 | 0 | 6 | 1 |
 | src/steps/end_game.rs | 11 | 1 | 0 | 12 | 11 | 1 | 0 | 2 | 0 | 9 | 1 | 0 |
@@ -840,23 +839,23 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/init_throw_team_mate.rs | command | 76 | flow | decision | own | a | `if a.a < 0 \|\| a.a >= SLOTS as i16 { return Flow::Unported;` |  |
 | src/steps/init_throw_team_mate.rs | command | 81 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
 | src/steps/juggernaut.rs | set_param | 104 | recv | post-die | helper | a | `None => return Recv::Unknown,` | OLD_DEFENDER_STATE is published by the fast core only, a held state |
-| src/steps/jump.rs | leap_body | 554 | flow | post-die | own | a | `if to == Coord::NONE { return Flow::Unported;` | the jumper stands on the pitch (start: JUMPING and can_still_jump) |
-| src/steps/jump.rs | leap_body | 561 | flow | post-die | helper | a | `let Some(fo) = free_optional(pos, e) else { debug_assert!(false, "Jump: free_optional undecided"); return Flow::Unported;` | m37 r7, debug assert: move_dodge::stalling_roll_at_end_of_turn is total (its only refusal is a Squig Rage carrier, refused at entry; the kick-off return branch needs a KickoffReturn turn, the helper answers false outside a regular turn) |
-| src/steps/jump.rs | leap_body | 570 | flow | post-die | own | a | `if e.p[SELECTED] != 0 \|\| e.p[DECLINED] != 0 \|\| pending(e).is_some() { return Flow::Unported;` | a selected, declined or pending free skill only exists while the free modifiers are optional and no Bounding Leap is in use (set only on that path) |
-| src/steps/jump.rs | leap_body | 581 | flow | post-die | helper | a | `None => { debug_assert!(false, "Jump: free_skills undecided"); return Flow::Unported;` | m37 r7, debug assert: free_skills is total (only_skill_with always answers; Pogo, Very Long Legs, Leap are of REGULAR usage: the_free_jump_skills_are_of_regular_usage), and the selected skill is the pending candidate, one of free_skills |
-| src/steps/jump.rs | leap_body | 593 | flow | post-die | helper | a | `None => { debug_assert!(false, "Jump: the selected skill is not a free skill"); return Flow::Unported;` | m37 r7, debug assert: the selected skill is the pending candidate (command), one of free_skills, which do not change during the step |
-| src/steps/jump.rs | leap_body | 600 | flow | post-die | own | a | `if e.p[SELECTED] != 0 \|\| e.p[DECLINED] != 0 \|\| pending(e).is_some() { return Flow::Unported;` | a selected, declined or pending free skill only exists while the free modifiers are optional and no Bounding Leap is in use (set only on that path) |
-| src/steps/jump.rs | leap_body | 642 | flow | post-die | own | c (asserted) | `if p.has_skill(SkillId::ConsummateProfessional) { debug_assert!(false, "Consummate Professional is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
-| src/steps/jump.rs | leap_body | 654 | flow | post-die | helper | a | `let Some(option) = ignore_after_roll_option(pos, e, ignore, options_minimum) else { return Flow::Unported;` | m37 r11: the option of Swift as the Breeze is ported (act::RE_ROLL_MODIFIER_CHOICE); ignore_after_roll_option refuses only through swift_skill, whose two refusals (several after-roll modifier-ignoring skills, one of REGULAR usage) no bb2025 player has (debug-asserted) |
-| src/steps/jump.rs | leap_body | 673 | flow | post-die | own | b | `Err(()) => return Flow::Unported,` | two free modifier skills to ask about (their order in the player's list is not held: the position keeps the skills as a set; a gained or team-file skill can come before or after the roster's) |
-| src/steps/jump.rs | check_diving_tackle | 753 | flow | post-die | own | b | `Err(()) => return Some(Flow::Unported),` | m37 r9: two free modifier skills to ask about with Diving Tackle's +2 (their order is not held) |
-| src/steps/jump.rs | check_diving_tackle | 766 | flow | post-die | helper | a | `let Some(option) = ignore_after_roll_option(pos, e, ignore, minimum) else { return Some(Flow::Unported);` | m37 r11: the option of Swift as the Breeze against Diving Tackle's +2 is ported (act::RE_ROLL_MODIFIER_CHOICE); ignore_after_roll_option refuses only through swift_skill (no bb2025 player; debug-asserted) |
-| src/steps/jump.rs | command | 899 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
-| src/steps/jump.rs | command | 920 | flow | decision | own | d | `if e.p[at] != 0 && e.p[at] != skill_word(Some(skill)) { return Flow::Unported;` |  |
-| src/steps/jump.rs | command | 937 | flow | decision | own | d | `if !waiting_for_diving_tackle(e) { return Flow::Unported;` |  |
-| src/steps/jump.rs | command | 944 | flow | decision | own | d | `} else { return Flow::Unported;` |  |
-| src/steps/jump.rs | command | 955 | flow | decision | own | d | `if !(bit(e.p[ROLL], DT_ASKED_SHIFT) && status(e) == WAITING_FOR_RE_ROLL) { return Flow::Unported;` |  |
-| src/steps/jump.rs | command | 971 | flow | decision | helper | d | `None => return Flow::Unported,` |  |
+| src/steps/jump.rs | leap_body | 567 | flow | post-die | own | a | `if to == Coord::NONE { return Flow::Unported;` | the jumper stands on the pitch (start: JUMPING and can_still_jump) |
+| src/steps/jump.rs | leap_body | 574 | flow | post-die | helper | a | `let Some(fo) = free_optional(pos, e) else { debug_assert!(false, "Jump: free_optional undecided"); return Flow::Unported;` | m37 r7, debug assert: move_dodge::stalling_roll_at_end_of_turn is total (its only refusal is a Squig Rage carrier, refused at entry; the kick-off return branch needs a KickoffReturn turn, the helper answers false outside a regular turn) |
+| src/steps/jump.rs | leap_body | 583 | flow | post-die | own | a | `if e.p[SELECTED] != 0 \|\| e.p[DECLINED] != 0 \|\| pending(e).is_some() { return Flow::Unported;` | a selected, declined or pending free skill only exists while the free modifiers are optional and no Bounding Leap is in use (set only on that path) |
+| src/steps/jump.rs | leap_body | 594 | flow | post-die | helper | a | `None => { debug_assert!(false, "Jump: free_skills undecided"); return Flow::Unported;` | m37 r7, debug assert: free_skills is total (only_skill_with always answers; Pogo, Very Long Legs, Leap are of REGULAR usage: the_free_jump_skills_are_of_regular_usage), and the selected skill is the pending candidate, one of free_skills |
+| src/steps/jump.rs | leap_body | 606 | flow | post-die | helper | a | `None => { debug_assert!(false, "Jump: the selected skill is not a free skill"); return Flow::Unported;` | m37 r7, debug assert: the selected skill is the pending candidate (command), one of free_skills, which do not change during the step |
+| src/steps/jump.rs | leap_body | 613 | flow | post-die | own | a | `if e.p[SELECTED] != 0 \|\| e.p[DECLINED] != 0 \|\| pending(e).is_some() { return Flow::Unported;` | a selected, declined or pending free skill only exists while the free modifiers are optional and no Bounding Leap is in use (set only on that path) |
+| src/steps/jump.rs | leap_body | 655 | flow | post-die | own | c (asserted) | `if p.has_skill(SkillId::ConsummateProfessional) { debug_assert!(false, "Consummate Professional is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
+| src/steps/jump.rs | leap_body | 667 | flow | post-die | helper | a | `let Some(option) = ignore_after_roll_option(pos, e, ignore, options_minimum) else { return Flow::Unported;` | m37 r11: the option of Swift as the Breeze is ported (act::RE_ROLL_MODIFIER_CHOICE); ignore_after_roll_option refuses only through swift_skill, whose two refusals (several after-roll modifier-ignoring skills, one of REGULAR usage) no bb2025 player has (debug-asserted) |
+| src/steps/jump.rs | leap_body | 686 | flow | post-die | own | a | `Err(()) => return Flow::Unported,` | m37 r12: two free modifier skills are ported (the first by Players::skill_before; the conversion refuses an order it does not give, convert::jump_order_held); free_candidate errs only for a non-Pogo skill with the Pogo property, which no bb2025 player has (debug-asserted there) |
+| src/steps/jump.rs | check_diving_tackle | 766 | flow | post-die | own | a | `Err(()) => return Some(Flow::Unported),` | m37 r12: as leap_body (two free modifier skills ported by Players::skill_before; the error is debug-asserted in free_candidate) |
+| src/steps/jump.rs | check_diving_tackle | 779 | flow | post-die | helper | a | `let Some(option) = ignore_after_roll_option(pos, e, ignore, minimum) else { return Some(Flow::Unported);` | m37 r11: the option of Swift as the Breeze against Diving Tackle's +2 is ported (act::RE_ROLL_MODIFIER_CHOICE); ignore_after_roll_option refuses only through swift_skill (no bb2025 player; debug-asserted) |
+| src/steps/jump.rs | command | 912 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
+| src/steps/jump.rs | command | 933 | flow | decision | own | d | `if e.p[at] != 0 && e.p[at] != skill_word(Some(skill)) { return Flow::Unported;` |  |
+| src/steps/jump.rs | command | 950 | flow | decision | own | d | `if !waiting_for_diving_tackle(e) { return Flow::Unported;` |  |
+| src/steps/jump.rs | command | 957 | flow | decision | own | d | `} else { return Flow::Unported;` |  |
+| src/steps/jump.rs | command | 968 | flow | decision | own | d | `if !(bit(e.p[ROLL], DT_ASKED_SHIFT) && status(e) == WAITING_FOR_RE_ROLL) { return Flow::Unported;` |  |
+| src/steps/jump.rs | command | 984 | flow | decision | helper | d | `None => return Flow::Unported,` |  |
 | src/steps/jump_up.rs | start | 84 | flow | post-die | own | a | `if reroll::action_of(e.p[RR], 0) != action::JUMP_UP \|\| (e.p[RE_ROLL_USED] != 0 && src != source::NONE) { return Flow::Unported;` | the open offer is the step's own JUMP_UP offer |
 | src/steps/jump_up.rs | start | 115 | flow | post-die | own | c (asserted) | `if p.has_skill(SkillId::ConsummateProfessional) { debug_assert!(false, "Consummate Professional is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
 | src/steps/jump_up.rs | start | 146 | flow | post-die | own | a | `Choice::Unknown => { #[cfg(not(test))] debug_assert!(false, "JumpUp: a player off the playing team"); return Flow::Unported;` | m37 r6, debug assert (not in unit tests): reroll::choice is Unknown only for an acting player off the playing team, which play never makes |

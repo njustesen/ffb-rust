@@ -913,6 +913,42 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
   - forced2 380: 0 differences, 0 OUTs, 15 STOPs (13 Saboteur, 2 Juggernaut; as before).
   - `--verify-fastpath` 1-20: 0 mismatches, position 3,496 bytes.
   - ffb-fast lib tests 1,591 pass.
+- **Merge of origin/fast-core-legal 4652e4f29** (merge 94b832412; the only conflict was UNPORTED_SITES.md, regenerated). Position still 3,496 bytes.
+- **Jump's two free modifier skills (jump 673/753) ported**:
+  - The merge gives `Players::skill_before`, which follows the engine's skill order: [Pogo, Leap, Very Long Legs], or [Very Long Legs, Leap] for a frog.
+  - It also gives the conversion refusal `convert::jump_order_held` in `raise_of`, which refuses any other order.
+  - So `free_candidate` now asks about the first candidate in that order, as the engine does.
+  - The one Err left, two candidates `skill_before` cannot order (a non-Pogo skill with the Pogo property), is class a and debug-asserted.
+  - The `a_declined_free_skill_fails_the_jump` test now expects Leap to be asked for Leap + Very Long Legs. All 40 jump tests pass.
+- Gates after the merge and the jump port (debug `m37s_r12md.exe`, fast `m37s_r12mf.exe`):
+  - m37s_r9_jump 160: clean.
+  - m37s_r12_multi 320: 0 differences, 0 STOPs, 6 OUTs (the regeneration offer, as before).
+  - m37s_r12_multi under `--legal-oracle`: every step oracle_equal, 0 missing, 0 extra, 0 sound refused. ApothecaryMultiple was listed 4 of 4 times.
+  - m37s_blockgate 240: 0 differences, 0 OUTs, 1 Juggernaut STOP.
+  - m37s_r5 160 and m37s_r9_init 120: clean.
+  - forced2 380: 0 differences, 0 OUTs, 15 STOPs (13 Saboteur, 2 Juggernaut).
+  - Engine self-play f1 720 and k1 200: 0 differences, 0 STOPs.
+  - Fast self-play f1: 719 over, plus 1 JD-002 Referee empty list (as in round 11).
+  - `--verify-fastpath` 1-20: 0 mismatches.
+  - ffb-fast lib tests: 1,591 pass.
+  - m37s_r9_catch 200: 0 differences, 0 OUTs, 1 SafePass STOP (as before).
+  - m37s_r9_star 200: 0 differences, 0 OUTs, 3 Juggernaut STOPs (as before).
+  - m37s_r11_swift 120: clean.
+  - ffb-fast-bridge tests: 110 pass, 7 ignored.
+- Blocking table after the merge: 37 post-die sites.
+  - multi_block 5, prayer 5, drop_falling_players 4, special_effect 3.
+  - block_chainsaw 2, end_turn 2, pass_steps 2.
+  - 1 each: init_selecting, select, apothecary, breathe_fire, fall_down, getting_even, kickoff, punt_steps, pushback, select_blitz_target, stab, swoop, trap_door, wisdom_of_the_white_dwarf.
+- Helper-owned and other-lane sites after the merge:
+  - block_chainsaw 149/193 (handle_chainsaw_modified, injury.rs).
+  - drop_falling_players 258 (BlockProneForSpp types), 274/323 (handle_block_modified / prone), 301 (DropGFI with an attacker).
+  - fall_down 62 and stab 74.
+  - select.rs 114 (kick-off return stalling).
+  - end_turn 655, narrower after the merge: an unzap of a frog that holds a grant, or of a table with no known base.
+  - getting_even 105, new from the merge: a Hatred next to a temporary Hatred.
+  - prayer 190/202/264 (trainable count unknown; Leap learned with Very Long Legs).
+  - special_effect 183/195/197.
+  - select_blitz_target 200 (Zoat, players.rs).
 
 ## 12-27 The certification build (m36)
 

@@ -57,9 +57,9 @@
 //! `usingModifierIgnoringSkill`: the step runs again without a roll, the skill is marked used and
 //! the jump succeeds (the Diving Tackle question still comes, it no longer trips the jumper).
 //!
-//! Unported, with the free modifiers optional: two free skills to ask about (their order in the
-//! player's list is not held), several skills with Pogo's property or that cancel Prehensile
-//! Tail. Always: a failed roll of a player with Consummate Professional (refused at entry), a
+//! With two free skills to ask about, the first in the player's list is asked
+//! (`Players::skill_before`, m37 r12). Unported, with the free modifiers optional: several
+//! skills with Pogo's property or that cancel Prehensile Tail. Always: a failed roll of a player with Consummate Professional (refused at entry), a
 //! player choice outside the Diving Tackle wait, a modifier choice the open dialog does not
 //! offer, and a re-roll answer while no jump re-roll is under way (all refused at the decision).
 //! A skill answer that does not name the pending free skill, and any other command, wait on with
@@ -481,7 +481,7 @@ fn selected_bits(e: &Entry, free: &[Option<SkillId>; 3]) -> Option<u8> {
 /// `find_free_skills(selected, no extra modifier, roll)` filtered by the declined skill: the
 /// unused free skills whose addition lowers the minimum, when the roll succeeds with every one
 /// of them; the first of them (`Ok(None)`: none). `Err`: not decided here (two or more, whose
-/// order in the player's list is not held).
+/// order `Players::skill_before` does not give; never in bb2025).
 #[allow(clippy::too_many_arguments)]
 fn free_candidate(pos: &Position, e: &Entry, from: Coord, to: Coord, free: &[Option<SkillId>; 3], selected: u8, dt: bool) -> Result<Option<SkillId>, ()> {
     let slot = pos.acting.slot as usize;
@@ -501,14 +501,27 @@ fn free_candidate(pos: &Position, e: &Entry, from: Coord, to: Coord, free: &[Opt
         return Ok(None);
     }
     let declined = word_skill(e.p[DECLINED]);
-    let mut found = None;
+    // (m37 r12) Of several, the first in the player's list (`find_free_skills` walks
+    // `all_skill_ids`): `Players::skill_before`, whose order the bridge's conversion checks
+    // (`convert::jump_order_held`, the origin/fast-core-legal batch). `Err`: an order it does
+    // not give (a skill with the Pogo property other than Pogo; no bb2025 player has one).
+    let mut found: Option<SkillId> = None;
     for i in 0..3 {
-        if available & (1 << i) != 0 && free[i] != declined {
-            if found.is_some() {
-                return Err(());
-            }
-            found = free[i];
+        let Some(s) = free[i] else { continue };
+        if available & (1 << i) == 0 || Some(s) == declined {
+            continue;
         }
+        found = match found {
+            None => Some(s),
+            Some(f) => match pos.players.skill_before(pos.acting.slot, s, f) {
+                Some(true) => Some(s),
+                Some(false) => Some(f),
+                None => {
+                    debug_assert!(false, "Jump: two free skills in no order skill_before gives");
+                    return Err(());
+                }
+            },
+        };
     }
     Ok(found)
 }
@@ -1576,13 +1589,16 @@ mod tests {
         assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 0, SkillId::Leap as i16), &mut fx), Flow::Goto(Label::STEADY_FOOTING));
         assert_eq!((c.pos.turn[0].rerolls, c.dice.main_calls(), e.p[DECLINED]), (1, 1, SkillId::Leap as i16 + 1));
         assert_eq!(fx.published(2), Some(Param { key: ParamKey::Jumped, v: 1 }));
-        // Two free skills to ask about (Leap and Very Long Legs): their order is not held.
+        // (m37 r12) Two free skills to ask about (Leap and Very Long Legs): the first in the
+        // player's list is asked (`find_free_skills`), Leap for a Slann (`Players::skill_before`).
         let mut c = stalling_jumper(&[4], 1);
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::Leap);
         skills.insert(SkillId::VeryLongLegs);
         c.pos.players[J as usize].set_skills(skills);
-        assert_eq!(start(&mut c, &mut entry(), &mut Box::new(Fx::new())), Flow::Unported);
+        let mut e = entry();
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!(pending(&e), Some(SkillId::Leap));
     }
 
     /// jump_modifier_selection_service.rs `find_declared` (:89-100,
