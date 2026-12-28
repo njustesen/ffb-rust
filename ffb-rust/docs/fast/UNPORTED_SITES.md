@@ -26,10 +26,10 @@ each early-stopped trial to its end and hold it to the same verdict.
 
 | phase | a | b | c | d | unclassified | total |
 |---|---|---|---|---|---|---|
-| post-die | 285 | 54 | 79 | 8 | 0 | 426 |
+| post-die | 286 | 53 | 79 | 8 | 0 | 426 |
 | decision | 44 | 6 | 5 | 216 | 44 | 315 |
 | other | 1 | 0 | 0 | 0 | 0 | 1 |
-| all | 330 | 60 | 84 | 224 | 44 | 742 |
+| all | 331 | 59 | 84 | 224 | 44 | 742 |
 
 | kind | count |
 |---|---|
@@ -50,7 +50,7 @@ goes when the helper's own sites go; `own`: the step's own condition):
 
 (m37 r7) The post-die sites a release run of an entered game can reach (every class but a and
 c asserted). While any is left, `legal/early_stop.rs` `EARLY_STOP_ALL` is false: a trial's
-verdict is not settled at its first die. Left: 64.
+verdict is not settled at its first die. Left: 63.
 
 | file | blocking post-die sites |
 |---|---|
@@ -66,7 +66,6 @@ verdict is not settled at its first die. Left: 64.
 | src/steps/block_chainsaw.rs | 2 |
 | src/steps/catch_scatter_throw_in.rs | 2 |
 | src/steps/select_blitz_target_end.rs | 2 |
-| src/steps/wisdom_of_the_white_dwarf.rs | 2 |
 | src/select.rs | 1 |
 | src/steps/breathe_fire.rs | 1 |
 | src/steps/end_blocking.rs | 1 |
@@ -79,6 +78,7 @@ verdict is not settled at its first die. Left: 64.
 | src/steps/stab.rs | 1 |
 | src/steps/swoop.rs | 1 |
 | src/steps/trap_door.rs | 1 |
+| src/steps/wisdom_of_the_white_dwarf.rs | 1 |
 
 ## Step kinds
 
@@ -104,7 +104,6 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | Pass | 3 | 117 |  |
 | BlockChainsaw | 2 | 134 |  |
 | SelectBlitzTargetEnd | 2 | 199 | Apothecary, CatchScatterThrowIn, EndFeeding, EndSelecting, InitSelecting |
-| WisdomOfTheWhiteDwarf | 2 | 66 |  |
 | ApplyKickoffResult | 1 | 193 |  |
 | BreatheFire | 1 | 223 |  |
 | DauntlessMultiple | 1 | 74 |  |
@@ -122,6 +121,7 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | Stab | 1 | 70 |  |
 | Swoop | 1 | 138 |  |
 | TrapDoor | 1 | 116 |  |
+| WisdomOfTheWhiteDwarf | 1 | 66 |  |
 | AllYouCanEat | 0 | 91 |  |
 | AlwaysHungry | 0 | 95 |  |
 | AnimalSavagery | 0 | 154 |  |
@@ -384,7 +384,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/steady_footing.rs | 4 | 2 | 0 | 6 | 5 | 1 | 0 | 5 | 0 | 0 | 1 | 0 |
 | src/steps/then_i_started_blastin.rs | 6 | 0 | 0 | 6 | 3 | 3 | 0 | 3 | 0 | 1 | 2 | 0 |
 | src/steps/trickster.rs | 5 | 1 | 0 | 6 | 4 | 2 | 0 | 4 | 0 | 0 | 2 | 0 |
-| src/steps/wisdom_of_the_white_dwarf.rs | 6 | 0 | 0 | 6 | 4 | 2 | 0 | 4 | 1 | 0 | 1 | 0 |
+| src/steps/wisdom_of_the_white_dwarf.rs | 6 | 0 | 0 | 6 | 4 | 2 | 0 | 5 | 0 | 0 | 1 | 0 |
 | src/injury.rs | 0 | 0 | 5 | 5 | 5 | 0 | 0 | 2 | 0 | 3 | 0 | 0 |
 | src/steps/auto_gaze_zoat.rs | 4 | 1 | 0 | 5 | 4 | 1 | 0 | 5 | 0 | 0 | 0 | 0 |
 | src/steps/end_feeding.rs | 3 | 0 | 2 | 5 | 5 | 0 | 0 | 2 | 0 | 3 | 0 | 0 |
@@ -1227,10 +1227,10 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/weather_mage.rs | command | 152 | flow | decision | own | d | `if a.a < 0 \|\| a.a as usize >= Weather::COUNT { return Flow::Unported;` |  |
 | src/steps/wisdom_of_the_white_dwarf.rs | start | 137 | flow | post-die | helper | d | `let Some(k) = WISDOM_SKILLS.iter().position(\|s\| *s == skill).filter(\|k\| gainable >> k & 1 != 0) else { return Flow::Unported;` | a skill choice the legal list does not offer (choice_skills lists the gain-able skills only) |
 | src/steps/wisdom_of_the_white_dwarf.rs | start | 145 | flow | post-die | own | a | `} else if pos.players[acting as usize].has_prop(prop::CAN_GRANT_SKILLS_TO_TEAM_MATES) { debug_assert!(false, "another canGrantSkillsToTeamMates skill"); return Flow::Unported;` |  |
-| src/steps/wisdom_of_the_white_dwarf.rs | start | 150 | flow | post-die | own | b | `if granting && pos.acting.wisdom_target != NO_SLOT { return Flow::Unported;` | a second Wisdom of the White Dwarf grant in one activation while the first is held |
-| src/steps/wisdom_of_the_white_dwarf.rs | start | 154 | flow | post-die | own | a | `if !players.grant_wisdom(target, k) { return Flow::Unported;` | a capacity of the players' table: a Wisdom grant it cannot hold |
-| src/steps/wisdom_of_the_white_dwarf.rs | command | 170 | flow | decision | own | a | `if a.a < 0 \|\| a.a as usize >= crate::board::SLOTS { return Flow::Unported;` |  |
-| src/steps/wisdom_of_the_white_dwarf.rs | command | 176 | flow | decision | own | a | `if a.a < 0 \|\| a.a as usize >= SkillId::COUNT { return Flow::Unported;` |  |
+| src/steps/wisdom_of_the_white_dwarf.rs | start | 156 | flow | post-die | own | a | `if granting && pos.acting.wisdom_target != NO_SLOT { debug_assert!(false, "a second Wisdom grant in one activation"); return Flow::Unported;` | m37 round 9: a second grant in one activation: the step is pushed only for the WISDOM_OF_THE_WHITE_DWARF action, offered while the skill is unused, and a grant marks it used (the engine's CLIENT_USE_TEAM_MATES_WISDOM, which pushes it again at the blitz target selection, is no fast-core command) |
+| src/steps/wisdom_of_the_white_dwarf.rs | start | 160 | flow | post-die | own | a | `if !players.grant_wisdom(target, k) { return Flow::Unported;` | a capacity of the players' table: a Wisdom grant it cannot hold |
+| src/steps/wisdom_of_the_white_dwarf.rs | command | 176 | flow | decision | own | a | `if a.a < 0 \|\| a.a as usize >= crate::board::SLOTS { return Flow::Unported;` |  |
+| src/steps/wisdom_of_the_white_dwarf.rs | command | 182 | flow | decision | own | a | `if a.a < 0 \|\| a.a as usize >= SkillId::COUNT { return Flow::Unported;` |  |
 | src/steps/wizard.rs | execute | 72 | flow | post-die | own | a | `if pos.g.turn_mode_null { debug_assert!(false, "a game without a turn mode"); return Flow::Unported;` |  |
 | src/steps/wizard.rs | command | 139 | flow | decision | own | d | `if !(special_effect_key::LIGHTNING..=special_effect_key::ZAP).contains(&(a.a as i32)) { return Flow::Unported;` |  |
 | src/steps/wrestle.rs | command | 110 | flow | decision | own | d | `if a.kind != act::USE_SKILL { return Flow::Unported;` |  |
