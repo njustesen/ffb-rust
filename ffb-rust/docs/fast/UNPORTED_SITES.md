@@ -22,18 +22,18 @@ each early-stopped trial to its end and hold it to the same verdict.
 
 ## Totals
 
-737 sites; 82 class-c sites asserted at entry.
+741 sites; 85 class-c sites asserted at entry.
 
 | phase | a | b | c | d | unclassified | total |
 |---|---|---|---|---|---|---|
-| post-die | 301 | 27 | 79 | 8 | 0 | 415 |
-| decision | 47 | 4 | 5 | 221 | 44 | 321 |
+| post-die | 301 | 26 | 80 | 8 | 0 | 415 |
+| decision | 47 | 4 | 7 | 227 | 40 | 325 |
 | other | 1 | 0 | 0 | 0 | 0 | 1 |
-| all | 349 | 31 | 84 | 229 | 44 | 737 |
+| all | 349 | 30 | 87 | 235 | 40 | 741 |
 
 | kind | count |
 |---|---|
-| flow | 633 |
+| flow | 637 |
 | recv | 87 |
 | err | 17 |
 
@@ -43,20 +43,20 @@ goes when the helper's own sites go; `own`: the step's own condition):
 | phase | own | helper |
 |---|---|---|
 | post-die | 270 | 145 |
-| decision | 278 | 43 |
+| decision | 279 | 46 |
 | other | 1 | 0 |
 
 ## Blocking post-die sites
 
 (m37 r7) The post-die sites a release run of an entered game can reach (every class but a and
 c asserted). While any is left, `legal/early_stop.rs` `EARLY_STOP_ALL` is false: a trial's
-verdict is not settled at its first die. Left: 37.
+verdict is not settled at its first die. Left: 36.
 
 | file | blocking post-die sites |
 |---|---|
-| src/steps/multi_block.rs | 5 |
 | src/steps/prayer.rs | 5 |
 | src/steps/drop_falling_players.rs | 4 |
+| src/steps/multi_block.rs | 4 |
 | src/steps/special_effect.rs | 3 |
 | src/steps/block_chainsaw.rs | 2 |
 | src/steps/end_turn.rs | 2 |
@@ -88,9 +88,9 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 
 | step kind | sites in its start closure | functions | pushes kinds outside the early-stop set |
 |---|---|---|---|
-| ApothecaryMultiple | 5 | 160 |  |
 | DropFallingPlayers | 5 | 129 |  |
 | Prayer | 5 | 86 |  |
+| ApothecaryMultiple | 4 | 168 |  |
 | SpecialEffect | 4 | 194 |  |
 | BlockChainsaw | 2 | 134 |  |
 | EndTurn | 2 | 199 | Apothecary, ApplyKickoffResult, BlitzTurn, CatchScatterThrowIn, EndKickoff, InitKickoff, Kickoff, KickoffReturn ... |
@@ -350,7 +350,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | file | flow | recv | err | total | post-die | decision | other | a | b | c | d | unclassified |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | src/init_selecting.rs | 61 | 0 | 3 | 64 | 6 | 58 | 0 | 13 | 3 | 2 | 11 | 35 |
-| src/steps/multi_block.rs | 33 | 19 | 0 | 52 | 40 | 12 | 0 | 30 | 5 | 6 | 7 | 4 |
+| src/steps/multi_block.rs | 37 | 19 | 0 | 56 | 40 | 16 | 0 | 30 | 4 | 9 | 13 | 0 |
 | src/steps/pass_steps.rs | 30 | 9 | 0 | 39 | 31 | 8 | 0 | 27 | 0 | 4 | 8 | 0 |
 | src/steps/mod.rs | 33 | 1 | 0 | 34 | 2 | 32 | 0 | 3 | 0 | 0 | 31 | 0 |
 | src/steps/kickoff.rs | 33 | 0 | 0 | 33 | 13 | 20 | 0 | 9 | 0 | 6 | 18 | 0 |
@@ -471,7 +471,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 
 | class | rule | sites |
 |---|---|---|
-| c | a gate the entry refuses (`entry::class_c`), debug-asserted at the site | 50 |
+| c | a gate the entry refuses (`entry::class_c`), debug-asserted at the site | 52 |
 | a | impossible by construction, debug-asserted in the refusal's branch | 163 |
 | a | dispatch: unported step kind (machine checks `ported` first) | 2 |
 | d | dispatch: action kind another step reads | 31 |
@@ -479,12 +479,12 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | a | `update_move_squares` never errs (moves.rs: nothing is unported) | 8 |
 | a | a buffer or capacity of the fast state (`is_err` of a capped store) | 2 |
 | c | other edition / not bb2025 / never fielded (said so at the site) | 1 |
-| d | command refused at the decision | 183 |
+| d | command refused at the decision | 184 |
 | b | a rule of the engine not ported (said so at the site) | 0 |
 | b | a skill's rule not ported (the skill or property the condition names) | 2 |
 | b | a re-roll offer or choice the fast core does not decide (`reroll.rs` `Offer::Unknown` / `Choice::Unknown`) | 0 |
-| (any) | by hand (`docs/fast/tools/unported_classes.tsv`) | 209 |
-| unclassified | (none matched) | 44 |
+| (any) | by hand (`docs/fast/tools/unported_classes.tsv`) | 214 |
+| unclassified | (none matched) | 40 |
 
 ## Sites
 
@@ -589,7 +589,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/apothecary.rs | execute | 500 | flow | post-die | own | a | `} else if held == status::WAIT_FOR_APOTHECARY_USE { debug_assert!(false, "a waiting Apothecary entry started"); return Flow::Unported;` | the same (debug assert) |
 | src/steps/apothecary.rs | execute | 507 | flow | post-die | own | a | `if ty == 0 { debug_assert!(false, "USE_APOTHECARY without a type"); return Flow::Unported;` | command sets the apothecary type with USE_APOTHECARY (debug assert) |
 | src/steps/apothecary.rs | execute | 558 | flow | post-die | helper | c (asserted) | `if apply(&mut ctx.pos, injury).is_err() { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Flow::Unported;` | the partner refusal of injury::apply (Two for One): refuse at entry |
-| src/steps/apothecary.rs | execute | 568 | flow | post-die | own | b | `Tail::Unheld => return Flow::Unported,` | Getting Even with a keyword the keyword table does not hold, or a raise whose candidates the raise table does not hold (the tables' representation); m37 r12: a raise gate at entry refused 26 of the 4,113 start-run games (Plague Ridden renegades / nurgle), withdrawn |
+| src/steps/apothecary.rs | execute | 568 | flow | post-die | own | b | `Tail::Unheld => return Flow::Unported,` | Getting Even with a keyword the keyword table does not hold, or a raise whose candidates the raise table does not hold (the tables' representation); m37 r12: a raise gate at entry refused 26 of the 4,113 start-run games (Plague Ridden renegades / nurgle), withdrawn; m37 r13: the raise is renegades with Guffle Pusmaw (5 lineman positions, RAISE_CANDIDATES 3 in players.rs; the cost is in the multi_block row) |
 | src/steps/apothecary.rs | execute | 591 | flow | post-die | own | a | `if !raise_player(&mut ctx.pos, t, 0) { debug_assert!(false, "Apothecary: a held raise whose slot is not free"); return Flow::Unported;` | m37 r12: held candidates (tail checks Raise::held) give the table's candidate and the slot after the team's players (raise_of; buy_inducements::remake_with moves it after a hire), which stays free; debug-asserted |
 | src/steps/apothecary.rs | igor_answer | 681 | flow | decision | own | d | `if e.p[STATE] & (ST_STATUS \| ST_PASSED) != status::WAIT_FOR_IGOR_USE { return Flow::Unported;` | an inducement answer that is not the open offer's (no use left, another status): the lists do not offer it |
 | src/steps/apothecary.rs | igor_answer | 698 | flow | decision | own | d | `if *left <= 0 { return Flow::Unported;` | an inducement answer that is not the open offer's (no use left, another status): the lists do not offer it |
@@ -947,8 +947,8 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/multi_block.rs | run_hook | 327 | flow | post-die | own | a | `if !set_minimum(e, t, min) { debug_assert!(false, "multiple block hook: a minimum roll off 1..=7, or a third key"); return Flow::Unported;` |  |
 | src/steps/multi_block.rs | run_hook | 347 | flow | post-die | helper | a | `None => { debug_assert!(false, "multiple block hook: re-roll targets already held at the first run"); return Flow::Unported;` |  |
 | src/steps/multi_block.rs | run_hook | 363 | flow | post-die | own | a | `else { debug_assert!(false, "multiple block hook: a re-roll availability undecided"); return Flow::Unported;` |  |
-| src/steps/multi_block.rs | hook_command | 407 | flow | decision | own | unclassified | `if e.p[hook::STATE] & hook::FIRST_DONE == 0 { return Flow::Unported;` |  |
-| src/steps/multi_block.rs | hook_command | 412 | flow | decision | own | unclassified | `_ => Flow::Unported,` |  |
+| src/steps/multi_block.rs | hook_command | 407 | flow | decision | own | d | `if e.p[hook::STATE] & hook::FIRST_DONE == 0 { return Flow::Unported;` | m37 r13: a command to the hook before its first run: it has asked nothing yet, no dialog is open |
+| src/steps/multi_block.rs | hook_command | 412 | flow | decision | own | d | `_ => Flow::Unported,` | m37 r13: a command the hook's question does not offer |
 | src/steps/multi_block.rs | targets_param | 427 | recv | post-die | own | a | `if !pair_valid(p.v) { debug_assert!(false, "multiple block: a block target pair that is not one"); return Recv::Unknown;` |  |
 | src/steps/multi_block.rs | targets_param | 433 | recv | post-die | helper | a | `None => { debug_assert!(false, "multiple block: block targets given twice"); return Recv::Unknown;` |  |
 | src/steps/multi_block.rs | targets_param | 440 | recv | post-die | own | a | `if p.v != NO_PLAYER as i32 && !(0..SLOTS as i32).contains(&p.v) { debug_assert!(false, "multiple block: a player to remove off the slots"); return Recv::Unknown;` |  |
@@ -977,24 +977,28 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/multi_block.rs | apothecary_multiple::set_param | 1223 | recv | post-die | own | b | `if !add(e, injury) { return Recv::Unknown;` | m37 r12: a fourth result keeps the step's own team's (ported); four results of one team (a chain push into the crowd of three players and the attacker's own fall): the payload holds three; not reached by m37s_r12_multi (320 games) |
 | src/steps/multi_block.rs | apothecary_multiple::set_param | 1227 | recv | post-die | helper | b | `None => return Recv::Unknown,` | m37 r12: a fourth result when no held result is a block result of mode Attacker or Defender (the team cannot be told); not reached by m37s_r12_multi |
 | src/steps/multi_block.rs | apothecary_multiple::set_param | 1238 | recv | post-die | helper | a | `let Some(shared) = Injury::unpack(p.v & ((1 << 27) - 1)) else { debug_assert!(false, "ApothecaryMultiple: a shared injury result that is not packed"); return Recv::Unknown;` |  |
-| src/steps/multi_block.rs | apothecary_multiple::set_param | 1241 | recv | post-die | own | b | `if (0..MAX).any(\|i\| result(e, i).is_some_and(\|r\| r.defender == shared.defender)) { return Recv::Unknown;` | a single Apothecary step's shared result of a player whose result the multiple step holds (the engine's sync by uid is not followed here); not reached by m37s_r12_multi (320 games) |
-| src/steps/multi_block.rs | apothecary_multiple::command | 1550 | flow | decision | own | d | `if e.phase & PH_KEYWORD_ASKED != 0 { return if a.kind == act::KEYWORD_SELECTION { keyword_answer(e, a, fx) } else { Flow::Unported };` |  |
-| src/steps/multi_block.rs | apothecary_multiple::command | 1601 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
-| src/steps/multi_block.rs | apothecary_multiple::gap | 1610 | flow | post-die | own | a | `fn gap() -> Flow { debug_assert!(false, "ApothecaryMultiple: a gap among the results"); Flow::Unported` |  |
-| src/steps/multi_block.rs | apothecary_multiple::execute | 1616 | flow | post-die | own | b | `if e.phase & PH_REGEN_DONE == 0 && !regeneration(ctx, e) { return Flow::Unported;` | a failed Regeneration roll a re-roll or an inducement could be offered for in the middle of the loop (failed_regeneration_passes; m37s_r12_multi reached it 3 times in 320 games); Two for One's refusal in injury::regenerate is c at entry |
-| src/steps/multi_block.rs | apothecary_multiple::execute | 1709 | flow | post-die | helper | c (asserted) | `if apply(&mut ctx.pos, r).is_err() { debug_assert!(false, "ApothecaryMultiple: Two for One is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
-| src/steps/multi_block.rs | apothecary_multiple::execute | 1749 | flow | post-die | helper | c (asserted) | `if apply(pos, *r).is_err() { debug_assert!(false, "ApothecaryMultiple: Two for One is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
-| src/steps/multi_block.rs | apothecary_multiple::execute | 1754 | flow | post-die | helper | c (asserted) | `} else if nl == 0 && nr > 0 && apply(pos, regenerated[0]).is_err() { debug_assert!(false, "ApothecaryMultiple: Two for One is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
-| src/steps/multi_block.rs | apothecary_multiple::execute | 1759 | flow | post-die | helper | c (asserted) | `if apply(pos, *r).is_err() { debug_assert!(false, "ApothecaryMultiple: Two for One is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
-| src/steps/multi_block.rs | apothecary_multiple::execute | 1774 | flow | post-die | own | c (asserted) | `if offered & keyword::UNHELD != 0 { debug_assert!(false, "ApothecaryMultiple: a keyword that is not held is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
-| src/steps/multi_block.rs | apothecary_multiple::execute | 1832 | flow | post-die | own | a | `else { debug_assert!(false, "ApothecaryMultiple: a Getting Even player without his serious injury"); return Flow::Unported;` |  |
-| src/steps/multi_block.rs | apothecary_multiple::execute | 1848 | flow | post-die | own | b | `if !r.held[raising] { return Flow::Unported;` | a raise whose candidates the raise table does not hold (more raise positions than RAISE_CANDIDATES, a full team, a custom keyword outside the match: the table's representation); m37 r12: a gate at entry refused 26 of the 4,113 start-run games (Plague Ridden renegades / nurgle), so it stays a site |
-| src/steps/multi_block.rs | apothecary_multiple::execute | 1857 | flow | post-die | own | a | `if !raise_player(pos, raising, 0) { debug_assert!(false, "ApothecaryMultiple: the raise slot is taken"); return Flow::Unported;` | m37 r12: the one held candidate's slot: convert::raise_of holds candidates only with a free slot after the team's players, and a team raises once (g.raised), debug-asserted |
-| src/steps/multi_block.rs | apothecary_multiple::execute | 1887 | flow | post-die | helper | a | `let Some(a) = offered_attacker(pos, r.defender, keywords) else { debug_assert!(false, "ApothecaryMultiple: nobody offers the keywords of the question"); return Flow::Unported;` |  |
-| src/steps/multi_block.rs | apothecary_multiple::position_answer | 1910 | flow | decision | own | d | `if a.kind != act::POSITION_SELECTION \|\| a.b != (t == 0) as i16 \|\| !(0..n).contains(&a.a) \|\| !raise_player(&mut ctx.pos, t, a.a as usize) { return Flow::Unported;` |  |
-| src/steps/multi_block.rs | apothecary_multiple::keyword_answer | 2055 | flow | decision | helper | unclassified | `let Some(i) = (0..MAX).find(\|&i\| status_of(e, i) == status::WAIT_FOR_GETTING_EVEN) else { return Flow::Unported };` |  |
-| src/steps/multi_block.rs | apothecary_multiple::keyword_answer | 2056 | flow | decision | helper | unclassified | `let Some(r) = result(e, i) else { return Flow::Unported };` |  |
-| src/steps/multi_block.rs | apothecary_multiple::keyword_answer | 2058 | flow | decision | own | a | `if e.phase & PH_KEYWORD_ASKED == 0 \|\| a.a != r.defender as i16 \|\| a.b < 0 \|\| a.b as usize >= keyword::COUNT { return Flow::Unported;` |  |
+| src/steps/multi_block.rs | apothecary_multiple::set_param | 1241 | recv | post-die | own | b | `if (0..MAX).any(\|i\| result(e, i).is_some_and(\|r\| r.defender == shared.defender)) { return Recv::Unknown;` | a single Apothecary step's shared result of a player whose result the multiple step holds (a crowd push of the multiple block's chain: the Apothecary(CROWD_PUSH) step above and the multiple step take the same result, the engine syncs it by uid); m37 r13: to follow it the step needs the engine's apothecary status of the shared result, which the single step's state word loses at its Getting Even wait (WAIT_FOR_GETTING_EVEN replaces it), and the bridge would load the statuses of a step that has not started for its own team; not reached by m37s_r12_multi or m37s_r13_regen (640 games) |
+| src/steps/multi_block.rs | apothecary_multiple::regen_inducement_answer | 1488 | flow | decision | own | d | `if !matches!(a.a, ty::NONE \| ty::MORTUARY_ASSISTANT \| ty::PLAGUE_DOCTOR) { return Flow::Unported;` |  |
+| src/steps/multi_block.rs | apothecary_multiple::regen_inducement_answer | 1503 | flow | decision | helper | c (asserted) | `if re_roll(ctx, e, player, do_roll).is_err() { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
+| src/steps/multi_block.rs | apothecary_multiple::regen_offer_answer | 1526 | flow | decision | helper | d | `if pending.is_none() \|\| !single { return Flow::Unported;` | m37 r13: a skill answer with no re-roll offer open, or naming a skill that is not a single-die re-roll skill: no dialog offers it |
+| src/steps/multi_block.rs | apothecary_multiple::regen_offer_answer | 1539 | flow | decision | helper | c (asserted) | `if re_roll(ctx, e, player, do_roll).is_err() { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
+| src/steps/multi_block.rs | apothecary_multiple::command | 1773 | flow | decision | own | d | `if e.phase & PH_KEYWORD_ASKED != 0 { return if a.kind == act::KEYWORD_SELECTION { keyword_answer(e, a, fx) } else { Flow::Unported };` |  |
+| src/steps/multi_block.rs | apothecary_multiple::command | 1827 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
+| src/steps/multi_block.rs | apothecary_multiple::gap | 1836 | flow | post-die | own | a | `fn gap() -> Flow { debug_assert!(false, "ApothecaryMultiple: a gap among the results"); Flow::Unported` |  |
+| src/steps/multi_block.rs | apothecary_multiple::execute | 1852 | flow | post-die | own | c (asserted) | `if e.phase & PH_REGEN_DONE == 0 && !regeneration(ctx, e) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Flow::Unported;` | m37 r13: the mid-loop failed Regeneration is ported (the mark `pre`, the three questions, their answers); only injury::regenerate's partner refusal (Two for One) is left, refused at entry |
+| src/steps/multi_block.rs | apothecary_multiple::execute | 1963 | flow | post-die | helper | c (asserted) | `if apply(&mut ctx.pos, r).is_err() { debug_assert!(false, "ApothecaryMultiple: Two for One is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
+| src/steps/multi_block.rs | apothecary_multiple::execute | 2003 | flow | post-die | helper | c (asserted) | `if apply(pos, *r).is_err() { debug_assert!(false, "ApothecaryMultiple: Two for One is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
+| src/steps/multi_block.rs | apothecary_multiple::execute | 2008 | flow | post-die | helper | c (asserted) | `} else if nl == 0 && nr > 0 && apply(pos, regenerated[0]).is_err() { debug_assert!(false, "ApothecaryMultiple: Two for One is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
+| src/steps/multi_block.rs | apothecary_multiple::execute | 2013 | flow | post-die | helper | c (asserted) | `if apply(pos, *r).is_err() { debug_assert!(false, "ApothecaryMultiple: Two for One is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
+| src/steps/multi_block.rs | apothecary_multiple::execute | 2028 | flow | post-die | own | c (asserted) | `if offered & keyword::UNHELD != 0 { debug_assert!(false, "ApothecaryMultiple: a keyword that is not held is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
+| src/steps/multi_block.rs | apothecary_multiple::execute | 2086 | flow | post-die | own | a | `else { debug_assert!(false, "ApothecaryMultiple: a Getting Even player without his serious injury"); return Flow::Unported;` |  |
+| src/steps/multi_block.rs | apothecary_multiple::execute | 2102 | flow | post-die | own | b | `if !r.held[raising] { return Flow::Unported;` | a raise whose candidates the raise table does not hold; m37 r13: the case that raises is renegades who hired Guffle Pusmaw (Plague Ridden; the only bb2025 Plague Ridden star, eligible for chaos, chaos_pact, nurgle and renegades), whose 5 lineman positions are more than RAISE_CANDIDATES (3, players.rs); holding them costs RAISE_CANDIDATES 5: two more PlayerData per team in Raise::cands and two more TableX::next links per team (table memory, not Position), and codec.rs's raise.n range (the cache keys); the 26 start-run games the r12 gate refused were counted too wide (both teams of any match with a Plague Ridden player, where only the Plague Ridden player's team raises) |
+| src/steps/multi_block.rs | apothecary_multiple::execute | 2111 | flow | post-die | own | a | `if !raise_player(pos, raising, 0) { debug_assert!(false, "ApothecaryMultiple: the raise slot is taken"); return Flow::Unported;` | m37 r12: the one held candidate's slot: convert::raise_of holds candidates only with a free slot after the team's players, and a team raises once (g.raised), debug-asserted |
+| src/steps/multi_block.rs | apothecary_multiple::execute | 2141 | flow | post-die | helper | a | `let Some(a) = offered_attacker(pos, r.defender, keywords) else { debug_assert!(false, "ApothecaryMultiple: nobody offers the keywords of the question"); return Flow::Unported;` |  |
+| src/steps/multi_block.rs | apothecary_multiple::position_answer | 2164 | flow | decision | own | d | `if a.kind != act::POSITION_SELECTION \|\| a.b != (t == 0) as i16 \|\| !(0..n).contains(&a.a) \|\| !raise_player(&mut ctx.pos, t, a.a as usize) { return Flow::Unported;` |  |
+| src/steps/multi_block.rs | apothecary_multiple::keyword_answer | 2309 | flow | decision | helper | d | `let Some(i) = (0..MAX).find(\|&i\| status_of(e, i) == status::WAIT_FOR_GETTING_EVEN) else { return Flow::Unported };` | m37 r13: a keyword answer with no Getting Even result waiting: the keyword question is asked only for such a result |
+| src/steps/multi_block.rs | apothecary_multiple::keyword_answer | 2310 | flow | decision | helper | d | `let Some(r) = result(e, i) else { return Flow::Unported };` | m37 r13: the same, a waiting status without its result |
+| src/steps/multi_block.rs | apothecary_multiple::keyword_answer | 2312 | flow | decision | own | a | `if e.phase & PH_KEYWORD_ASKED == 0 \|\| a.a != r.defender as i16 \|\| a.b < 0 \|\| a.b as usize >= keyword::COUNT { return Flow::Unported;` |  |
 | src/steps/pass_steps.rs | animosity::start | 180 | flow | post-die | own | a | `_ => { debug_assert!(false, "animosity: a re-roll source the step never records"); return Flow::Unported;` |  |
 | src/steps/pass_steps.rs | animosity::start | 188 | flow | post-die | helper | c (asserted) | `None => { debug_assert!(false, "a keyword that is not held is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
 | src/steps/pass_steps.rs | animosity::start | 205 | flow | post-die | own | a | `if thrower == NO_SLOT { debug_assert!(false, "animosity: a failed roll without a thrower"); return Flow::Unported;` |  |

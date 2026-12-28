@@ -1875,14 +1875,22 @@ impl<D: Dice + Clone> Lister<'_, D> {
                     self.put_slot(act::ACTIVATE_BLOCK, slot, 0, NONE9, slot as i16, crate::steps::NO_PLAYER);
                 }
                 // The block with its defender: a standing opponent next to him (`block_target`
-                // holds an opponent on the pitch: only those bits are read).
-                let mut opp = others & !mates;
+                // by the masks read above, m37 r13: the opponents of a player of the active team
+                // are the idle team's).
+                let mut opp = near1 & blockable_idle;
+                #[cfg(debug_assertions)]
+                {
+                    let mut all = others & !mates;
+                    while all != 0 {
+                        let t = all.trailing_zeros() as u8;
+                        all &= all - 1;
+                        debug_assert_eq!(opp >> t & 1 == 1, block_target(pos, slot, t), "block target mask {} {}", slot, t);
+                    }
+                }
                 while opp != 0 {
                     let t = opp.trailing_zeros() as u8;
                     opp &= opp - 1;
-                    if block_target(pos, slot, t) {
-                        self.put_slot(act::ACTIVATE_BLOCK, slot, 0, t as u32, slot as i16, t as i16);
-                    }
+                    self.put_slot(act::ACTIVATE_BLOCK, slot, 0, t as u32, slot as i16, t as i16);
                 }
             }
             let p = &pos.players[slot as usize];
@@ -3204,7 +3212,30 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             use crate::steps::multi_block::apothecary_multiple as am;
             // (m37 r12) The RAISE_DEAD position question: a position of the raising team's
             // candidates (as the single step's), nothing else.
-            if e.phase & am::PH_RAISE_ASKED != 0 {
+            if let Some(q) = am::regen_question(&ctx.pos, e) {
+                // (m37 r13) A failed Regeneration's question: the re-roll offer of one player
+                // (the re-roll answers), else the inducement dialogs: the type (none: the team
+                // re-roll) with a player asked about, or with none (the decline).
+                let (ty, bits) = match q {
+                    am::RegenAsk::Offer(_) => {
+                        l.rerolls();
+                        (None, 0)
+                    }
+                    am::RegenAsk::Inducement(ty, i) => (Some(ty), 1u8 << i),
+                    am::RegenAsk::Several(ty, bits) => (Some(ty), bits),
+                };
+                if let Some(ty) = ty {
+                    for i in 0..am::MAX {
+                        if bits >> i & 1 != 0 {
+                            if let Some(r) = am::result(e, i) {
+                                l.try_kind(act::USE_INDUCEMENT, ty, r.defender as i16 + 1);
+                            }
+                        }
+                    }
+                    l.try_kind(act::USE_INDUCEMENT, ty, 0);
+                    l.try_kind(act::ACKNOWLEDGE, 0, 0);
+                }
+            } else if e.phase & am::PH_RAISE_ASKED != 0 {
                 let t = am::raising_team(&ctx.pos, e);
                 for a in 0..ctx.pos.players.raise().n[t] as i16 {
                     l.try_kind(act::POSITION_SELECTION, a, (t == 0) as i16);

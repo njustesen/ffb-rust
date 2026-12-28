@@ -1565,11 +1565,10 @@ fn load_multi_block(e: &mut Entry, obj: &serde_json::Map<String, Value>, map: &S
                     };
                     use ffb_fast::steps::apothecary::{status as single, ST_PASSED, ST_STATUS};
                     let injury = ffb_fast::injury::Injury::of_words(w[0], w[1]).ok_or_else(bad)?;
-                    // After the pass every result has passed regeneration (a failed roll that
-                    // could be re-rolled is not made here).
-                    if regen_done && w[2] & ST_PASSED == 0 {
-                        return Err(bad());
-                    }
+                    // (m37 r13) After the pass a result still before regeneration is a failed
+                    // roll that a re-roll could be offered for (`apothecary_multiple::pre`); a
+                    // regenerated one has passed.
+                    let pre_regen = regen_done && w[2] & ST_PASSED == 0;
                     // A regenerated result (`regenerated_results`, written after the others):
                     // NO_APOTHECARY with the player a RESERVE; no other result is a RESERVE
                     // without an apothecary.
@@ -1600,10 +1599,11 @@ fn load_multi_block(e: &mut Entry, obj: &serde_json::Map<String, Value>, map: &S
                         return Err(bad());
                     }
                     regenerated_seen |= st == status::REGENERATED;
-                    if !add(e, injury) {
+                    if (pre_regen && st == status::REGENERATED) || !add(e, injury) {
                         return Err(bad());
                     }
                     e.p[RESULTS + 2 * i + 1] |= st << ST_SHIFT;
+                    set_pre(e, i, pre_regen);
                 }
             }
             Ok(())
@@ -3201,8 +3201,8 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         StepId::UnchannelledFury => e.phase & ffb_fast::steps::unchannelled_fury::PH_FURY,
         StepId::AnimalSavagery => e.phase & ffb_fast::steps::animal_savagery::PH_PRIMAL,
         StepId::ApothecaryMultiple => {
-            use ffb_fast::steps::multi_block::apothecary_multiple::{PH_KEYWORD_ASKED, PH_OFFER, PH_RAISE_ASKED, PH_REGEN_DONE};
-            e.phase & (PH_KEYWORD_ASKED | PH_RAISE_ASKED | PH_REGEN_DONE | 7 * PH_OFFER)
+            use ffb_fast::steps::multi_block::apothecary_multiple::{PH_KEYWORD_ASKED, PH_OFFER, PH_PRE0, PH_RAISE_ASKED, PH_REGEN_DONE};
+            e.phase & (PH_KEYWORD_ASKED | PH_RAISE_ASKED | PH_REGEN_DONE | 7 * PH_OFFER | PH_PRE0)
         }
         _ => 0,
     };

@@ -950,6 +950,70 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
   - special_effect 183/195/197.
   - select_blitz_target 200 (Zoat, players.rs).
 
+### Lane S, round 13 (the mid-loop Regeneration, pushback bounds, the declared block's fast path)
+
+- **ApothecaryMultiple: the failed Regeneration re-roll** (`step_apothecary_multiple.rs`
+  `ask_for_regeneration_re_rolls`, ported in `multi_block.rs`):
+  - A failed Regeneration roll keeps its result marked "pre-regeneration" when the player has a
+    re-roll for it (a Mortuary Assistant / Plague Doctor use left, or the team re-roll / skill
+    `find_re_roll_options` finds). The mark is bit 15 of the result's high word (results 1 and
+    2) and `Entry::phase` bit 64 (result 0): the payload does not grow.
+  - The three questions, after the regeneration rolls: one fail with an inducement
+    (DialogUseInducement), one fail without (`askForReRollIfAvailable`: the team re-roll or a
+    single-die skill, else the result passes), several fails (DialogReRollRegenerationMultiple).
+  - The answers: USE_INDUCEMENT with the type and the player re-rolls him (a use spent, the
+    Plague Doctor's apothecary use too; no type spends a team re-roll), no player or one not
+    held passes every result; USE_RE_ROLL / USE_SKILL / DECLINE_RE_ROLL answer the offer. A 4+
+    regenerates the player and removes his result; with no result left the step ends at once
+    (the engine's empty working list).
+  - The legal list (legal.rs ApothecaryMultiple arm): the offer's re-rolls, or USE_INDUCEMENT
+    per failed player, the bare decline and ACKNOWLEDGE.
+  - The bridge loads the mark (`runner.rs`: the `preRegeneration` refusal removed; a
+    pre-regeneration result that is REGENERATED already is still refused).
+  - Tests: `several_failed_regenerations_are_asked_together`,
+    `a_chosen_regeneration_is_re_rolled_with_the_inducement`,
+    `one_failed_regeneration_is_offered_the_inducement`,
+    `one_failed_regeneration_of_the_playing_team_is_offered_the_team_re_roll`.
+  - New forced option `regenreroll` (forced.rs bit 65536: the home team buys a Mortuary
+    Assistant, and the coach answers the regeneration question with the first player), new set
+    `m37s_r13_regen` (undead / khemri / nippon, 4 lines, seeds 79161-79320,
+    `harnessForce=multiblock+pastries+regenreroll@3`).
+  - Probe counts (debug build, removed after): m37s_r13_regen 320 games, the inducement
+    question once, answered with the player, the re-roll rolled and failed; m37s_r12_multi 320
+    games, the inducement question 3 times, declined (the random agent's bare answer). The
+    several-fails question and the team-re-roll offer were reached by unit tests only.
+  - m37s_r12_multi: 6 OUTs → 0 (the 3 step refusals and the 3 loader refusals).
+  - The refusal left at the regeneration is `injury::regenerate`'s partner case (Two for
+    One), refused at entry: class c, asserted.
+  - A skill answer with no offer open, or naming a skill that does not re-roll one die: class
+    d (no dialog offers it).
+- **The single Apothecary step's shared result** stays b: the Getting Even wait drops the
+  status the step needs to go on, and the bridge would have to load statuses of a step that has
+  not started. Not reached in 640 games of the two sets.
+- **Raise candidates the table does not hold** stay b. What the 26 games of round 12 needed:
+  they came from the withdrawn gate's test (`ALLOWS_RAISING_LINEMAN` anywhere in the match), wider
+  than a raise. The only team that raises past the table is renegades with the star Guffle
+  Pusmaw (Plague Ridden; eligible for chaos, chaos_ogre, chaos_pact, chaos_troll, nurgle,
+  renegades): 5 Lineman positions against `RAISE_CANDIDATES` 3 (orc 4). Holding 5 costs two more
+  `PlayerData` per team in `Raise::cands` and two in `TableX::next` (table memory, not the
+  Position), and a wider `raise.n` in codec.rs (cache keys): both files are outside this lane.
+  The apothecary `Tail::Unheld` is the same table and stays b with it.
+- **Pushback's hook refusals** (bounded from the engine):
+  - A hook's skill without its property, or the property without the skill (Grab, Eye Gouge,
+    Stand Firm, Side Step): class a. Each property belongs to its skill only, and the engine's
+    temporary property grants are Prevent Armour Modifications, Ignore Tackle Zones When Moving
+    and Has To Miss Turn only (`the_hooks_skills_and_their_properties_go_together`).
+  - A chain that does not fit: a push chain can turn (each push chooses among three squares),
+    so on a 26x15 pitch it is bounded only by the players, up to 21 pushes. The CHAIN word holds
+    4; relative 2-bit directions in CHAIN plus GRAB's 14 free bits would hold about 12. Stays b.
+  - A third player in an answer map: up to CHAIN_MAX + 1 Stand Firm / Side Step players against
+    2 per map; GRAB's free bits could hold 2 more for one map. Stays b.
+  - Two players on one square: a multiple block whose first chain moves the second target
+    after his starting square was published. Stays b.
+- **The dump-off single-die skill** (the other lane's hunk, 96e738f3b): in after the round-12
+  merge (`rerolls()` covers the thrower's skills, `legal/prompt.rs` gives the thrower's coach
+  the question). New test `a_failed_dump_off_lists_the_throwers_single_die_skill`.
+
 ## 12-27 The certification build (m36)
 
 The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit
