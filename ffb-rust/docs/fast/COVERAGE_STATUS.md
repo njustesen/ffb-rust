@@ -1167,8 +1167,25 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
     start (`acting == game.home_playing`, engine :351-357). Reading it needs either the context
     in `set_param` or a bit set by `on_push`, plus a bridge load of that bit.
   - Neither path was reached in 960 games (r12_multi, r13_regen, blockgate).
-- **Raise candidates 3 → max**: waiting for the other lane's convert/codec commit. No hash had
-  arrived when this round was handed back.
+- **Raise candidates 3 → 5** (the other lane's 9b197a445, merged):
+  - Every roster's raise positions now fit, renegades' 5 included.
+  - The two refusals stay b, narrowed (multi_block `!r.held[raising]`, apothecary
+    `Tail::Unheld`). `convert::raise_of` still leaves a raise unheld when:
+    - a candidate has a custom keyword no player of the match carries (the slot map holds the
+      match's custom keywords only);
+    - or the team is full (32 players).
+  - Raise candidates with custom keywords exist (e.g. a Dark Elf lineman):
+    `runner::tests::some_raise_candidates_have_custom_keywords`.
+  - Holding them needs the slot map to take the roster's lineman keywords (convert.rs, the
+    cache keys): the other lane's files.
+  - New set `m37s_r14_raise`: renegades with Guffle Pusmaw against halfling, wood elf and goblin;
+    4 lines, seeds 79601-79760, half with `harnessForce=multiblock@3`.
+    - 320 games (debug): 0 differences, 0 STOPs, 0 OUTs.
+    - Probes on the raise in Apothecary and in ApothecaryMultiple: 0. A raise by Plague Ridden
+      needs Guffle's own block to kill, a few in a thousand games, so the 5-candidate raise is
+      reached by unit tests only.
+  - After the merge: m37s_r12_multi 320 (debug) 0 differences, 0 STOPs, 0 OUTs. Blocking table
+    16 post-die sites, all b.
 - **Reach of the round 12-13 unit-only paths** (probes in the bridge at every compared
   ApothecaryMultiple decision; removed):
   - m37s_r12_multi 320: the one-fail inducement question 3 times.

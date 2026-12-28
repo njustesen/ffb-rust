@@ -153,6 +153,13 @@ fn take_off<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // `blitz_turn_state.change_acting_player()` runs only with a BlitzTurnState, which no
         // bb2025 step sets (bb2025 `StepBlitzTurn` records none), so it changes nothing.
         if pass.is_none() {
+            // (a, m37 r12) A throw scatter comes only from DispatchScatterPlayer in the Throw
+            // Team-Mate sequence (`seqs::scatter_player` with `throw_scatter`), after
+            // InitThrowTeamMate set the pass square (`init_throw_team_mate` start); no step
+            // between them clears it (the clearing steps, Bone Head, Really Stupid, Unchannelled
+            // Fury, Animal Savagery, run before the target is chosen and send the action back to
+            // InitThrowTeamMate when it goes on).
+            debug_assert!(false, "a swoop from a throw scatter without a pass square");
             return Flow::Unported;
         }
         pos.move_squares.clear();

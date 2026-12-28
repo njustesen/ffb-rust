@@ -46,8 +46,9 @@
 //!   to a box, a stun of the other team in a bomb turn);
 //! - the tail: Getting Even with an attacker whose position has a keyword that is not held
 //!   (`keyword::UNHELD`), and a keyword answer with several keywords; a raise whose candidates
-//!   the table does not hold (`Raise::held`: more than three raise positions, a full team, a
-//!   candidate keyword the match does not have) or whose slot is not free;
+//!   the table does not hold (`Raise::held`: a full team, or a candidate's custom keyword the
+//!   match does not have; every roster's positions fit `RAISE_CANDIDATES` 5 since m37 r14) or
+//!   whose slot is not free;
 //! - any other command than `Action::UseApothecary` for the injured player while the step waits
 //!   (several keywords, an acknowledge of the pastries, a skill answer naming no single-die
 //!   re-roll skill), any answer but a held position at the RAISE_DEAD

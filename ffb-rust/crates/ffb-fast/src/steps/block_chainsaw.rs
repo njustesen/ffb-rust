@@ -150,7 +150,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             // special rule, category 9, never gained in play; entry::player_gate) or a bb2016
             // card property (injury::unfielded_props); the rest is asserted in the helper.
             let Some((injury, alternate)) = handle_chainsaw_modified(ctx, slot, defender, kind::CHAINSAW) else {
-                debug_assert!(false, "handle_chainsaw_modified: Dwarfen Grit or a card property (entry::class_c)");
+                debug_assert!(false, "handle_chainsaw_modified: Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)");
                 return Flow::Unported;
             };
             hold_alternate(&mut ctx.pos, alternate);
@@ -198,7 +198,7 @@ fn kickback<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, slot: Slot, turnover: u8) ->
     let ball = has_ball(&ctx.pos, slot);
     // (m37 round 11, class c) As the chainsaw's: Dwarfen Grit or a card property only.
     let Some((injury, alternate)) = handle_chainsaw_modified(ctx, slot, slot, kind::CHAINSAW_KICKBACK) else {
-        debug_assert!(false, "handle_chainsaw_modified: Dwarfen Grit or a card property (entry::class_c)");
+        debug_assert!(false, "handle_chainsaw_modified: Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)");
         return Flow::Unported;
     };
     hold_alternate(&mut ctx.pos, alternate);
@@ -397,6 +397,23 @@ mod tests {
         assert_eq!(start(&mut c, &mut step(true), &mut fx), Flow::Next);
         let d = DropCtx::unpack(published(&fx, ParamKey::DropPlayerContext)).unwrap();
         assert_eq!((d.injury.base, d.injury.armor_broken), (UNKNOWN, false));
+    }
+
+    /// (m37 r12) The class-c sites behind `handle_chainsaw_modified`: an unused Dwarfen Grit on
+    /// the sawn defender (the hit) or on the chainsaw user (the kickback) is refused at entry
+    /// (`entry::class_c`), asserted at the site.
+    #[test]
+    fn a_chainsaw_on_dwarfen_grit_is_refused_at_entry() {
+        const HIT: &[i32] = &[2, 4, 3, 3, 4, 4, 4];
+        const KICKBACK: &[i32] = &[1, 4, 3, 3, 4, 4, 4];
+        for (rolls, grit) in [(HIT, DEF), (KICKBACK, ATT)] {
+            let mut c = fixed(rolls, 0);
+            let mut s = *c.pos.players[grit as usize].skills();
+            s.insert(SkillId::DwarfenGrit);
+            c.pos.players[grit as usize].set_skills(s);
+            assert_eq!(crate::entry::class_c(&c.pos), Some("Dwarfen Grit"));
+            crate::entry::assert_refused_at_entry(Flow::Unported, || start(&mut c, &mut step(true), &mut Box::new(Fx::new())));
+        }
     }
 
     /// `failed_chainsaw_kicks_back_on_attacker`: a roll of 1 with no re-roll: the kickback on

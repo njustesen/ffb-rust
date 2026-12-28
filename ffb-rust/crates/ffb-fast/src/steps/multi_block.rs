@@ -2095,10 +2095,10 @@ pub mod apothecary_multiple {
         for &(_, raising) in &dead[..nd] {
             let r = pos.players.raise();
             if !r.held[raising] {
-                // A raise whose candidates the table does not hold (more raise positions than
-                // RAISE_CANDIDATES, a full team, a custom keyword outside the match). (m37 r12:
-                // refusing such games at entry refused 26 of the 4,113 start-run games, the
-                // Plague Ridden renegades and nurgle teams; it stays a site.)
+                // A raise whose candidates the table does not hold. (m37 r14) Since
+                // RAISE_CANDIDATES 5 every roster's positions fit; left: a candidate's custom
+                // keyword no player of the match carries (the slot map holds the match's only;
+                // `runner::tests::some_raise_candidates_have_custom_keywords`), or a full team.
                 return Flow::Unported;
             }
             match r.n[raising] {

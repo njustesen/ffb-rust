@@ -2051,6 +2051,25 @@ mod tests {
     use crate::harness::{new_oracle_game, AgentKind, Player};
     use ffb_engine::game_engine::GameEngine;
 
+    /// (m37 r12) Every bb2025 roster's raise positions (`InjuryMechanic::raise_positions` of a
+    /// team carrying it) fit `RAISE_CANDIDATES`, and one roster (renegades) fills it.
+    #[test]
+    fn every_roster_raise_is_held() {
+        use ffb_mechanics::injury_mechanic::InjuryMechanic as _;
+        use ffb_model::enums::Rules;
+        let mechanic = ffb_mechanics::bb2025::injury_mechanic::InjuryMechanic::new();
+        let mut most = 0;
+        for rj in ffb_model::data::loader::bb2025_rosters() {
+            let roster = ffb_model::data::loader::roster_json_to_roster(&rj, Rules::Bb2025);
+            let mut team = ffb_model::model::team::Team::default();
+            team.roster = Some(Box::new(roster).into());
+            let n = mechanic.raise_positions(&team, Rules::Bb2025).len();
+            assert!(n <= ffb_fast::players::RAISE_CANDIDATES, "{} has {n} raise positions", rj.id);
+            most = most.max(n);
+        }
+        assert_eq!(most, ffb_fast::players::RAISE_CANDIDATES);
+    }
+
     /// The Furious Outburst form: the engine's list of the second move (47 derived squares and a
     /// held one with a dodge) becomes the held square and one marker, which expands to the same
     /// list; a list that is no radius set has no form; one derived square with a dodge neither.

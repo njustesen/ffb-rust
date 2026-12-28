@@ -75,7 +75,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // never gained in play; entry::player_gate) or a bb2016 card property; the modification
     // pairs are asserted in the helper.
     let Some((mut injury, alternate)) = handle_stab_modified(ctx, slot, defender) else {
-        debug_assert!(false, "handle_stab_modified: Dwarfen Grit or a card property (entry::class_c)");
+        debug_assert!(false, "handle_stab_modified: Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)");
         return Flow::Unported;
     };
     if furious {
@@ -357,6 +357,21 @@ mod tests {
             crate::entry::assert_refused_at_entry(Flow::Unported, || start(&mut c, &mut e, &mut Box::new(Fx::new())));
             assert_eq!(c.dice.1, 0);
         }
+    }
+
+    /// (m37 r12) The class-c site behind `handle_stab_modified`: a defender with an unused
+    /// Dwarfen Grit (the entry refuses him, `entry::class_c`) is refused at the site, asserted.
+    #[test]
+    fn a_stab_on_dwarfen_grit_is_refused_at_entry() {
+        let c = ctx(true);
+        let mut c = Ctx { pos: c.pos, dice: Fixed(&[6, 6, 4, 4, 4, 4], 0), path: Path::EMPTY };
+        let mut skills = *c.pos.players[40].skills();
+        skills.insert(SkillId::DwarfenGrit);
+        c.pos.players[40].set_skills(skills);
+        assert_eq!(crate::entry::class_c(&c.pos), Some("Dwarfen Grit"));
+        let mut e = using();
+        set_param(&mut e, &Param { key: ParamKey::GotoLabelOnSuccess, v: Label::NEXT as i32 });
+        crate::entry::assert_refused_at_entry(Flow::Unported, || start(&mut c, &mut e, &mut Box::new(Fx::new())));
     }
 
     #[test]

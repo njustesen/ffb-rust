@@ -3051,6 +3051,45 @@ fn resolve_pass_unloadable(pos: &ffb_fast::state::Position, current: &Entry, sta
         && ffb_fast::board::is_home_slot(thrower) != (pos.g.home_playing != (mode == TurnMode::DumpOff))
 }
 
+/// (m37 r12) The reconversion check of a native decision: at a decision where the conversion
+/// works something out that the engine's JSON does not carry (the action of a ResetToMove below
+/// it after an Animal Savagery lash out, [`lash_out_reset_action`]), the engine's view is
+/// converted again and must give the fast core's own position and machine; `Some`: how it
+/// differs (or why it was refused). Elsewhere nothing is done.
+fn reconversion_differs(view: &View, f: &Fast, seed: u64, map: &SlotMap) -> Option<String> {
+    let pos = &f.ctx.pos;
+    let due = pos.acting.used_skills.has(ffb_fast::enums::SkillId::AnimalSavagery)
+        && f.m.stack.entries().iter().any(|e| e.step == StepId::ResetToMove);
+    if !due {
+        return None;
+    }
+    let again = match enter_view(view, seed, map) {
+        Ok(g) => g,
+        Err(why) => return Some(format!("refused: {why}")),
+    };
+    if !ffb_fast::fastpath::same_position(pos, &again.ctx.pos) {
+        return Some("the position".into());
+    }
+    // The ResetToMove entries (their phase holds the action). Other phases the JSON does not show
+    // (a CatchScatterThrowIn's, a ResolvePass's interception below the lash out) are the
+    // conversion's own business at an entry, not this check's.
+    let resets = |m: &ffb_fast::machine::Machine<ffb_fast::rules::Action>| {
+        let mut out = [0u8; 4];
+        let mut n = 0;
+        for e in m.stack.entries().iter().filter(|e| e.step == StepId::ResetToMove) {
+            if n < out.len() {
+                out[n] = e.phase;
+            }
+            n += 1;
+        }
+        (n, out)
+    };
+    if resets(&f.m) != resets(&again.m) {
+        return Some(format!("the ResetToMove action: native {:?}, converted {:?}", resets(&f.m), resets(&again.m)));
+    }
+    None
+}
+
 /// (m37 round 11) The action `StepResetToMove` holds below a decision (no JSON key), with the
 /// option `animalSavageryLashOutEndsActivation` off and Animal Savagery used in this
 /// activation; `None`: it holds none.
@@ -3581,6 +3620,10 @@ pub(crate) fn diff_game_from(
                 Ok(()) => {
                     ledger.native += 1;
                     crate::ledger::note_native(d);
+                    if let Some(e) = reconversion_differs(&view, f, seed, mp) {
+                        ledger.differences.push(format!("seed {seed} decision {d}: the reconversion differs: {e}"));
+                        return Ok(());
+                    }
                 }
                 Err(e) => {
                     ledger.differences.push(format!("seed {seed} decision {d}: {e}"));
@@ -4015,6 +4058,33 @@ mod dialog_load_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// (m37 r14) What is left of an unheld raise after RAISE_CANDIDATES 5
+    /// (`convert::tests::every_roster_raise_is_held`): `convert::raise_of` also leaves a raise
+    /// unheld when a candidate has a custom keyword no player of the match carries (the slot map
+    /// holds only the match's custom keywords), or with a full team (32 players). Raise
+    /// candidates with custom keywords exist (e.g. a Dark Elf lineman), so the steps' unheld-raise
+    /// refusals stay b: a raise of a team none of whose players carries its lineman's keyword.
+    #[test]
+    fn some_raise_candidates_have_custom_keywords() {
+        use ffb_mechanics::injury_mechanic::InjuryMechanic as _;
+        use ffb_model::enums::{Keyword, Rules};
+        use ffb_model::model::server_revision::ServerRevision;
+        let mechanic = ffb_mechanics::bb2025::injury_mechanic::InjuryMechanic::new();
+        let (mut candidates, mut custom) = (0, 0);
+        for rj in ffb_model::data::loader::bb2025_rosters() {
+            let roster = ffb_model::data::loader::roster_json_to_roster(&rj, Rules::Bb2025);
+            let mut team = ffb_model::model::team::Team::default();
+            team.roster = Some(Box::new(roster).into());
+            for pos in mechanic.raise_positions(&team, Rules::Bb2025) {
+                let p = ffb_model::model::player::Player::from_position("raise candidate", "raise candidate", 0, &pos);
+                custom += p.keywords.iter().any(|k| matches!(Keyword::for_name_at(k, ServerRevision::newest()), Keyword::CUSTOM(_))) as u32;
+                candidates += 1;
+            }
+        }
+        println!("RAISE candidates={candidates} with a custom keyword={custom}");
+        assert!(candidates > 20 && custom > 0, "{candidates} {custom}");
+    }
 
     /// m37 round 11: the ResetToMove's action is worked out from the activation's GotoLabel
     /// (`useAlternateLabel`), the victim (the game's defender) and the end step's `endTurn`

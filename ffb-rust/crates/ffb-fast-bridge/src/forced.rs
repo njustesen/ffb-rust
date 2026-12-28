@@ -50,6 +50,17 @@
 //! - `multiblock` (m37 r12): a player activated to block or blitz who is offered MULTIPLE_BLOCK
 //!   declares it instead (the agent then picks the two targets), so the multiple block's
 //!   apothecary step (ApothecaryMultiple) gets its injuries.
+//! - `lashout` (m37 r12): an Animal Savagery player with a standing team-mate next to him, offered
+//!   a hand-off or a pass at the activation prompt, declares HAND_OVER_MOVE (odd turn numbers) or
+//!   PASS_MOVE (even), whichever is offered first in that order, and at its move prompt (holding
+//!   the ball) hands off or passes to a standing team-mate next to him, so a failed Animal Savagery roll
+//!   lashes out at the team-mate inside a hand-off or a pass (with
+//!   animalSavageryLashOutEndsActivation off the action goes on, ResetToMove).
+//! - `zapwisdom` (m37 r12): Wisdom of the White Dwarf is declared whenever it is offered in the
+//!   last turn of a half (turn number 8 or 16); the wizard (USE_INDUCEMENT "wizard") is used only
+//!   while a Wisdom grant is held and declined otherwise; the spell is a Zap on the grant's holder
+//!   (first half) or on its granter (second half), so the frog keeps or leaves the grant, and the
+//!   drive end that follows unzaps him.
 //! - `pushchain` (m37 r14): at a pushback choice the first occupied square offered is taken (a
 //!   chain push), and Stand Firm / Side Step are answered "no", so chains grow and the answer
 //!   maps fill. A new name: the lines without it are unchanged, so [`VERSION`] stays.
@@ -86,6 +97,8 @@ pub mod force {
     pub const SWIFT: u32 = 16384;
     pub const MULTI_BLOCK: u32 = 32768;
     pub const REGEN_REROLL: u32 = 65536;
+    pub const LASH_OUT: u32 = 131072;
+    pub const ZAP_WISDOM: u32 = 262144;
     pub const PUSH_CHAIN: u32 = 524288;
 }
 
@@ -126,6 +139,8 @@ pub fn forces(spec: &GameSpec) -> u32 {
                 "swift" => force::SWIFT,
                 "multiblock" => force::MULTI_BLOCK,
                 "regenreroll" => force::REGEN_REROLL,
+                "lashout" => force::LASH_OUT,
+                "zapwisdom" => force::ZAP_WISDOM,
                 "pushchain" => force::PUSH_CHAIN,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
             };
@@ -166,6 +181,23 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
                     re_rolled_action: d.re_rolled_action.clone(),
                 };
             }
+        }
+    }
+    if f & force::LASH_OUT != 0 {
+        if let (Some(AgentPrompt::ActivatePlayer { eligible_players }), EngineAction::ActivatePlayer { .. }) = (gs.current_prompt(), &a) {
+            if let Some(forced) = lash_out_declaration(gs, eligible_players) {
+                return forced;
+            }
+        }
+        if let Some(AgentPrompt::Move { player_id, .. }) = gs.current_prompt() {
+            if let Some(forced) = lash_out_give(gs, player_id) {
+                return forced;
+            }
+        }
+    }
+    if f & force::ZAP_WISDOM != 0 {
+        if let Some(forced) = zap_wisdom(gs, &a) {
+            return forced;
         }
     }
     if f & force::BUGMAN != 0 {
@@ -392,6 +424,108 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
     }
 }
 
+/// `lashout`: the first eligible Animal Savagery player with a standing team-mate next to him
+/// who is offered a hand-off or a pass declares it (HAND_OVER_MOVE first on odd turn numbers,
+/// PASS_MOVE first on even ones).
+fn lash_out_declaration(gs: &GameState, eligible: &[(String, Vec<ffb_model::enums::PlayerAction>)]) -> Option<EngineAction> {
+    use ffb_model::enums::PlayerAction as PA;
+    let g = &gs.game;
+    let odd = g.turn_data().turn_nr % 2 == 1;
+    for (id, offered) in eligible {
+        let Some(p) = g.player(id) else { continue };
+        if !p.has_skill(ffb_model::enums::SkillId::AnimalSavagery) {
+            continue;
+        }
+        let Some(here) = g.field_model.player_coordinate(id) else { continue };
+        let home = g.team_home.has_player(id);
+        let mate_next = here.neighbours().into_iter().any(|c| {
+            g.field_model.player_at(c).is_some_and(|o| {
+                g.team_home.has_player(o) == home && g.field_model.player_state(o).is_some_and(|s| s.is_standing())
+            })
+        });
+        if !mate_next {
+            continue;
+        }
+        let hand = offered.iter().any(|a| matches!(a, PA::HandOver | PA::HandOverMove));
+        let pass = offered.iter().any(|a| matches!(a, PA::Pass | PA::PassMove));
+        let choice = match (odd, hand, pass) {
+            (true, true, _) | (false, true, false) => PlayerActionChoice::HandOffMove,
+            (_, _, true) => PlayerActionChoice::PassMove,
+            _ => continue,
+        };
+        return Some(EngineAction::ActivatePlayer { player_id: id.clone(), player_action: choice, block_defender_id: None });
+    }
+    None
+}
+
+/// `lashout`, the second half: the Animal Savagery player of a hand-off or a pass gives the ball
+/// to a standing team-mate next to him (the fewest such team-mates make the lash out hit the
+/// receiver most often).
+fn lash_out_give(gs: &GameState, player_id: &str) -> Option<EngineAction> {
+    use ffb_model::enums::PlayerAction as PA;
+    let g = &gs.game;
+    if g.acting_player.player_id.as_deref() != Some(player_id) {
+        return None;
+    }
+    let pass = match g.acting_player.player_action {
+        Some(PA::HandOver | PA::HandOverMove) => false,
+        Some(PA::Pass | PA::PassMove) => true,
+        _ => return None,
+    };
+    let p = g.player(player_id)?;
+    if !p.has_skill(ffb_model::enums::SkillId::AnimalSavagery) || g.field_model.ball_coordinate != g.field_model.player_coordinate(player_id) {
+        return None;
+    }
+    let here = g.field_model.player_coordinate(player_id)?;
+    let home = g.team_home.has_player(player_id);
+    let mate = here.neighbours().into_iter().find_map(|c| {
+        let o = g.field_model.player_at(c)?;
+        let ok = g.team_home.has_player(o) == home && g.field_model.player_state(o).is_some_and(|s| s.is_standing());
+        ok.then(|| (o.to_string(), c))
+    })?;
+    Some(if pass { EngineAction::Pass { coord: mate.1 } } else { EngineAction::HandOff { receiver_id: mate.0 } })
+}
+
+/// `zapwisdom`: the Wisdom declaration, the wizard's use and the Zap (see the module doc).
+fn zap_wisdom(gs: &GameState, a: &EngineAction) -> Option<EngineAction> {
+    use ffb_model::enums::{PlayerAction as PA, SkillId};
+    const SOURCE: &str = "Granted by Wisdom of the White Dwarf";
+    let g = &gs.game;
+    let players = || g.team_home.players.iter().chain(g.team_away.players.iter());
+    let on_pitch = |id: &str| g.field_model.player_coordinate(id).filter(|c| c.is_on_pitch());
+    let holder = players().find(|p| p.has_active_enhancement(SOURCE) && on_pitch(&p.id).is_some()).map(|p| p.id.clone());
+    match (gs.current_prompt(), a) {
+        (Some(AgentPrompt::ActivatePlayer { eligible_players }), EngineAction::ActivatePlayer { .. }) => {
+            // Only in the last turn of a half: the zap at its end is followed by the drive end
+            // (the unzap of a frog who held the grant).
+            if g.turn_data().turn_nr % 8 != 0 {
+                return None;
+            }
+            let (id, _) = eligible_players.iter().find(|(_, acts)| acts.contains(&PA::WisdomOfTheWhiteDwarf))?;
+            Some(EngineAction::ActivatePlayer { player_id: id.clone(), player_action: PlayerActionChoice::WisdomOfTheWhiteDwarf, block_defender_id: None })
+        }
+        (Some(AgentPrompt::UseInducement { inducement_types, .. }), _) => {
+            let offered = inducement_types.iter().any(|t| t == "wizard");
+            match (holder.is_some() && offered, a) {
+                (true, _) => Some(EngineAction::UseInducement { inducement_type: Some("wizard".into()), card_id: None, player_ids: vec![] }),
+                (false, EngineAction::UseInducement { inducement_type: Some(t), .. }) if t == "wizard" => Some(EngineAction::Acknowledge),
+                _ => None,
+            }
+        }
+        (Some(AgentPrompt::WizardSpell { team_id, .. }), _) => {
+            let holder = holder?;
+            let granter = players()
+                .find(|p| p.has_skill(SkillId::WisdomOfTheWhiteDwarf) && p.used_skills.contains(&SkillId::WisdomOfTheWhiteDwarf) && on_pitch(&p.id).is_some())
+                .map(|p| p.id.clone());
+            let target = if g.half <= 1 { Some(holder) } else { granter }?;
+            let c = on_pitch(&target)?;
+            let home = *team_id == g.team_home.id;
+            Some(EngineAction::WizardSpell { spell: WizardSpellChoice::Zap, coord: if home { c } else { c.transform() } })
+        }
+        _ => None,
+    }
+}
+
 /// `targetbnc`: the declaration on an adjacent opposing Ball & Chain player who is a legal block
 /// target of `player_id` (the first such in the engine's target order), with the first of Breathe
 /// Fire, Projectile Vomit, Stab and Block the activation prompt offers him.
@@ -507,6 +641,7 @@ mod tests {
         let v = |names: &str| format!("{names}@{VERSION}");
         assert_eq!(forces(&spec(&v("zap"))), force::ZAP);
         assert_eq!(forces(&spec(&v("bugman+pastries+rookies2"))), force::BUGMAN | force::PASTRIES | force::ROOKIES2);
+        assert_eq!(forces(&spec(&v("lashout+zapwisdom"))), force::LASH_OUT | force::ZAP_WISDOM);
         assert!(std::panic::catch_unwind(|| forces(&spec(&v("lightning")))).is_err());
         // A stale or missing version stops the run.
         assert!(std::panic::catch_unwind(|| forces(&spec("zap"))).is_err());

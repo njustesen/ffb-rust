@@ -11,8 +11,8 @@
 use crate::enums::StepId;
 
 /// (m37 r7) The post-die sites of the whole table a release run of an entered game can reach
-/// (every class but a and c asserted; docs/fast/UNPORTED_SITES.md, "Blocking post-die sites").
-pub const BLOCKING_POST_DIE_SITES: u32 = 31;
+/// (every class but a, d and c asserted; docs/fast/UNPORTED_SITES.md, "Blocking post-die sites").
+pub const BLOCKING_POST_DIE_SITES: u32 = 16;
 
 /// (m37 r7) No blocking post-die site is left anywhere: a trial that has drawn a die is
 /// accepted whatever runs after it, so `legal::trial` may stop at its first die.
@@ -27,11 +27,13 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::AlwaysHungry
         | StepId::AnimalSavagery
         | StepId::Animosity
+        | StepId::ApplyKickoffResult
         | StepId::AssignTouchdowns
         | StepId::AutoGazeZoat
         | StepId::BalefulHex
         | StepId::BlackInk
         | StepId::BlockBallAndChain
+        | StepId::BlockChainsaw
         | StepId::BlockChoice
         | StepId::BlockDodge
         | StepId::BlockRoll
@@ -59,6 +61,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::EatTeamMate
         | StepId::EjectPlayer
         | StepId::EndGame
+        | StepId::FallDown
         | StepId::FirstMoveFuriousOutburst
         | StepId::Followup
         | StepId::ForgoneStalling
@@ -87,6 +90,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::InitPassing
         | StepId::InitPunt
         | StepId::InitScatterPlayer
+        | StepId::InitSelecting
         | StepId::InitStartGame
         | StepId::InitThrowTeamMate
         | StepId::Intercept
@@ -104,6 +108,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::MoveDodge
         | StepId::Mvp
         | StepId::NextStep
+        | StepId::Pass
         | StepId::PenaltyShootout
         | StepId::PettyCash
         | StepId::PickMeUp
@@ -115,6 +120,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::Prayers
         | StepId::Pro
         | StepId::ProjectileVomit
+        | StepId::PuntDirection
         | StepId::PuntDistance
         | StepId::Pushback
         | StepId::QuickBite
@@ -132,10 +138,12 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::SetDefender
         | StepId::Shadowing
         | StepId::Spectators
+        | StepId::Stab
         | StepId::StallingPlayer
         | StepId::StandUp
         | StepId::SteadyFooting
         | StepId::Swarming
+        | StepId::Swoop
         | StepId::TakeRoot
         | StepId::Tentacles
         | StepId::ThenIStartedBlastin
@@ -149,6 +157,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::Weather
         | StepId::WeatherMage
         | StepId::Winnings
+        | StepId::WisdomOfTheWhiteDwarf
         | StepId::Wrestle
         | StepId::NextStepAndRepeat
     )

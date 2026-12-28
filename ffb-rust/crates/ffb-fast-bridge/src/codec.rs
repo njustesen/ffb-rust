@@ -911,7 +911,7 @@ mod tests {
             for pl in t.iter_mut() {
                 *pl = random_player(&mut r);
             }
-            // Random raise candidates: per team held or not, 0 to 3 random players, a slot of
+            // Random raise candidates: per team held or not, 0 to RAISE_CANDIDATES random players, a slot of
             // the team.
             let mut raise = Raise::NONE;
             for k in 0..2 {
