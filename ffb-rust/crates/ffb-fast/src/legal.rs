@@ -3212,6 +3212,9 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             // for a player of the step's results (the oracle tries every slot), and the
             // dialog's decline for all (ACKNOWLEDGE).
             use crate::steps::multi_block::apothecary_multiple as am;
+            // (m37 r15) The step with its continuation (results past the third).
+            let w = am::W::of_stack(e, &m.stack);
+            let e = &w;
             // (m37 r12) The RAISE_DEAD position question: a position of the raising team's
             // candidates (as the single step's), nothing else.
             if let Some(q) = am::regen_question(&ctx.pos, e) {
@@ -3263,7 +3266,7 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 // (m37 r12) The Bretonnian Pastries the dialog offers (`am::PH_OFFER`): the
                 // answer names them and the player (slot + 1).
                 for i in 0..am::MAX {
-                    if e.phase & am::PH_OFFER << i != 0 {
+                    if am::offered(e, i) {
                         if let Some(r) = am::result(e, i) {
                             l.try_kind(act::USE_INDUCEMENT, crate::steps::init_inducement::ty::BRETONNIAN_PASTRIES, r.defender as i16 + 1);
                         }

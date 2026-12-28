@@ -79,6 +79,14 @@
 //! - `pushchain` (m37 r14): at a pushback choice the first occupied square offered is taken (a
 //!   chain push), and Stand Firm / Side Step are answered "no", so chains grow and the answer
 //!   maps fill. A new name: the lines without it are unchanged, so [`VERSION`] stays.
+//! - `formation` (m37 r15): every setup of both teams is a column nine deep in the middle row
+//!   (home view: (12..=4, 7) from the front, then (12, 6) and (12, 8) on the line of
+//!   scrimmage), filled with the Stand Firm / Side Step / Grab players first, then by jersey
+//!   number (the canonical setup's order); when the reserves left are no more than the line of
+//!   scrimmage still needs, they go there. A block on the
+//!   column's front pushes into it, so (with `pushchain`) chains run five to nine deep and
+//!   their answer maps hold several players: the position is built by the setup instead of
+//!   hoped for from play. A new name, so [`VERSION`] stays.
 //!
 //! This file is not part of the cache keys: the games it changes are named by their option,
 //! whose [`VERSION`] moves when a rewrite changes.
@@ -90,6 +98,10 @@ use ffb_engine::action::{Action as EngineAction, InducementPurchase, PlayerActio
 use ffb_engine::step::GameState;
 use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
 use ffb_model::prompts::AgentPrompt;
+
+/// (m37 r15) Constructed positions: scenes built through the engine's public API.
+#[path = "constructed.rs"]
+pub mod constructed;
 
 /// The option that names the forced actions.
 pub const KEY: &str = "harnessForce";
@@ -121,6 +133,8 @@ pub mod force {
     // (merge of the two lanes' r13/r14 forces: both took 524288; the bits are internal, the
     // option names the forces.)
     pub const PUSH_CHAIN: u32 = 8388608;
+    // (merge: the start lane's 1 << 20 is MERC_VLL's bit here.)
+    pub const FORMATION: u32 = 1 << 24;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -167,6 +181,7 @@ pub fn forces(spec: &GameSpec) -> u32 {
                 "itpick" => force::IT_PICK,
                 "lashball" => force::LASH_BALL,
                 "pushchain" => force::PUSH_CHAIN,
+                "formation" => force::FORMATION,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
             };
         }
@@ -178,6 +193,12 @@ pub fn forces(spec: &GameSpec) -> u32 {
 pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
     if f == 0 {
         return a;
+    }
+    // (m37 r15) The column setup (see the module doc).
+    if f & force::FORMATION != 0 {
+        if let Some(AgentPrompt::TeamSetup { team_id, .. }) = gs.current_prompt() {
+            return formation_setup(&gs.game, team_id);
+        }
     }
     // Josef Bugman's Dwarfen Wisdom: the agents answer its player choice with an empty
     // SelectPlayer, which `StepDwarfenWisdom::handle_command` does not take (the game stalls);
@@ -513,6 +534,50 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
     }
 }
 
+/// `formation`: the squares of the column setup (home view), in the order they are filled: the
+/// column from its front, then the line of scrimmage's other two.
+pub const FORMATION_SQUARES: [(i32, i32); 11] = [(12, 7), (11, 7), (10, 7), (9, 7), (8, 7), (7, 7), (6, 7), (5, 7), (4, 7), (12, 6), (12, 8)];
+/// `formation`: the line of scrimmage's squares of [`FORMATION_SQUARES`].
+const FORMATION_LOS: [(i32, i32); 3] = [(12, 7), (12, 6), (12, 8)];
+
+/// `formation`: the next action of a team's setup, as `legal_actions::canonical_setup_action`
+/// gives it (one PlacePlayer per prompt, a reserve on the first free square, ConfirmSetup at
+/// eleven on the pitch or no reserve left; the home-view square, which the engine mirrors for
+/// the away team), with the column's squares and the players with Stand Firm, Side Step or Grab
+/// first. A square of the line of scrimmage is taken while the reserves left are no more than
+/// the line still needs (three, or fewer with fewer players), so the setup stays legal.
+fn formation_setup(game: &ffb_model::model::game::Game, team_id: &str) -> EngineAction {
+    use ffb_model::enums::{SkillId, PS_RESERVE};
+    use ffb_model::types::FieldCoordinate;
+    let home = team_id == game.team_home.id;
+    let team = if home { &game.team_home } else { &game.team_away };
+    let stored = |(x, y): (i32, i32)| {
+        let c = FieldCoordinate::new(x, y);
+        if home { c } else { c.transform() }
+    };
+    let on_pitch = team.players.iter().filter(|p| game.field_model.player_coordinate(&p.id).is_some_and(|c| c.is_on_pitch())).count();
+    if on_pitch >= 11 {
+        return EngineAction::ConfirmSetup;
+    }
+    let pusher = |p: &ffb_model::model::player::Player| [SkillId::StandFirm, SkillId::SideStep, SkillId::Sidestep, SkillId::Grab].iter().any(|s| p.has_skill(*s));
+    let mut reserves: Vec<&ffb_model::model::player::Player> = team
+        .players
+        .iter()
+        .filter(|p| game.field_model.player_state(&p.id).map_or(true, |s| s.base() == PS_RESERVE))
+        .collect();
+    reserves.sort_by_key(|p| (!pusher(p), p.nr));
+    let Some(next) = reserves.first() else { return EngineAction::ConfirmSetup };
+    let ours = |sq: (i32, i32)| game.field_model.player_at(stored(sq)).is_some_and(|id| team.has_player(id));
+    let free = |sq: (i32, i32)| game.field_model.player_at(stored(sq)).is_none();
+    let los_held = FORMATION_LOS.iter().filter(|s| ours(**s)).count();
+    let los_need = (los_held + reserves.len()).min(3) - los_held;
+    let list: &[(i32, i32)] = if los_need > 0 && reserves.len() <= los_need { &FORMATION_LOS } else { &FORMATION_SQUARES };
+    match list.iter().find(|s| free(**s)) {
+        Some(&(x, y)) => EngineAction::PlacePlayer { player_id: next.id.clone(), coord: FieldCoordinate::new(x, y) },
+        None => EngineAction::ConfirmSetup,
+    }
+}
+
 /// `lashout`: the first eligible Animal Savagery player with a standing team-mate next to him
 /// who is offered a hand-off or a pass declares it (HAND_OVER_MOVE first on odd turn numbers,
 /// PASS_MOVE first on even ones).
@@ -776,6 +841,10 @@ fn wisdom_back_to_square(gs: &GameState) -> Option<EngineAction> {
 
 /// `jobs::diff_game_spec` with the job's forced actions (the same game for a job without any).
 pub fn diff_game_spec(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledger) {
+    // (m37 r15) A job with constructed positions (`constructed.rs`).
+    if constructed::scenes(spec) != 0 {
+        return constructed::diff_game_scene(seed, spec, agent, ledger);
+    }
     let f = forces(spec);
     let tweak = move |g: &GameState, _: usize, a: EngineAction| apply(f, g, a);
     let mut live = live_for(seed, spec, agent, &tweak);
@@ -805,6 +874,45 @@ mod tests {
         // A stale or missing version stops the run.
         assert!(std::panic::catch_unwind(|| forces(&spec("zap"))).is_err());
         assert!(std::panic::catch_unwind(|| forces(&spec(&format!("zap@{}", VERSION - 1)))).is_err());
+    }
+
+    /// (m37 r15) `formation`: the first setup action of the kicking team is a PlacePlayer on the
+    /// column's front, and played to the end the setup is the column (eleven squares, three on the
+    /// line of scrimmage), which the engine takes.
+    #[test]
+    fn the_formation_builds_the_column() {
+        use ffb_engine::game_engine::GameEngine;
+        let mut gs = crate::harness::new_oracle_game(1, "lineman", "lineman");
+        let mut agent = crate::harness::Player::new(AgentKind::Random, 1);
+        let mut placed = 0;
+        for _ in 0..400 {
+            let Some(AgentPrompt::TeamSetup { team_id, .. }) = gs.current_prompt().cloned() else {
+                if placed > 0 {
+                    break;
+                }
+                let a = agent.act(&gs);
+                let side = gs.active_side();
+                gs.apply(side, a).unwrap();
+                continue;
+            };
+            let a = apply(force::FORMATION, &gs, EngineAction::ConfirmSetup);
+            if placed == 0 {
+                assert!(matches!(&a, EngineAction::PlacePlayer { coord, .. } if (coord.x, coord.y) == (12, 7)), "{a:?}");
+            }
+            if matches!(a, EngineAction::ConfirmSetup) {
+                let home = team_id == gs.game.team_home.id;
+                for sq in FORMATION_SQUARES {
+                    let c = FieldCoordinate::new(sq.0, sq.1);
+                    let c = if home { c } else { c.transform() };
+                    assert!(gs.game.field_model.player_at(c).is_some(), "{sq:?}");
+                }
+            } else {
+                placed += 1;
+            }
+            let side = gs.active_side();
+            gs.apply(side, a).unwrap();
+        }
+        assert!(placed >= 11, "{placed}");
     }
 
     /// The Fireball becomes a Zap on the same square; other actions and other spells stay.

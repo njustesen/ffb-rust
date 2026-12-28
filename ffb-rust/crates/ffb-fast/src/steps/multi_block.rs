@@ -1128,10 +1128,156 @@ pub mod apothecary_multiple {
     use crate::steps::apothecary::{can_raise_dead, can_raise_infected, raise_player};
 
     pub const RESULTS: usize = 0;
-    pub const MAX: usize = 3;
+    /// (m37 r15) The results the step holds: three in its entry, three more in its
+    /// continuation entry (`stack::F_CONT`, the same layout, [`W`]).
+    pub const MAX: usize = 6;
+    /// The results the entry itself holds.
+    pub const IN_ENTRY: usize = 3;
     /// Bit 15 of word 1.
     pub const ACTING: i16 = i16::MIN;
     const HIGH_MASK: i16 = 0x7ff;
+
+    /// (m37 r15) What holds the step's results: its entry (results 0 to 2) and, for [`W`], its
+    /// continuation entry (3 to 5: the same words, the same status bits and offer bits; bit 15
+    /// of each high word is the result's regeneration mark, as for results 1 and 2). An entry
+    /// alone holds no result past the third.
+    pub trait Res {
+        fn ent(&self) -> &Entry;
+        fn ent_mut(&mut self) -> &mut Entry;
+        #[inline]
+        fn cont(&self) -> Option<&Entry> {
+            None
+        }
+        #[inline]
+        fn cont_mut(&mut self) -> Option<&mut Entry> {
+            None
+        }
+    }
+
+    impl Res for Entry {
+        #[inline]
+        fn ent(&self) -> &Entry {
+            self
+        }
+        #[inline]
+        fn ent_mut(&mut self) -> &mut Entry {
+            self
+        }
+    }
+
+    /// (m37 r15) The step's entry with its continuation entry (empty when it has none): what
+    /// the step runs on. Derefs to the entry.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub struct W {
+        pub e: Entry,
+        pub c: Entry,
+    }
+
+    impl W {
+        /// The entry with the continuation the machine took off the stack for it (`conts`,
+        /// the first of its kind), or an empty one.
+        pub fn of(e: &Entry, conts: &[Entry]) -> W {
+            let c = conts.iter().find(|c| c.step == StepId::ApothecaryMultiple).copied().unwrap_or(Entry::new(StepId::ApothecaryMultiple));
+            W { e: *e, c }
+        }
+
+        /// The current step `e` with its continuation on top of the stack (where the machine
+        /// keeps it while the step waits), or an empty one.
+        pub fn of_stack(e: &Entry, stack: &crate::stack::Stack) -> W {
+            let top = stack.peek().filter(|t| t.flags & crate::stack::F_CONT != 0 && t.step == StepId::ApothecaryMultiple);
+            W { e: *e, c: top.copied().unwrap_or(Entry::new(StepId::ApothecaryMultiple)) }
+        }
+
+        /// Whether the continuation holds anything.
+        pub fn cont_used(&self) -> bool {
+            self.c.p != [0; crate::stack::PAYLOAD] || self.c.phase != 0
+        }
+
+        /// Writes the entry back and hands the continuation to the machine (none when empty).
+        fn put_back(&self, e: &mut Entry, fx: &mut Fx) {
+            *e = self.e;
+            if self.cont_used() {
+                let mut c = self.c;
+                c.label = crate::enums::Label::None;
+                fx.set_conts(&[c]);
+            } else {
+                fx.set_conts(&[]);
+            }
+        }
+    }
+
+    impl core::ops::Deref for W {
+        type Target = Entry;
+        #[inline]
+        fn deref(&self) -> &Entry {
+            &self.e
+        }
+    }
+
+    impl core::ops::DerefMut for W {
+        #[inline]
+        fn deref_mut(&mut self) -> &mut Entry {
+            &mut self.e
+        }
+    }
+
+    impl Res for W {
+        #[inline]
+        fn ent(&self) -> &Entry {
+            &self.e
+        }
+        #[inline]
+        fn ent_mut(&mut self) -> &mut Entry {
+            &mut self.e
+        }
+        #[inline]
+        fn cont(&self) -> Option<&Entry> {
+            Some(&self.c)
+        }
+        #[inline]
+        fn cont_mut(&mut self) -> Option<&mut Entry> {
+            Some(&mut self.c)
+        }
+    }
+
+    /// The holder of result `i` and its index there.
+    #[inline]
+    fn at<R: Res + ?Sized>(e: &R, i: usize) -> Option<(&Entry, usize)> {
+        if i < IN_ENTRY {
+            Some((e.ent(), i))
+        } else {
+            e.cont().map(|c| (c, i - IN_ENTRY))
+        }
+    }
+
+    #[inline]
+    fn at_mut<R: Res + ?Sized>(e: &mut R, i: usize) -> Option<(&mut Entry, usize)> {
+        if i < IN_ENTRY {
+            Some((e.ent_mut(), i))
+        } else {
+            e.cont_mut().map(|c| (c, i - IN_ENTRY))
+        }
+    }
+
+    /// Whether the open apothecaries dialog offers the pastries for result `i` ([`PH_OFFER`]).
+    pub fn offered<R: Res + ?Sized>(e: &R, i: usize) -> bool {
+        at(e, i).is_some_and(|(x, j)| x.phase & PH_OFFER << j != 0)
+    }
+
+    /// Marks the pastries offer of result `i`.
+    pub fn set_offered<R: Res + ?Sized>(e: &mut R, i: usize) {
+        if let Some((x, j)) = at_mut(e, i) {
+            x.phase |= PH_OFFER << j;
+        }
+    }
+
+    /// Clears every pastries offer mark.
+    fn clear_offers<R: Res + ?Sized>(e: &mut R) {
+        e.ent_mut().phase &= !PH_OFFERS;
+        if let Some(c) = e.cont_mut() {
+            c.phase &= !PH_OFFERS;
+        }
+    }
 
     pub const FIELDS: &[Field] = &[];
     /// The results are loaded by the bridge; the other lists are empty until the step runs.
@@ -1143,30 +1289,32 @@ pub mod apothecary_multiple {
     ];
 
     /// Result `i`; `None` for none.
-    pub fn result(e: &Entry, i: usize) -> Option<Injury> {
-        let (low, high) = (e.p[RESULTS + 2 * i], e.p[RESULTS + 2 * i + 1] & HIGH_MASK);
+    pub fn result<R: Res + ?Sized>(e: &R, i: usize) -> Option<Injury> {
+        let (x, j) = at(e, i)?;
+        let (low, high) = (x.p[RESULTS + 2 * j], x.p[RESULTS + 2 * j + 1] & HIGH_MASK);
         if low == 0 {
             return None;
         }
         Injury::of_words(low, high)
     }
 
-    /// Stores a result after the others; `false`: there are three already.
-    pub fn add(e: &mut Entry, injury: Injury) -> bool {
-        let Some(i) = (0..MAX).find(|&i| e.p[RESULTS + 2 * i] == 0) else { return false };
+    /// Stores a result after the others; `false`: there is no room left.
+    pub fn add<R: Res + ?Sized>(e: &mut R, injury: Injury) -> bool {
+        let Some(i) = (0..MAX).find(|&i| at(e, i).is_some_and(|(x, j)| x.p[RESULTS + 2 * j] == 0)) else { return false };
         let [low, high] = injury.words();
-        e.p[RESULTS + 2 * i] = low;
-        e.p[RESULTS + 2 * i + 1] = (e.p[RESULTS + 2 * i + 1] & ACTING) | high;
+        let Some((x, j)) = at_mut(e, i) else { return false };
+        x.p[RESULTS + 2 * j] = low;
+        x.p[RESULTS + 2 * j + 1] = (x.p[RESULTS + 2 * j + 1] & ACTING) | high;
         true
     }
 
-    /// For a step that holds three results when `incoming` comes: drops the results of the
-    /// other team, which the step never reads (the start's `retain`), keeping the order of the
-    /// rest. The step's team comes from the results themselves: a result in the mode Attacker
-    /// is the acting player's (the multiple blocker), one in the mode Defender a block
+    /// For a step that holds all the results it can when `incoming` comes: drops the results
+    /// of the other team, which the step never reads (the start's `retain`), keeping the order
+    /// of the rest. The step's team comes from the results themselves: a result in the mode
+    /// Attacker is the acting player's (the multiple blocker), one in the mode Defender a block
     /// target's (his opponent). `Some(keep)`: whether `incoming` is of the step's team; `None`:
     /// no such result, or a target of the acting team (never: the targets are opponents).
-    fn keep_own(e: &mut Entry, incoming: Injury) -> Option<bool> {
+    fn keep_own<R: Res + ?Sized>(e: &mut R, incoming: Injury) -> Option<bool> {
         let mut acting_home = None;
         for r in (0..MAX).filter_map(|i| result(e, i)).chain(core::iter::once(incoming)) {
             let side = match r.mode {
@@ -1180,7 +1328,7 @@ pub mod apothecary_multiple {
             }
             acting_home = Some(side);
         }
-        let home = (e.p[RESULTS + 1] & ACTING != 0) == acting_home?;
+        let home = (e.ent().p[RESULTS + 1] & ACTING != 0) == acting_home?;
         let mut kept = [(Injury::FALL, 0i16); MAX];
         let mut k = 0;
         for i in 0..MAX {
@@ -1213,37 +1361,118 @@ pub mod apothecary_multiple {
                     debug_assert!(false, "ApothecaryMultiple: an injury result that is not packed");
                     return Recv::Unknown;
                 };
-                if !add(e, injury) {
-                    // (m37 r12) A fourth result (two targets and the attacker twice, or a
-                    // chain push into the crowd): the step reads only its own team's results
-                    // (`retain` at the start; `read_view` before it), so the other team's go.
-                    match keep_own(e, injury) {
-                        Some(true) => {
-                            if !add(e, injury) {
-                                return Recv::Unknown;
-                            }
-                        }
-                        Some(false) => {}
-                        None => return Recv::Unknown,
-                    }
+                if add(e, injury) {
+                    return Recv::Pass;
                 }
-                Recv::Pass
+                // (m37 r12) With no room left the other team's results go first (never read).
+                match keep_own(e, injury) {
+                    Some(true) if add(e, injury) => Recv::Pass,
+                    Some(false) => Recv::Pass,
+                    // (m37 r15) A fourth result of the step's team (or one whose team cannot be
+                    // told yet: a chain push into the crowd, a trap door): the continuation
+                    // takes it ([`set_param_cont`]).
+                    _ => Recv::Spill,
+                }
             }
-            // The engine syncs a result object it shares with the running step into this one:
-            // not followed for a player whose result the step holds.
+            // A full entry whose own results are not the player's: the continuation may hold
+            // his ([`set_param_cont`]).
             ParamKey::InjuryResultShared => {
-                let Some(shared) = Injury::unpack(p.v & ((1 << 27) - 1)) else {
-                    // (m37 r8, class a) Published by the fast core only (apothecary::share), packed.
-                    debug_assert!(false, "ApothecaryMultiple: a shared injury result that is not packed");
-                    return Recv::Unknown;
-                };
-                if (0..MAX).any(|i| result(e, i).is_some_and(|r| r.defender == shared.defender)) {
-                    return Recv::Unknown;
+                let full = (0..IN_ENTRY).all(|i| result(e, i).is_some());
+                let player = Injury::unpack(p.v & ((1 << 27) - 1)).map(|r| r.defender);
+                if full && !(0..IN_ENTRY).any(|i| result(e, i).is_some_and(|r| Some(r.defender) == player)) {
+                    return Recv::Spill;
                 }
-                Recv::Pass
+                shared(e, p.v)
             }
             _ => Recv::Pass,
         }
+    }
+
+    /// (m37 r15) `set_parameter` of the INJURY_RESULT (or the shared result) the entry could not
+    /// hold, with its continuation entry: added after the others; with no room left the other
+    /// team's results go first (the step reads only its own team's: `retain` at the start,
+    /// `read_view` before it), the order of the rest kept. `Unknown`: a seventh result of the
+    /// step's team, or a team that cannot be told (never: see `keep_own`).
+    pub fn set_param_cont(e: &mut Entry, cont: &mut Entry, p: &Param) -> Recv {
+        let mut w = W { e: *e, c: *cont };
+        let r = match p.key {
+            ParamKey::InjuryResult => {
+                let Some(injury) = Injury::unpack(p.v) else {
+                    debug_assert!(false, "ApothecaryMultiple: an injury result that is not packed");
+                    return Recv::Unknown;
+                };
+                if add(&mut w, injury) {
+                    Recv::Pass
+                } else {
+                    match keep_own(&mut w, injury) {
+                        Some(true) if add(&mut w, injury) => Recv::Pass,
+                        Some(false) => Recv::Pass,
+                        _ => {
+                            // (class a) A multiple block makes at most six results: each of
+                            // the two targets knocked down and one player of each push in the
+                            // crowd (the target or the end of its chain), the attacker falling
+                            // twice.
+                            debug_assert!(false, "ApothecaryMultiple: a seventh result");
+                            Recv::Unknown
+                        }
+                    }
+                }
+            }
+            ParamKey::InjuryResultShared => shared(&mut w, p.v),
+            _ => Recv::Pass,
+        };
+        *e = w.e;
+        *cont = w.c;
+        r
+    }
+
+    /// (m37 r15) The engine syncs a result object it shares with the running step
+    /// (`DriverStepStack::sync_injury_result`, by uid; the fast core's `apothecary::share`:
+    /// the single Apothecary step's result with its status and regeneration bits) into every
+    /// stack step that holds it. This step holds it when one of its results is of the same
+    /// player and mode (each INJURY_RESULT the single step took reached this step too, and
+    /// nothing but StepEndBlocking consumes it): the injury is replaced, and the status the
+    /// single step gave it is held as this step's (its codes are the engine's ApothecaryStatus
+    /// in the order this step keeps them: [`status`]). The regeneration mark is not this step's
+    /// before its own pass, which sets it. With no result of the player, nothing changes.
+    fn shared<R: Res + ?Sized>(e: &mut R, v: i32) -> Recv {
+        use crate::steps::apothecary as ap;
+        let Some(incoming) = Injury::unpack(v & ((1 << 27) - 1)) else {
+            // (m37 r8, class a) Published by the fast core only (apothecary::share), packed.
+            debug_assert!(false, "ApothecaryMultiple: a shared injury result that is not packed");
+            return Recv::Unknown;
+        };
+        let Some(i) = (0..MAX).find(|&i| result(e, i).is_some_and(|r| r.defender == incoming.defender && r.mode == incoming.mode)) else {
+            return Recv::Pass;
+        };
+        let Some(st) = status_of_single((v >> 27) as i16 & ap::ST_STATUS, incoming.request) else {
+            // (class a) `apothecary::share` publishes the single step's own statuses only.
+            debug_assert!(false, "ApothecaryMultiple: a shared status the single step does not hold");
+            return Recv::Unknown;
+        };
+        put(e, i, incoming, st);
+        Recv::Pass
+    }
+
+    /// (m37 r15) This step's status of a result whose status the single Apothecary step set
+    /// (`single`, one of `apothecary::status`, with the result's request bit: the single step
+    /// holds the pastries' answers as RESULT_CHOICE and DO_NOT_USE_APOTHECARY with the bit
+    /// clear). `None`: not a status of the single step.
+    pub fn status_of_single(single: i16, request: bool) -> Option<i16> {
+        use crate::steps::apothecary::status as ap;
+        Some(match single {
+            ap::FRESH => status::FRESH,
+            ap::WAIT_FOR_APOTHECARY_USE => status::WAIT_FOR_APOTHECARY_USE,
+            ap::USE_APOTHECARY => status::USE_APOTHECARY,
+            ap::DO_NOT_USE_APOTHECARY if request => status::DO_NOT_USE_APOTHECARY,
+            ap::DO_NOT_USE_APOTHECARY => status::DO_NOT_USE_PASTRIES,
+            ap::RESULT_CHOICE if request => status::RESULT_CHOICE,
+            ap::RESULT_CHOICE => status::USE_PASTRIES,
+            ap::WAIT_FOR_GETTING_EVEN => status::WAIT_FOR_GETTING_EVEN,
+            ap::WAIT_FOR_IGOR_USE => status::WAIT_FOR_IGOR_USE,
+            ap::WAIT_FOR_PASTRIES_USE => status::WAIT_FOR_PASTRIES_USE,
+            _ => return None,
+        })
     }
 
     /// Bits 11 to 14 of a result's high word: what the step made of its apothecary status (one
@@ -1301,28 +1530,46 @@ pub mod apothecary_multiple {
         pub const USE_PASTRIES: i16 = 9;
         /// The pastries declined (`request` clear).
         pub const DO_NOT_USE_PASTRIES: i16 = 10;
+        /// (m37 r15) Before the step starts only: the single Apothecary step above waits for
+        /// the Igor of the shared result (`status_of_single`); it ends, sharing its last
+        /// status, before this step runs.
+        pub const WAIT_FOR_IGOR_USE: i16 = 11;
     }
 
     /// The status of result `i`.
-    pub fn status_of(e: &Entry, i: usize) -> i16 {
-        (e.p[RESULTS + 2 * i + 1] & ST_MASK) >> ST_SHIFT
+    pub fn status_of<R: Res + ?Sized>(e: &R, i: usize) -> i16 {
+        at(e, i).map_or(0, |(x, j)| (x.p[RESULTS + 2 * j + 1] & ST_MASK) >> ST_SHIFT)
     }
 
-    /// Writes result `i` with its status (the ACTING bit stays).
-    fn put(e: &mut Entry, i: usize, injury: Injury, st: i16) {
+    /// Sets the status of result `i` (the loader's: the result as it is, the status bits
+    /// or-ed in).
+    pub fn or_status<R: Res + ?Sized>(e: &mut R, i: usize, st: i16) {
+        if let Some((x, j)) = at_mut(e, i) {
+            x.p[RESULTS + 2 * j + 1] |= st << ST_SHIFT;
+        }
+    }
+
+    /// Writes result `i` with its status (the ACTING bit, or the regeneration mark, stays).
+    fn put<R: Res + ?Sized>(e: &mut R, i: usize, injury: Injury, st: i16) {
         let [low, high] = injury.words();
-        e.p[RESULTS + 2 * i] = low;
-        e.p[RESULTS + 2 * i + 1] = (e.p[RESULTS + 2 * i + 1] & ACTING) | high | st << ST_SHIFT;
+        let Some((x, j)) = at_mut(e, i) else {
+            debug_assert!(false, "ApothecaryMultiple: a result past the entry without a continuation");
+            return;
+        };
+        x.p[RESULTS + 2 * j] = low;
+        x.p[RESULTS + 2 * j + 1] = (x.p[RESULTS + 2 * j + 1] & ACTING) | high | st << ST_SHIFT;
     }
 
     /// Clears result `i` (its regeneration mark too).
-    fn clear(e: &mut Entry, i: usize) {
-        e.p[RESULTS + 2 * i] = 0;
+    fn clear<R: Res + ?Sized>(e: &mut R, i: usize) {
         if i == 0 {
-            e.p[RESULTS + 1] &= ACTING;
-            e.phase &= !PH_PRE0;
-        } else {
-            e.p[RESULTS + 2 * i + 1] = 0;
+            let x = e.ent_mut();
+            x.p[RESULTS] = 0;
+            x.p[RESULTS + 1] &= ACTING;
+            x.phase &= !PH_PRE0;
+        } else if let Some((x, j)) = at_mut(e, i) {
+            x.p[RESULTS + 2 * j] = 0;
+            x.p[RESULTS + 2 * j + 1] = 0;
         }
     }
 
@@ -1336,26 +1583,27 @@ pub mod apothecary_multiple {
 
     /// Whether result `i` is still before regeneration (the pass has run; the mark is unset
     /// before it).
-    pub fn pre(e: &Entry, i: usize) -> bool {
+    pub fn pre<R: Res + ?Sized>(e: &R, i: usize) -> bool {
         if i == 0 {
-            e.phase & PH_PRE0 != 0
+            e.ent().phase & PH_PRE0 != 0
         } else {
-            e.p[RESULTS + 2 * i + 1] & PRE_BIT != 0
+            at(e, i).is_some_and(|(x, j)| x.p[RESULTS + 2 * j + 1] & PRE_BIT != 0)
         }
     }
 
     /// Sets the regeneration mark of result `i` (`passed_regeneration` clears it).
-    pub fn set_pre(e: &mut Entry, i: usize, on: bool) {
+    pub fn set_pre<R: Res + ?Sized>(e: &mut R, i: usize, on: bool) {
         if i == 0 {
-            e.phase = if on { e.phase | PH_PRE0 } else { e.phase & !PH_PRE0 };
-        } else {
-            let w = &mut e.p[RESULTS + 2 * i + 1];
+            let x = e.ent_mut();
+            x.phase = if on { x.phase | PH_PRE0 } else { x.phase & !PH_PRE0 };
+        } else if let Some((x, j)) = at_mut(e, i) {
+            let w = &mut x.p[RESULTS + 2 * j + 1];
             *w = if on { *w | PRE_BIT } else { *w & !PRE_BIT };
         }
     }
 
     /// `injuryResults.remove(i)`: the results after it move up with their status and mark.
-    fn remove(e: &mut Entry, i: usize) {
+    fn remove<R: Res + ?Sized>(e: &mut R, i: usize) {
         for j in i..MAX - 1 {
             match result(e, j + 1) {
                 Some(r) => {
@@ -1393,11 +1641,11 @@ pub mod apothecary_multiple {
     }
 
     /// The results before regeneration whose player can still re-roll, as bits.
-    fn regen_fails(pos: &Position, e: &Entry) -> u8 {
-        if e.phase & PH_REGEN_DONE == 0 {
+    fn regen_fails<R: Res + ?Sized>(pos: &Position, e: &R) -> u8 {
+        if e.ent().phase & PH_REGEN_DONE == 0 {
             return 0;
         }
-        let home = team_home(pos, e);
+        let home = team_home(pos, e.ent());
         let mut bits = 0u8;
         for i in 0..MAX {
             if pre(e, i) && result(e, i).is_some_and(|r| re_rolls_available(pos, home, r.defender)) {
@@ -1409,9 +1657,9 @@ pub mod apothecary_multiple {
 
     /// The open regeneration question, if the step waits in one (the regeneration pass has run
     /// and a failed Regeneration can still be re-rolled). Also read by the legal list.
-    pub fn regen_question(pos: &Position, e: &Entry) -> Option<RegenAsk> {
+    pub fn regen_question<R: Res + ?Sized>(pos: &Position, e: &R) -> Option<RegenAsk> {
         let bits = regen_fails(pos, e);
-        let home = team_home(pos, e);
+        let home = team_home(pos, e.ent());
         let ty = crate::steps::apothecary::regeneration_inducement(pos, home);
         match bits.count_ones() {
             0 => None,
@@ -1430,7 +1678,7 @@ pub mod apothecary_multiple {
     /// `re_roll_regeneration(player, do_roll)`: the player's first result; rolled again (one
     /// **D6** when it is a casualty of a player who can roll to save from an injury, 4 or more:
     /// a RESERVE in his box, and the result leaves the list), else it has passed regeneration.
-    fn re_roll<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, player: Slot, do_roll: bool) -> Result<(), ()> {
+    fn re_roll<D: Dice>(ctx: &mut Ctx<D>, e: &mut W, player: Slot, do_roll: bool) -> Result<(), ()> {
         let Some(i) = (0..MAX).find(|&i| status_of(e, i) != status::REGENERATED && result(e, i).is_some_and(|r| r.defender == player)) else {
             return Ok(());
         };
@@ -1451,7 +1699,7 @@ pub mod apothecary_multiple {
     }
 
     /// Every result has passed regeneration (the decline).
-    fn pass_all(e: &mut Entry) {
+    fn pass_all(e: &mut W) {
         for i in 0..MAX {
             set_pre(e, i, false);
         }
@@ -1482,7 +1730,7 @@ pub mod apothecary_multiple {
     /// Regeneration with the inducement (no type: the team re-roll, `use_reroll(TRR)`); no
     /// player, or one without a result here, declines every open re-roll. Then `execute_step`.
     /// Another type is not handled (the lists do not offer it).
-    fn regen_inducement_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    fn regen_inducement_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut W, a: &Action, fx: &mut Fx) -> Flow {
         use crate::steps::init_inducement::ty;
         if !matches!(a.a, ty::NONE | ty::MORTUARY_ASSISTANT | ty::PLAGUE_DOCTOR) {
             return Flow::Unported;
@@ -1510,7 +1758,7 @@ pub mod apothecary_multiple {
     /// names, else the team re-roll) or declined, CLIENT_USE_SKILL with a single-die re-roll
     /// skill (used: that skill is the source). With no offer open the re-roll answer changes
     /// nothing; the skill answer is not handled. Then `execute_step`.
-    fn regen_offer_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    fn regen_offer_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut W, a: &Action, fx: &mut Fx) -> Flow {
         let pending = match regen_question(&ctx.pos, e) {
             Some(RegenAsk::Offer(i)) => result(e, i).map(|r| r.defender),
             _ => None,
@@ -1548,10 +1796,10 @@ pub mod apothecary_multiple {
     /// step that has not started shows what the running step of the other team made of that
     /// team's results; the fast copy keeps them as they were published. The bridge compares
     /// this view.
-    pub fn read_view(pos: &Position, e: &Entry) -> Entry {
+    pub fn read_view<R: Res + Copy>(pos: &Position, e: &R) -> R {
         let mut v = *e;
-        if e.phase & PH_REGEN_DONE == 0 {
-            let home = team_home(pos, e);
+        if e.ent().phase & PH_REGEN_DONE == 0 {
+            let home = team_home(pos, e.ent());
             for i in 0..MAX {
                 if result(e, i).is_some_and(|r| crate::board::is_home_slot(r.defender) != home) {
                     clear(&mut v, i);
@@ -1580,7 +1828,7 @@ pub mod apothecary_multiple {
     /// ones. (m37 r13) A failed roll that a re-roll or an inducement could be offered for
     /// (`regenerationReRollsAvailable`) stays before regeneration ([`pre`]): the question
     /// comes next ([`regen_question`]).
-    fn regeneration<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry) -> bool {
+    fn regeneration<D: Dice>(ctx: &mut Ctx<D>, e: &mut W) -> bool {
         let home = team_home(&ctx.pos, e);
         let mut keep = [(Injury::FALL, 0i16); MAX];
         let mut groups = [[(Injury::FALL, 0i16); MAX]; 2];
@@ -1630,7 +1878,7 @@ pub mod apothecary_multiple {
     /// `knocked_out_into_reserves(i)`: the pastries put result `i`'s player in the reserves
     /// (the engine's `knockout_reserve_players`: a successful roll makes the result a RESERVE
     /// with the status USE_PASTRIES, which no later command changes).
-    pub(crate) fn reserved(e: &Entry, i: usize) -> bool {
+    pub(crate) fn reserved<R: Res + ?Sized>(e: &R, i: usize) -> bool {
         let Some(d) = result(e, i).map(|r| r.defender) else { return false };
         (0..MAX).any(|j| status_of(e, j) == status::USE_PASTRIES && result(e, j).is_some_and(|r| r.defender == d && r.base == crate::pstate::RESERVE))
     }
@@ -1639,7 +1887,7 @@ pub mod apothecary_multiple {
     /// pastries status or was treated by the apothecary, and no other of his results (not
     /// taken out by the pastries) is a casualty. The regenerated results are not in the
     /// engine's list.
-    fn can_be_moved(e: &Entry, i: usize) -> bool {
+    fn can_be_moved<R: Res + ?Sized>(e: &R, i: usize) -> bool {
         let Some(d) = result(e, i).map(|r| r.defender) else { return false };
         !(0..MAX).any(|j| {
             let st = status_of(e, j);
@@ -1662,7 +1910,7 @@ pub mod apothecary_multiple {
     /// `knockout_reserve_inducement(i, defenders)` (:229-236): the pastries are offered for
     /// result `i` when it is a knock-out, the team has a use left, the player can be moved to
     /// the reserves and was not offered them in this dialog yet (`offered`, filled here).
-    fn offer_pastries(pos: &Position, e: &Entry, i: usize, offered: &mut [Slot; MAX]) -> bool {
+    fn offer_pastries(pos: &Position, e: &W, i: usize, offered: &mut [Slot; MAX]) -> bool {
         let Some(r) = result(e, i) else { return false };
         if !knockout_reserve_on_offer(pos, r) || !can_be_moved(e, i) || offered.contains(&r.defender) {
             return false;
@@ -1675,13 +1923,13 @@ pub mod apothecary_multiple {
 
     /// `add_knockout_reserve_offers(no_apothecary)` (:238-250): the pastries on their own for
     /// each knocked-out player of the NO_APOTHECARY group. Whether one was offered.
-    fn offer_alone(pos: &Position, e: &mut Entry, no_apothecary: &[bool; MAX], offered: &mut [Slot; MAX]) -> bool {
+    fn offer_alone(pos: &Position, e: &mut W, no_apothecary: &[bool; MAX], offered: &mut [Slot; MAX]) -> bool {
         let mut any = false;
         for i in 0..MAX {
             if no_apothecary[i] && offer_pastries(pos, e, i, offered) {
                 let Some(r) = result(e, i) else { continue };
                 put(e, i, Injury { request: true, ..r }, status::WAIT_FOR_PASTRIES_USE);
-                e.phase |= PH_OFFER << i;
+                set_offered(e, i);
                 any = true;
             }
         }
@@ -1690,7 +1938,7 @@ pub mod apothecary_multiple {
 
     /// `resetOffer` of every result but `answered`: WAIT_FOR_APOTHECARY_USE back to DO_REQUEST,
     /// WAIT_FOR_PASTRIES_USE to NO_APOTHECARY.
-    fn reset_offers(e: &mut Entry, answered: Option<usize>) {
+    fn reset_offers(e: &mut W, answered: Option<usize>) {
         for i in 0..MAX {
             if Some(i) == answered {
                 continue;
@@ -1710,13 +1958,13 @@ pub mod apothecary_multiple {
     /// reserves) is answered; the other offers are put back, its own too; a use is spent and a
     /// **D6** rolled: 2 or more makes it a RESERVE (USE_PASTRIES). Then `execute_step`. Another
     /// answer (another player, no offer) leaves the dialog up, unchanged.
-    fn pastries_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    fn pastries_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut W, a: &Action, fx: &mut Fx) -> Flow {
         use crate::steps::init_inducement::ty;
         if a.a != ty::BRETONNIAN_PASTRIES || a.b < 1 || e.phase & PH_REGEN_DONE == 0 {
             return Flow::Continue;
         }
         let player = (a.b - 1) as Slot;
-        let offered = (0..MAX).any(|i| e.phase & PH_OFFER << i != 0 && result(e, i).is_some_and(|r| r.defender == player));
+        let offered = (0..MAX).any(|i| offered(e, i) && result(e, i).is_some_and(|r| r.defender == player));
         let answered = (0..MAX).find(|&i| {
             result(e, i).is_some_and(|r| r.defender == player && r.base == crate::pstate::KNOCKED_OUT)
                 && !reserved(e, i)
@@ -1753,7 +2001,18 @@ pub mod apothecary_multiple {
     }
 
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
-        execute(ctx, e, fx)
+        let mut w = W::of(e, fx.conts());
+        let flow = execute(ctx, &mut w, fx);
+        w.put_back(e, fx);
+        flow
+    }
+
+    /// (m37 r15) [`command`] on the entry with its continuation ([`W`]).
+    pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+        let mut w = W::of(e, fx.conts());
+        let flow = command_w(ctx, &mut w, a, fx);
+        w.put_back(e, fx);
+        flow
     }
 
     /// `handle_command`: CLIENT_USE_APOTHECARY (the named player's casualty waiting in the
@@ -1763,7 +2022,7 @@ pub mod apothecary_multiple {
     /// command is not ported (the regeneration re-roll answers and the inducements: no such
     /// offer is made here; the position answer: the step hands back before). The keyword
     /// answer: [`keyword_answer`].
-    pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    fn command_w<D: Dice>(ctx: &mut Ctx<D>, e: &mut W, a: &Action, fx: &mut Fx) -> Flow {
         // In the keyword question only its answer is ported (any other command runs the
         // engine's step again on its emptied list).
         if e.phase & PH_RAISE_ASKED != 0 {
@@ -1837,7 +2096,7 @@ pub mod apothecary_multiple {
     }
 
     /// `execute_step`.
-    fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut W, fx: &mut Fx) -> Flow {
         // (m37 r13) Run again after the pass, the step goes on at once when its working list is
         // empty (`injury_results.is_empty()` comes first; the regenerated results are kept
         // apart and are then not applied): a re-rolled Regeneration took the last one out.
@@ -1887,7 +2146,7 @@ pub mod apothecary_multiple {
         // apothecary, or on their own); the NO_APOTHECARY group (taken now, before the statuses
         // change) on their own whenever the dialog is shown, and after the apothecaries are
         // rolled. Each player once per dialog. The offers are marked while the dialog is open.
-        e.phase &= !PH_OFFERS;
+        clear_offers(e);
         let mut no_apothecary = [false; MAX];
         for (i, slot) in no_apothecary.iter_mut().enumerate().take(n) {
             *slot = status_of(e, i) == status::FRESH && result(e, i).is_some_and(|r| !r.request) && !reserved(e, i);
@@ -1912,7 +2171,7 @@ pub mod apothecary_multiple {
                 put(e, i, r, status::DO_NOT_USE_APOTHECARY);
             }
             if pastries {
-                e.phase |= PH_OFFER << i;
+                set_offered(e, i);
             }
         }
         if asked {
@@ -2157,7 +2416,7 @@ pub mod apothecary_multiple {
     /// by the raising team, then the keyword questions (`checkRaiseDead` → `checkGettingEven`)
     /// or the next step. Any other answer there (the engine runs the step again on its
     /// emptied lists, or takes a position of another team) is not ported.
-    fn position_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action) -> Flow {
+    fn position_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut W, a: &Action) -> Flow {
         let t = raising_team(&ctx.pos, e);
         let n = ctx.pos.players.raise().n[t] as i16;
         if a.kind != act::POSITION_SELECTION || a.b != (t == 0) as i16 || !(0..n).contains(&a.a) || !raise_player(&mut ctx.pos, t, a.a as usize) {
@@ -2175,7 +2434,7 @@ pub mod apothecary_multiple {
     /// `gettingEvenResults` the waiting players): only the results waiting as
     /// WAIT_FOR_GETTING_EVEN, in their order, each as [`keyword_result`] of its player and
     /// attacker (the rest of the result is read no more).
-    fn keep_keyword_questions(e: &mut Entry) {
+    fn keep_keyword_questions(e: &mut W) {
         let mut waiting = [(NO_SLOT, NO_SLOT); MAX];
         let mut n = 0;
         for i in 0..MAX {
@@ -2229,13 +2488,13 @@ pub mod apothecary_multiple {
     /// results are applied (none loaded), and the attacker is [`offered_attacker`]. `false`:
     /// nobody offers the keywords, or results loaded. (Further players waiting behind the
     /// dialog's are not in the engine's JSON: the loaded step holds the dialog's player only.)
-    pub fn load_keyword_question(pos: &Position, e: &mut Entry, player: Slot, keywords: u64) -> bool {
-        if (0..MAX).any(|i| result(e, i).is_some()) || e.phase & PH_REGEN_DONE == 0 {
+    pub fn load_keyword_question<R: Res + ?Sized>(pos: &Position, e: &mut R, player: Slot, keywords: u64) -> bool {
+        if (0..MAX).any(|i| result(e, i).is_some()) || e.ent().phase & PH_REGEN_DONE == 0 {
             return false;
         }
         let Some(attacker) = offered_attacker(pos, player, keywords) else { return false };
         put(e, 0, keyword_result(player, attacker), status::WAIT_FOR_GETTING_EVEN);
-        e.phase |= PH_KEYWORD_ASKED;
+        e.ent_mut().phase |= PH_KEYWORD_ASKED;
         true
     }
 
@@ -2243,7 +2502,7 @@ pub mod apothecary_multiple {
     /// description of `player` that names an `inducementType`): the player's first knock-out
     /// waiting in the dialog and not in the reserves is marked, as the step marks the result
     /// it offered them for. `false`: no such result.
-    pub fn load_pastries_offer(e: &mut Entry, player: Slot) -> bool {
+    pub fn load_pastries_offer<R: Res + ?Sized>(e: &mut R, player: Slot) -> bool {
         let Some(i) = (0..MAX).find(|&i| {
             result(e, i).is_some_and(|r| r.defender == player && r.base == crate::pstate::KNOCKED_OUT)
                 && !reserved(e, i)
@@ -2251,7 +2510,7 @@ pub mod apothecary_multiple {
         }) else {
             return false;
         };
-        e.phase |= PH_OFFER << i;
+        set_offered(e, i);
         true
     }
 
@@ -2259,11 +2518,11 @@ pub mod apothecary_multiple {
     /// the engine's open DialogSelectPositionParameter of the raising team, `home` for the
     /// home team): its results applied (none loaded), the raising team the step team's
     /// opponents. `false`: before the regeneration pass, results loaded, or another team.
-    pub fn load_raise_question(pos: &Position, e: &mut Entry, home: bool) -> bool {
-        if (0..MAX).any(|i| result(e, i).is_some()) || e.phase & PH_REGEN_DONE == 0 || (raising_team(pos, e) == 0) != home {
+    pub fn load_raise_question<R: Res + ?Sized>(pos: &Position, e: &mut R, home: bool) -> bool {
+        if (0..MAX).any(|i| result(e, i).is_some()) || e.ent().phase & PH_REGEN_DONE == 0 || (raising_team(pos, e.ent()) == 0) != home {
             return false;
         }
-        e.phase |= PH_RAISE_ASKED;
+        e.ent_mut().phase |= PH_RAISE_ASKED;
         true
     }
 
@@ -2271,8 +2530,9 @@ pub mod apothecary_multiple {
     /// whole `gettingEvenResults`, from the step's unsaved fields), each player with the
     /// keywords offered to him, after [`load_raise_question`]. `false`: more than the step
     /// holds, or nobody offers a player's keywords.
-    pub fn load_waiting_behind_raise(pos: &Position, e: &mut Entry, list: &[(Slot, u64)]) -> bool {
-        if e.phase & PH_RAISE_ASKED == 0 || list.len() > MAX {
+    pub fn load_waiting_behind_raise<R: Res + ?Sized>(pos: &Position, e: &mut R, list: &[(Slot, u64)]) -> bool {
+        let room = if e.cont().is_some() { MAX } else { IN_ENTRY };
+        if e.ent().phase & PH_RAISE_ASKED == 0 || list.len() > room {
             return false;
         }
         for (k, &(player, keywords)) in list.iter().enumerate() {
@@ -2280,7 +2540,7 @@ pub mod apothecary_multiple {
             put(e, k, keyword_result(player, attacker), status::WAIT_FOR_GETTING_EVEN);
         }
         if !list.is_empty() {
-            e.phase |= PH_KEYWORD_ASKED;
+            e.ent_mut().phase |= PH_KEYWORD_ASKED;
         }
         true
     }
@@ -2289,8 +2549,9 @@ pub mod apothecary_multiple {
     /// `gettingEvenResults` after the first, as the bridge reads them from the step's unsaved
     /// fields), each with the keywords offered to him, after [`load_keyword_question`] loaded
     /// the first. `false`: more than the step holds, or nobody offers a player's keywords.
-    pub fn load_waiting_behind(pos: &Position, e: &mut Entry, behind: &[(Slot, u64)]) -> bool {
-        if e.phase & PH_KEYWORD_ASKED == 0 || e.phase & PH_RAISE_ASKED != 0 || behind.len() + 1 > MAX {
+    pub fn load_waiting_behind<R: Res + ?Sized>(pos: &Position, e: &mut R, behind: &[(Slot, u64)]) -> bool {
+        let room = if e.cont().is_some() { MAX } else { IN_ENTRY };
+        if e.ent().phase & PH_KEYWORD_ASKED == 0 || e.ent().phase & PH_RAISE_ASKED != 0 || behind.len() + 1 > room {
             return false;
         }
         for (k, &(player, keywords)) in behind.iter().enumerate() {
@@ -2305,7 +2566,7 @@ pub mod apothecary_multiple {
     /// GETTING_EVEN step for the keyword (the engine takes it from the command unchecked), then
     /// the next question (`checkGettingEven`) or the next step. Another player's answer (the
     /// engine then runs the step again) is not ported.
-    fn keyword_answer(e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    fn keyword_answer(e: &mut W, a: &Action, fx: &mut Fx) -> Flow {
         let Some(i) = (0..MAX).find(|&i| status_of(e, i) == status::WAIT_FOR_GETTING_EVEN) else { return Flow::Unported };
         let Some(r) = result(e, i) else { return Flow::Unported };
         if e.phase & PH_KEYWORD_ASKED == 0 || a.a != r.defender as i16 || a.b < 0 || a.b as usize >= keyword::COUNT {
@@ -2327,9 +2588,9 @@ pub mod apothecary_multiple {
     /// and the keywords it offers (the engine's `availableKeywordsMap`, computed as the step
     /// does when it applies the results: the attacker's keywords less the ones the player hates
     /// already). `None`: no keyword question. Read by the legal list and the decider.
-    pub fn keyword_question(pos: &Position, e: &Entry) -> Option<(Slot, u64)> {
+    pub fn keyword_question<R: Res + ?Sized>(pos: &Position, e: &R) -> Option<(Slot, u64)> {
         // (The position question comes first.)
-        if e.phase & PH_KEYWORD_ASKED == 0 || e.phase & PH_RAISE_ASKED != 0 {
+        if e.ent().phase & PH_KEYWORD_ASKED == 0 || e.ent().phase & PH_RAISE_ASKED != 0 {
             return None;
         }
         let i = (0..MAX).find(|&i| status_of(e, i) == status::WAIT_FOR_GETTING_EVEN)?;
@@ -2808,20 +3069,142 @@ mod tests {
                 assert_eq!(apothecary_multiple::set_param(&mut e, &Param { key: ParamKey::InjuryResult, v: r.pack() }), Recv::Pass);
             }
             let held: Vec<_> = (0..apothecary_multiple::MAX).map(|i| apothecary_multiple::result(&e, i)).collect();
-            assert_eq!(held, vec![Some(own[0]), Some(own[1]), None]);
+            assert_eq!(held, vec![Some(own[0]), Some(own[1]), None, None, None, None]);
             // The started step reads the same as the engine's after `retain`.
             let mut c2 = Ctx { pos: game(&[]).pos, dice: SeededDice::new(1), path: Path::EMPTY };
             c2.pos.g.home_playing = true;
             assert_eq!(apothecary_multiple::read_view(&c2.pos, &e), e);
         }
-        // Four of one team are not held; without a block result the team cannot be told.
+        // (m37 r15) A fourth result whose team cannot be told (no block result): the entry
+        // asks for its continuation (`Spill`), which holds it as the fourth.
         let mut e = Entry::new(StepId::ApothecaryMultiple);
         apothecary_multiple::set_param(&mut e, &Param { key: ParamKey::ActingTeam, v: 0 });
         let crowd = |s: Slot| Injury { mode: ApothecaryMode::CrowdPush, kind: kind::CROWD_PUSH, ..down(s) };
         for s in [D1, D2, MATE] {
             apothecary_multiple::set_param(&mut e, &Param { key: ParamKey::InjuryResult, v: crowd(s).pack() });
         }
-        assert_eq!(apothecary_multiple::set_param(&mut e, &Param { key: ParamKey::InjuryResult, v: crowd(ATT).pack() }), Recv::Unknown);
+        let fourth = Param { key: ParamKey::InjuryResult, v: crowd(ATT).pack() };
+        assert_eq!(apothecary_multiple::set_param(&mut e, &fourth), Recv::Spill);
+        let mut cont = Entry::new(StepId::ApothecaryMultiple);
+        assert_eq!(apothecary_multiple::set_param_cont(&mut e, &mut cont, &fourth), Recv::Pass);
+        let w = apothecary_multiple::W { e, c: cont };
+        let held: Vec<_> = (0..4).map(|i| apothecary_multiple::result(&w, i)).collect();
+        assert_eq!(held, vec![Some(crowd(D1)), Some(crowd(D2)), Some(crowd(MATE)), Some(crowd(ATT))]);
+        assert!(w.cont_used());
+        // Six of the step's team are held; a seventh is refused.
+        let mut w = apothecary_multiple::W { e: Entry::new(StepId::ApothecaryMultiple), c: Entry::new(StepId::ApothecaryMultiple) };
+        for i in 0..apothecary_multiple::MAX {
+            assert!(apothecary_multiple::add(&mut w, crowd(D1 + i as Slot)));
+        }
+        assert!(!apothecary_multiple::add(&mut w, crowd(ATT)));
+    }
+
+    /// (m37 r15) The machine's spill: an INJURY_RESULT that a waiting-to-start
+    /// ApothecaryMultiple cannot hold puts a continuation entry right below it, which holds the
+    /// result; the step started reads all four (its team's, in order) and applies them.
+    #[test]
+    fn a_fourth_result_goes_to_the_continuation_below_the_step() {
+        use crate::injury::{kind, Injury};
+        use crate::machine::{Machine, Steps};
+        use crate::rules::Bb25;
+        use crate::stack::F_CONT;
+        let crowd = |s: Slot| Injury { defender: s, mode: ApothecaryMode::CrowdPush, base: crate::pstate::PRONE, attacker: ATT, kind: kind::CROWD_PUSH, ..Injury::FALL };
+        let mut e = Entry::new(StepId::ApothecaryMultiple);
+        for s in [D1, D2, MATE] {
+            assert_eq!(apothecary_multiple::set_param(&mut e, &Param { key: ParamKey::InjuryResult, v: crowd(s).pack() }), Recv::Pass);
+        }
+        let mut m: Machine<<Bb25<SeededDice> as Steps>::Action> = Machine::new();
+        assert!(m.stack.push(Entry::new(StepId::EndBlocking)));
+        assert!(m.stack.push(e));
+        let mut c = Ctx { pos: game(&[]).pos, dice: SeededDice::new(1), path: Path::EMPTY };
+        let p = Param { key: ParamKey::InjuryResult, v: crowd(ATT).pack() };
+        let mut publisher = Entry::new(StepId::GotoLabel);
+        assert!(m.publish_for_test::<Bb25<SeededDice>>(&mut c, &mut publisher, &p).is_ok());
+        let es = m.stack.entries();
+        assert_eq!(es.len(), 3);
+        assert_eq!((es[1].step, es[1].flags & F_CONT != 0), (StepId::ApothecaryMultiple, true));
+        let w = apothecary_multiple::W { e: es[2], c: es[1] };
+        assert_eq!(apothecary_multiple::result(&w, 0), Some(crowd(D1)));
+        assert_eq!(apothecary_multiple::result(&w, 3), Some(crowd(ATT)));
+        // A fifth goes to the same continuation.
+        let p5 = Param { key: ParamKey::InjuryResult, v: crowd(D1 + 3).pack() };
+        assert!(m.publish_for_test::<Bb25<SeededDice>>(&mut c, &mut publisher, &p5).is_ok());
+        let es = m.stack.entries();
+        assert_eq!(es.len(), 3);
+        let w = apothecary_multiple::W { e: es[2], c: es[1] };
+        assert_eq!(apothecary_multiple::result(&w, 4), Some(crowd(D1 + 3)));
+        // Started: the continuation is taken with it (`take_conts`, the owner's `W::of`) and
+        // the five are read, the step's team's kept in order (`retain`), here the team the
+        // home team does not play (the ACTING bit clear): the result in the continuation too.
+        let read = apothecary_multiple::read_view(&c.pos, &w);
+        let want: Vec<_> = [D1, D2, MATE, ATT, D1 + 3].into_iter().map(crowd).collect();
+        let held: Vec<_> = (0..apothecary_multiple::MAX).filter_map(|i| apothecary_multiple::result(&read, i)).collect();
+        let side = held.first().map(|r| crate::board::is_home_slot(r.defender));
+        let expect: Vec<_> = want.into_iter().filter(|r| Some(crate::board::is_home_slot(r.defender)) == side).collect();
+        assert_eq!(held, expect);
+        assert!(held.iter().any(|r| r.defender == D1 + 3 || r.defender == ATT));
+    }
+
+    /// (m37 r15) The started step with four results of its team (the fourth in its
+    /// continuation, which the machine hands it: `Fx::conts`) applies all four, in order.
+    #[test]
+    fn the_step_applies_four_results_with_its_continuation() {
+        use crate::injury::{kind, Injury};
+        use crate::pstate::PRONE;
+        let mut c = Ctx { pos: game(&[]).pos, dice: SeededDice::new(1), path: Path::EMPTY };
+        c.pos.g.home_playing = true;
+        let more = [D2 + 1, D2 + 2];
+        for (s, x) in more.into_iter().zip([7, 8]) {
+            c.pos.players[s as usize] = player(3, &[]);
+            c.pos.board.set_coord(s, Coord::new(x, 5));
+            c.pos.board.set_state(s, PState(STANDING | BIT_ACTIVE));
+        }
+        let down = |s: Slot| Injury { defender: s, mode: ApothecaryMode::Defender, base: PRONE, attacker: ATT, kind: kind::BLOCK, ..Injury::FALL };
+        let mut e = Entry::new(StepId::ApothecaryMultiple);
+        let mut cont = Entry::new(StepId::ApothecaryMultiple);
+        for s in [D1, D2, more[0], more[1]] {
+            let p = Param { key: ParamKey::InjuryResult, v: down(s).pack() };
+            if apothecary_multiple::set_param(&mut e, &p) == Recv::Spill {
+                assert_eq!(apothecary_multiple::set_param_cont(&mut e, &mut cont, &p), Recv::Pass);
+            }
+        }
+        cont.flags |= crate::stack::F_CONT;
+        let mut fx = Fx::new();
+        fx.set_conts(&[cont]);
+        assert_eq!(apothecary_multiple::start(&mut c, &mut e, &mut fx), Flow::Next);
+        for s in [D1, D2, more[0], more[1]] {
+            assert_eq!(c.pos.board.state(s).map(|s| s.base()), Some(PRONE), "slot {s}");
+        }
+    }
+
+    /// (m37 r15) The shared result reaches the result of the same player and mode wherever it
+    /// is held (here the fourth, in the continuation) with the single step's status mapped.
+    #[test]
+    fn the_shared_result_reaches_the_continuation() {
+        use crate::injury::{kind, Injury};
+        use crate::steps::apothecary as ap;
+        let crowd = |s: Slot| Injury { defender: s, mode: ApothecaryMode::CrowdPush, base: crate::pstate::KNOCKED_OUT, attacker: ATT, kind: kind::CROWD_PUSH, request: true, ..Injury::FALL };
+        let mut e = Entry::new(StepId::ApothecaryMultiple);
+        for s in [D1, D2, MATE] {
+            apothecary_multiple::set_param(&mut e, &Param { key: ParamKey::InjuryResult, v: crowd(s).pack() });
+        }
+        let mut cont = Entry::new(StepId::ApothecaryMultiple);
+        apothecary_multiple::set_param_cont(&mut e, &mut cont, &Param { key: ParamKey::InjuryResult, v: crowd(ATT).pack() });
+        let shared = |st: i16, request: bool| Param { key: ParamKey::InjuryResultShared, v: Injury { request, ..crowd(ATT) }.pack() | (i32::from(st) << 27) };
+        // The entry does not hold the player: the continuation is asked for.
+        assert_eq!(apothecary_multiple::set_param(&mut e, &shared(ap::status::USE_APOTHECARY, true)), Recv::Spill);
+        assert_eq!(apothecary_multiple::set_param_cont(&mut e, &mut cont, &shared(ap::status::USE_APOTHECARY, true)), Recv::Pass);
+        let w = apothecary_multiple::W { e, c: cont };
+        assert_eq!(apothecary_multiple::status_of(&w, 3), apothecary_multiple::status::USE_APOTHECARY);
+        // Without the request, DO_NOT_USE_APOTHECARY is the pastries' refusal.
+        assert_eq!(apothecary_multiple::set_param_cont(&mut e, &mut cont, &shared(ap::status::DO_NOT_USE_APOTHECARY, false)), Recv::Pass);
+        let w = apothecary_multiple::W { e, c: cont };
+        assert_eq!(apothecary_multiple::status_of(&w, 3), apothecary_multiple::status::DO_NOT_USE_PASTRIES);
+        // A player the entry holds: no continuation needed.
+        assert_eq!(apothecary_multiple::set_param(&mut e, &shared(ap::status::USE_APOTHECARY, true)), Recv::Spill);
+        let d1 = Param { key: ParamKey::InjuryResultShared, v: crowd(D1).pack() | (i32::from(ap::status::USE_APOTHECARY) << 27) };
+        assert_eq!(apothecary_multiple::set_param(&mut e, &d1), Recv::Pass);
+        assert_eq!(apothecary_multiple::status_of(&e, 0), apothecary_multiple::status::USE_APOTHECARY);
     }
 
     /// The dice of the apothecary tests: the listed rolls of any die, in order.

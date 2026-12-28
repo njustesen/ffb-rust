@@ -56,7 +56,15 @@ pub enum Recv {
     Consumed,
     /// The step kind is not ported and may take this key: the machine halts.
     Unknown,
+    /// (m37 r15) Not consumed, and not held: the entry's payload is full. The publish walk
+    /// hands the parameter to [`Steps::set_param_cont`] with the entry and its continuation
+    /// (`stack::F_CONT`, right below the entry; made empty there when it has none). Answered
+    /// only to the walk over the stack; anywhere else it halts as [`Recv::Unknown`].
+    Spill,
 }
+
+/// (m37 r15) The most entries of one publish that answer [`Recv::Spill`]; one more halts.
+const SPILLS: usize = 2;
 
 pub const FX_ENTRIES: usize = 128;
 pub const FX_OPS: usize = 24;
@@ -304,6 +312,13 @@ pub trait Steps {
     fn command(ctx: &mut Self::Ctx, e: &mut Entry, a: &Self::Action, fx: &mut Fx) -> Flow;
     /// `Step::set_parameter` + `set_parameter_in_game` + `consumes_parameter`.
     fn set_param(ctx: &mut Self::Ctx, e: &mut Entry, p: &Param) -> Recv;
+    /// (m37 r15) The parameter an entry not yet started answered [`Recv::Spill`] for, with
+    /// that entry and its continuation entry (the payload words it does not hold). `Pass` or
+    /// `Unknown`.
+    #[inline]
+    fn set_param_cont(_ctx: &mut Self::Ctx, _e: &mut Entry, _cont: &mut Entry, _p: &Param) -> Recv {
+        Recv::Unknown
+    }
     /// Whether `set_param` of a step of this kind can change the entry or answer anything but
     /// `Recv::Pass` for this key, whatever the context. `false` lets the publish walk leave the
     /// call out, so it must never be wrong; `true` is always right.
@@ -525,6 +540,9 @@ impl<A: Copy> Machine<A> {
             let mut e = match self.current.take() {
                 Some(e) => e,
                 None => match self.stack.pop() {
+                    // (m37 r15) A continuation whose owner left the stack before it (a goto or
+                    // a cleanup over the owner alone): it goes with nothing to run.
+                    Some(e) if e.flags & F_CONT != 0 => continue,
                     Some(e) => e,
                     None => {
                         self.waiting = false;
@@ -752,7 +770,7 @@ impl<A: Copy> Machine<A> {
         let consumed = match Self::deliver::<R>(ctx, e, p) {
             Recv::Pass => false,
             Recv::Consumed => true,
-            Recv::Unknown => return Err(Halt::Unported(e.step)),
+            Recv::Unknown | Recv::Spill => return Err(Halt::Unported(e.step)),
         };
         // Counted in locals and added once, so the walk carries no shared write.
         let mut called = R::takes(e.step, p.key) as u64;
@@ -760,7 +778,7 @@ impl<A: Copy> Machine<A> {
             // The top entry and no further.
             if let Some(top) = self.stack.entries_mut().last_mut().filter(|t| t.flags & F_CONT == 0) {
                 called += R::takes(top.step, p.key) as u64;
-                if let Recv::Unknown = Self::deliver::<R>(ctx, top, p) {
+                if let Recv::Unknown | Recv::Spill = Self::deliver::<R>(ctx, top, p) {
                     return Err(Halt::Unported(top.step));
                 }
             }
@@ -778,6 +796,8 @@ impl<A: Copy> Machine<A> {
             }
         }
         let mut unknown = None;
+        let mut spilled = [None; SPILLS];
+        let mut n_spilled = 0;
         let asked = self.stack.walk_takers(
             p.key,
             |step| R::takes(step, p.key),
@@ -790,7 +810,12 @@ impl<A: Copy> Machine<A> {
                 match R::set_param(ctx, entry, p) {
                     Recv::Pass => false,
                     Recv::Consumed => true,
-                    Recv::Unknown => {
+                    Recv::Spill if n_spilled < SPILLS => {
+                        spilled[n_spilled] = Some(*entry);
+                        n_spilled += 1;
+                        false
+                    }
+                    Recv::Unknown | Recv::Spill => {
                         unknown = Some(entry.step);
                         true
                     }
@@ -800,9 +825,44 @@ impl<A: Copy> Machine<A> {
         counters::add(counters::SET_PARAM, called);
         counters::add(counters::SKIPPED, asked as u64);
         counters::publish_of(p.key as usize, called, asked as u64);
-        match unknown {
-            Some(step) => Err(Halt::Unported(step)),
-            None => Ok(()),
+        if let Some(step) = unknown {
+            return Err(Halt::Unported(step));
+        }
+        for owner in spilled[..n_spilled].iter().flatten() {
+            self.spill::<R>(ctx, owner, p)?;
+        }
+        Ok(())
+    }
+
+    /// The walk of a parameter `e` publishes (for the unit tests).
+    #[cfg(test)]
+    pub fn publish_for_test<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, e: &mut Entry, p: &Param) -> Result<(), Halt> {
+        self.publish_walk::<R>(ctx, e, p)
+    }
+
+    /// (m37 r15) [`Recv::Spill`]: the entry `owner` (as it answered; the highest equal one, the
+    /// walk's first) gets `p` with its continuation entry, which is made right below it when
+    /// there is none.
+    #[cold]
+    fn spill<R: Steps<Action = A>>(&mut self, ctx: &mut R::Ctx, owner: &Entry, p: &Param) -> Result<(), Halt> {
+        let es = self.stack.entries();
+        let Some(k) = es.iter().rposition(|t| t == owner) else { return Err(Halt::Unported(owner.step)) };
+        let has = k > 0 && es[k - 1].flags & F_CONT != 0 && es[k - 1].step == owner.step;
+        let k = if has {
+            k
+        } else {
+            let mut c = Entry::new(owner.step);
+            c.flags |= F_CONT;
+            if !self.stack.insert(k, c) {
+                return Err(Halt::Overflow);
+            }
+            k + 1
+        };
+        let es = self.stack.entries_mut();
+        let (lo, hi) = es.split_at_mut(k);
+        match R::set_param_cont(ctx, &mut hi[0], &mut lo[k - 1], p) {
+            Recv::Pass => Ok(()),
+            _ => Err(Halt::Unported(owner.step)),
         }
     }
 }
