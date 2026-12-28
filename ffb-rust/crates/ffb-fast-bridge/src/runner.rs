@@ -556,8 +556,11 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
         Some("bitten") => kind::BITTEN,
         // The vomit, mode DEFENDER or ATTACKER (checked below).
         Some("projectileVomit") => kind::PROJECTILE_VOMIT,
-        // The fire, mode DEFENDER or ATTACKER (checked below). The "for SPP" type is not made.
+        // The fire, mode DEFENDER or ATTACKER (checked below). The "for SPP" type (an attacker
+        // with `grantsSppFromSpecialActionsCas`, mode DEFENDER) rolls alike: the fast core holds
+        // it as the plain fire, told apart by that property alone (m37 round 8).
         Some("breatheFire") => kind::BREATHE_FIRE,
+        Some("breatheFireForSpp") if text("apothecaryMode") == Some("defender") => kind::BREATHE_FIRE,
         // The bomb without SPP (no attacker), mode SPECIAL_EFFECT (the round trip refuses
         // another).
         Some("bomb") if o.get("attackerId").is_none_or(Value::is_null) => kind::BOMB,

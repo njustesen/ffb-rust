@@ -26,7 +26,8 @@
 //! Unported: labels other than DEFENDER_DROPPED on success and ATTACKER_DROPPED on failure; a
 //! fire without a defender; the property without the skill; an offer `reroll::offer` or a
 //! source `reroll::use_source` does not decide; a fire `injury::handle_breathe_fire` does not
-//! hold (the "for SPP" type among them); a Ball and Chain defender whose own injury
+//! hold (m37 round 8: the "for SPP" type of a Violent Innovator is held, as the plain one); a
+//! Ball and Chain defender whose own injury
 //! `injury::handle_ball_and_chain` does not hold.
 //!
 //! Payload: the three labels, `using_breathe_fire`, the re-roll state ([`RR`], `reroll`
@@ -135,6 +136,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         set_status(e, result);
         if result == status::KNOCK_DOWN {
             let Some(injury) = handle_breathe_fire(ctx, slot, defender, ApothecaryMode::Defender) else {
+                // (c) `handle_breathe_fire` refuses only Dwarfen Grit and the bb2016 defender
+                // properties.
+                debug_assert!(false, "Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)");
                 return Flow::Unported;
             };
             publish(fx, injury, false);

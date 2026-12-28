@@ -23,7 +23,8 @@
 //! bb2025 player has; every Ball & Chain case is held since m37.
 //!
 //! Unported, each at its branch: a Bullseye answer with nothing to answer (or outside a
-//! throw scatter); a negative `swoopDistance` option (not fielded: m37 entry refusal).
+//! throw scatter). (m37 round 8: a negative `swoopDistance` option is held, [`swoop`]; beyond
+//! 100 squares either way it is refused at entry.)
 //!
 //! Payload: the thrown player's state and his state before the throw (`PlayerState` ids; held
 //! when `PH_STATE` / `PH_OLD` of `Entry::phase` are set), his coordinate (held with
@@ -199,12 +200,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let (end, in_bounds) = if swooping {
         match swoop(ctx, e, thrown, start) {
-            Some(Some(scatter)) => scatter,
-            Some(None) => return Flow::Continue,
-            None => {
-                debug_assert!(false, "a negative swoopDistance option is refused at entry (entry::class_c)");
-                return Flow::Unported;
-            }
+            Some(scatter) => scatter,
+            None => return Flow::Continue,
         }
     } else if throw_scatter {
         match scatter_thrown_player(ctx, e, start) {
@@ -366,9 +363,13 @@ fn bullseye_command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &m
 /// swooping player is the acting player); the answer rolls again with a team re-roll
 /// `reroll::use_team` grants, else keeps the result. Then the player is in the air.
 ///
-/// `Some(Some((end, in_bounds)))`: the scatter; `Some(None)`: the step waits for the re-roll
-/// answer; `None`: unported (a negative `swoopDistance`, class c).
-fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, thrown: Slot, start: Coord) -> Option<Option<(Coord, bool)>> {
+/// A negative `swoopDistance` (m37 round 8) flies backwards along the direction: the line's
+/// end is the coordinate, the walk back to the pitch does not run (`valid > 0` fails), so an
+/// end off the pitch stays the thrown player's coordinate, as the engine's
+/// `scatter_coordinate` with a negative distance gives.
+///
+/// `Some((end, in_bounds))`: the scatter; `None`: the step waits for the re-roll answer.
+fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, thrown: Slot, start: Coord) -> Option<(Coord, bool)> {
     // (a): StepSwoop's take-off made the thrown player the acting player (SWOOP) before it
     // published the direction this branch runs on.
     debug_assert!(ctx.pos.acting.slot == thrown, "a swoop of a player who is not acting");
@@ -383,9 +384,6 @@ fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, thrown: Slot, start: Coord) -
         // (a): the caller runs this branch only with a direction.
         let dir = direction_of(e).unwrap_or(Dir::North);
         let fixed = ctx.pos.g.swoop_distance;
-        if fixed < 0 {
-            return None;
-        }
         let distance = if fixed != 0 { fixed } else { ctx.dice.d6(RollKind::Scatter) as i8 };
         let end = start.step(dir, distance);
         let (mut last, mut valid) = (end, distance);
@@ -407,7 +405,7 @@ fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, thrown: Slot, start: Coord) -
             debug_assert!(offer != Offer::Unknown, "an undecided offer");
             if offer == Offer::Asked {
                 e.p[FLAGS] |= F_RE_ROLLED | F_SOURCE_TEAM;
-                return Some(None);
+                return None;
             }
         }
     }
@@ -416,7 +414,7 @@ fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, thrown: Slot, start: Coord) -
         e.p[THROWN_STATE] = in_the_air_word(up);
         ctx.pos.board.set_state(thrown, up);
     }
-    Some(Some((Coord::unpack(e.p[COORDINATE]), e.p[SCATTER_COUNT] & SR_OUT == 0)))
+    Some((Coord::unpack(e.p[COORDINATE]), e.p[SCATTER_COUNT] & SR_OUT == 0))
 }
 
 /// `handle_command` (`execute_step` again): CLIENT_USE_SKILL is the Bullseye answer
@@ -887,6 +885,20 @@ mod tests {
         assert_eq!(c.pos.board.coord(MATE), Coord::new(12, 6));
         assert_eq!(e.p[FLAGS] & F_RE_ROLLED, 0);
         assert_eq!((c.dice.1, c.pos.turn[0].rerolls), (0, 1));
+    }
+
+    /// (m37 round 8) A negative `swoopDistance`: `scatter_coordinate` with the negative distance
+    /// flies backwards (east set, two squares west), no die, no offer.
+    #[test]
+    fn a_negative_swoop_distance_flies_backwards() {
+        let (mut c, mut e) = swooping(&[], Coord::new(10, 6), 1);
+        c.pos.g.swoop_distance = -2;
+        assert!(crate::entry::class_c(&c.pos).is_none());
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(c.pos.board.coord(MATE), Coord::new(8, 6));
+        assert_eq!(e.p[FLAGS] & F_RE_ROLLED, 0);
+        assert_eq!(c.dice.1, 0);
     }
 
     /// The thrower with Bullseye.

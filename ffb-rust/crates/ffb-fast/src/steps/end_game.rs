@@ -163,11 +163,15 @@ pub mod penalty_shootout {
 ///
 /// Not carried: the MVP's player result (award, SPP), the report, the dialog.
 ///
-/// Unported: mvpNominations = 0 (a die over all eligible players a slot: not met); a team with
-/// no or one eligible player (the engine step then waits without a prompt); a third MVP of a
-/// team (the payload holds two); any other command.
+/// (m37 round 8) mvpNominations 0 or below (the default): one die over the team's eligible
+/// players for each MVP, home first, then the next step. A nominating team with one eligible
+/// player (he is the MVP) or none (its MVPs zeroed): the engine step then waits without a
+/// prompt ([`PH_PARKED`], nothing listed).
 ///
-/// Payload: the four counters, and a team's MVPs as slot + 1 in seven bits each.
+/// Unported: a third MVP of a team (the payload holds two; class a); any other command.
+///
+/// Payload: the four counters, and a team's MVPs as slot + 1 in seven bits each; the parked
+/// wait in `Entry::phase`.
 pub mod mvp {
     use super::*;
 
@@ -205,22 +209,6 @@ pub mod mvp {
         }
     }
 
-    /// `find_eligible_player_ids`: the team's players that are not a star, a mercenary or
-    /// infamous staff and are not dead or missing.
-    fn eligible(pos: &Position, home: bool) -> usize {
-        let t = !home as usize;
-        let mut n = 0;
-        let mut i = 0;
-        while i < pos.g.team_players[t] as usize {
-            let dead = pos.board.state((t * TEAM_SLOTS + i) as Slot).is_some_and(|s| matches!(s.base(), RIP | MISSING));
-            if pos.g.mvp_ineligible[t] & (1 << i) == 0 && !dead {
-                n += 1;
-            }
-            i += 1;
-        }
-        n
-    }
-
     /// Adds an MVP to a team's pair word; false when it holds two.
     fn push(w: &mut i16, slot_plus_one: i16) -> bool {
         if pair_at(*w, 0) == 0 {
@@ -244,11 +232,43 @@ pub mod mvp {
         execute(ctx, e, Some(a))
     }
 
+    /// `find_eligible_player_ids`: the team's players that are not a star, a mercenary or
+    /// infamous staff and are not dead or missing, as a mask of team slots (the team's list
+    /// order).
+    fn eligible_mask(pos: &Position, home: bool) -> u32 {
+        let t = !home as usize;
+        let mut m = 0u32;
+        let mut i = 0;
+        while i < (pos.g.team_players[t] as usize).min(TEAM_SLOTS) {
+            let dead = pos.board.state((t * TEAM_SLOTS + i) as Slot).is_some_and(|s| matches!(s.base(), RIP | MISSING));
+            if pos.g.mvp_ineligible[t] & (1 << i) == 0 && !dead {
+                m |= 1 << i;
+            }
+            i += 1;
+        }
+        m
+    }
+
+    /// The `k`-th (from 0) set bit of `m`, as a team slot.
+    fn nth_bit(mut m: u32, k: u32) -> u32 {
+        for _ in 0..k {
+            m &= m - 1;
+        }
+        m.trailing_zeros()
+    }
+
+    /// The step waits without a prompt (`Entry::phase`): the nominating team had one eligible
+    /// player or none (the engine's `return StepOutcome::cont()` after the one is taken or the
+    /// team's MVPs are zeroed). Read by the legal list: nothing is listed.
+    pub const PH_PARKED: u8 = 1;
+
     fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, nominated: Option<&Action>) -> Flow {
         let g = &ctx.pos.g;
-        if g.end_unheld || g.mvp_nominations <= 0 {
+        if g.end_unheld {
+            debug_assert!(false, "a conceded or admin-mode game is refused at entry (entry::class_c)");
             return Flow::Unported;
         }
+        e.phase &= !PH_PARKED;
         // The nomination is the home team's while it has choices open (`handle_command`, asked
         // before the counts are set, as the engine does).
         let for_home = e.p[HOME_CHOICES] < e.p[HOME_MVPS];
@@ -256,6 +276,27 @@ pub mod mvp {
             let n = if g.options & opt::EXTRA_MVP != 0 { 2 } else { 1 };
             e.p[HOME_MVPS] = n;
             e.p[AWAY_MVPS] = n;
+        }
+        if g.mvp_nominations <= 0 {
+            // (m37 round 8) The else branch: one die over the team's eligible players a choice
+            // left (none eligible: no die, the choice counted), home first.
+            for (home, list, choices, mvps) in [(true, HOME_MVP, HOME_CHOICES, HOME_MVPS), (false, AWAY_MVP, AWAY_CHOICES, AWAY_MVPS)] {
+                let m = eligible_mask(&ctx.pos, home);
+                while e.p[choices] < e.p[mvps] {
+                    if m != 0 {
+                        let k = ctx.dice.die(m.count_ones(), RollKind::Other) - 1;
+                        let slot = (!home as usize * TEAM_SLOTS) as i16 + nth_bit(m, k as u32) as i16;
+                        if !push(&mut e.p[list], slot + 1) {
+                            // (a) A team names at most two MVPs (EXTRA_MVP; the concession that
+                            // adds one is refused at entry).
+                            debug_assert!(false, "a third MVP");
+                            return Flow::Unported;
+                        }
+                    }
+                    e.p[choices] += 1;
+                }
+            }
+            return Flow::Next;
         }
         if let Some(a) = nominated {
             let len = a.path.len();
@@ -268,10 +309,26 @@ pub mod mvp {
             }
             e.p[choices] += 1;
         }
-        for (home, choices, mvps) in [(true, HOME_CHOICES, HOME_MVPS), (false, AWAY_CHOICES, AWAY_MVPS)] {
+        for (home, list, choices, mvps) in [(true, HOME_MVP, HOME_CHOICES, HOME_MVPS), (false, AWAY_MVP, AWAY_CHOICES, AWAY_MVPS)] {
             if e.p[choices] < e.p[mvps] {
-                // None or one eligible player: the engine step waits without a prompt.
-                return if eligible(&ctx.pos, home) > 1 { Flow::Continue } else { Flow::Unported };
+                let m = eligible_mask(&ctx.pos, home);
+                if m.count_ones() > 1 {
+                    return Flow::Continue;
+                }
+                // (m37 round 8) One eligible player is the MVP, none zeroes the team's MVPs;
+                // either way the engine step then waits without a prompt.
+                if m != 0 {
+                    let slot = (!home as usize * TEAM_SLOTS) as i16 + m.trailing_zeros() as i16;
+                    if !push(&mut e.p[list], slot + 1) {
+                        debug_assert!(false, "a third MVP pick");
+                        return Flow::Unported;
+                    }
+                    e.p[choices] += 1;
+                } else {
+                    e.p[mvps] = 0;
+                }
+                e.phase |= PH_PARKED;
+                return Flow::Continue;
             }
         }
         Flow::Next
@@ -488,18 +545,51 @@ mod tests {
         assert_eq!(mvp::command(&mut c, &mut e, &a, &mut fx), Flow::Unported);
     }
 
+    /// (m37 round 8) `normal_game_assigns_one_mvp_per_team` (mvpNominations 0, the default):
+    /// one die over each team's eligible players, home first; the k-th eligible in list order.
+    /// With the extra MVP two dice a team.
     #[test]
-    fn mvp_is_unported_outside_the_plain_nomination() {
-        // No nominations: the roll over all eligible players.
+    fn mvp_without_nominations_rolls_over_the_eligible() {
+        let mut c = ctx(3);
+        c.pos.g.mvp_nominations = 0;
+        c.pos.g.mvp_ineligible[1] = 0b101;
+        let mut e = Entry::new(StepId::Mvp);
+        assert_eq!(mvp::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        assert_eq!((c.dice.1, c.dice.2), (2, 9));
+        let away = (TEAM_SLOTS + 4) as i16 + 1;
+        assert_eq!((e.p[mvp::HOME_MVP], e.p[mvp::AWAY_MVP]), (3, away));
+        assert_eq!((e.p[mvp::HOME_CHOICES], e.p[mvp::AWAY_CHOICES]), (1, 1));
         let mut c = ctx(1);
         c.pos.g.mvp_nominations = 0;
+        c.pos.g.options |= opt::EXTRA_MVP;
+        c.pos.g.team_players = [11, 0];
         let mut e = Entry::new(StepId::Mvp);
-        assert_eq!(mvp::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
-        // One eligible player.
+        assert_eq!(mvp::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        // Two home dice; the away team has nobody: no die, its choices counted.
+        assert_eq!(c.dice.1, 2);
+        assert_eq!((mvp::pair_at(e.p[mvp::HOME_MVP], 0), mvp::pair_at(e.p[mvp::HOME_MVP], 1)), (1, 1));
+        assert_eq!((e.p[mvp::AWAY_MVP], e.p[mvp::AWAY_CHOICES]), (0, 2));
+    }
+
+    /// (m37 round 8) A nominating team with one eligible player: he is the MVP, the step waits
+    /// without a prompt (parked); with none, the team's MVPs are zeroed and it waits as well.
+    #[test]
+    fn mvp_with_one_eligible_or_none_parks() {
         let mut c = ctx(1);
         c.pos.g.mvp_ineligible[0] = 0x7fe;
         let mut e = Entry::new(StepId::Mvp);
-        assert_eq!(mvp::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        assert_eq!(mvp::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!((e.p[mvp::HOME_MVP], e.p[mvp::HOME_CHOICES], e.phase & mvp::PH_PARKED), (1, 1, mvp::PH_PARKED));
+        assert_eq!(c.dice.1, 0);
+        let mut c = ctx(1);
+        c.pos.g.team_players = [0, 11];
+        let mut e = Entry::new(StepId::Mvp);
+        assert_eq!(mvp::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!((e.p[mvp::HOME_MVPS], e.p[mvp::HOME_MVP], e.phase & mvp::PH_PARKED), (0, 0, mvp::PH_PARKED));
+    }
+
+    #[test]
+    fn mvp_is_unported_outside_the_plain_nomination() {
         // Another command.
         let mut c = ctx(1);
         let mut e = Entry::new(StepId::Mvp);

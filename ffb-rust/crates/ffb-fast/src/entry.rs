@@ -15,7 +15,8 @@
 //!   Trait; he has no Hail Mary Pass and never advances);
 //! - (m37 round 7: the gate "Ball and Chain on a player who can be thrown" is gone; the drop of a
 //!   Ball and Chain player in the mode THROWN_PLAYER is ported);
-//! - a negative `swoopDistance` option;
+//! - a `swoopDistance` option beyond 100 squares either way (m37 round 8: a negative one is
+//!   held);
 //! - Two for One (`reducesLonerRollIfPartnerIsHurt`), Ghostly Flames, Then I Started Blastin',
 //!   I'll Carry You (`canCarryPartner`), Consummate Professional (bb2020 skills, or dropped from
 //!   the bb2025 stars);
@@ -35,19 +36,26 @@
 //!   modification with Animal Savagery; a single-die re-roll skill (Halfling Luck, Thinking
 //!   Man's Troll) on a non-star; Quick Bite on a non-star or with Dirty Player, Lethal Flight or
 //!   A Sneaky Pair (no bb2025 star or roster has any of these combinations);
-//! - a CHAINSAW_TURNOVER option value the chainsaw steps do not name, and
-//!   `grantsSppFromSpecialActionsCas` as a temporary property (no bb2025 source grants it).
+//! - `grantsSppFromSpecialActionsCas` as a temporary property (no bb2025 source grants it).
+//!   (m37 round 8: the gate on a CHAINSAW_TURNOVER value the steps do not name is gone; such a
+//!   value is none of the three the steps compare with.)
 
 use crate::board::SLOTS;
 use crate::enums::SkillId;
 use crate::props::prop;
 use crate::state::{PlayerData, Position};
 
+/// The largest `swoopDistance` (either sign) the swoop holds: the line from any square stays in
+/// the coordinate byte.
+pub const SWOOP_DISTANCE_HELD: u8 = 100;
+
 /// The first class-c gate `pos` holds, named; `None` when the fast core holds every rule the
 /// game can reach.
 pub fn class_c(pos: &Position) -> Option<&'static str> {
-    if pos.g.swoop_distance < 0 {
-        return Some("a negative swoopDistance option");
+    // (m37 round 8) A negative distance is held (the swoop flies backwards, `swoop`); a distance
+    // whose line leaves the coordinate byte is not.
+    if pos.g.swoop_distance.unsigned_abs() > SWOOP_DISTANCE_HELD {
+        return Some("a swoopDistance option beyond 100 squares");
     }
     if pos.g.end_unheld {
         return Some("a conceded or admin-mode game");
@@ -58,9 +66,6 @@ pub fn class_c(pos: &Position) -> Option<&'static str> {
         && (0..SLOTS).any(|s| pos.players[s].has_skill(SkillId::AnimalSavagery))
     {
         return Some("Animal Savagery with the option animalSavageryLashOutEndsActivation off");
-    }
-    if pos.g.chainsaw_turnover == crate::state::chainsaw_turnover::OTHER {
-        return Some("a CHAINSAW_TURNOVER option value the steps do not name");
     }
     let mut s = 0;
     while s < SLOTS {
@@ -216,11 +221,8 @@ fn player_gate(p: &PlayerData) -> Option<&'static str> {
 /// test does not reach the steps' asserted class-c sites.
 #[cfg(test)]
 pub fn strip_unfielded(pos: &mut Position) {
-    pos.g.swoop_distance = pos.g.swoop_distance.max(0);
+    pos.g.swoop_distance = pos.g.swoop_distance.clamp(-(SWOOP_DISTANCE_HELD as i8), SWOOP_DISTANCE_HELD as i8);
     pos.g.end_unheld = false;
-    if pos.g.chainsaw_turnover == crate::state::chainsaw_turnover::OTHER {
-        pos.g.chainsaw_turnover = crate::state::chainsaw_turnover::KICKBACK;
-    }
     pos.g.options |= crate::state::opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION;
     let mut s = 0;
     while s < SLOTS {
@@ -281,7 +283,14 @@ mod tests {
         assert_eq!(class_c(&pos), None);
         let mut p = pos.clone();
         p.g.swoop_distance = -1;
+        assert!(class_c(&p).is_none());
+        p.g.swoop_distance = -101;
         assert!(class_c(&p).is_some());
+        p.g.swoop_distance = 101;
+        assert!(class_c(&p).is_some());
+        let mut p = pos.clone();
+        p.g.chainsaw_turnover = crate::state::chainsaw_turnover::OTHER;
+        assert!(class_c(&p).is_none());
         let mut p = pos.clone();
         p.g.end_unheld = true;
         assert!(class_c(&p).is_some());
