@@ -194,7 +194,12 @@ fn triggered<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, slot: Slot, ball
         && acting != NO_SLOT
         && ctx.pos.g.fan_interaction[!crate::board::is_home_slot(acting) as usize];
     let attacker = if for_spp { acting } else { NO_SLOT };
-    let Some(injury) = handle_trap_door(ctx, attacker, slot) else { return Flow::Unported };
+    let Some(injury) = handle_trap_door(ctx, attacker, slot) else {
+        // handle_trap_door is handle_crowd_push: None only for a defender property no bb2025
+        // player has (injury::unfielded_props, the bb2016 cards).
+        debug_assert!(false, "TrapDoor: a bb2016 card property is refused at entry (entry::class_c)");
+        return Flow::Unported;
+    };
     let pos = &mut ctx.pos;
     fx.publish(ParamKey::InjuryResult, injury.pack());
     if ball {

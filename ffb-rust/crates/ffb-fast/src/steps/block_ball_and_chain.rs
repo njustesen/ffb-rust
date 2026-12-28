@@ -76,7 +76,12 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
         ParamKey::OldDefenderState => match state_word(p.v) {
             Some(w) => e.p[OLD_DEFENDER_STATE] = w,
-            None => return Recv::Unknown,
+            None => {
+                // (m37 r8, class a) OLD_DEFENDER_STATE is published by the fast core only, a
+                // held state.
+                debug_assert!(false, "BlockBallAndChain: an old defender state that is not held");
+                return Recv::Unknown;
+            }
         },
         ParamKey::EndTurn => {
             if p.v != 0 {
@@ -186,6 +191,6 @@ mod tests {
             assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v }), Recv::Pass);
             assert_eq!(word_state(e.p[OLD_DEFENDER_STATE]).0, v as u32);
         }
-        assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x80101 }), Recv::Unknown);
+        crate::entry::assert_impossible(Recv::Unknown, || set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x80101 }));
     }
 }

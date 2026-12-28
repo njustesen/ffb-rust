@@ -582,7 +582,7 @@ fn early_probe_record(m: &Machine<Action>, e: &crate::stack::Entry) {
     let mut nearest = None;
     let mut any = [0u64; 4];
     let mut note = |step: StepId| {
-        if !early_stop::early_stop(step) {
+        if !in_early_set(step) {
             let k = step as usize;
             any[k >> 6] |= 1 << (k & 63);
             if nearest.is_none() {
@@ -614,6 +614,19 @@ fn settled_at_first_die() -> bool {
 std::thread_local! {
     /// Tests: [`settled_at_first_die`] as if the table had no blocking post-die site.
     static EARLY_FORCE_SETTLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Tests (m37 r8): [`in_early_set`] reads this tiny set in place of the generated one, so the
+    /// early-stop tests do not depend on which kinds the table puts in the set.
+    static EARLY_TEST_SET: std::cell::Cell<Option<&'static [StepId]>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether `step` is in the early-stop set (generated, [`early_stop::early_stop`]).
+#[inline(always)]
+fn in_early_set(step: StepId) -> bool {
+    #[cfg(test)]
+    if let Some(set) = EARLY_TEST_SET.with(|s| s.get()) {
+        return set.contains(&step);
+    }
+    early_stop::early_stop(step)
 }
 
 /// [`Bb25`] with an early stop (m37 r6, r7): before a step starts, when a die has been drawn
@@ -3862,6 +3875,12 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             }
             l.try_kind(act::ACKNOWLEDGE, 0, 0);
         }
+        // (m37 r8) StepDoubleStrength's Indomitable skill-use dialog (one Dauntless success):
+        // either answer (the engine doubles on both: it does not read the flag).
+        StepId::DoubleStrength => {
+            l.try_kind(act::USE_SKILL, 0, SkillId::Indomitable as i16);
+            l.try_kind(act::USE_SKILL, 1, SkillId::Indomitable as i16);
+        }
         // StepBlockRollMultiple: a die for a roll's target (BLOCK_CHOICE_FOR_TARGET; a target
         // not among the rolls is the first open roll's, the same as BLOCK_CHOICE), a die for the
         // first open roll, the commands it does not read (run again); the re-rolls are not
@@ -5259,6 +5278,12 @@ mod tests {
         assert!(list.iter().all(|a| a.kind == act::KICK_BALL));
     }
 
+    /// (m37 r8) The early-stop tests use their own tiny set (the coin choice and the weather), so
+    /// they hold whatever kinds the generated table puts in the set; the receive choice below
+    /// them waits at its start and is outside the tiny set.
+    const TINY_EARLY_SET: &[StepId] = &[StepId::CoinChoice, StepId::Weather];
+    const BELOWS: [Option<StepId>; 2] = [None, Some(StepId::ReceiveChoice)];
+
     /// (m37 r7) The early stop: while the table holds a blocking post-die site
     /// (`EARLY_STOP_ALL` false) no trial stops, and the probe names the nearest kind outside the
     /// early-stop set; with the verdict settled at the first die (forced here) the coin choice
@@ -5269,7 +5294,7 @@ mod tests {
     fn a_trial_stops_at_its_first_die_only_when_the_table_is_settled() {
         assert_eq!(early_stop::EARLY_STOP_ALL, early_stop::BLOCKING_POST_DIE_SITES == 0);
         assert!(!early_stop::EARLY_STOP_ALL, "the table is settled: turn the early stop on (Scratch::early)");
-        assert!(!early_stop::early_stop(StepId::ReceiveChoice));
+        EARLY_TEST_SET.with(|s| s.set(Some(TINY_EARLY_SET)));
         let a = Action::new(act::COIN_CHOICE, 1, 0);
         for forced in [false, true] {
             EARLY_FORCE_SETTLED.with(|f| f.set(forced));
@@ -5277,7 +5302,7 @@ mod tests {
             let mut s = Box::new(Scratch::new());
             let mut buf = Box::new(LegalBuf::new());
             let mut on = Box::new(LegalBuf::new());
-            for below in [None, Some(StepId::ReceiveChoice)] {
+            for below in BELOWS {
                 let mut stack = Stack::new();
                 if let Some(k) = below {
                     assert!(stack.push(Entry::new(k)));
@@ -5307,18 +5332,19 @@ mod tests {
             }
         }
         EARLY_FORCE_SETTLED.with(|f| f.set(false));
+        EARLY_TEST_SET.with(|s| s.set(None));
     }
 
     /// The round-6 form of the test above, kept for the probe's counts.
     #[test]
     fn the_early_probe_names_the_nearest_kind_outside_the_set() {
-        assert!(early_stop::early_stop(StepId::Weather) && early_stop::early_stop(StepId::CoinChoice));
+        EARLY_TEST_SET.with(|s| s.set(Some(TINY_EARLY_SET)));
         let a = Action::new(act::COIN_CHOICE, 1, 0);
         let ctx = Ctx { pos: two_players(), dice: SeededDice::new(7), path: crate::geom::Path::EMPTY };
         let mut s = Box::new(Scratch::new());
         let mut buf = Box::new(LegalBuf::new());
         let mut on = Box::new(LegalBuf::new());
-        for below in [None, Some(StepId::ReceiveChoice)] {
+        for below in BELOWS {
             let mut stack = Stack::new();
             if let Some(k) = below {
                 assert!(stack.push(Entry::new(k)));
@@ -5346,6 +5372,7 @@ mod tests {
             assert_eq!(on.as_slice(), buf.as_slice(), "{below:?}");
             s.early_probe = false;
         }
+        EARLY_TEST_SET.with(|s| s.set(None));
     }
 
     #[test]

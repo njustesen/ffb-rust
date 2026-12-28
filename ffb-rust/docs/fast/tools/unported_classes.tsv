@@ -62,7 +62,7 @@ src/steps/handle_drop_player_context.rs	play	update_move_squares	b	helper: moves
 src/steps/handle_drop_player_context.rs	set_param	DropCtx::unpack(p.v)	a	DROP_PLAYER_CONTEXT is published by the fast core only, always packed (DropCtx::pack)
 src/steps/drop_falling_players.rs	start	attacker == NO_SLOT || defender == NO_SLOT	a	the step runs in the block sequences, with an acting player and a defender
 src/steps/drop_falling_players.rs	start	keep_alternate	a	an alternate of a mode is taken by the HandleDropPlayerContext (or dropped by the Steady Footing success) of its own sequence before the next block makes one
-src/steps/drop_falling_players.rs	start	let Some(injury) = injury else	b	helper: injury::handle_block_modified / handle_block_prone / handle_sabotaged undecided (the skills listed there; injury.rs lane)
+src/steps/drop_falling_players.rs	start	let Some(injury) = injury else	b	helper: injury::handle_block_modified / handle_block_prone undecided (the skills listed there; injury.rs lane); handle_sabotaged is asserted c above it (m37 r8)
 src/steps/drop_falling_players.rs	start	FELL_FROM_RUSH	b	a Ball and Chain fall from a rush into the block: InjuryTypeDropGFI with the block defender as its attacker (modification-aware: his injury modifiers and modification skills), no injury.rs helper yet
 src/steps/drop_falling_players.rs	start	{ return Flow::Unported;	b	a Ball and Chain with grantsSppFromSpecialActionsCas (Violent Innovator) hitting a prone / stunned opponent: the BlockProneForSpp / BlockStunnedForSpp types (injury.rs lane)
 src/steps/drop_falling_players.rs	set_param	None => return Recv::Unknown,	a	OLD_DEFENDER_STATE is published by the fast core only, a held state
@@ -93,7 +93,7 @@ src/steps/end_moving.rs	set_param	} else { return Recv::Unknown;	a	BLOOD_LUST_AC
 # m37 r4 closed (a), debug assert in the source: end_moving.rs set_param THROWN_PLAYER_ID (the same: InitMoving's team-mate throw arm, refused at the decision)
 src/steps/end_moving.rs	set_param	v as usize >= crate::board::SLOTS	a	BLOCK_DEFENDER_ID is published by the fast core only, a slot
 # m37 r4 closed (a), debug assert in the source: end_moving.rs set_param USING_CHAINSAW true (only the GUI's block-kind / chainsaw-foul commands at InitMoving set it; no agent action)
-src/steps/catch_scatter_throw_in.rs	spiked_ball	handle_spiked_ball	b	helper: injury::handle_spiked_ball undecided (injury.rs lane)
+src/steps/catch_scatter_throw_in.rs	spiked_ball	handle_spiked_ball	c	m37 r8: injury::handle_spiked_ball refuses only Dwarfen Grit or a bb2016 card property (entry::class_c); debug-asserted in the source
 src/steps/catch_scatter_throw_in.rs	spiked_ball	drop_player(	b	helper: drop_player of a Ball and Chain player (injury.rs lane)
 src/steps/catch_scatter_throw_in.rs	start	Ask::Unported	a	m37 r5: ask_for_diving_catch refuses only a divers count that differs from the list's; the list is made in the step's first run with the mode and nothing moves a player while the step waits between the questions (debug assertion in the source)
 src/steps/catch_scatter_throw_in.rs	start	Caught::Unported	b	a catch or bomb catch branch the step does not hold (regular_catch, handle_bomb)
@@ -131,7 +131,7 @@ src/steps/block_chainsaw.rs	kickback	handle_chainsaw_modified	b	helper: injury::
 # m37 r5 closed (a), debug assert in the source: block_chainsaw.rs start, labels other than DEFENDER_DROPPED / ATTACKER_DROPPED (the Block and BlitzBlock sequences give those)
 src/steps/pushback.rs	execute	Outcome::Unported	b	a push the step does not hold (push_outcome refusals)
 src/steps/pushback.rs	execute	Pushback: pop_pushes refused	a	m37 r7, debug assert: update_move_squares refuses nothing (moves.rs), so neither does pop_pushes
-src/steps/pushback.rs	execute	Flow::Unported	b	m37 r7: a crowd injury handle_crowd_push does not hold (injury.rs lane); the waiting player and the chain squares are debug-asserted (hooks came to Crowd through waiting_player)
+src/steps/pushback.rs	execute	Flow::Unported	c	m37 r8: handle_crowd_push refuses only a defender property no bb2025 player has (injury::unfielded_props, the bb2016 cards: entry::class_c), debug-asserted; the waiting player and the chain squares are debug-asserted (a, r7)
 src/steps/pushback.rs	execute	pop_pushes	b	a chain of pushes the step cannot pop
 src/steps/pushback.rs	set_param	None => return Recv::Unknown,	a	OLD_DEFENDER_STATE is published by the fast core only, a held state
 src/steps/pushback.rs	set_param	p.v > i16::MAX as i32	a	STARTING_PUSHBACK_SQUARE is published by the fast core only, a packed square
@@ -165,7 +165,8 @@ src/steps/trap_door.rs	start	let Ok(slot) = player	b	two players on the two trap
 src/steps/trap_door.rs	start	None => return Flow::Unported,	b	helper: reroll::use_team undecided (reroll.rs lane)
 src/steps/trap_door.rs	start	a re-roll source the step never records	a	the step sets only the team source (debug assert)
 src/steps/trap_door.rs	set_param	p.v >= SLOTS as i32	a	PLAYER_ENTERING_SQUARE is published by the fast core only, a slot
-src/steps/trap_door.rs	triggered	handle_trap_door	b	helper: injury::handle_trap_door undecided (injury.rs lane)
+src/steps/trap_door.rs	triggered	handle_trap_door	c	m37 r8: handle_trap_door is handle_crowd_push, None only for a bb2016 card property (injury::unfielded_props; entry::class_c), debug-asserted
+src/steps/drop_falling_players.rs	start	handle_sabotaged	c	m37 r8: handle_sabotaged refuses only an unused Dwarfen Grit or a bb2016 card property (entry::class_c), debug-asserted
 src/steps/jump_up.rs	start	reroll::action_of(e.p[RR], 0) != action::JUMP_UP	a	the open offer is the step's own JUMP_UP offer
 src/steps/jump_up.rs	start	None => return Flow::Unported,	b	helper: reroll::use_source undecided (reroll.rs lane)
 src/steps/init_moving.rs	set_param	BallAndChainRrSetting	a	the fast core publishes BALL_AND_CHAIN_RR_SETTING none only
@@ -287,3 +288,15 @@ src/init_selecting.rs	execute_step	if target == NO_PLAYER { return Flow::Unporte
 src/init_selecting.rs	execute_step	dispatch_word(PlayerAction::Move) { return Flow::Unported;	b	a dispatch of an action the step does not hand on: not ported
 src/steps/end_turn.rs	rest	refresh_players_for_turn_start(	b	a player whose table (not the overlay) holds hasToMissTurn at the turn start: the removal of that enhancement is not held
 src/steps/special_effect.rs	zap_player	pos.players.remade(	b	a zap while the players' table holds a grant or a raised player (Players::remade makes no table then)
+# m37 lane S round 8 (12-28): the multiple block. The parameter receivers, the helper arms and the result reads are debug-asserted class a in the source; StepDoubleStrength's one-player Indomitable dialog is ported.
+src/steps/multi_block.rs	run_hook	set_minimum(	b	a Dauntless minimum roll below 1 (the target's strength with modifiers 2 or more above his base strength: the minimum reads the base, the roll test the modified one); the hook's 3-bit minimum holds 1 to 7
+src/steps/multi_block.rs	double_strength::start	Flow::Unported	b	the INDOMITABLE player choice (two Dauntless successes): its command (IndomitableChoice) is not mapped by the bridge; the one-player skill-use dialog is ported (m37 r8)
+src/steps/multi_block.rs	apothecary_multiple::set_param	!add(e, injury)	b	a fourth injury result (both targets and the attacker twice: two Both Downs); the payload holds three
+src/steps/multi_block.rs	apothecary_multiple::set_param	r.defender == shared.defender	b	a single Apothecary step's shared result of a player whose result the multiple step holds (the engine's sync by uid is not followed here)
+src/steps/multi_block.rs	apothecary_multiple::execute	!regeneration(ctx, e)	b	a failed Regeneration roll a re-roll or an inducement could be offered for (failed_regeneration_passes); Two for One's refusal in injury::regenerate is c at entry
+src/steps/multi_block.rs	apothecary_multiple::execute	knockout_reserve_on_offer	b	a Bretonnian Pastries offer for a knock-out in the multiple block: not ported
+src/steps/multi_block.rs	apothecary_multiple::execute	even[..k].iter().any(	b	one player with two Getting Even results (the engine keys its lists by player): not ported
+src/steps/multi_block.rs	apothecary_multiple::execute	pushes > 1	b	two Getting Even pushes in one multiple block: not ported
+src/steps/multi_block.rs	apothecary_multiple::execute	!r.held[raising]	b	a raise whose candidates the raise table does not hold (the table's representation)
+src/steps/multi_block.rs	apothecary_multiple::execute	!raise_player(pos, raising, 0)	b	a raise whose slot is not free (the players table's representation)
+src/steps/multi_block.rs	apothecary_multiple::execute	_ => return Flow::Unported,	b	a raise with a position choice (several candidates) in the multiple block: not ported

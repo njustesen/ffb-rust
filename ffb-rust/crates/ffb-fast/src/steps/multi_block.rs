@@ -295,7 +295,11 @@ fn run_hook<D: Dice>(ctx: &mut Ctx<D>, m: Modifier, e: &mut Entry, fx: &mut Fx) 
         if t != NO_SLOT && requires_roll(&ctx.pos, m, actor, t) {
             left = match pair_extend(left, pair_of(t, NO_SLOT), false) {
                 Some(w) => w,
-                None => return Flow::Unported,
+                None => {
+                    // (m37 r8, class a) `left` gathers the distinct players of one pair.
+                    debug_assert!(false, "multiple block hook: a third or repeated target");
+                    return Flow::Unported;
+                }
             };
         }
     }
@@ -329,7 +333,12 @@ fn run_hook<D: Dice>(ctx: &mut Ctx<D>, m: Modifier, e: &mut Entry, fx: &mut Fx) 
     e.p[hook::TARGETS] = left;
     match pair_extend(e.p[hook::AGAINST], left, false) {
         Some(w) => e.p[hook::AGAINST] = w,
-        None => return Flow::Unported,
+        None => {
+            // (m37 r8, class a) The first run is the only one that gets here, with AGAINST
+            // still empty.
+            debug_assert!(false, "multiple block hook: re-roll targets already held at the first run");
+            return Flow::Unported;
+        }
     }
     // `decide_next_step`
     if left == 0 {
@@ -342,6 +351,8 @@ fn run_hook<D: Dice>(ctx: &mut Ctx<D>, m: Modifier, e: &mut Entry, fx: &mut Fx) 
     let (Some(team), Some(pro), Some(single)) =
         (reroll::team_available(pos, actor), reroll::pro_available(pos, actor), reroll::single_use_available(pos, actor))
     else {
+        // (m37 r8, class a) The three are total since m37.
+        debug_assert!(false, "multiple block hook: a re-roll availability undecided");
         return Flow::Unported;
     };
     if team || pro || single || blind_rage(pos, m, actor) {
@@ -399,17 +410,26 @@ fn hook_command<D: Dice>(ctx: &mut Ctx<D>, m: Modifier, e: &mut Entry, a: &Actio
 /// the STAB bit; nothing is consumed.
 fn targets_param(e: &mut Entry, at: usize, p: &Param) -> Recv {
     match p.key {
+        // (m37 r8, class a) BLOCK_TARGETS reaches these steps once, as the init parameter of
+        // `seqs::multi_block` (the pair of the listed MULTI_BLOCK command; InitSelecting's
+        // publication is consumed by EndSelecting); PLAYER_ID_TO_REMOVE is a target's slot
+        // (the Foul Appearance hook).
         ParamKey::BlockTargets => {
             if !pair_valid(p.v) {
+                debug_assert!(false, "multiple block: a block target pair that is not one");
                 return Recv::Unknown;
             }
             match pair_extend(e.p[at], p.v as i16, false) {
                 Some(w) => e.p[at] = w,
-                None => return Recv::Unknown,
+                None => {
+                    debug_assert!(false, "multiple block: block targets given twice");
+                    return Recv::Unknown;
+                }
             }
         }
         ParamKey::PlayerIdToRemove => {
             if p.v != NO_PLAYER as i32 && !(0..SLOTS as i32).contains(&p.v) {
+                debug_assert!(false, "multiple block: a player to remove off the slots");
                 return Recv::Unknown;
             }
             e.p[at] = pair_remove(e.p[at], p.v as Slot);
@@ -515,7 +535,11 @@ pub mod dispatch_dump_off {
 }
 
 /// `StepDoubleStrength`: with a Dauntless success and an unused skill with
-/// `canDoubleStrengthAfterDauntless` the coach is asked (unported); else the next step.
+/// `canDoubleStrengthAfterDauntless` (Indomitable alone) the coach is asked; else the next step.
+/// One player: the skill-use dialog (m37 r8). Its answer, any USE_SKILL naming Indomitable (the
+/// engine does not read the "used" flag), marks the skill used and publishes
+/// DOUBLE_TARGET_STRENGTH_FOR_PLAYER for the player; any other command goes on without it. Two
+/// players: the INDOMITABLE player choice, whose command the bridge does not map (unported).
 ///
 /// Payload: the players whose Dauntless roll succeeded (a pair).
 pub mod double_strength {
@@ -531,18 +555,44 @@ pub mod double_strength {
         if e.p[PLAYERS] == 0 || actor == NO_SLOT || !reroll::has_unused_skill_with(&ctx.pos, actor, prop::CAN_DOUBLE_STRENGTH_AFTER_DAUNTLESS) {
             return Flow::Next;
         }
+        if pair_len(e.p[PLAYERS]) == 1 {
+            // DialogSkillUseParameter(acting player, Indomitable).
+            return Flow::Continue;
+        }
+        // DialogPlayerChoiceParameter(INDOMITABLE): its command is not mapped; not ported.
         Flow::Unported
+    }
+
+    /// `handle_command`: USE_SKILL naming Indomitable doubles the first player's strength; any
+    /// other command goes on without it. The players are cleared either way.
+    pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+        let target = pair_slot(e.p[PLAYERS], 0);
+        e.p[PLAYERS] = 0;
+        if a.kind == act::USE_SKILL && a.b == SkillId::Indomitable as i16 && target != NO_SLOT {
+            let actor = ctx.pos.acting.slot;
+            if actor != NO_SLOT && ctx.pos.players[actor as usize].has_skill(SkillId::Indomitable) {
+                reroll::mark_skill_used(&mut ctx.pos, actor, SkillId::Indomitable);
+            }
+            fx.publish(ParamKey::DoubleTargetStrengthForPlayer, target as i32);
+        }
+        Flow::Next
     }
 
     /// `set_parameter`: PLAYER_ID_DAUNTLESS_SUCCESS is added (not consumed).
     pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         if p.key == ParamKey::PlayerIdDauntlessSuccess {
+            // (m37 r8, class a) Published by the Dauntless hook only, a target's slot, once per
+            // target of the pair (the first run only).
             if !(0..SLOTS as i32).contains(&p.v) {
+                debug_assert!(false, "DoubleStrength: a Dauntless success off the slots");
                 return Recv::Unknown;
             }
             match pair_extend(e.p[PLAYERS], pair_of(p.v as Slot, NO_SLOT), false) {
                 Some(w) => e.p[PLAYERS] = w,
-                None => return Recv::Unknown,
+                None => {
+                    debug_assert!(false, "DoubleStrength: a third or repeated Dauntless success");
+                    return Recv::Unknown;
+                }
             }
         }
         Recv::Pass
@@ -592,18 +642,25 @@ pub mod multiple_block_fork {
     /// and is consumed.
     pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         match p.key {
+            // (m37 r8, class a) As `targets_param`: the pair once, as the init parameter; a
+            // target's slot to remove.
             ParamKey::BlockTargets => {
                 if !pair_valid(p.v) {
+                    debug_assert!(false, "MultipleBlockFork: a block target pair that is not one");
                     return Recv::Unknown;
                 }
                 match pair_extend(e.p[TARGETS], p.v as i16, true) {
                     Some(w) => e.p[TARGETS] = w,
-                    None => return Recv::Unknown,
+                    None => {
+                        debug_assert!(false, "MultipleBlockFork: block targets given twice");
+                        return Recv::Unknown;
+                    }
                 }
                 Recv::Pass
             }
             ParamKey::PlayerIdToRemove => {
                 if p.v != NO_PLAYER as i32 && !(0..SLOTS as i32).contains(&p.v) {
+                    debug_assert!(false, "MultipleBlockFork: a player to remove off the slots");
                     return Recv::Unknown;
                 }
                 let s = p.v as Slot;
@@ -751,10 +808,17 @@ pub mod block_roll_multiple {
     }
 
     /// `set_parameter` with `consumes_parameter`.
+    ///
+    /// (m37 r8, class a) Every value comes from the fast core: the pair once (the fork's init
+    /// parameter, at most two different players, so two rolls with ids 0 and 1), the slots of
+    /// targets (the Foul Appearance hook, the Dauntless hook, StepDoubleStrength) and
+    /// `BLOCK_KEY_SET` (the fork).
     pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
+        let slot = (0..SLOTS as i32).contains(&p.v);
         match p.key {
             ParamKey::BlockTargets => {
                 if !pair_valid(p.v) {
+                    debug_assert!(false, "BlockRollMultiple: a block target pair that is not one");
                     return Recv::Unknown;
                 }
                 let w = p.v as i16;
@@ -762,6 +826,7 @@ pub mod block_roll_multiple {
                 while i < pair_len(w) {
                     let t = pair_slot(w, i);
                     if roll_of(e, t).is_some() || !add_roll(e, t, i) {
+                        debug_assert!(false, "BlockRollMultiple: block targets given twice");
                         return Recv::Unknown;
                     }
                     i += 1;
@@ -769,7 +834,8 @@ pub mod block_roll_multiple {
                 Recv::Pass
             }
             ParamKey::PlayerIdToRemove => {
-                if p.v != NO_PLAYER as i32 && !(0..SLOTS as i32).contains(&p.v) {
+                if p.v != NO_PLAYER as i32 && !slot {
+                    debug_assert!(false, "BlockRollMultiple: a player to remove off the slots");
                     return Recv::Unknown;
                 }
                 if let Some(r) = roll_of(e, p.v as Slot) {
@@ -778,7 +844,8 @@ pub mod block_roll_multiple {
                 Recv::Pass
             }
             ParamKey::PlayerIdDauntlessSuccess => {
-                if !(0..SLOTS as i32).contains(&p.v) {
+                if !slot {
+                    debug_assert!(false, "BlockRollMultiple: a Dauntless success off the slots");
                     return Recv::Unknown;
                 }
                 if let Some(r) = roll_of(e, p.v as Slot) {
@@ -787,7 +854,8 @@ pub mod block_roll_multiple {
                 Recv::Consumed
             }
             ParamKey::DoubleTargetStrengthForPlayer => {
-                if !(0..SLOTS as i32).contains(&p.v) {
+                if !slot {
+                    debug_assert!(false, "BlockRollMultiple: a doubled strength off the slots");
                     return Recv::Unknown;
                 }
                 if let Some(r) = roll_of(e, p.v as Slot) {
@@ -799,7 +867,10 @@ pub mod block_roll_multiple {
                 match p.v {
                     0 => {}
                     BLOCK_KEY_SET => e.phase |= PH_CONSUME,
-                    _ => return Recv::Unknown,
+                    _ => {
+                        debug_assert!(false, "BlockRollMultiple: a parameter set other than the block keys");
+                        return Recv::Unknown;
+                    }
                 }
                 Recv::Pass
             }
@@ -827,16 +898,26 @@ pub mod block_roll_multiple {
         for r in 0..n {
             if e.p[OLD + r] == 0 {
                 if let Some(st) = ctx.pos.board.state(target(e, r)) {
-                    let Some(w) = PState::to_word(st.0 as i32) else { return Flow::Unported };
+                    let Some(w) = PState::to_word(st.0 as i32) else {
+                        // (m37 r8, class a) A board state holds the bits of a state word only.
+                        debug_assert!(false, "BlockRollMultiple: a board state that is no state word");
+                        return Flow::Unported;
+                    };
                     e.p[OLD + r] = w;
                 }
             }
         }
         let actor = ctx.pos.acting.slot;
         if actor == NO_SLOT {
+            // (m37 r8, class a) A multiple block is an acting player's action.
+            debug_assert!(false, "BlockRollMultiple: no acting player");
             return Flow::Unported;
         }
-        let Some((team, single, pro)) = availability(&ctx.pos, actor) else { return Flow::Unported };
+        let Some((team, single, pro)) = availability(&ctx.pos, actor) else {
+            // (m37 r8, class a) The three availabilities are total since m37.
+            debug_assert!(false, "BlockRollMultiple: a re-roll availability undecided");
+            return Flow::Unported;
+        };
         let p = &ctx.pos.players[actor as usize];
         let brawler = p.has_prop(prop::CAN_REROLL_SINGLE_BOTH_DOWN);
         // `evaluateHatredAvailability`: the value of the actor's Hatred holds a keyword of the
@@ -847,7 +928,12 @@ pub mod block_roll_multiple {
         } else {
             match p.hatred_of(&ctx.pos.players[defender as usize]) {
                 Some(h) => h,
-                None => return Flow::Unported,
+                None => {
+                    // (m37 r8, class c) `hatred_of` is undecided only for a keyword that is not
+                    // held (`keyword::UNHELD`), refused at entry.
+                    debug_assert!(false, "BlockRollMultiple: a keyword that is not held is refused at entry (entry::class_c)");
+                    return Flow::Unported;
+                }
             }
         };
         let consummate = p.has_prop(prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD);
@@ -909,9 +995,15 @@ pub mod block_roll_multiple {
         }
         let actor = ctx.pos.acting.slot;
         if actor == NO_SLOT {
+            // (m37 r8, class a) As in the first run.
+            debug_assert!(false, "BlockRollMultiple: no acting player");
             return Flow::Unported;
         }
-        let Some((team, single, pro)) = availability(&ctx.pos, actor) else { return Flow::Unported };
+        let Some((team, single, pro)) = availability(&ctx.pos, actor) else {
+            // (m37 r8, class a) As in the first run.
+            debug_assert!(false, "BlockRollMultiple: a re-roll availability undecided");
+            return Flow::Unported;
+        };
         for r in 0..n {
             let mut drop = 0;
             if !team {
@@ -1066,7 +1158,11 @@ pub mod apothecary_multiple {
                 Recv::Pass
             }
             ParamKey::InjuryResult => {
-                let Some(injury) = Injury::unpack(p.v) else { return Recv::Unknown };
+                let Some(injury) = Injury::unpack(p.v) else {
+                    // (m37 r8, class a) INJURY_RESULT is published by the fast core only, packed.
+                    debug_assert!(false, "ApothecaryMultiple: an injury result that is not packed");
+                    return Recv::Unknown;
+                };
                 if !add(e, injury) {
                     return Recv::Unknown;
                 }
@@ -1075,7 +1171,11 @@ pub mod apothecary_multiple {
             // The engine syncs a result object it shares with the running step into this one:
             // not followed for a player whose result the step holds.
             ParamKey::InjuryResultShared => {
-                let Some(shared) = Injury::unpack(p.v & ((1 << 27) - 1)) else { return Recv::Unknown };
+                let Some(shared) = Injury::unpack(p.v & ((1 << 27) - 1)) else {
+                    // (m37 r8, class a) Published by the fast core only (apothecary::share), packed.
+                    debug_assert!(false, "ApothecaryMultiple: a shared injury result that is not packed");
+                    return Recv::Unknown;
+                };
                 if (0..MAX).any(|i| result(e, i).is_some_and(|r| r.defender == shared.defender)) {
                     return Recv::Unknown;
                 }
@@ -1295,6 +1395,13 @@ pub mod apothecary_multiple {
         execute(ctx, e, fx)
     }
 
+    /// (m37 r8, class a) A gap among the first n results (see `execute`): never.
+    #[cold]
+    fn gap() -> Flow {
+        debug_assert!(false, "ApothecaryMultiple: a gap among the results");
+        Flow::Unported
+    }
+
     /// `execute_step`.
     fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         if e.phase & PH_REGEN_DONE == 0 && !regeneration(ctx, e) {
@@ -1305,9 +1412,13 @@ pub mod apothecary_multiple {
         if n == 0 {
             return Flow::Next;
         }
+        // (m37 r8, class a) The results lie in words 0 to n-1 without a gap from here on: the
+        // regeneration pass puts them so (`put` from 0), and nothing after it clears one but
+        // `keep_keyword_questions`, which puts the rest from 0 again; each was put from an
+        // `Injury`, so `result` reads it back. Debug-asserted at each read below.
         // Bretonnian Pastries for a knock-out: offered in the dialog or on their own.
         for i in 0..n {
-            let Some(r) = result(e, i) else { return Flow::Unported };
+            let Some(r) = result(e, i) else { return gap() };
             if status_of(e, i) != status::REGENERATED && knockout_reserve_on_offer(&ctx.pos, r) {
                 return Flow::Unported;
             }
@@ -1316,7 +1427,7 @@ pub mod apothecary_multiple {
         let left = remaining(&ctx.pos, home);
         let mut asked = false;
         for i in 0..n {
-            let Some(r) = result(e, i) else { return Flow::Unported };
+            let Some(r) = result(e, i) else { return gap() };
             if status_of(e, i) != status::FRESH || !r.request {
                 continue;
             }
@@ -1333,7 +1444,7 @@ pub mod apothecary_multiple {
         // The USE_APOTHECARY group: `roll_apothecary` each; a new casualty result the coach may
         // prefer waits for his choice.
         for i in 0..n {
-            let Some(mut r) = result(e, i) else { return Flow::Unported };
+            let Some(mut r) = result(e, i) else { return gap() };
             if status_of(e, i) != status::USE_APOTHECARY {
                 continue;
             }
@@ -1358,7 +1469,7 @@ pub mod apothecary_multiple {
         let mut regenerated = [Injury::FALL; MAX];
         let (mut nl, mut nr) = (0, 0);
         for i in 0..n {
-            let Some(r) = result(e, i) else { return Flow::Unported };
+            let Some(r) = result(e, i) else { return gap() };
             if status_of(e, i) == status::REGENERATED {
                 regenerated[nr] = r;
                 nr += 1;
@@ -1372,17 +1483,21 @@ pub mod apothecary_multiple {
         // results of the acting team) only the first, and only when nothing else is left and
         // both are reserves.
         let double = nl + nr == 2 && (e.p[RESULTS + 1] & ACTING != 0);
+        // `injury::apply` refuses only the partner of Two for One (a bb2020 star skill).
         if !double {
             for r in &regenerated[..nr] {
                 if apply(pos, *r).is_err() {
+                    debug_assert!(false, "ApothecaryMultiple: Two for One is refused at entry (entry::class_c)");
                     return Flow::Unported;
                 }
             }
         } else if nl == 0 && nr > 0 && apply(pos, regenerated[0]).is_err() {
+            debug_assert!(false, "ApothecaryMultiple: Two for One is refused at entry (entry::class_c)");
             return Flow::Unported;
         }
         for r in list {
             if apply(pos, *r).is_err() {
+                debug_assert!(false, "ApothecaryMultiple: Two for One is refused at entry (entry::class_c)");
                 return Flow::Unported;
             }
         }
@@ -1397,6 +1512,7 @@ pub mod apothecary_multiple {
                 }
                 let offered = pos.players[r.attacker as usize].get_even;
                 if offered & keyword::UNHELD != 0 {
+                    debug_assert!(false, "ApothecaryMultiple: a keyword that is not held is refused at entry (entry::class_c)");
                     return Flow::Unported;
                 }
                 let left = offered & !pos.players[r.defender as usize].hates & !pos.g.overlay.hated(r.defender);
@@ -1447,6 +1563,9 @@ pub mod apothecary_multiple {
                 // waits as WAIT_FOR_GETTING_EVEN.
                 _ => {
                     let Some(i) = (0..n).find(|&i| status_of(e, i) != status::REGENERATED && result(e, i).is_some_and(|r| r.defender == defender && r.base == SERIOUS_INJURY)) else {
+                        // (m37 r8, class a) `even` is made from those very results (`list`: the
+                        // ones not regenerated, a serious injury each).
+                        debug_assert!(false, "ApothecaryMultiple: a Getting Even player without his serious injury");
                         return Flow::Unported;
                     };
                     let r = result(e, i).unwrap_or(Injury::FALL);
@@ -1478,7 +1597,13 @@ pub mod apothecary_multiple {
             for i in 0..MAX {
                 if let Some(r) = result(e, i) {
                     let keywords = offered_to(pos, r.attacker, r.defender);
-                    let Some(a) = offered_attacker(pos, r.defender, keywords) else { return Flow::Unported };
+                    let Some(a) = offered_attacker(pos, r.defender, keywords) else {
+                        // (m37 r8, class a) The result's own attacker, an opponent of the
+                        // defender (a block's two sides) with held keywords (UNHELD turned away
+                        // above), offers these keywords: the search finds him or one before him.
+                        debug_assert!(false, "ApothecaryMultiple: nobody offers the keywords of the question");
+                        return Flow::Unported;
+                    };
                     put(e, i, keyword_result(r.defender, a), status::WAIT_FOR_GETTING_EVEN);
                 }
             }
@@ -1881,13 +2006,14 @@ mod tests {
             c.pos.g.defender = D1;
             let mut e = Entry::new(StepId::BlockRollMultiple);
             set_param(&mut e, &Param { key: ParamKey::BlockTargets, v: pair_of(D1, D2) as i32 });
-            let flow = start(&mut c, &mut e, &mut Fx::new());
-            if reroll::team_available(&c.pos, ATT).is_none() {
-                assert_eq!(flow, Flow::Unported);
+            if listed.is_none() {
+                // (m37 r8) A keyword that is not held is refused at entry: debug-asserted.
+                crate::entry::assert_impossible(Flow::Unported, || start(&mut c, &mut e, &mut Fx::new()));
                 continue;
             }
+            let flow = start(&mut c, &mut e, &mut Fx::new());
             match listed {
-                None => assert_eq!(flow, Flow::Unported),
+                None => unreachable!(),
                 Some(l) => {
                     assert_eq!(flow, Flow::Continue);
                     assert_eq!((e.p[ROLL] & src::HATRED != 0, e.p[ROLL + 1] & src::HATRED != 0), (l, l), "{kw:#x}");
@@ -2252,5 +2378,51 @@ mod tests {
         assert_eq!(apothecary_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
         assert_eq!(apothecary_multiple::command(&mut c, &mut e, &use_for(D1, true), &mut Fx::new()), Flow::Next);
         assert_eq!(c.pos.board.state(D1).map(|s| s.base()), Some(RESERVE));
+    }
+
+    /// (m37 r8) step_double_strength.rs `with_indomitable_and_target_prompts`,
+    /// `use_indomitable_publishes_double_target`, `use_skill_false_still_applies_double_strength_
+    /// matching_java`, `no_indomitable_next_step`: one Dauntless success and an unused Indomitable
+    /// wait in the skill-use dialog; either answer marks the skill and doubles the player's
+    /// strength; another command goes on without it; two successes (the player choice) are not
+    /// ported.
+    #[test]
+    fn the_indomitable_dialog_doubles_the_one_target() {
+        let dauntless = |e: &mut Entry, s: Slot| double_strength::set_param(e, &Param { key: ParamKey::PlayerIdDauntlessSuccess, v: s as i32 });
+        // Without Indomitable: the next step.
+        let mut c = game(&[]);
+        let mut e = Entry::new(StepId::DoubleStrength);
+        assert_eq!(dauntless(&mut e, D2), Recv::Pass);
+        assert_eq!(double_strength::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        for answer in [0, 1] {
+            let mut c = game(&[]);
+            c.pos.players[ATT as usize] = player(3, &[SkillId::Indomitable]);
+            let mut e = Entry::new(StepId::DoubleStrength);
+            dauntless(&mut e, D2);
+            assert_eq!(double_strength::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+            let mut fx = Fx::new();
+            let a = Action::new(act::USE_SKILL, answer, SkillId::Indomitable as i16);
+            assert_eq!(double_strength::command(&mut c, &mut e, &a, &mut fx), Flow::Next);
+            assert_eq!(fx.published(0), Some(Param { key: ParamKey::DoubleTargetStrengthForPlayer, v: D2 as i32 }));
+            assert!(c.pos.used[ATT as usize].has(SkillId::Indomitable));
+            assert_eq!(e.p[double_strength::PLAYERS], 0);
+        }
+        // Another command: no doubling, the skill unused.
+        let mut c = game(&[]);
+        c.pos.players[ATT as usize] = player(3, &[SkillId::Indomitable]);
+        let mut e = Entry::new(StepId::DoubleStrength);
+        dauntless(&mut e, D2);
+        let mut fx = Fx::new();
+        let a = Action::new(act::USE_SKILL, 1, SkillId::Dauntless as i16);
+        assert_eq!(double_strength::command(&mut c, &mut e, &a, &mut fx), Flow::Next);
+        assert_eq!(fx.published(0), None);
+        assert!(!c.pos.used[ATT as usize].has(SkillId::Indomitable));
+        // Two successes: the player choice, not ported.
+        let mut c = game(&[]);
+        c.pos.players[ATT as usize] = player(3, &[SkillId::Indomitable]);
+        let mut e = Entry::new(StepId::DoubleStrength);
+        dauntless(&mut e, D1);
+        dauntless(&mut e, D2);
+        assert_eq!(double_strength::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
     }
 }

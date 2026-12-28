@@ -241,7 +241,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let injury = if triggered_defender {
             Some(saboteur(attacker, defender, ApothecaryMode::Defender))
         } else if triggered_attacker {
-            handle_sabotaged(ctx, attacker, defender, ApothecaryMode::Defender)
+            let Some(injury) = handle_sabotaged(ctx, attacker, defender, ApothecaryMode::Defender) else {
+                // handle_sabotaged refuses only an unused Dwarfen Grit (or a bb2016 card property).
+                debug_assert!(false, "DropFallingPlayers: Dwarfen Grit at a sabotage is refused at entry (entry::class_c)");
+                return Flow::Unported;
+            };
+            Some(injury)
         } else if old_down {
             // A Ball and Chain with `grantsSppFromSpecialActionsCas` against an opponent has the
             // "for SPP" types, which are not made.
@@ -298,7 +303,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let injury = if triggered_attacker {
             Some(saboteur(defender, attacker, ApothecaryMode::Attacker))
         } else if triggered_defender {
-            handle_sabotaged(ctx, defender, attacker, ApothecaryMode::Attacker)
+            let Some(injury) = handle_sabotaged(ctx, defender, attacker, ApothecaryMode::Attacker) else {
+                // As the defender's sabotage above.
+                debug_assert!(false, "DropFallingPlayers: Dwarfen Grit at a sabotage is refused at entry (entry::class_c)");
+                return Flow::Unported;
+            };
+            Some(injury)
         } else {
             match handle_block_modified(ctx, defender, attacker, ApothecaryMode::Attacker) {
                 Some((injury, alternate)) => {

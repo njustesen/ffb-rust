@@ -79,6 +79,9 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::PlayerId | ParamKey::TargetPlayerId => e.p[TARGET] = p.v as i16,
         ParamKey::GotoLabelOnEnd => {
             if p.v != Label::SKIP_PILE_DRIVER as i32 {
+                // (m37 r8, class a) Only `seqs::pile_driver` gives it (SKIP_PILE_DRIVER); no
+                // step publishes the key.
+                debug_assert!(false, "PileDriver: an end label other than SKIP_PILE_DRIVER");
                 return Recv::Unknown;
             }
         }
