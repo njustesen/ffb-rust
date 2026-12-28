@@ -62,7 +62,6 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::FoulAppearance
         | StepId::FoulAppearanceMultiple
         | StepId::FoulChainsaw
-        | StepId::GettingEven
         | StepId::GoForIt
         | StepId::GotoLabel
         | StepId::HailMaryPass
@@ -118,7 +117,6 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::Referee
         | StepId::RemoveTargetSelectionState
         | StepId::ResetFumblerooskie
-        | StepId::ResetToMove
         | StepId::ResolvePass
         | StepId::RightStuff
         | StepId::RiotousRookies

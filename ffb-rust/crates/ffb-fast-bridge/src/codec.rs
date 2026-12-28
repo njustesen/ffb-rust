@@ -278,7 +278,7 @@ impl Fill for TargetSel {
 
 fields!(Raise { held, n, missing, slot, cands, hires, zap_plain, zap_slot, zap_orig, temps });
 
-fields!(Hires { held, n, kind, key, name, cost, trainable, data, hireable, merc_skill_cost, both, trainable_slots, kind_slots, name_slots, rookies_held, rookie_n, rookie, rookie_trainable, merc_drop, merc_keep });
+fields!(Hires { held, n, kind, key, name, cost, trainable, data, hireable, merc_skill_cost, both, trainable_slots, kind_slots, name_slots, rookies_held, rookie_n, rookie, rookie_trainable, merc_drop, merc_keep, categories_slots, categories, rookie_categories });
 
 fields!(Pregame { team_value, treasury, petty_cash_from_tv_diff, min_inducement_cost, free_cash, prayers_cost, flags, costs });
 
@@ -937,6 +937,7 @@ mod tests {
                     h.hireable[k][c] = r.bit();
                     h.merc_drop[k][c] = r.skills();
                     h.merc_keep[k][c] = r.skills();
+                    h.categories[k][c] = r.next() as u16;
                 }
                 h.both[k] = r.bit();
                 h.rookies_held[k] = r.bit();
@@ -944,6 +945,7 @@ mod tests {
                 for c in 0..ffb_fast::players::ROOKIE_CANDIDATES {
                     h.rookie[k][c] = random_player(&mut r);
                     h.rookie_trainable[k][c] = r.byte();
+                    h.rookie_categories[k][c] = r.next() as u16;
                 }
             }
             raise.hires.merc_skill_cost = r.next() as u16;
@@ -955,6 +957,7 @@ mod tests {
             }
             for s in 0..SLOTS {
                 raise.hires.trainable_slots[s] = r.byte();
+                raise.hires.categories_slots[s] = r.next() as u16;
                 raise.hires.kind_slots[s] = r.byte();
                 raise.hires.name_slots[s] = r.next() as u32;
                 raise.temps[s] = r.next() as u16;

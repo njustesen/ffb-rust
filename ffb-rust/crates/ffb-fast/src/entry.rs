@@ -36,8 +36,9 @@
 //!   modification with Animal Savagery; a single-die re-roll skill (Halfling Luck, Thinking
 //!   Man's Troll) on a non-star; Quick Bite on a non-star or with Dirty Player, Lethal Flight or
 //!   A Sneaky Pair (no bb2025 star or roster has any of these combinations);
-//! - (m37 round 9) more wizard uses left and zap entries held than `players::ZAP_HELD`
-//!   ([`zaps_possible`]; a team buys one wizard at most, `buy_inducements::add_to_set`);
+//! - (m37 round 10, an option gate: `inducementWizardsMax` has no maximum) more wizard uses
+//!   left and zap entries held than `players::ZAP_HELD` (8; [`zaps_possible`]; the purchase
+//!   refuses as many, `buy_inducements::add_to_set`);
 //! - `grantsSppFromSpecialActionsCas` as a temporary property (no bb2025 source grants it).
 //!   (m37 round 8: the gate on a CHAINSAW_TURNOVER value the steps do not name is gone; such a
 //!   value is none of the three the steps compare with.)
@@ -74,15 +75,10 @@ pub fn class_c(pos: &Position) -> Option<&'static str> {
     // (m37 round 9) The zap entries (`players::ZAP_HELD`, the bound proved there): the wizard
     // uses left of both teams and the zap entries held must fit them.
     if zaps_possible(pos) > crate::players::ZAP_HELD {
-        return Some("more wizard uses and zapped players than players::ZAP_HELD");
+        return Some("more wizard uses and zapped players than players::ZAP_HELD (8)");
     }
-    // (m37 round 5) The option is on by default (`game_option_factory`); off, an Animal Savagery
-    // lash out that does not end the turn continues the action (`fallback_action`), not held.
-    if pos.g.options & crate::state::opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION == 0
-        && (0..SLOTS).any(|s| pos.players[s].has_skill(SkillId::AnimalSavagery))
-    {
-        return Some("Animal Savagery with the option animalSavageryLashOutEndsActivation off");
-    }
+    // (m37 round 10: the gate "Animal Savagery with animalSavageryLashOutEndsActivation off" is
+    // gone; the action that goes on, `fallback_action`, is ported.)
     let mut s = 0;
     while s < SLOTS {
         if let Some(why) = player_gate(&pos.players[s]) {

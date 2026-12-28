@@ -2994,6 +2994,21 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
     // 3. The engine writes that option only when the game is built (`driver.rs`, the options
     //    the constructor is given); no step and no command changes it. So the option read at
     //    this decision is the option of every earlier lash-out of the game.
+    //
+    // (m37 round 10) With the option off (the fast core holds `fallback_action` now), a
+    // ResetToMove below the decision may hold the action a lash out of this activation reset
+    // (the apothecary of the lashed-out player waits before it runs): the action is not in the
+    // JSON, so such a stack is not entered. Without Animal Savagery used in this activation no
+    // ResetToMove holds one (the argument above, 1 and 2).
+    if let Ok(pos) = view.pos.as_ref() {
+        let off = pos.g.options & ffb_fast::state::opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION == 0;
+        if off
+            && pos.acting.used_skills.has(ffb_fast::enums::SkillId::AnimalSavagery)
+            && (current.step == StepId::ResetToMove || stack.entries().iter().any(|e| e.step == StepId::ResetToMove))
+        {
+            return Err("ResetToMove: the action a lash out reset is not in the stack JSON".into());
+        }
+    }
     // The coach setting `setting.dodgeBlock` (read by StepBlockDodge) is not in the position:
     // the fast core plays the game without one.
     if view.dodge_block {

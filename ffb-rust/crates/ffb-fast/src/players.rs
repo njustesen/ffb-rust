@@ -131,15 +131,21 @@ pub mod temp {
     /// next to one the player has, or one whose value a rule reads that the fast core does not
     /// hold for a temporary skill.
     fn gain(p: &mut PlayerData, k: SkillId, loner: i8) -> bool {
-        if matches!(k, SkillId::DirtyPlayer | SkillId::Animosity | SkillId::Hatred | SkillId::WorkingInTandem) {
+        // (m37 round 10) Animosity, Hatred and Working in Tandem are held with their "0" (as
+        // `prayer::learn` gives them); a second instance of one would add a value.
+        if k == SkillId::DirtyPlayer {
             return false;
         }
-        let valued = matches!(k, SkillId::MightyBlow | SkillId::BloodLust | SkillId::Loner);
+        let valued = matches!(
+            k,
+            SkillId::MightyBlow | SkillId::BloodLust | SkillId::Loner | SkillId::Animosity | SkillId::Hatred | SkillId::WorkingInTandem
+        );
         if p.has_skill(k) {
             // A second instance of a skill without a value reads as the one.
             return !valued;
         }
         match k {
+            SkillId::Animosity => p.animosity_all = true,
             SkillId::MightyBlow => p.mighty_blow = 1,
             SkillId::BloodLust => p.blood_lust = 2,
             SkillId::Loner => {
@@ -190,12 +196,13 @@ pub mod temp {
 /// zaps (`StepWizard`'s ZAP; no bb2025 skill, star or prayer zaps), each cast spends one use of
 /// the team's "wizard" (`use_one_of`), a use is never given back (`StateMechanic::
 /// reset_inducements` resets the CONDITIONAL_REROLL inducement only), and a team has at most
-/// `inducementWizardsMax` wizards, 1 by default. So a game holds at most two zaps in all, one
-/// per team, whatever the drives; a zap on a player zapped already (the other team's wizard on
-/// a frog) is a second entry for his slot, as the engine's list keeps it. A team with more
-/// wizards (a non-default option) is refused: at the purchase (`buy_inducements::add_to_set`)
-/// and at entry (`entry::zaps_possible`).
-pub const ZAP_HELD: usize = 2;
+/// `inducementWizardsMax` wizards, 1 by default. So a game holds at most one zap per wizard
+/// bought, whatever the drives; a zap on a player zapped already (the other team's wizard on a
+/// frog) is a second entry for his slot, as the engine's list keeps it. (m37 round 10) The
+/// option has no maximum (`GameOptionInt`, default 1): the table holds 8 entries, so both teams'
+/// wizards together up to 8 (4 a team with the option at 4); more is refused (an option gate):
+/// at the purchase (`buy_inducements::add_to_set`) and at entry (`entry::zaps_possible`).
+pub const ZAP_HELD: usize = 8;
 
 /// The most hire candidates (star, staff and mercenary positions) a team's roster may have for
 /// its hires to be held.
@@ -286,6 +293,47 @@ pub struct Hires {
     /// staff member.
     pub merc_drop: [[SkillSet; HIRE_CANDIDATES]; 2],
     pub merc_keep: [[SkillSet; HIRE_CANDIDATES]; 2],
+    /// (m37 round 10) Per slot `skill_categories_normal` (bit = `SkillCategory` discriminant),
+    /// [`CATEGORIES_UNKNOWN`] not known: with the count maker ([`set_trainable_count`]) the
+    /// Intensive Training count is made from the player as he is ([`trainable_count`]).
+    pub categories_slots: [u16; SLOTS],
+    /// The candidates' and the rookies' (as `categories_slots`).
+    pub categories: [[u16; HIRE_CANDIDATES]; 2],
+    pub rookie_categories: [[u16; ROOKIE_CANDIDATES]; 2],
+}
+
+/// [`Hires::categories_slots`] of a player whose normal categories are not known.
+pub const CATEGORIES_UNKNOWN: u16 = u16::MAX;
+
+/// The Intensive Training count of a player with the skills and the normal categories
+/// (`IntensiveTrainingHandler::eligible_skills`' length, capped at 254), made by the start's
+/// skill table (`ffb_fast_start::game_start::trainable_count`).
+pub type TrainableCount = fn(&SkillSet, u16) -> u8;
+
+static TRAINABLE_COUNT: std::sync::OnceLock<TrainableCount> = std::sync::OnceLock::new();
+
+/// Sets the count maker (once; a second call changes nothing).
+pub fn set_trainable_count(f: TrainableCount) {
+    let _ = TRAINABLE_COUNT.set(f);
+}
+
+/// The Intensive Training count of the slot's player as he is now (his temporary skills
+/// included, as `eligible_skills` reads `has_skill` and `has_skill_property_in`). `None`: his
+/// categories are not known, no count maker, or he has a temporary property (which the
+/// conflicts read and the skill table does not).
+pub fn trainable_count(players: &Players, slot: Slot) -> Option<u8> {
+    let s = slot as usize;
+    if s >= SLOTS {
+        return None;
+    }
+    let r = players.raise();
+    let cats = r.hires.categories_slots[s];
+    let p = &players[s];
+    // (A frog has the zapped position's categories, not his own.)
+    if cats == CATEGORIES_UNKNOWN || r.zap_slot.contains(&slot) || *p.temp_props() != crate::props::PropSet::EMPTY {
+        return None;
+    }
+    Some(TRAINABLE_COUNT.get()?(p.skills(), cats))
 }
 
 /// The most rookie positions a team's roster may have for its riotous rookies to be held.
@@ -313,6 +361,9 @@ impl Hires {
         rookie_trainable: [[0; ROOKIE_CANDIDATES]; 2],
         merc_drop: [[SkillSet::EMPTY; HIRE_CANDIDATES]; 2],
         merc_keep: [[SkillSet::EMPTY; HIRE_CANDIDATES]; 2],
+        categories_slots: [CATEGORIES_UNKNOWN; SLOTS],
+        categories: [[CATEGORIES_UNKNOWN; HIRE_CANDIDATES]; 2],
+        rookie_categories: [[CATEGORIES_UNKNOWN; ROOKIE_CANDIDATES]; 2],
     };
 
     /// The candidate of `team` of the kind and key, if held.
@@ -450,6 +501,26 @@ impl Raise {
                 r.zap_plain &= !(1u64 << s);
             }
             s += 1;
+        }
+        r
+    }
+
+    /// (m37 round 10) `self` for a table remade from one in which the teams of `cell` raised
+    /// their candidate: the table the raised player is now part of holds nothing more to raise
+    /// for those teams, as `convert::raise_of` makes the raise of a game whose team raised
+    /// (`Scalars::raised`: no candidates, not held).
+    pub fn raised_away(&self, cell: [u8; 2]) -> Raise {
+        let mut r = *self;
+        let mut t = 0;
+        while t < 2 {
+            if cell[t] != 0 {
+                r.held[t] = false;
+                r.n[t] = 0;
+                r.missing[t] = false;
+                r.slot[t] = NO_SLOT;
+                r.cands[t] = [PlayerData::EMPTY; RAISE_CANDIDATES];
+            }
+            t += 1;
         }
         r
     }
@@ -1039,27 +1110,62 @@ impl Players {
     }
 
     /// The players with `t` as the table of the match and `raise` as its raise candidates, made
-    /// by the table maker ([`set_remake`]). Only for the table of the match itself (no grant, no
-    /// Wisdom grant, nobody raised: a change in the pre-game). `None`: not such a table, no
-    /// maker, or the maker could not make it (nothing changed).
+    /// by the table maker ([`set_remake`]). (m37 round 10) From a table a raise led to, the
+    /// raised player is part of the new table and his team has nothing more to raise
+    /// ([`Raise::raised_away`]); from a table with a grant or a Wisdom grant whose player `t`
+    /// leaves as he is, the table without it is remade and the grant taken again in the new one.
+    /// `None`: a grant's player changed or its table without it is not known, no maker, or the
+    /// maker could not make it (nothing changed).
     pub fn remade(&self, t: &Table, raise: &Raise) -> Option<Players> {
-        if self.0.grant.is_some() || self.0.wisdom.is_some() || self.0.cell != [0; 2] {
-            return None;
+        if let Some(g) = self.0.grant.or(self.0.wisdom) {
+            let s = g.slot as usize;
+            let base = self.0.base?;
+            if s >= SLOTS || t[s] != self.0.t[s] {
+                return None;
+            }
+            let mut tb = *t;
+            tb[s] = base.t[s];
+            let b = Players(base, None).remade(&tb, raise)?;
+            return b.regranted(self.0.grant, self.0.wisdom, t);
         }
         let f = REMAKE.get()?;
-        f(t, &raise.changed(&self.0.t, t))
+        f(t, &raise.changed(&self.0.t, t).raised_away(self.0.cell))
     }
 
     /// The players with every held zapped player put back ([`Raise::unzap`]), made by the table
-    /// maker: the table the game had before its zaps, when nothing else changed. `None` as for
-    /// [`Players::remade`].
+    /// maker: the table the game had before its zaps, when nothing else changed. A table a raise
+    /// led to and one with a grant are made as [`Players::remade`] makes them. `None` as there,
+    /// and for a grant whose player is zapped.
     pub fn unzapped(&self) -> Option<Players> {
-        if self.0.grant.is_some() || self.0.wisdom.is_some() || self.0.cell != [0; 2] {
-            return None;
-        }
         let (t, r) = self.0.raise.unzap(&self.0.t);
+        if let Some(g) = self.0.grant.or(self.0.wisdom) {
+            if self.0.raise.zap_slot.contains(&g.slot) {
+                return None;
+            }
+            let b = Players(self.0.base?, None).unzapped()?;
+            return b.regranted(self.0.grant, self.0.wisdom, &t);
+        }
         let f = REMAKE.get()?;
-        f(&t, &r)
+        f(&t, &r.raised_away(self.0.cell))
+    }
+
+    /// `self` (a table without a grant) with the grant or the Wisdom grant taken again, when the
+    /// table that leads to holds `want`.
+    fn regranted(self, grant: Option<Grant>, wisdom: Option<Grant>, want: &Table) -> Option<Players> {
+        let mut p = self;
+        let ok = match (grant, wisdom) {
+            (Some(g), _) => p.grant_tracked(g.slot),
+            (None, Some(w)) => match WISDOM_SKILLS.iter().position(|k| *k == w.skill) {
+                Some(k) => p.grant_wisdom(w.slot, k),
+                None => false,
+            },
+            (None, None) => true,
+        };
+        if ok && p.0.t == *want && p.0.grant == grant && p.0.wisdom == wisdom {
+            Some(p)
+        } else {
+            None
+        }
     }
 
     /// The candidate each team's raise slot holds (`TableX::cell`).
@@ -1125,7 +1231,42 @@ impl Players {
     pub fn blank() -> Players {
         Players::shared(&BLANK)
     }
+
+    /// (m37 round 10) Whether the slot's player lists `a` before `b` among his skills as the
+    /// engine lists them (`Player::all_skill_ids`: the roster's, then the extra, then the
+    /// temporary ones), for the free jump skills Pogo, Leap and Very Long Legs (the ones
+    /// `find_free_skills` reads in that order). `None`: another skill, the same skill twice, or a
+    /// skill the player does not have. Nothing is stored; the order is the rule [`JUMP_ORDER`]
+    /// gives:
+    /// - a frog (a slot with a zap entry, `Raise::zap_slot`): Very Long Legs, then Leap
+    ///   (`ZappedPosition`'s skills; he has no Pogo);
+    /// - any other player: Pogo, Leap, Very Long Legs. No bb2025 roster or star holds two of
+    ///   them but the Slann positions (Leap, Very Long Legs, in that order) and none can be given
+    ///   Pogo (a special-rule skill); a learned skill comes after the roster's, and the one
+    ///   learn that would break the rule (Intensive Training's Leap for a player with Very Long
+    ///   Legs) is unported (`prayer::learn`). A team file whose extra skills break it is refused
+    ///   at the bridge's entry (`runner::jump_order_held`).
+    pub fn skill_before(&self, slot: Slot, a: crate::enums::SkillId, b: crate::enums::SkillId) -> Option<bool> {
+        let s = slot as usize;
+        if s >= SLOTS || a == b {
+            return None;
+        }
+        let p = &self[s];
+        if !p.has_skill(a) || !p.has_skill(b) {
+            return None;
+        }
+        let frog = self.raise().zap_slot.contains(&slot);
+        let order: &[crate::enums::SkillId] = if frog { &JUMP_ORDER_FROG } else { &JUMP_ORDER };
+        let ia = order.iter().position(|k| *k == a)?;
+        let ib = order.iter().position(|k| *k == b)?;
+        Some(ia < ib)
+    }
 }
+
+/// The free jump skills of a player as the engine lists them ([`Players::skill_before`]).
+pub const JUMP_ORDER: [crate::enums::SkillId; 3] = [crate::enums::SkillId::Pogo, crate::enums::SkillId::Leap, crate::enums::SkillId::VeryLongLegs];
+/// The frog's ([`Players::skill_before`]): `ZappedPosition`'s Very Long Legs, then Leap.
+pub const JUMP_ORDER_FROG: [crate::enums::SkillId; 2] = [crate::enums::SkillId::VeryLongLegs, crate::enums::SkillId::Leap];
 
 #[cfg(test)]
 #[derive(Clone, Copy)]
@@ -1270,13 +1411,21 @@ impl Players {
         0
     }
 
-    /// As the shared table's: the test position's own table becomes `t` (no maker needed).
+    /// As the shared table's: the test position's own table becomes `t` (no maker needed); a
+    /// raised team's candidates go ([`Raise::raised_away`]), a grant whose player stays as he is
+    /// stays.
     pub fn remade(&self, t: &Table, raise: &Raise) -> Option<Players> {
-        if self.grant.is_some() || self.wisdom.is_some() || self.cell != [0; 2] || !raise.valid() {
+        if !raise.valid() {
             return None;
         }
+        if let Some(g) = self.grant.or(self.wisdom) {
+            if self.base.is_none() || t[g.slot as usize] != self.t[g.slot as usize] {
+                return None;
+            }
+        }
         let mut p = *self;
-        p.raise = raise.changed(&self.t, t);
+        p.raise = raise.changed(&self.t, t).raised_away(self.cell);
+        p.cell = [0; 2];
         p.t = *t;
         p.grants = None;
         Some(p)
@@ -1284,12 +1433,15 @@ impl Players {
 
     /// As the shared table's.
     pub fn unzapped(&self) -> Option<Players> {
-        if self.grant.is_some() || self.wisdom.is_some() || self.cell != [0; 2] {
-            return None;
+        if let Some(g) = self.grant.or(self.wisdom) {
+            if self.base.is_none() || self.raise.zap_slot.contains(&g.slot) {
+                return None;
+            }
         }
         let (t, r) = self.raise.unzap(&self.t);
         let mut p = *self;
-        p.raise = r;
+        p.raise = r.raised_away(self.cell);
+        p.cell = [0; 2];
         p.t = t;
         p.grants = None;
         Some(p)
@@ -1370,6 +1522,37 @@ mod tests {
         let r = r.with_temp(3, temp::STAB).with_temp(3, temp::PRO).with_temp(4, temp::STAB);
         assert_eq!((r.temps[3], r.temps[4], r.zap_plain), (temp::STAB | temp::PRO, 0, 0));
         assert!(r.temps_known(3) && !r.temps_known(4));
+    }
+
+    /// m37 round 10: the order of the free jump skills (`Players::skill_before`): a Slann
+    /// (Leap, Very Long Legs), a Pogo player who learned Leap (Pogo first), the frog (Very Long
+    /// Legs, `ZappedPosition`, then Leap); None for another skill, one he lacks, or a == b.
+    #[test]
+    fn the_free_jump_skills_in_the_engines_order() {
+        use crate::enums::SkillId::{Block, Leap, Pogo, VeryLongLegs};
+        let with = |ks: &[crate::enums::SkillId]| {
+            let mut s = SkillSet::EMPTY;
+            for k in ks {
+                s.insert(*k);
+            }
+            PlayerData::new([6, 3, 3, 4, 8], s, crate::props::PropSet::EMPTY)
+        };
+        let mut pos = Position::blank();
+        pos.players[1] = with(&[Leap, VeryLongLegs]);
+        pos.players[2] = with(&[Pogo, Leap]);
+        pos.players[3] = with(&[Leap, VeryLongLegs, Block]);
+        let mut r = *pos.players.raise();
+        let orig = pos.players[3];
+        r = r.with_zapped(3, orig).unwrap();
+        pos.players.set_raise(r);
+        let p = &pos.players;
+        assert_eq!((p.skill_before(1, Leap, VeryLongLegs), p.skill_before(1, VeryLongLegs, Leap)), (Some(true), Some(false)));
+        assert_eq!((p.skill_before(2, Pogo, Leap), p.skill_before(2, Leap, Pogo)), (Some(true), Some(false)));
+        assert_eq!(p.skill_before(3, VeryLongLegs, Leap), Some(true));
+        assert_eq!(p.skill_before(1, Leap, Leap), None);
+        assert_eq!(p.skill_before(1, Pogo, Leap), None);
+        assert_eq!(p.skill_before(3, Block, Leap), None);
+        assert_eq!(p.skill_before(crate::board::SLOTS as Slot, Leap, VeryLongLegs), None);
     }
 
     #[test]

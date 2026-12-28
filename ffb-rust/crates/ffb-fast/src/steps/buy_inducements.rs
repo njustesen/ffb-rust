@@ -416,7 +416,8 @@ fn hire_players(pos: &mut Position, t: usize, n: usize, hires: &[Hire; HIRES_CAP
                     };
                 }
             }
-            let slot = add_player(pos, &mut table, &mut raise, t, &d, trainable)? as usize;
+            let categories = raise.hires.categories[t][c];
+            let slot = add_player(pos, &mut table, &mut raise, t, &d, trainable, categories)? as usize;
             raise.hires.kind_slots[slot] = if kind == hire::MERCENARY { 0 } else { kind };
             raise.hires.name_slots[slot] = if kind == hire::MERCENARY { 0 } else { name };
             // `StepMvp::find_eligible_player_ids`: a star, a mercenary, a staff member is none.
@@ -445,6 +446,7 @@ pub(crate) fn add_player(
     t: usize,
     d: &PlayerData,
     trainable: u8,
+    categories: u16,
 ) -> Option<crate::board::Slot> {
     use crate::board::{Slot, TEAM_SLOTS};
     // (A match that has such a player already holds its raise candidates, `raise_of`.)
@@ -459,6 +461,7 @@ pub(crate) fn add_player(
     let slot = t * TEAM_SLOTS + k;
     table[slot] = *d;
     raise.hires.trainable_slots[slot] = trainable;
+    raise.hires.categories_slots[slot] = categories;
     raise.hires.kind_slots[slot] = 0;
     raise.hires.name_slots[slot] = 0;
     pos.board.set_state(slot as Slot, RESERVE_STATE);
@@ -523,12 +526,14 @@ fn remove_player(pos: &mut Position, table: &mut crate::players::Table, raise: &
     while k + 1 < end {
         table[k] = table[k + 1];
         h.trainable_slots[k] = h.trainable_slots[k + 1];
+        h.categories_slots[k] = h.categories_slots[k + 1];
         h.kind_slots[k] = h.kind_slots[k + 1];
         h.name_slots[k] = h.name_slots[k + 1];
         k += 1;
     }
     table[end - 1] = PlayerData::EMPTY;
     h.trainable_slots[end - 1] = 0;
+    h.categories_slots[end - 1] = crate::players::CATEGORIES_UNKNOWN;
     h.kind_slots[end - 1] = 0;
     h.name_slots[end - 1] = 0;
     pos.g.team_players[o] -= 1;
@@ -602,9 +607,9 @@ pub fn add_to_set(pos: &mut Position, home: bool, counts: &[i16; ity::N]) -> boo
     // Refused sets: more than one mascot or Weather Mage (the uses the held bits cannot count),
     // a Josef Bugman with the types its replacement adds. (A bought Bribery and Corruption is
     // its REROLL_ARGUE uses, `bribery_left`; the leave's grant replaces it with one use.)
-    // (m37 round 9) More than one wizard (an inducementWizardsMax above the default 1): the zap
-    // entries hold one zap per team (`players::ZAP_HELD`).
-    if n(ity::TEAM_MASCOT) > 1 || n(ity::WEATHER_MAGE) > 1 || n(ity::WIZARD) > 1 {
+    // (m37 round 10, an option gate) More wizards than the zap entries hold with the zaps the
+    // game can hold already (`inducementWizardsMax` has no maximum; `players::ZAP_HELD`, 8).
+    if n(ity::TEAM_MASCOT) > 1 || n(ity::WEATHER_MAGE) > 1 || crate::entry::zaps_possible(pos) + n(ity::WIZARD) as usize > crate::players::ZAP_HELD {
         return false;
     }
     if has(ity::JOSEF_BUGMAN) && (counts[ity::BUGMANS_XXXXXX] >= 0 || counts[ity::DWARFEN_WISDOM] >= 0) {

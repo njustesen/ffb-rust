@@ -984,16 +984,22 @@ pub mod pass {
                     // legal list's decider: the thrower's owner); a use re-rolls for him
                     // (`use_reroll(.., thrower)`, `answered_of` above). The team re-roll, the
                     // mascot and Pro are not his (`re_roll_offer`), and DUMP_OFF prohibits the
-                    // team re-roll anyway. Unported still: an unused single-die skill of his
-                    // (`ask_for_reroll_if_available_for(thrower)`; a star's, Halfling Luck), whose
-                    // offer and use go by the acting player here.
+                    // team re-roll anyway. (m37 round 10) Then an unused single-die skill of his (a
+                    // star's): `ask_for_reroll_if_available_for(thrower, PASS)`, the re-roll
+                    // offer for him (`reroll::other_offer`: his skill, recorded "TRR"; the team
+                    // re-roll and Pro are not his). An accept naming the skill spends it for him
+                    // (`use_reroll(.., thrower)`, `answered_of` above); a bare accept finds no
+                    // team re-roll of his and the pass stands.
                     if !pos.g.pass_skill_used && p.has_skill(SkillId::Pass) {
                         pos.g.pass_skill_used = true;
                         fx.publish(ParamKey::PassingDistance, d);
                         return Flow::Continue;
                     }
-                    if reroll::has_unused_skill_with(pos, thrower, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
-                        return Flow::Unported;
+                    if reroll::other_offer(pos, thrower) == Offer::Asked {
+                        reroll::set_action(&mut e.p[RR], 0, action::PASS);
+                        reroll::set_source(&mut e.p[RR], 0, source::TEAM);
+                        fx.publish(ParamKey::PassingDistance, d);
+                        return Flow::Continue;
                     }
                 } else if !stands && reroll::action_of(e.p[RR], 0) == action::NONE && pa > 0 {
                     // `pass_skill_offer`: the thrower's skill of regular usage that re-rolls
@@ -3965,6 +3971,49 @@ mod tests {
             } else {
                 assert!(matches!(flow, Flow::Next | Flow::Goto(Label::MISSED_PASS)), "{flow:?}");
                 assert_ne!(c.pos.g.pass_result, crate::state::pass_result::ACCURATE);
+            }
+        }
+    }
+
+    /// m37 round 10: the dump-off thrower's unused single-die skill (a star's Halfling Luck) is
+    /// offered for him (`ask_for_reroll_if_available_for(thrower, PASS)`, recorded "TRR"): an
+    /// accept naming the skill re-rolls for him and marks it used; a bare accept finds no team
+    /// re-roll of his and the pass stands; a decline stands.
+    #[test]
+    fn a_failed_dump_off_offers_the_throwers_single_die_skill() {
+        for answer in [0u8, 1, 2] {
+            let mut c = fixed(PlayerAction::Block, &[2, 6]);
+            c.pos.board.set_coord(OPP, Coord::new(14, 7));
+            c.pos.board.set_state(OPP, PState(STANDING));
+            c.pos.players[OPP as usize].stats[stat::PA] = 3;
+            c.pos.players[OPP as usize].set_skills(skills(&[SkillId::HalflingLuck]));
+            c.pos.players[OPP as usize].star = true;
+            c.pos.g.home_playing = true;
+            c.pos.g.thrower = OPP;
+            c.pos.g.thrower_action = Some(PlayerAction::DumpOff);
+            c.pos.g.turn_mode = TurnMode::DumpOff;
+            c.pos.g.pass_coordinate = Coord::new(16, 7);
+            let mut e = pass_step();
+            assert_eq!(pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+            assert_eq!(c.dice.1, 1);
+            assert!(!c.pos.g.pass_skill_used);
+            let a = match answer {
+                0 => {
+                    c.pos.g.named_re_roll = reroll::named::skill(SkillId::HalflingLuck);
+                    Action::new(act::USE_RE_ROLL, 0, 0)
+                }
+                1 => Action::new(act::USE_RE_ROLL, 0, 0),
+                _ => Action::new(act::DECLINE_RE_ROLL, 0, 0),
+            };
+            let flow = pass::command(&mut c, &mut e, &a, &mut Fx::new());
+            if answer == 0 {
+                assert_eq!(c.dice.1, 2);
+                assert_eq!(c.pos.g.pass_result, crate::state::pass_result::ACCURATE, "{flow:?}");
+                assert!(c.pos.used[OPP as usize].has(SkillId::HalflingLuck));
+            } else {
+                assert_eq!(c.dice.1, 1);
+                assert!(matches!(flow, Flow::Next | Flow::Goto(Label::MISSED_PASS)), "{flow:?}");
+                assert!(!c.pos.used[OPP as usize].has(SkillId::HalflingLuck));
             }
         }
     }

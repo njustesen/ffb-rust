@@ -70,7 +70,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
             for _ in 0..rookies {
                 // `roll_gender`: not held.
                 ctx.dice.die(4, RollKind::Other);
-                if add_player(&mut pos, &mut table, &mut raise, t, &hires.rookie[t][c], hires.rookie_trainable[t][c]).is_none() {
+                if add_player(&mut pos, &mut table, &mut raise, t, &hires.rookie[t][c], hires.rookie_trainable[t][c], hires.rookie_categories[t][c]).is_none() {
                     return unported(&mut ctx.dice);
                 }
             }
