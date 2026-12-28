@@ -1550,8 +1550,15 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
   - The debug suite found one stale case: `an_incorporeal_move_parks_with_the_enhancement`
     built a table without the grant, which is now class a. It is now an `assert_impossible`.
 - The whole debug scene gate (`m37s_r16_search_probe.txt`, 72 games, oracle) on the final tree
-  runs as `m37s_r18c_debug_scenes`, exe `m37s_r18c_debug.exe`. The pre-grant run
-  (`m37s_r18_debug_scenes`) stopped at 39 of 72 games with 0 panics.
+  ran as `m37s_r18c_debug_scenes` with exe `m37s_r18c_debug.exe`, 6 threads. It was stopped
+  at 40 of 72 games.
+  - Done: fourth 12, regen2 12, raise 12, even2 random 4. All had 0 differences, 0 panics,
+    0 STOPs and 0 OUTs, with the oracle.
+  - Not done: the even2 heuristic, guffle and root games. Their searched scenes replay the game
+    up to 2 x draws times per home turn. One even2 heuristic game took more than 12 minutes in
+    RELEASE under load, and debug is far slower. These lines need a debug run of their own
+    with the machine free (certification list step 4).
+  - The pre-grant run (`m37s_r18_debug_scenes`) stopped at 39 of 72 games with 0 panics.
 - Merge: origin/fast-core-legal 57bf24dbe (lane T round 15) is merged. The conflicts in
   apothecary.rs and the tsv went to lane T's side (entry::raise_unheld, class_c), and the table
   was regenerated.
