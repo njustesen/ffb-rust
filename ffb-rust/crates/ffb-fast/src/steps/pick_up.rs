@@ -170,7 +170,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             && src != source::NONE
             && match use_source_for(&mut ctx.pos, &mut ctx.dice, src, slot) {
                 Some(used) => used,
-                None => return Flow::Unported,
+                None => {
+                    // (m37 r8, class a) reroll::use_source / use_team / use_skill are total since
+                    // m37, and a picker who is not the acting player waits with the team source
+                    // only (`rescue_other`).
+                    debug_assert!(false, "PickUp: a recorded re-roll source undecided");
+                    return Flow::Unported;
+                }
             };
         if !used {
             return fail_pick_up(e, fx, false);

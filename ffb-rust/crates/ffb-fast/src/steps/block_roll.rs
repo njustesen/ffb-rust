@@ -425,7 +425,12 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Option<(i16
     }
     match wait_half(&ctx.pos, e) {
         Some(h) => set_half(e, h),
-        None => return Flow::Unported,
+        // (m37 r7, class a) `wait_half` is total: `skill_half` always answers
+        // (`only_skill_with` always answers since m37).
+        None => {
+            debug_assert!(false, "BlockRoll: wait_half undecided");
+            return Flow::Unported;
+        }
     }
     Flow::Continue
 }

@@ -22,9 +22,11 @@
 //!   DAUNTLESS with Blind Rage or no source. Any other skill changes nothing, and the step
 //!   goes on (the engine leaves a waiting step with such an answer, without the doubling).
 //!
-//! Unported: a re-roll offer or a team re-roll use that `reroll` does not decide, a re-roll
-//! with Blind Rage as the recorded source (only the stray answer above makes one), and a
-//! command other than the three answers.
+//! Unported: a re-roll with Blind Rage as the recorded source (only the stray answer above
+//! makes one; m37 r8: its "yes" is turned away at the command when the roll would run again,
+//! so `execute` never meets that source), and a command other than the three answers. (The
+//! `reroll` helpers decide every offer and use since m37: their undecided arms are
+//! debug-asserted.)
 //!
 //! Payload: the five block kinds as bits of one word; in the next word the re-rolled action
 //! (DAUNTLESS or none), the re-roll source and the status.
@@ -99,8 +101,17 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             match a.b {
                 // `IndomitableStepModifier::handle_command`.
                 INDOMITABLE => e.p[STATE] = e.p[STATE] & !STATUS_MASK | if used { YES } else { NO },
-                // `BlindRageStepModifier::handle_command`.
-                BLIND_RAGE => e.p[STATE] = e.p[STATE] & !SRC_MASK | RE_ROLLED | if used { SRC_BLIND_RAGE } else { 0 },
+                // `BlindRageStepModifier::handle_command`. (m37 r8) A "yes" that makes the roll
+                // run again with Blind Rage as the recorded source is not held: turned away here,
+                // at the decision (the fast core re-rolls with Blind Rage by itself and never
+                // offers its dialog), so `execute` meets no such source.
+                BLIND_RAGE => {
+                    let slot = ctx.pos.acting.slot;
+                    if used && slot != NO_SLOT && e.p[STATE] & STATUS_MASK == 0 && roll_needed(&ctx.pos, slot, e, true) {
+                        return Flow::Unported;
+                    }
+                    e.p[STATE] = e.p[STATE] & !SRC_MASK | RE_ROLLED | if used { SRC_BLIND_RAGE } else { 0 }
+                }
                 _ => {}
             }
         }
@@ -108,6 +119,23 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         _ => return Flow::Unported,
     }
     execute(ctx, e, fx)
+}
+
+/// The attacker's strength without modifiers and the defender's with them (3 without a
+/// defender).
+fn strengths(pos: &crate::state::Position, slot: crate::board::Slot) -> (i32, i32) {
+    let attacker = pos.players[slot as usize].base_strength as i32;
+    let defender = if pos.g.defender == NO_SLOT { 3 } else { pos.players[pos.g.defender as usize].stats[stat::ST] as i32 };
+    (attacker, defender)
+}
+
+/// Whether the Dauntless hook rolls: a re-roll, or an unused Dauntless on a regular block
+/// (`uses_special_action`: any block kind), and a strength below the defender's by less than 6.
+fn roll_needed(pos: &crate::state::Position, slot: crate::board::Slot, e: &Entry, re_rolled: bool) -> bool {
+    let p = &pos.players[slot as usize];
+    let eligible = re_rolled || (p.has_skill(SkillId::Dauntless) && !pos.used[slot as usize].has(SkillId::Dauntless) && e.p[KINDS] == 0);
+    let (attacker, defender) = strengths(pos, slot);
+    eligible && attacker < defender && attacker + 6 > defender
 }
 
 /// The Dauntless hook (`dauntless_behaviour::execute`), then the Indomitable hook unless the
@@ -119,24 +147,22 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let mut waiting = false;
     if e.p[STATE] & STATUS_MASK == 0 {
-        let pos = &ctx.pos;
-        let p = &pos.players[slot as usize];
         let re_rolled = e.p[STATE] & RE_ROLLED != 0;
-        // `uses_special_action`: any block kind.
-        let eligible =
-            re_rolled || (p.has_skill(SkillId::Dauntless) && !pos.used[slot as usize].has(SkillId::Dauntless) && e.p[KINDS] == 0);
-        let attacker = p.base_strength as i32;
-        let defender = if pos.g.defender == NO_SLOT { 3 } else { pos.players[pos.g.defender as usize].stats[stat::ST] as i32 };
-        if eligible && attacker < defender && attacker + 6 > defender {
+        let (attacker, defender) = strengths(&ctx.pos, slot);
+        if roll_needed(&ctx.pos, slot, e, re_rolled) {
             let mut do_roll = true;
             if re_rolled {
                 match e.p[STATE] & SRC_MASK {
                     0 => do_roll = false,
-                    SRC_TEAM => match reroll::use_team(&mut ctx.pos, &mut ctx.dice, slot) {
-                        None => return Flow::Unported,
-                        Some(worked) => do_roll = worked,
-                    },
-                    _ => return Flow::Unported,
+                    // (m37 r8, class a) reroll::use_team is total.
+                    SRC_TEAM => do_roll = reroll::use_team_held(&mut ctx.pos, &mut ctx.dice, slot),
+                    // (m37 r8, class a) Blind Rage as the recorded source with the roll still
+                    // to make comes only from the dialog's "yes", turned away in `command`; the
+                    // automatic Blind Rage re-roll below records it after the roll.
+                    _ => {
+                        debug_assert!(false, "Dauntless: a re-roll with Blind Rage as the recorded source");
+                        return Flow::Unported;
+                    }
                 }
             }
             if do_roll {
@@ -170,7 +196,10 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                             // The processing stops: the Indomitable hook does not run.
                             return Flow::Continue;
                         }
-                        Offer::Unknown => return Flow::Unported,
+                        Offer::Unknown => {
+                            debug_assert!(false, "Dauntless: reroll::offer_with never answers Unknown since m37");
+                            return Flow::Unported;
+                        }
                         Offer::None => {}
                     }
                 }
@@ -453,7 +482,8 @@ mod tests {
     }
 
     /// `the_answer_sets_the_dauntless_re_roll` (blind_rage_behaviour.rs): the stray answer
-    /// records the re-roll; a re-roll from that source is not held.
+    /// records the re-roll; a re-roll from that source is not held: (m37 r8) the "yes" that would
+    /// roll again with it is turned away at the command, before it records anything.
     #[test]
     fn a_blind_rage_answer_records_the_re_roll() {
         let use_skill = |used: bool| Action::new(act::USE_SKILL, used as i16, SkillId::BlindRage as i16);
@@ -462,8 +492,9 @@ mod tests {
         assert_eq!(answer(&mut c, &mut e, use_skill(false)).0, Flow::Next);
         assert_eq!(e.p[STATE], RE_ROLLED);
         let mut e = fresh();
+        let before = e.p[STATE];
         assert_eq!(answer(&mut c, &mut e, use_skill(true)).0, Flow::Unported);
-        assert_eq!(e.p[STATE], RE_ROLLED | SRC_BLIND_RAGE);
+        assert_eq!(e.p[STATE], before);
         assert_eq!(c.dice.main_calls(), 0);
     }
 }

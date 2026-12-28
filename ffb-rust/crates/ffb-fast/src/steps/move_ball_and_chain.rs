@@ -135,7 +135,11 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::GotoLabelOnEnd => e.p[GOTO_ON_END] = p.v as i16,
         ParamKey::GotoLabelOnFallDown => e.p[GOTO_ON_FALL_DOWN] = p.v as i16,
         // A setting (a string) cannot be held; "none" needs no word.
-        ParamKey::BallAndChainRrSetting if p.v != NONE as i32 => return Recv::Unknown,
+        ParamKey::BallAndChainRrSetting if p.v != NONE as i32 => {
+            // (m37 r8, class a) The fast core publishes the setting "none" only (init_moving).
+            debug_assert!(false, "MoveBallAndChain: a re-roll setting other than none");
+            return Recv::Unknown;
+        }
         _ => {}
     }
     Recv::Pass
@@ -311,7 +315,7 @@ mod tests {
         assert_eq!(Coord::unpack(e.p[COORDINATE_TO]), Coord::new(6, 5));
         assert_eq!(Coord::unpack(e.p[ORIGINAL_COORDINATE_TO]), Coord::new(6, 5));
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::BallAndChainRrSetting, v: NONE as i32 }), Recv::Pass);
-        assert_eq!(set_param(&mut e, &Param { key: ParamKey::BallAndChainRrSetting, v: 2 }), Recv::Unknown);
+        crate::entry::assert_impossible(Recv::Unknown, || set_param(&mut e, &Param { key: ParamKey::BallAndChainRrSetting, v: 2 }));
         let before = e;
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::EndTurn, v: 1 }), Recv::Pass);
         assert_eq!(e, before);

@@ -195,9 +195,9 @@ fn triggered<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, slot: Slot, ball
         && ctx.pos.g.fan_interaction[!crate::board::is_home_slot(acting) as usize];
     let attacker = if for_spp { acting } else { NO_SLOT };
     let Some(injury) = handle_trap_door(ctx, attacker, slot) else {
-        // (m37 round 6, class c) `handle_trap_door` is the crowd push's: it refuses only the
-        // Ball & Chain player's bb2016 card properties and Dwarfen Grit, refused at entry.
-        debug_assert!(false, "Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)");
+        // handle_trap_door is handle_crowd_push: None only for a defender property no bb2025
+        // player has (injury::unfielded_props, the bb2016 cards).
+        debug_assert!(false, "TrapDoor: a bb2016 card property is refused at entry (entry::class_c)");
         return Flow::Unported;
     };
     let pos = &mut ctx.pos;

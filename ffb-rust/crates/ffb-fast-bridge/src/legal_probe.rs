@@ -606,7 +606,7 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
                     }
                     Trial::Unported => {
                         st.sound_unported += 1;
-                        sample(&mut st, format!("unported listed {}", describe(&a)));
+                        sample(&mut st, format!("unported listed {} CHANGES {}", describe(&a), trial_changes(m, ctx, a)));
                     }
                 }
             }

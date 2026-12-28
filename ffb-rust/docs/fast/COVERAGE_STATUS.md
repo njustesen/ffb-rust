@@ -406,6 +406,154 @@ Plan for the rest of m37:
   debug self-play k1_scope 200 and f1_matchups18 720, 0 differences; debug live m37s_r5 160 and
   m37s_blockgate 240, 0 differences, 0 OUTs, 0 panics (the one known Juggernaut agent-loop STOP).
 
+### Lane S, round 7 (the Hail Mary listing, the oracle on every set, EARLY_STOP_ALL)
+
+- **The forced2 oracle finding** (64 InitSelecting decisions, 608 listed codes the oracle found
+  unported): all were ACTIVATE_WITH_TARGET HailMaryPass composites of a ball carrier without the
+  Hail Mary Pass skill (forced2 player 44: Pass, Sure Hands, Strong Passing Game ...). The direct
+  list put the Hail Mary composites for any carrier; the trial halts at `hail_mary_pass::run`'s
+  Strong Passing Game refusal. The client never offers the action there
+  (`LogicModule.isHailMaryPassActionAvailable`: `canPassToAnySquare` and no blizzard), so the
+  list now refuses it at the root (`legal.rs` `hail_mary_offered`, in the direct list, the
+  activation trials and `client_never_sends`), and a thrower with the skill and Strong Passing
+  Game gets his composites by trial (the Strong Passing Game dialog is not ported). Test
+  `the_hail_mary_pass_is_listed_for_a_carrier_with_the_skill_only`. The probe's soundness sample
+  now names the halt (`legal_probe.rs`, `CHANGES`).
+- **The dump-off pass lists no end** (found by the debug self-play gate, f1_matchups18
+  black_orc v dark_elf seed 61549: the list offered END_TURN at StepInitPassing in the DumpOff
+  turn mode, the engine took it, ended the blocker's turn and left his block without an acting
+  player, where BlockRoll / EndBlocking assert one): the defending coach answers the dump-off
+  with a square only (the engine's mixed StepInitPassing surfaces the DumpOffTarget prompt, never
+  the attacker's END_TURN), so `legal.rs` `dump_off_wait` drops both ends there. Test
+  `the_dump_off_pass_lists_no_end`.
+- **The oracle on every cached set** (`--diff --legal-oracle --cache D:/ffb_fast/cache2
+  --cache-only --agent both`, each set with its manifest flags), checks / equal / missing /
+  extra (refused, unported, accepted), 0 differences and 0 OUTs on every set:
+
+  | set | games | oracle checks | equal | missing | extra |
+  |---|---|---|---|---|---|
+  | forced2 | 760 | 532,631 | 532,631 | 0 | 0 / 0 / 0 (was 608 extra unported) |
+  | forced3 | 460 | 327,768 | 327,768 | 0 | 0 / 0 / 0 |
+  | options2 | 280 | 227,591 | 227,591 | 0 | 0 / 0 / 0 |
+  | inducement | 200 | 148,700 | 148,700 | 0 | 0 / 0 / 0 |
+  | inducement_same | 20 | 14,137 | 14,137 | 0 | 0 / 0 / 0 |
+  | bias | 492 | 339,896 | 339,896 | 0 | 0 / 0 / 0 |
+  | forced | 720 | 496,163 | 496,163 | 0 | 0 / 0 / 0 |
+  | options | 1000 | 762,278 | 762,278 | 0 | 0 / 0 / 0 |
+  | skill_dir | 862 | 655,160 | 655,160 | 0 | 0 / 0 / 0 |
+  | star | 6560 | not finished: every game reconverted, about 1 h 40 (stopped at 1,565 games, 0 differences, 0 panics in games.tsv) |
+  | full | 13612 | not finished: about two hours with every game reconverted (stopped at 246 games) |
+
+  Every set but forced2 / forced3 / skill_dir had recordings of an older conversion: the run
+  reconverted them (`reconverted` = games, `recorded=0`) and wrote the reconverted recordings
+  back into cache2 (the cache's own keep-on-reconvert rule; about 190 MB over the sets above).
+- **Own (b) sites to class a, with proof** (debug assertions):
+  `move_dodge::stalling_roll_at_end_of_turn` is total (its only refusal is a Squig Rage carrier,
+  refused at entry; the kick-off return branch of `is_considered_stalling` needs a KickoffReturn
+  turn and the helper answers false outside a regular turn), which closes MoveDodge's stalling
+  arm, Jump's `free_optional` and CatchScatterThrowIn's `may_use_skill_re_roll_automatically`;
+  Jump's `free_skills` (test `the_free_jump_skills_are_of_regular_usage`) and `selected_bits`;
+  BlockRoll's `wait_half` (`skill_half` always answers); Pushback's crowd branch (the waiting
+  player and the chain squares come with `hooks`' Crowd; `pop_pushes` refuses nothing, as
+  `update_move_squares` does not); the Apothecary's poisoned flags (bb2025 never sets them: the
+  engine's bb2025 StepDropFallingPlayers keeps `defender_poisoned` false, it comes from Piling
+  On's Weeping Dagger, no bb2025 skill). Family counts (blocking sites): move 18 (was 23),
+  block 18 (was 21).
+- **Left (b), not ported this round**: Jump's Diving Tackle on a leap (the opposing coach's
+  player choice, `check_diving_tackle_1121`), Swift as the Breeze's rescue option, two free
+  modifier skills, the single-die skill's jump re-roll offer; the failed Regeneration offer with
+  two single-die skills and the Getting Even / raise tails; the diving catch; Pushback's
+  `hooks` refusals; PickUp's Secure the Ball rescue for a picker who is not the acting player
+  (reachable after a Zoat's Trickster trigger), PickUp 173 and the drop_falling_players 253 / 296
+  injuries (injury.rs and reroll.rs lanes); EndBlocking's third knocked-down player in team slot
+  20 or up (the payload).
+- **Early stop: `EARLY_STOP_ALL`** (generated into `legal/early_stop.rs` with
+  `BLOCKING_POST_DIE_SITES`): a trial stops at its first die when the whole table holds no
+  blocking post-die site; `Scratch::early` stays off, the debug / oracle full-trial assertion
+  stays. Test `a_trial_stops_at_its_first_die_only_when_the_table_is_settled` (the settled case
+  forced in the test). Blocking post-die sites left: 305 (312 before this round's proofs), per
+  file in `UNPORTED_SITES.md` "Blocking post-die sites" and `unported_sites.py --blocking`: the
+  most are multi_block 46, pass_steps 33, prayer 12, init_selecting 10, special_effect 10,
+  punt_steps 9, kickoff 8, end_turn 7, bomb_steps 6, raiding_party 6, jump 5.
+- Speed: lineman self-play legal_hot_ns TOTAL 7,836 / 7,768 against the round-6 build's 7,879 /
+  7,757 (alternating pairs, shared machine): no cost.
+- Gate: lib 1549 green; the four fast crates green (bridge 110 + 7 ignored); oracle runs above
+  (cache-only skill_dir / forced2 / forced3 0 differences, 100 % hits); verify-fastpath 0
+  mismatches; debug self-play k1_scope 200 and f1_matchups18 720, 0 differences (f1 had the
+  dump-off panic before its fix); debug live m37s_r5 160 and m37s_blockgate 240, 0 differences,
+  0 OUTs, 0 panics (the one known Juggernaut agent-loop STOP).
+
+### Lane S, round 8 (the lane-T merge, the multiple block classified, Indomitable's dialog)
+
+- **Merge of origin/fast-core-legal (74b38ed6c)**: the generated `UNPORTED_SITES.md` and
+  `legal/early_stop.rs` regenerated over the conflict. The caller hunks lane T left: TrapDoor's
+  `handle_trap_door` and Pushback's crowd push (`handle_crowd_push`, whose only refusal is a
+  bb2016 card property, `injury::unfielded_props`) and DropFallingPlayers' two sabotage injuries
+  (`handle_sabotaged`: Dwarfen Grit or a card property) are asserted class c, refused at entry.
+  The early-stop tests no longer depend on the generated set: `legal::in_early_set` reads a
+  tiny set the tests give it (`EARLY_TEST_SET`, test builds only), so receive_choice can join
+  the set.
+- **The unclassified post-die sites of my files** (multi_block 46, dauntless 2, stand_up 2,
+  block_ball_and_chain 1, move_ball_and_chain 1, pile_driver 1):
+  - class a, debug-asserted: every parameter receiver of the multiple block (the pair comes
+    once, as the init parameter of `seqs::multi_block`, from the listed MULTI_BLOCK command;
+    InitSelecting's publication is consumed by EndSelecting; the slots come from the two hooks
+    and StepDoubleStrength; `BLOCK_KEY_SET` from the fork), the hook's pair arithmetic, the
+    re-roll availabilities (total since m37), the acting player and the board's state word of
+    StepBlockRollMultiple, StepApothecaryMultiple's result reads (no gap among the first n
+    results), its Getting Even look-up and the question's attacker; Dauntless' team re-roll use
+    (`use_team_held`) and its offer; StandUp's acting player and its re-roll helpers; the
+    parameters of BlockBallAndChain (OLD_DEFENDER_STATE), MoveBallAndChain (the setting "none"
+    only) and PileDriver (SKIP_PILE_DRIVER only);
+  - Dauntless with Blind Rage as the recorded source: only the stray "yes" to the Blind Rage
+    dialog makes it; that answer is now turned away at the command (class d) when the roll would
+    run again, so `execute` never meets it (class a there);
+  - class c, debug-asserted: StepApothecaryMultiple's `injury::apply` (Two for One), the
+    multiple block's Hatred and Getting Even with a keyword that is not held (`keyword::UNHELD`,
+    refused at entry);
+  - **ported**: StepDoubleStrength's Indomitable skill-use dialog for one Dauntless success
+    (the step waits; any USE_SKILL naming Indomitable marks the skill and publishes
+    DOUBLE_TARGET_STRENGTH_FOR_PLAYER, as the engine does without reading the flag; another
+    command goes on without it); the list offers both answers. Test
+    `the_indomitable_dialog_doubles_the_one_target`;
+  - left (b), rows in `unported_classes.tsv`: a Dauntless minimum below 1 (the 3-bit minimum),
+    the INDOMITABLE player choice for two successes (the command is not mapped), a fourth injury
+    result (the payload holds three), a shared single-Apothecary result, the failed
+    Regeneration offer, Bretonnian Pastries, one player with two Getting Even results, two
+    Getting Even pushes, the raise tails (table, slot, position choice).
+- **Own (b)**: CatchScatterThrowIn's spiked ball (already asserted, its row now c) and PickUp's
+  recorded-source use (class a: the re-roll helpers are total, and a picker who is not the
+  acting player waits with the team source only). Not ported (each studied): Jump's Diving
+  Tackle on a leap, Swift as the Breeze, two free modifier skills and the single-die offer;
+  the Apothecary's failed Regeneration offer and tails; the diving catch; Pushback's `hooks`;
+  PickUp's Secure the Ball rescue for a picker who is not the acting player (the engine asks
+  `ask_for_reroll_if_available_request` for him, ignoring Sure Hands under the server switch:
+  a reroll.rs offer the lane does not have); InitSelecting's BLITZ_MOVE continuation and the
+  pinned Confusion player; EndTurn's six (Baleful Hex removal, the unzap table, bribes, Star of
+  the Show). EndBlocking's third knocked-down player in team slot 20 or up stays (b): no hard
+  team size bounds it (16 rostered players, two stars, two to four Riotous Rookies bought in
+  game and raised players can pass slot 20), so neither an entry gate nor class a holds.
+- Blocking post-die sites after the merge: 139 (with lane T's hunks), 92 after this round
+  (`unported_sites.py --blocking`): multi_block 11, init_selecting 6, end_turn 6, jump 5,
+  prayer 5, drop_falling_players 4, special_effect 4, apothecary 3, pass_steps 3,
+  projectile_vomit 3, two each in block_chainsaw, catch_scatter_throw_in, end_feeding,
+  end_game, foul_chainsaw, select_blitz_target_end, treacherous, wisdom_of_the_white_dwarf,
+  and one in 26 files.
+- Gate: lib 1551 green; the four fast crates green (bridge 110 + 7 ignored); oracle star 6560
+  (4,982,098 checks, all equal, 0 missing / extra, 0 differences, 0 OUTs; round-7 exe) and
+  forced 720 (496,163 checks, all equal; BlockRollMultiple 32 and DauntlessMultiple 1 decisions
+  checked) on cache2, cache-only; verify-fastpath 0 mismatches; debug self-play k1_scope 200,
+  0 differences; debug live m37s_r5 160 and m37s_blockgate 240, 0 differences, 0 OUTs, 0 panics
+  (the known Juggernaut agent-loop STOP). **Red, not mine to fix**: debug self-play
+  f1_matchups18 has 6 panics, all goblin v snotling (seeds 61081, 61083, 61088, 61095, 61098,
+  61119), at lane T's new debug assertion in `injury::drop_player` ("Ball and Chain on a player
+  who can be thrown is refused at entry"): the goblin Fanatic, who cannot be thrown, is dropped in
+  the mode THROWN_PLAYER. Before the merge that arm returned Unported without asserting (the
+  round-7 debug exe plays seed 61081 to its end). Repro: `m37s_r8a_debug.exe --diff
+  --legal-engine-selfplay --no-cache --agent random --matchups
+  D:/ffb_fast/runs_start/matchups/m37s_r8_bc.txt --threads 1`. The debug build's cache key
+  differs from the fast profile's, so every cached oracle run uses the fast-profile exe.
+
 ## 12-27 The certification build (m36)
 
 The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit

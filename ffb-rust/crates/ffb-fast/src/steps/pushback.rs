@@ -688,20 +688,38 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         Outcome::Crowd => {
             // The pushed player goes into the crowd; then the pushes of the stack are made.
             let restore = |ctx: &mut Ctx<D>, e: &mut Entry| {
+                // Its three callers below: two class a, one a bb2016 card property refused at
+                // entry (entry::class_c); each is debug-asserted there.
+                debug_assert!(false, "Pushback: a crowd push refused at entry or impossible");
                 *e = before;
                 if let Some(s) = old_state {
                     ctx.pos.board.set_state(defender, s);
                 }
                 Flow::Unported
             };
-            let Some((x, square)) = pushed_now else { return restore(ctx, e) };
-            let Some((pushes, k)) = chain_pushes(&ctx.pos, e.p[CHAIN]) else { return restore(ctx, e) };
+            // (m37 r7, class a) `hooks` came to Crowd through `waiting_player` (Some), whose
+            // chain squares all hold a player (each was chosen among three occupied squares and
+            // nobody moved since): both are debug-asserted. (m37 r8, class c) `handle_crowd_push`
+            // refuses only a defender property no bb2025 player has (`injury::unfielded_props`,
+            // the bb2016 cards), refused at entry.
+            let Some((x, square)) = pushed_now else {
+                debug_assert!(false, "Pushback: Crowd without a waiting player");
+                return restore(ctx, e);
+            };
+            let Some((pushes, k)) = chain_pushes(&ctx.pos, e.p[CHAIN]) else {
+                debug_assert!(false, "Pushback: a chain square holds nobody");
+                return restore(ctx, e);
+            };
             if !crowd_push(ctx, e, fx, x, square) {
+                debug_assert!(false, "Pushback: a bb2016 card property at a crowd push is refused at entry (entry::class_c)");
                 return restore(ctx, e);
             }
             e.p[CHAIN] = 0;
             e.phase &= !PH_OPEN;
+            // (m37 r7, class a) `update_move_squares` refuses nothing, so neither does
+            // `pop_pushes`.
             if !pop_pushes(&mut ctx.pos, fx, &pushes, k, None) {
+                debug_assert!(false, "Pushback: pop_pushes refused");
                 return Flow::Unported;
             }
             Flow::Next

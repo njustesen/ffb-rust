@@ -356,7 +356,11 @@ fn leap<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool) -> Fl
     }
     let start = crate::steps::word_sq(e.p[MOVE_START]);
     let from = if start == Coord::NONE { to } else { start };
-    let Some(fo) = free_optional(pos, e) else { return Flow::Unported };
+    // (m37 r7, class a) `stalling_roll_at_end_of_turn` is total, so is `free_optional`.
+    let Some(fo) = free_optional(pos, e) else {
+        debug_assert!(false, "Jump: free_optional undecided");
+        return Flow::Unported;
+    };
     let ignore = ignoring(e);
     let mut free = [None; 3];
     let mut selected = 0;
@@ -368,16 +372,27 @@ fn leap<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool) -> Fl
         }
         (pos.players[slot as usize].stats[stat::AG] as i32).max(2)
     } else if fo {
+        // (m37 r7, class a) `free_skills` is total: `only_skill_with` always answers, and Pogo,
+        // Very Long Legs and Leap are of REGULAR usage
+        // (`the_free_jump_skills_are_of_regular_usage`).
         free = match free_skills(pos) {
             Some(f) => f,
-            None => return Flow::Unported,
+            None => {
+                debug_assert!(false, "Jump: free_skills undecided");
+                return Flow::Unported;
+            }
         };
         // `find_declared` cancels Prehensile Tail by the skill only when selected
         // (`minimum_with`); several skills that cancel it (no bb2025 player: Pogo alone has the
         // property) are `only_skill_with`'s debug assertion (m37, class a).
+        // (m37 r7, class a) The selected skill is the pending candidate (`command`), one of
+        // `free_skills`, which do not change during the step (the player's skills do not).
         selected = match selected_bits(e, &free) {
             Some(s) => s,
-            None => return Flow::Unported,
+            None => {
+                debug_assert!(false, "Jump: the selected skill is not a free skill");
+                return Flow::Unported;
+            }
         };
         minimum_with(pos, from, to, true, &free, selected)
     } else {
@@ -584,6 +599,15 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// (m37 r7) The proof of `free_skills` being total: the skill with Pogo's property (Pogo),
+    /// Very Long Legs and Leap are of REGULAR usage, never tracked.
+    #[test]
+    fn the_free_jump_skills_are_of_regular_usage() {
+        for s in [SkillId::Pogo, SkillId::VeryLongLegs, SkillId::Leap] {
+            assert!(!reroll::tracked(s), "{s:?}");
+        }
+    }
     use crate::enums::{PlayerAction, StepId, TurnMode};
     use crate::geom::Path;
     use crate::props::PropSet;

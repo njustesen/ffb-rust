@@ -10,6 +10,14 @@
 
 use crate::enums::StepId;
 
+/// (m37 r7) The post-die sites of the whole table a release run of an entered game can reach
+/// (every class but a and c asserted; docs/fast/UNPORTED_SITES.md, "Blocking post-die sites").
+pub const BLOCKING_POST_DIE_SITES: u32 = 69;
+
+/// (m37 r7) No blocking post-die site is left anywhere: a trial that has drawn a die is
+/// accepted whatever runs after it, so `legal::trial` may stop at its first die.
+pub const EARLY_STOP_ALL: bool = BLOCKING_POST_DIE_SITES == 0;
+
 /// Whether `step` is in the early-stop set.
 #[inline]
 pub const fn early_stop(step: StepId) -> bool {
@@ -23,8 +31,10 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::AutoGazeZoat
         | StepId::BalefulHex
         | StepId::BlackInk
+        | StepId::BlockBallAndChain
         | StepId::BlockChoice
         | StepId::BlockDodge
+        | StepId::BlockRoll
         | StepId::BlockStatistics
         | StepId::BloodLust
         | StepId::Bombardier
@@ -35,6 +45,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::Chomp
         | StepId::CoinChoice
         | StepId::ConsumeParameter
+        | StepId::Dauntless
         | StepId::DedicatedFans
         | StepId::DispatchPassing
         | StepId::DivingTackle
@@ -82,10 +93,12 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::MasterChef
         | StepId::MissedPass
         | StepId::Move
+        | StepId::MoveBallAndChain
         | StepId::NextStep
         | StepId::PenaltyShootout
         | StepId::PettyCash
         | StepId::PickMeUp
+        | StepId::PileDriver
         | StepId::PlaceBall
         | StepId::PlaceCarriedPlayer
         | StepId::PlayerLoss
@@ -109,6 +122,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::Shadowing
         | StepId::Spectators
         | StepId::StallingPlayer
+        | StepId::StandUp
         | StepId::SteadyFooting
         | StepId::TakeRoot
         | StepId::Tentacles

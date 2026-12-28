@@ -118,8 +118,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     pos.g.concession_possible = false;
     let slot = pos.acting.slot;
-    // Without an acting player the engine rolls.
+    // Without an acting player the engine rolls. (m37 r8, class a) STANDING_UP is an acting
+    // player's flag, and the step's own re-roll offer is made for the acting player only.
     if slot == NO_SLOT {
+        debug_assert!(false, "StandUp: standing up without an acting player");
         return Flow::Unported;
     }
     let p = &pos.players[slot as usize];
@@ -132,7 +134,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let assisted = p.has_prop(prop::ALLOW_STAND_UP_ASSISTS);
     match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::STAND_UP) {
-        Answered::Unknown => return Flow::Unported,
+        Answered::Unknown => {
+            debug_assert!(false, "StandUp: reroll::answered never answers Unknown since m37");
+            return Flow::Unported;
+        }
         Answered::Failed => return fail(pos, e, fx),
         Answered::ReRoll | Answered::First => {}
     }
@@ -156,7 +161,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return fail(pos, e, fx);
     }
     match reroll::ask(pos, &mut e.p[RR], 0, action::STAND_UP) {
-        Offer::Unknown => Flow::Unported,
+        Offer::Unknown => {
+            debug_assert!(false, "StandUp: reroll::ask never answers Unknown since m37");
+            Flow::Unported
+        }
         Offer::Asked => Flow::Continue,
         Offer::None => fail(pos, e, fx),
     }
@@ -276,7 +284,8 @@ mod tests {
     fn a_roll_without_a_player_is_unported() {
         let mut c = ctx();
         c.pos.acting.set_flag(ap::STANDING_UP, true);
-        assert_eq!(run(&mut c), Flow::Unported);
+        // (m37 r8) Class a: debug-asserted.
+        crate::entry::assert_impossible(Flow::Unported, || run(&mut c));
         assert_eq!(c.dice.calls, 0);
     }
 

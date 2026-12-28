@@ -1058,6 +1058,7 @@ fn command_bare<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut F
         StepId::DropActingPlayer => drop_acting_player::command(ctx, e, a, fx),
         StepId::BlockRollMultiple => block_roll_multiple::command(ctx, e, a, fx),
         StepId::DauntlessMultiple => dauntless_multiple::command(ctx, e, a, fx),
+        StepId::DoubleStrength => double_strength::command(ctx, e, a, fx),
         StepId::FoulAppearanceMultiple => foul_appearance_multiple::command(ctx, e, a, fx),
         StepId::MultipleBlockFork => multiple_block_fork::command(ctx, e, a, fx),
         StepId::ApothecaryMultiple => apothecary_multiple::command(ctx, e, a, fx),

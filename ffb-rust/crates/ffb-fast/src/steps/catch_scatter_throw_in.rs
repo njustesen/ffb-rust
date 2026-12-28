@@ -521,7 +521,11 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
                 return final_failure(ctx, e, catcher, m);
             }
             match may_use_skill_re_roll_automatically(pos, m) {
-                None => return Caught::Unported,
+                // (m37 r7, class a) `stalling_roll_at_end_of_turn` is total.
+                None => {
+                    debug_assert!(false, "Catch: stalling_roll_at_end_of_turn undecided");
+                    return Caught::Unported;
+                }
                 // The step runs the catch again with the skill.
                 Some(true) => return catch_ball(ctx, e, fx, catcher),
                 Some(false) => {}

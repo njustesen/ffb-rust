@@ -384,8 +384,9 @@ fn re_roll_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, offered
 
 /// `StallingExtension::would_end_of_turn_trigger_stalling_roll(game, excluded)`: in a regular
 /// turn up to turn 6 with the stalling check on, a team-mate of `excluded` (of the playing team
-/// for `NO_SLOT`) holds the ball, is active and is considered stalling. `None`: not decided here
-/// (the route search).
+/// for `NO_SLOT`) holds the ball, is active and is considered stalling. Always `Some` since m37
+/// r7: `is_considered_stalling` refuses a kick-off return (never here: the turn is regular) and a
+/// Squig Rage carrier (refused at entry, `entry::class_c`).
 pub(crate) fn stalling_roll_at_end_of_turn(pos: &Position, excluded: Slot) -> Option<bool> {
     const LAST_STALLING_TURN: i16 = 6;
     let turn = &pos.turn[!pos.g.home_playing as usize];
@@ -407,7 +408,11 @@ pub(crate) fn stalling_roll_at_end_of_turn(pos: &Position, excluded: Slot) -> Op
         match is_considered_stalling(pos, mate) {
             Ok(false) => {}
             Ok(true) => return Some(true),
-            Err(_) => return None,
+            Err(_) => {
+                // (m37 r7) Only a Squig Rage carrier: the kick-off return branch needs a
+                // KickoffReturn turn mode, and the turn is regular here.
+                debug_assert!(false, "Squig Rage is refused at entry (entry::class_c)");
+            }
         }
     }
     Some(false)
@@ -528,7 +533,11 @@ fn dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, do_roll: bool) -
                         return dodge(ctx, e, fx, true);
                     }
                     Some(true) => {}
-                    None => return Flow::Unported,
+                    // (m37 r7, class a) `stalling_roll_at_end_of_turn` is total.
+                    None => {
+                        debug_assert!(false, "stalling_roll_at_end_of_turn undecided");
+                        return Flow::Unported;
+                    }
                 }
             }
         }
