@@ -281,6 +281,7 @@ mod tests {
             (ct::ALL_AV_BREAKS, &[1, 2][..], false),
             (ct::NEVER, &[5, 5, 1, 2][..], false),
             (ct::KICKBACK, &[5, 5, 1, 2][..], false),
+            (ct::OTHER, &[5, 5, 1, 2][..], false),
         ] {
             let rolls: &'static [i32] = Box::leak(rolls.to_vec().into_boxed_slice());
             let mut c = ctx(rolls);

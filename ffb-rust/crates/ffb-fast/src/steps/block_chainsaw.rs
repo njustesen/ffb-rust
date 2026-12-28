@@ -29,7 +29,11 @@
 //! ATTACKER_DROPPED on failure (no sequence gives them); an alternate result of an earlier
 //! context still held (its consumer empties it; replaced).
 //!
-//! Unported: an option CHAINSAW_TURNOVER the steps do not name (`chainsaw_turnover::OTHER`); a player with
+//! An option CHAINSAW_TURNOVER the steps do not name (`chainsaw_turnover::OTHER`, m37 round 8)
+//! is none of the three values: no turnover on a successful chainsaw, a kickback ends the turn
+//! only with the armour broken, and no END_TURN without the knock-down.
+//!
+//! Unported: a player with
 //! the property through a temporary property or from several skills (the same for the second
 //! attack's property); an attacker with `grantsSppFromSpecialActionsCas` through a temporary
 //! property (the engine reads his skills for the "for SPP" type, `InjuryTypeChainsawForSpp`,
@@ -105,12 +109,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         e.p[GOTO_ON_SUCCESS],
         e.p[GOTO_ON_FAILURE]
     );
-    // (Class c) An option value the steps do not name; the "for SPP" type through a temporary
-    // property (`UtilCards::has_skill_with_property` reads skills only; no bb2025 source grants
-    // it for a time). Both are gates of `entry::class_c`.
-    let unheld = turnover == chainsaw_turnover::OTHER || ctx.pos.players[slot as usize].temp_props().has(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS);
-    if unheld {
-        debug_assert!(false, "the chainsaw turnover option or a temporary SPP grant, refused at entry (entry::class_c)");
+    // (Class c) The "for SPP" type through a temporary property (`UtilCards::has_skill_with_property`
+    // reads skills only; no bb2025 source grants it for a time): a gate of `entry::class_c`.
+    // (m37 round 8) An option value the steps do not name (`chainsaw_turnover::OTHER`) is held:
+    // the engine compares with "never" / "allAvBreaks" (any case) and "kickback" (exact) only, so
+    // any other value is none of the three.
+    if ctx.pos.players[slot as usize].temp_props().has(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS) {
+        debug_assert!(false, "a temporary SPP grant, refused at entry (entry::class_c)");
         return Flow::Unported;
     }
     let chainsaw = unused_skill_with(&ctx.pos, slot, prop::BLOCKS_LIKE_CHAINSAW);
@@ -512,18 +517,42 @@ mod tests {
         assert!(c.pos.g.modified.iter().all(|w| *w == 0));
     }
 
-    /// The refusals: an unnamed option (no die), refused at entry (`entry::class_c`) and
-    /// asserted here. (m37 r5, class a) Other labels, which no sequence gives, are a debug
-    /// assertion (off in the unit tests): the attack goes on.
+    /// (m37 r5, class a) Other labels, which no sequence gives, are a debug assertion (off in
+    /// the unit tests): the attack goes on.
     #[test]
-    fn the_attacks_not_held_are_unported() {
+    fn other_labels_go_on() {
         let mut c = ctx(true);
         let mut e = step(true);
         set_param(&mut e, &Param { key: ParamKey::GotoLabelOnFailure, v: Label::END_BLOCKING as i32 });
         assert_ne!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Unported);
-        let mut c = ctx(true);
+    }
+
+    /// (m37 round 8) An option value the steps do not name ("kickbackOnly", "always", ...) is
+    /// none of the three (`causes_turn_over_chainsaw`): a broken armour on the defender does not
+    /// end the turn; the kickback ends it only with the armour broken, and without the
+    /// knock-down's END_TURN.
+    #[test]
+    fn an_unnamed_chainsaw_option_is_none_of_the_three() {
+        let mut c = fixed(&[2, 4, 2, 4, 5], 0);
         c.pos.g.chainsaw_turnover = chainsaw_turnover::OTHER;
-        assert!(crate::entry::class_c(&c.pos).is_some());
-        crate::entry::assert_refused_at_entry(Flow::Unported, || start(&mut c, &mut step(true), &mut Box::new(Fx::new())));
+        assert!(crate::entry::class_c(&c.pos).is_none());
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(true), &mut fx), Flow::Next);
+        let d = DropCtx::unpack(published(&fx, ParamKey::DropPlayerContext)).unwrap();
+        assert!(d.injury.armor_broken && !d.end_turn);
+
+        let mut c = fixed(&[1, 2, 2], 0);
+        c.pos.g.chainsaw_turnover = chainsaw_turnover::OTHER;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(true), &mut fx), Flow::Next);
+        let Some(Sfc::Drop(d)) = Sfc::unpack(published(&fx, ParamKey::SteadyFootingContext)) else { panic!("no context") };
+        assert!(!d.injury.armor_broken && !d.end_turn && !d.end_turn_without_knockdown);
+
+        let mut c = fixed(&[1, 4, 3, 3, 4], 0);
+        c.pos.g.chainsaw_turnover = chainsaw_turnover::OTHER;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(true), &mut fx), Flow::Next);
+        let Some(Sfc::Drop(d)) = Sfc::unpack(published(&fx, ParamKey::SteadyFootingContext)) else { panic!("no context") };
+        assert!(d.injury.armor_broken && d.end_turn && !d.end_turn_without_knockdown);
     }
 }

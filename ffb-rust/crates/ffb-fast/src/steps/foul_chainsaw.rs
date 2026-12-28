@@ -22,8 +22,10 @@
 //!
 //! Not carried: the chainsaw roll report, the sound.
 //!
-//! Unported: a label on failure other than APOTHECARY_ATTACKER; an option CHAINSAW_TURNOVER
-//! the steps do not name; an offer `reroll::offer` does not decide; an injury
+//! An option CHAINSAW_TURNOVER the steps do not name (`chainsaw_turnover::OTHER`, m37 round 8)
+//! is none of the three: the armour broken ends the turn, no END_TURN for armour that held.
+//!
+//! Unported: a label on failure other than APOTHECARY_ATTACKER; an offer `reroll::offer` does not decide; an injury
 //! `injury::handle_chainsaw_modified` does not hold; a command other than the two re-roll
 //! answers.
 //!
@@ -67,11 +69,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if !ctx.pos.has_unused_prop(slot, prop::BLOCKS_LIKE_CHAINSAW) || e.p[USING_CHAINSAW] == 0 {
         return Flow::Next;
     }
+    // (m37 round 8) `chainsaw_turnover::OTHER` is held: none of the three values.
     let turnover = ctx.pos.g.chainsaw_turnover;
-    if turnover == chainsaw_turnover::OTHER {
-        debug_assert!(false, "a CHAINSAW_TURNOVER option of another value is refused at entry (entry::class_c)");
-        return Flow::Unported;
-    }
     if Some(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8)) != kind::context_label(kind::CHAINSAW_FOUL_KICKBACK, ApothecaryMode::Attacker) {
         // (a) The foul sequence pushes the step with the kickback's context label.
         debug_assert!(false, "a foul chainsaw step without its failure label");

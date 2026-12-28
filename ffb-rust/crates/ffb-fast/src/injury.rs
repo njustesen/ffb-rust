@@ -209,7 +209,8 @@ pub mod kind {
     /// context goes to DEFENDER_DROPPED) or ATTACKER (the breather's failure, he is the result's
     /// attacker; ATTACKER_DROPPED). Armour that held places the player PRONE. The "for SPP" type
     /// (`InjuryTypeBreatheFireForSpp`, an attacker with `grantsSppFromSpecialActionsCas` in the
-    /// mode DEFENDER) is not made: `handle_breathe_fire` turns it away.
+    /// mode DEFENDER) rolls alike and is held as this kind (m37 round 8), told apart by that
+    /// property alone.
     pub const BREATHE_FIRE: u8 = 11;
     /// `InjuryTypeBombWithModifier` (no attacker); only with the apothecary mode
     /// SPECIAL_EFFECT, as whose fourth code it packs. Armour that held places the player PRONE.
@@ -2642,10 +2643,11 @@ pub fn handle_vomit<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, m
 /// fire's injury modifiers (`isVomitLike`: no skill modifier of the attacker; Stunty and Thick
 /// Skull as [`injury_roll`] applies them).
 ///
-/// `None`, no die drawn: the mode DEFENDER with an attacker who has
-/// `grantsSppFromSpecialActionsCas` (the engine names `InjuryTypeBreatheFireForSpp`, which the
-/// fast core does not make), an attacker with an injury modification skill (the alternate
-/// context); after a rolled, broken armour, the defender's unused Dwarfen Grit (not fielded in
+/// The mode DEFENDER with an attacker who has `grantsSppFromSpecialActionsCas` is the engine's
+/// `InjuryTypeBreatheFireForSpp`, which rolls alike (m37 round 8: held as this kind).
+///
+/// `None`, no die drawn: a defender property [`ball_and_chain_props`] does not hold; after a
+/// rolled, broken armour, the defender's unused Dwarfen Grit (not fielded in
 /// bb2025); and as [`handle_fall`] for the outcome. (A niggling injury: as
 /// [`handle_crowd_push`].)
 ///
@@ -2655,12 +2657,12 @@ pub fn handle_vomit<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, m
 /// `convertStunToKO` and the apothecary as [`handle_fall`].
 pub fn handle_breathe_fire<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, mode: ApothecaryMode) -> Option<Injury> {
     debug_assert!((attacker as usize) < SLOTS && (defender as usize) < SLOTS, "a fire without its players");
-    let a = &ctx.pos.players[attacker as usize];
     // (No modification but Dwarfen Grit lists "BreatheFire": the attacker brings none.)
     let (ball_and_chain, convert_stun) = ball_and_chain_props(&ctx.pos.players[defender as usize])?;
-    if matches!(mode, ApothecaryMode::Defender) && a.has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS) {
-        return None;
-    }
+    // (m37 round 8) The "for SPP" type (`InjuryTypeBreatheFireForSpp`, an attacker with
+    // `grantsSppFromSpecialActionsCas` in the mode DEFENDER) rolls as the plain one: the same
+    // armour and injury rolls, modifiers and PRONE on held armour; only `is_worth_spps` (not
+    // held) differs. It is held as the plain kind, as the chainsaw's is.
     let hit = Injury { defender, mode, attacker, kind: kind::BREATHE_FIRE, ..Injury::FALL };
     if !ball_and_chain {
         if !armour_roll(ctx, defender, 0) {
@@ -4001,7 +4003,7 @@ mod tests {
     /// `InjuryTypeBreatheFire` (`armor_save_results_in_prone`, `armor_break_results_in_injury_roll`,
     /// `pre_broken_armour_is_not_rerolled` as a Ball and Chain defender that is not held): armour
     /// that holds places the player prone, broken armour rolls the injury; the "for SPP" type
-    /// is not held (no die).
+    /// rolls alike.
     #[test]
     fn the_breathe_fire_injury() {
         const A: Slot = 40;
@@ -4030,7 +4032,11 @@ mod tests {
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::ViolentInnovator);
         c.pos.players[A as usize].set_skills(skills);
-        assert_eq!(handle_breathe_fire(&mut c, A, P, ApothecaryMode::Defender), None);
+        // (m37 round 8) `InjuryTypeBreatheFireForSpp` rolls as the plain type
+        // (`armor_break_results_in_injury_roll`): held as the plain kind.
+        let i = handle_breathe_fire(&mut c, A, P, ApothecaryMode::Defender).unwrap();
+        assert_eq!((i.base, i.armor_broken, i.attacker, i.kind), (KNOCKED_OUT, true, A, kind::BREATHE_FIRE));
+        assert_eq!(c.dice.main_calls(), 4);
         // His own failure is the plain type.
         let mut c = ctx(&[3, 4], 8);
         c.pos.players[P as usize].set_skills(skills);

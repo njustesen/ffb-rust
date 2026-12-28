@@ -187,8 +187,10 @@ fn is_gaze_attempted(pos: &Position) -> bool {
 }
 
 /// The eligible squares (module comment) as move squares, in the order of `Coord::neighbours`,
-/// and their number; `None` when the acting player has no square.
-fn eligible(pos: &Position, out: &mut [MoveSq; 8]) -> Option<usize> {
+/// and their number; `None` when the acting player has no square. (m37 round 8: crate-visible
+/// for the legal list, whose square dialog should offer only these: a square outside them runs
+/// the used branch again, which flips the playing team and leaves the turn mode TRICKSTER.)
+pub(crate) fn eligible(pos: &Position, out: &mut [MoveSq; 8]) -> Option<usize> {
     let slot = pos.acting.slot;
     let at = if slot == NO_SLOT { Coord::NONE } else { pos.board.coord(slot) };
     if !at.is_some() {
@@ -204,7 +206,7 @@ fn eligible(pos: &Position, out: &mut [MoveSq; 8]) -> Option<usize> {
     Some(n)
 }
 
-const NO_SQ: MoveSq = MoveSq { c: Coord::NONE, dodge: 0, gfi: 0 };
+pub(crate) const NO_SQ: MoveSq = MoveSq { c: Coord::NONE, dodge: 0, gfi: 0 };
 
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {

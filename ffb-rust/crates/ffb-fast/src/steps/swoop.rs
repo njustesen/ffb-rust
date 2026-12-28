@@ -26,7 +26,7 @@
 use crate::acting::change_acting_player;
 use crate::board::{is_home_slot, Slot, NO_SLOT};
 use crate::dice::{Dice, RollKind};
-use crate::enums::{ParamKey, PlayerAction, SkillId, TurnMode};
+use crate::enums::{ParamKey, PlayerAction, SkillId};
 use crate::geom::{Coord, Dir};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::{prop, skill_props, Prop};
@@ -136,10 +136,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 /// with him, and the step publishes him again; then the swoop squares (the four squares next to
 /// him on the pitch) and USING_SWOOP true, and the step waits for the coach's square.
 ///
+/// A kick-off Blitz turn mode changes nothing (m37 round 8: bb2025 records no BlitzTurnState for
+/// the engine's `change_acting_player`).
+///
 /// `Unported`: no pass square on a throw scatter (the engine publishes without moving him); a
-/// kick-off Blitz turn mode (the engine's blitz turn state, which the fast core does not hold,
-/// changes its acting player too); a square already chosen (only an unrelated command reaches it
-/// in the engine).
+/// square already chosen (only an unrelated command reaches it in the engine).
 fn take_off<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let thrown = (e.p[THROWN] - 1) as Slot;
     // (a): the take-off runs once, from the skill answer; the chosen square comes after it,
@@ -148,7 +149,10 @@ fn take_off<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
     if e.p[FLAGS] & F_THROW_SCATTER != 0 {
         let pass = pos.g.pass_coordinate;
-        if pass.is_none() || matches!(pos.g.turn_mode, TurnMode::Blitz | TurnMode::BombHomeBlitz | TurnMode::BombAwayBlitz) {
+        // (m37 round 8) The kick-off Blitz turn mode is held: the engine's
+        // `blitz_turn_state.change_acting_player()` runs only with a BlitzTurnState, which no
+        // bb2025 step sets (bb2025 `StepBlitzTurn` records none), so it changes nothing.
+        if pass.is_none() {
             return Flow::Unported;
         }
         pos.move_squares.clear();
