@@ -173,10 +173,18 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
             if k == 1 {
                 // (m37 round 10) The count made from the player as he is, where his categories
                 // are known: exact with temporary skills and for a mercenary hired with an
-                // extra skill. (Not with an overlay entry of his: a skill the table does not
-                // hold.)
-                let overlay = ctx.pos.g.overlay.entries().iter().any(|x| x.slot == picked[0]);
-                let live = if overlay { None } else { crate::players::trainable_count(&ctx.pos.players, picked[0]) };
+                // extra skill, and (m37 r14) for a frog.
+                // (m37 r14) The overlay's entries: the Dodgy Snack changes stats only, a gained
+                // Hatred is the skill Hatred (counted with it); the Baleful Hex grants the
+                // property `hasToMissTurn` only, which neither `can_be_assigned_to` nor any
+                // skill's conflicting properties read (not counted).
+                let mut hatred = None;
+                for x in ctx.pos.g.overlay.entries().iter().filter(|x| x.slot == picked[0]) {
+                    if x.kind == crate::state::ov::HATRED {
+                        hatred = Some(SkillId::Hatred);
+                    }
+                }
+                let live = crate::players::trainable_count_with(&ctx.pos.players, picked[0], hatred);
                 if let Some(n) = live {
                     if n != 0 {
                         e.p[FIRST_RUN] = 0;
@@ -191,7 +199,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
                     }
                     // The count is exact for a player with nothing temporary (`Raise::zap_plain`:
                     // no prayer or other enhancement changed him since the count was made).
-                    let plain = ctx.pos.players.raise().zap_plain >> picked[0] & 1 != 0;
+                    // (m37 r14: a frog's bit says his code is known, so the code must be 0.)
+                    let r = ctx.pos.players.raise();
+                    let plain = r.zap_plain >> picked[0] & 1 != 0 && r.temps[picked[0] as usize] == 0 && !r.zap_slot.contains(&picked[0]);
                     if n >= TRAINABLE_SURE || (plain && n != 0) {
                         // The skill dialog for the drawn player; the step keeps him.
                         e.p[FIRST_RUN] = 0;
@@ -258,17 +268,46 @@ fn second_run(pos: &mut Position, e: &mut Entry) -> Flow {
     if e.p[SKILL] != 0 {
         if e.p[ROLL] == roll::INTENSIVE_TRAINING && held(pos) {
             let skill = SkillId::from_u8((e.p[SKILL] - 1) as u8);
-            let mut t = *pos.players;
-            let raise = pos.players.raise().with_temp(player as Slot, (skill as u16 + 1) << temp::TRAINED_SHIFT);
-            // (m37 round 11) The jump order of a Leap learned next to Very Long Legs is read
-            // from the recorded trained skill; a player whose temporaries are not known keeps
-            // the step unported.
-            let order_unknown = skill == SkillId::Leap
-                && t[player as usize].has_skill(SkillId::VeryLongLegs)
-                && !raise.temps_known(player as Slot);
-            if order_unknown || !learn(&mut t[player as usize], skill) || !remake(pos, &t, &raise) {
+            // (m37 r14) A learner who holds the Wisdom grant learns in the table without it, and
+            // the grant is taken again in the new table (`Players::keep_wisdom`), as the zap does.
+            let mut from = pos.players;
+            let regrant = match from.wisdom() {
+                Some(w) if w.slot == player as Slot => {
+                    if !from.unwisdom() {
+                        debug_assert!(false, "a Wisdom table that does not know the table without the grant");
+                        return Flow::Unported;
+                    }
+                    Some(w)
+                }
+                _ => None,
+            };
+            let mut t = *from;
+            // (m37 r14) The learned skill is a temporary one, listed last: a free jump skill's
+            // place is held in `Raise::jump` (`Raise::with_learned`), so a Leap learned next to
+            // Very Long Legs stands after it, as the engine lists them.
+            let raise = from
+                .raise()
+                .with_temp(player as Slot, (skill as u16 + 1) << temp::TRAINED_SHIFT)
+                .with_learned(player as Slot, &t[player as usize], skill);
+            if !learn(&mut t[player as usize], skill) {
+                // (a) The dialog offers only skills the player does not have
+                // (`eligible_skills`), and the agents answer from its list.
+                debug_assert!(false, "Intensive Training: a skill the player has");
                 return Flow::Unported;
             }
+            let Some(mut players) = from.remade(&t, &raise) else {
+                // (a) A tracked skill enhancement lasts for an activation; no player acts during
+                // the prayers (pre-game and kick-off).
+                debug_assert!(false, "Intensive Training: a table that cannot be remade");
+                return Flow::Unported;
+            };
+            if let Some(w) = regrant {
+                if !players.keep_wisdom(w) {
+                    debug_assert!(false, "a learner who cannot keep the Wisdom grant");
+                    return Flow::Unported;
+                }
+            }
+            pos.players = players;
         } else if e.p[ROLL] == roll::INTENSIVE_TRAINING && player >= 0 {
             // (a) The Intensive Training player is the step's own draw (no command sets it).
             debug_assert!(false, "an Intensive Training player off his team");
@@ -839,14 +878,11 @@ mod tests {
             c.pos.players.set_raise(r);
             let held = e;
             let flow = command(&mut c, &mut e, &Action::new(act::SELECT_SKILL, SkillId::Leap as i16, 0), &mut Fx::new());
-            if known {
-                assert_eq!(flow, Flow::Next);
-                assert!(c.pos.players[s].has_skill(SkillId::Leap));
-                assert_eq!(c.pos.players.skill_before(s as Slot, SkillId::VeryLongLegs, SkillId::Leap), Some(true));
-            } else {
-                assert_eq!(flow, Flow::Unported);
-                assert_eq!(e, held);
-            }
+            // (m37 r14) Known temporaries or not, the order is held (`Raise::jump`).
+            let _ = (known, held);
+            assert_eq!(flow, Flow::Next);
+            assert!(c.pos.players[s].has_skill(SkillId::Leap));
+            assert_eq!(c.pos.players.skill_before(s as Slot, SkillId::VeryLongLegs, SkillId::Leap), Some(true));
         }
         // (m37 round 10) Animosity, Hatred and Working in Tandem with their "0": Animosity rolls
         // for every catcher (his own value is "all"), the others read nothing new.
@@ -911,12 +947,15 @@ mod tests {
         let mut e = entry(roll::INTENSIVE_TRAINING, true);
         assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
         assert_eq!(e.p[PLAYER], 0);
-        // An overlay entry of his: the stored count (short, something temporary: unported).
-        let mut c = pregame(1);
-        set_trainable(&mut c, 0, 3);
-        cats(&mut c, 0x0A01);
-        assert!(c.pos.g.overlay.add(0, crate::state::ov::SNACK, 0));
-        assert_eq!(run(&mut c, roll::INTENSIVE_TRAINING, true), Flow::Unported);
+        // (m37 r14) A Dodgy Snack or the Baleful Hex of his: the live count (stats, a property
+        // no eligibility reads).
+        for kind in [crate::state::ov::SNACK, crate::state::ov::HEX] {
+            let mut c = pregame(1);
+            set_trainable(&mut c, 0, 3);
+            cats(&mut c, 0x0A01);
+            assert!(c.pos.g.overlay.add(0, kind, 0));
+            assert_eq!(run(&mut c, roll::INTENSIVE_TRAINING, true), Flow::Continue);
+        }
         // Categories not known: the stored count.
         let mut c = pregame(1);
         set_trainable(&mut c, 0, 3);

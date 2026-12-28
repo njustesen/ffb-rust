@@ -276,7 +276,7 @@ impl Fill for TargetSel {
     const FILL: Self = TargetSel::NEW;
 }
 
-fields!(Raise { held, n, missing, slot, cands, hires, zap_plain, zap_slot, zap_orig, temps });
+fields!(Raise { held, n, missing, slot, cands, hires, zap_plain, zap_slot, zap_orig, temps, jump, zap_jump });
 
 fields!(Hires { held, n, kind, key, name, cost, trainable, data, hireable, merc_skill_cost, both, trainable_slots, kind_slots, name_slots, rookies_held, rookie_n, rookie, rookie_trainable, merc_drop, merc_keep, categories_slots, categories, rookie_categories });
 
@@ -954,6 +954,7 @@ mod tests {
             for z in 0..ffb_fast::players::ZAP_HELD {
                 raise.zap_slot[z] = if r.bit() { r.below(SLOTS as u64) as Slot } else { NO_SLOT };
                 raise.zap_orig[z] = random_player(&mut r);
+                raise.zap_jump[z] = r.byte() & 0x3f;
             }
             for s in 0..SLOTS {
                 raise.hires.trainable_slots[s] = r.byte();
@@ -961,6 +962,7 @@ mod tests {
                 raise.hires.kind_slots[s] = r.byte();
                 raise.hires.name_slots[s] = r.next() as u32;
                 raise.temps[s] = r.next() as u16;
+                raise.jump[s] = r.byte() & 0x3f;
             }
             // A random tracked skill enhancement: a slot, a skill and the player without it.
             let grant = r.bit().then(|| {

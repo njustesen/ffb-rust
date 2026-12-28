@@ -1329,7 +1329,16 @@ fn casualty<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> u32 {
     let d16 = ctx.dice.die(16, RollKind::Casualty);
     let _lasting = ctx.dice.d6(RollKind::Casualty);
     // bb2025 RollMechanic :145-147: a ZappedPlayer is BADLY HURT, the dice rolled, no modifier.
-    if is_zapped(&ctx.pos, defender) {
+    // (m37 r13) The engine asks the zap list (`Game::is_zapped_player`: an entry of his id), not
+    // the player's zapped flag: a frog zapped again keeps his second entry after the first
+    // unzap, his own player back and not zapped (zapwisdom s940269). With the entries unknown
+    // (`drive_end_unheld`, the conversion's) the flag stands in.
+    let listed = if ctx.pos.g.drive_end_unheld {
+        is_zapped(&ctx.pos, defender)
+    } else {
+        ctx.pos.players.raise().zap_slot.contains(&defender)
+    };
+    if listed {
         return BADLY_HURT;
     }
     let total = d16 + casualty_modifier(&ctx.pos.players[defender as usize]);
@@ -5074,12 +5083,28 @@ mod tests {
     /// rolled, a zapped player is BADLY HURT whatever they show; another player is not.
     #[test]
     fn a_zapped_players_casualty_is_badly_hurt() {
-        for (zapped, want) in [(true, BADLY_HURT), (false, RIP)] {
+        // (m37 r13) The engine asks the zap list (`Game::is_zapped_player`), not the flag: an
+        // entry without the flag (a frog zapped again, his own player back) is BADLY HURT, the
+        // flag without an entry (the frog for good) is not; with the entries unknown
+        // (`drive_end_unheld`) the flag stands in.
+        for (entry, flag, unheld, want) in [
+            (true, true, false, BADLY_HURT),
+            (true, false, false, BADLY_HURT),
+            (false, true, false, RIP),
+            (false, true, true, BADLY_HURT),
+            (false, false, false, RIP),
+        ] {
             let mut c = ctx(&[16, 6], 8);
-            if zapped {
+            if entry {
+                let orig = c.pos.players[P as usize];
+                let r = c.pos.players.raise().with_zapped(P, orig).unwrap();
+                c.pos.players.set_raise(r);
+            }
+            if flag {
                 c.pos.g.zapped = [1 << P, 0];
             }
-            assert_eq!(casualty_roll(&mut c, P), Some(want));
+            c.pos.g.drive_end_unheld = unheld;
+            assert_eq!(casualty_roll(&mut c, P), Some(want), "entry {entry} flag {flag} unheld {unheld}");
             assert_eq!(c.dice.main_calls(), 2);
         }
     }

@@ -67,7 +67,10 @@ pub struct Raise {
     /// A bit per slot: the player has no temporary skill, temporary property, temporary stat
     /// modifier or enhancement, so his zap (`StepSpecialEffect`'s ZAP, `steps::special_effect::
     /// zapped`) is the frog of the position alone. Derived as `hires` is; [`Players::remade`]
-    /// clears the bit of every slot whose player it changes.
+    /// clears the bit of every slot whose player it changes. (m37 r14) For a frog with a zap
+    /// entry the bit says his temporaries are known, [`Raise::temps`] (his original's, which the
+    /// frog keeps), whatever the code: the zap sets it (`Players::remade_plain`), the conversion
+    /// sets it for a zapped player whose temporaries it reads.
     pub zap_plain: u64,
     /// The zapped players of the table (12-26): per entry the slot ([`NO_SLOT`]: free) and the
     /// player as he was before the zap (the engine's `ZappedPlayer::original_player`), which
@@ -86,6 +89,80 @@ pub struct Raise {
     /// `Game::add_zapped_player` keeps the temporaries) and the unzap puts the player of before
     /// back with them (`restore_original`). Derived as `hires` is.
     pub temps: [u16; SLOTS],
+    /// (m37 r14) Per slot the order of the free jump skills as the engine lists them
+    /// ([`jump`] code; 0: the order [`Players::skill_before`] computes, [`JUMP_ORDER`] with a
+    /// trained skill last). Set by the conversion where the engine's list differs, by the zap
+    /// (the frog's [`jump::FROG`]) and put back by the unzap ([`Raise::zap_jump`]).
+    pub jump: [u8; SLOTS],
+    /// (m37 r14) Per zap entry the [`Raise::jump`] code of the original.
+    pub zap_jump: [u8; ZAP_HELD],
+}
+
+/// (m37 r14) [`Raise::jump`] codes: 2 bits per free jump skill (Pogo, Leap, Very Long Legs in
+/// that field order), 0 absent, else its place in the engine's list + 1.
+pub mod jump {
+    use crate::enums::SkillId;
+    const SKILLS: [SkillId; 3] = [SkillId::Pogo, SkillId::Leap, SkillId::VeryLongLegs];
+
+    /// The field of a skill; `None` for another skill.
+    pub const fn field(k: SkillId) -> Option<u8> {
+        match k {
+            SkillId::Pogo => Some(0),
+            SkillId::Leap => Some(1),
+            SkillId::VeryLongLegs => Some(2),
+            _ => None,
+        }
+    }
+
+    /// The place of `k` in the code (1-based); `None`: absent or another skill.
+    pub const fn place(code: u8, k: SkillId) -> Option<u8> {
+        match field(k) {
+            Some(f) => {
+                let v = code >> (2 * f) & 3;
+                if v == 0 {
+                    None
+                } else {
+                    Some(v)
+                }
+            }
+            None => None,
+        }
+    }
+
+    /// `code` with `k` appended after the skills it holds (unchanged when it holds `k`).
+    pub const fn append(code: u8, k: SkillId) -> u8 {
+        let Some(f) = field(k) else { return code };
+        if code >> (2 * f) & 3 != 0 {
+            return code;
+        }
+        let mut n = 0u8;
+        let mut i = 0;
+        while i < 3 {
+            if code >> (2 * i) & 3 != 0 {
+                n += 1;
+            }
+            i += 1;
+        }
+        code | (n + 1) << (2 * f)
+    }
+
+    /// The code of a skill list in the engine's order (repeats count once).
+    pub fn of_list(list: impl Iterator<Item = SkillId>) -> u8 {
+        let mut code = 0u8;
+        for k in list {
+            code = append(code, k);
+        }
+        code
+    }
+
+    /// The code of [`super::JUMP_ORDER`] for the skills of `code` (the order the rule computes
+    /// without a trained skill).
+    pub fn canonical(code: u8) -> u8 {
+        of_list(SKILLS.iter().copied().filter(|k| place(code, *k).is_some()))
+    }
+
+    /// The frog's (`ZappedPosition`'s skills): Very Long Legs, then Leap.
+    pub const FROG: u8 = append(append(0, SkillId::VeryLongLegs), SkillId::Leap);
 }
 
 /// [`Raise::temps`] codes: a bit per prayer enhancement, and the skill Intensive Training gave
@@ -137,9 +214,8 @@ pub mod temp {
     fn gain(p: &mut PlayerData, k: SkillId, loner: i8) -> bool {
         // (m37 round 10) Animosity, Hatred and Working in Tandem are held with their "0" (as
         // `prayer::learn` gives them); a second instance of one would add a value.
-        if k == SkillId::DirtyPlayer {
-            return false;
-        }
+        // (m37 r14) Dirty Player is held as `prayer::learn` holds it: its value is never read in
+        // bb2025 (a static +1 on armour and on injury), so a trained one is the skill alone.
         let valued = matches!(
             k,
             SkillId::MightyBlow | SkillId::BloodLust | SkillId::Loner | SkillId::Animosity | SkillId::Hatred | SkillId::WorkingInTandem
@@ -326,6 +402,14 @@ pub fn set_trainable_count(f: TrainableCount) {
 /// categories are not known, no count maker, or he has a temporary property (which the
 /// conflicts read and the skill table does not).
 pub fn trainable_count(players: &Players, slot: Slot) -> Option<u8> {
+    trainable_count_with(players, slot, None)
+}
+
+/// (m37 r14) [`trainable_count`] with the skill `extra` added to the player's (a skill the
+/// overlay gives him: the Hatred gained by Getting Even). A frog is counted as he is: the zap
+/// leaves the original's `skill_categories_normal` (`Game::add_zapped_player` changes the
+/// stats, the skills and the keywords only), which `eligible_skills` reads.
+pub fn trainable_count_with(players: &Players, slot: Slot, extra: Option<crate::enums::SkillId>) -> Option<u8> {
     let s = slot as usize;
     if s >= SLOTS {
         return None;
@@ -333,11 +417,14 @@ pub fn trainable_count(players: &Players, slot: Slot) -> Option<u8> {
     let r = players.raise();
     let cats = r.hires.categories_slots[s];
     let p = &players[s];
-    // (A frog has the zapped position's categories, not his own.)
-    if cats == CATEGORIES_UNKNOWN || r.zap_slot.contains(&slot) || *p.temp_props() != crate::props::PropSet::EMPTY {
+    if cats == CATEGORIES_UNKNOWN || *p.temp_props() != crate::props::PropSet::EMPTY {
         return None;
     }
-    Some(TRAINABLE_COUNT.get()?(p.skills(), cats))
+    let mut skills = *p.skills();
+    if let Some(k) = extra {
+        skills.insert(k);
+    }
+    Some(TRAINABLE_COUNT.get()?(&skills, cats))
 }
 
 /// The most rookie positions a team's roster may have for its riotous rookies to be held.
@@ -399,6 +486,8 @@ impl Raise {
         zap_slot: [NO_SLOT; ZAP_HELD],
         zap_orig: [PlayerData::EMPTY; ZAP_HELD],
         temps: [0; SLOTS],
+        jump: [0; SLOTS],
+        zap_jump: [0; ZAP_HELD],
     };
 
     /// The temporaries of the slot's player are known: none ([`Raise::zap_plain`]) or the
@@ -427,6 +516,25 @@ impl Raise {
         r
     }
 
+    /// (m37 r14) `self` with the skill `k` learned by the slot's player `p` (his data before):
+    /// a free jump skill goes after the ones he lists (`Player::all_skill_ids`: a temporary
+    /// skill last). The code is kept only where it differs from the rule's order.
+    pub fn with_learned(&self, slot: Slot, p: &PlayerData, k: crate::enums::SkillId) -> Raise {
+        let mut r = *self;
+        let s = slot as usize;
+        if s >= SLOTS || jump::field(k).is_none() {
+            return r;
+        }
+        let before = if r.jump[s] != 0 {
+            r.jump[s]
+        } else {
+            jump::of_list(JUMP_ORDER.iter().copied().filter(|x| p.has_skill(*x)))
+        };
+        let after = jump::append(before, k);
+        r.jump[s] = if after == jump::canonical(after) { 0 } else { after };
+        r
+    }
+
     /// `self` with `orig` held as the player of `slot` before his zap, in the next free entry
     /// (`Game::add_zapped_player` pushes to the list). A slot held already (a frog zapped again)
     /// takes a second entry with the frog as its original: the unzap puts the entries back in
@@ -437,6 +545,12 @@ impl Raise {
         let mut r = *self;
         r.zap_slot[i] = slot;
         r.zap_orig[i] = orig;
+        // (m37 r14) The original's jump order goes with his entry; the frog lists Very Long
+        // Legs, then Leap.
+        if (slot as usize) < SLOTS {
+            r.zap_jump[i] = r.jump[slot as usize];
+            r.jump[slot as usize] = jump::FROG;
+        }
         Some(r)
     }
 
@@ -459,18 +573,26 @@ impl Raise {
         while i < ZAP_HELD {
             let s = self.zap_slot[i];
             let o = self.zap_orig[i];
+            let j = self.zap_jump[i];
             r.zap_slot[i] = NO_SLOT;
             r.zap_orig[i] = PlayerData::EMPTY;
+            r.zap_jump[i] = 0;
             if (s as usize) < SLOTS {
                 if done >> s & 1 == 0 {
                     done |= 1u64 << s;
                     t[s as usize] = o;
+                    r.jump[s as usize] = j;
                     if r.temps[s as usize] == 0 {
                         r.zap_plain |= 1u64 << s;
+                    } else {
+                        // (m37 r14) The frog's bit (known temporaries) does not stay on the
+                        // player put back: his code says them.
+                        r.zap_plain &= !(1u64 << s);
                     }
                 } else {
                     r.zap_slot[kept] = s;
                     r.zap_orig[kept] = o;
+                    r.zap_jump[kept] = j;
                     kept += 1;
                 }
             }
@@ -501,6 +623,7 @@ impl Raise {
                 // his position with nothing temporary (12-26).
                 r.zap_plain |= 1u64 << s;
                 r.temps[s] = 0;
+                r.jump[s] = 0;
             } else if old[s] != new[s] {
                 r.zap_plain &= !(1u64 << s);
             }
@@ -1138,6 +1261,13 @@ impl Players {
     /// `None`: a grant's player changed or its table without it is not known, no maker, or the
     /// maker could not make it (nothing changed).
     pub fn remade(&self, t: &Table, raise: &Raise) -> Option<Players> {
+        self.remade_plain(t, raise, 0)
+    }
+
+    /// (m37 r14) As [`Players::remade`], with the [`Raise::zap_plain`] bits of `plain` set after
+    /// the changed players' are cleared: a frog's temporaries are his original's
+    /// ([`Raise::temps`], known), so his bit says they are known.
+    pub fn remade_plain(&self, t: &Table, raise: &Raise, plain: u64) -> Option<Players> {
         if let Some(g) = self.0.grant.or(self.0.wisdom) {
             let s = g.slot as usize;
             let base = self.0.base?;
@@ -1146,11 +1276,13 @@ impl Players {
             }
             let mut tb = *t;
             tb[s] = base.t[s];
-            let b = Players(base, None).remade(&tb, raise)?;
+            let b = Players(base, None).remade_plain(&tb, raise, plain)?;
             return b.regranted(self.0.grant, self.0.wisdom, t);
         }
         let f = REMAKE.get()?;
-        f(t, &raise.changed(&self.0.t, t).raised_away(self.0.cell))
+        let mut r = raise.changed(&self.0.t, t).raised_away(self.0.cell);
+        r.zap_plain |= plain;
+        f(t, &r)
     }
 
     /// The players with every held zapped player put back ([`Raise::unzap`]), made by the table
@@ -1275,8 +1407,15 @@ impl Players {
         if !p.has_skill(a) || !p.has_skill(b) {
             return None;
         }
-        let frog = self.raise().zap_slot.contains(&slot);
-        let order: &[crate::enums::SkillId] = if frog { &JUMP_ORDER_FROG } else { &JUMP_ORDER };
+        // (m37 r14) The order held for the slot (`Raise::jump`: the engine's list where it is
+        // not the rule's, the frog's after a zap) comes first.
+        let code = self.raise().jump[s];
+        if code != 0 {
+            let ia = jump::place(code, a)?;
+            let ib = jump::place(code, b)?;
+            return Some(ia < ib);
+        }
+        let order: &[crate::enums::SkillId] = &JUMP_ORDER;
         // (m37 round 11) A skill Intensive Training taught him is a temporary one and comes
         // after the roster's and the extra ones (`Raise::temps`, the trained skill; the
         // conversion records it the same way): a Leap learned next to a mercenary's Very Long
@@ -1459,6 +1598,11 @@ impl Players {
     /// raised team's candidates go ([`Raise::raised_away`]), a grant whose player stays as he is
     /// stays.
     pub fn remade(&self, t: &Table, raise: &Raise) -> Option<Players> {
+        self.remade_plain(t, raise, 0)
+    }
+
+    /// As the shared table's.
+    pub fn remade_plain(&self, t: &Table, raise: &Raise, plain: u64) -> Option<Players> {
         if !raise.valid() {
             return None;
         }
@@ -1469,6 +1613,7 @@ impl Players {
         }
         let mut p = *self;
         p.raise = raise.changed(&self.t, t).raised_away(self.cell);
+        p.raise.zap_plain |= plain;
         p.cell = [0; 2];
         p.t = *t;
         p.grants = None;
@@ -1558,7 +1703,8 @@ mod tests {
         // A trained skill with its default value; one a rule reads the value of: none.
         let d = temp::apply(&p, (SkillId::Loner as u16 + 1) << temp::TRAINED_SHIFT).unwrap();
         assert_eq!(d.loner, 4);
-        assert!(temp::apply(&p, (SkillId::DirtyPlayer as u16 + 1) << temp::TRAINED_SHIFT).is_none());
+        // (m37 r14) A trained Dirty Player: the skill (its value is never read).
+        assert!(temp::apply(&p, (SkillId::DirtyPlayer as u16 + 1) << temp::TRAINED_SHIFT).unwrap().has_skill(SkillId::DirtyPlayer));
         // Bad Habits next to a trained Loner: two values, none.
         assert!(temp::apply(&p, temp::LONER | (SkillId::Loner as u16 + 1) << temp::TRAINED_SHIFT).is_none());
         let mut r = Raise::NONE;

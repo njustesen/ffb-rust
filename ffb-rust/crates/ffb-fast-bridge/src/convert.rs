@@ -61,9 +61,23 @@ impl SlotMap {
                 }
             }
         }
+        // (m37 r14) The raise positions' custom keywords: a raise to a position whose custom
+        // keyword no player carries is held (`raise_of` finds it here).
+        let positions = [true, false].map(|home| raise_positions(game, home));
+        // (m37 r14) And the hire candidates' (`hires_of`: the roster's positions but IRREGULAR):
+        // a star whose custom keyword no player carries is hireable.
+        let rosters = [&game.team_home, &game.team_away].map(|t| ffb_engine::step::game::start::util_inducement_catalog::roster_of(game, t));
+        let hires = rosters.iter().flatten().flat_map(|r| r.positions.iter()).filter(|p| p.player_type != ffb_model::enums::PlayerType::Irregular);
+        for p in positions.iter().flatten().chain(hires) {
+            for k in &p.keywords {
+                if let ffb_model::enums::Keyword::CUSTOM(c) = newest_keyword(k) {
+                    customs.push(c.key().to_string());
+                }
+            }
+        }
         customs.sort();
         customs.dedup();
-        let raise = [true, false].map(|home| raise_positions(game, home).into_iter().map(|p| p.id).collect());
+        let raise = positions.map(|ps| ps.into_iter().map(|p| p.id).collect());
         Ok(SlotMap { ids, teams: [game.team_home.id.clone(), game.team_away.id.clone()], customs, raise })
     }
 
@@ -1113,19 +1127,16 @@ pub fn expanded_move_squares(pos: &Position) -> Vec<MoveSq> {
 /// unzap is then not held, `Scalars::drive_end_unheld`): more than `ZAP_HELD`, an original the
 /// conversion does not hold, or a zapped player whose temporaries the table does not hold
 /// ([`temp_code`]: a tracked skill enhancement, a Wisdom grant, or another than a prayer's).
-pub fn zap_entries(game: &Game, map: &SlotMap) -> Option<([Slot; ffb_fast::players::ZAP_HELD], [PlayerData; ffb_fast::players::ZAP_HELD])> {
+pub fn zap_entries(game: &Game, map: &SlotMap) -> Option<ZapEntries> {
     use ffb_fast::players::ZAP_HELD;
-    let mut slots = [ffb_fast::board::NO_SLOT; ZAP_HELD];
-    let mut data = [PlayerData::EMPTY; ZAP_HELD];
+    let mut e = ZapEntries { slots: [ffb_fast::board::NO_SLOT; ZAP_HELD], data: [PlayerData::EMPTY; ZAP_HELD], jump: [0; ZAP_HELD] };
     if game.zapped_players.len() > ZAP_HELD {
         return None;
     }
     for (i, z) in game.zapped_players.iter().enumerate() {
         let id = &z.original_player.id;
         let live = game.player(id)?;
-        if temp_code(live)?.1 {
-            return None;
-        }
+        let (_, granted) = temp_code(live)?;
         let mut orig = z.original_player.clone();
         orig.temporary_skills = live.temporary_skills.clone();
         orig.temporary_skill_sources = live.temporary_skill_sources.clone();
@@ -1134,10 +1145,48 @@ pub fn zap_entries(game: &Game, map: &SlotMap) -> Option<([Slot; ffb_fast::playe
         orig.temporary_modifiers_map = live.temporary_modifiers_map.clone();
         orig.temporary_properties = live.temporary_properties.clone();
         orig.temporary_properties_map = live.temporary_properties_map.clone();
-        slots[i] = map.slot(id)?;
-        data[i] = split_overlay(&orig, map, false).ok()?.0;
+        // (m37 r14) A frog with a Wisdom grant: the grant is the table's (`Players::keep_wisdom`)
+        // and the turn start takes it from the frog before the unzap, so the original is held
+        // without it. A tracked skill enhancement on a frog is not held (its table has no base
+        // for a zapped slot).
+        if granted {
+            if !live.has_active_enhancement(ffb_fast::players::WISDOM_SOURCE)
+                || GRANTS.iter().any(|s| live.has_active_enhancement(s.category_and_name_for(ffb_model::enums::Rules::Bb2025).1))
+            {
+                return None;
+            }
+            strip_source(&mut orig, ffb_fast::players::WISDOM_SOURCE);
+        }
+        e.slots[i] = map.slot(id)?;
+        e.data[i] = split_overlay(&orig, map, false).ok()?.0;
+        e.jump[i] = jump_code(&orig);
     }
-    Some((slots, data))
+    Some(e)
+}
+
+/// (m37 r14) The zapped players as [`zap_entries`] gives them: per entry the slot, the original
+/// and his `Raise::jump` code.
+pub struct ZapEntries {
+    pub slots: [Slot; ffb_fast::players::ZAP_HELD],
+    pub data: [PlayerData; ffb_fast::players::ZAP_HELD],
+    pub jump: [u8; ffb_fast::players::ZAP_HELD],
+}
+
+/// (m37 r14) The player without the temporaries of `source` (its skills, stat modifiers and
+/// properties, and the client maps' entries).
+fn strip_source(p: &mut ffb_model::model::player::Player, source: &str) {
+    let gone: Vec<ffb_model::enums::SkillId> = p.temporary_skill_sources.iter().filter(|(s, _)| s == source).map(|(_, k)| *k).collect();
+    p.temporary_skill_sources.retain(|(s, _)| s != source);
+    for k in gone {
+        if let Some(i) = p.temporary_skills.iter().position(|sw| sw.skill_id == k) {
+            p.temporary_skills.remove(i);
+        }
+    }
+    p.temporary_stat_mods.retain(|m| m.0 != source);
+    p.temporary_properties.retain(|(s, _)| s != source);
+    p.temporary_skills_map.retain(|(s, _)| s != source);
+    p.temporary_modifiers_map.retain(|(s, _)| s != source);
+    p.temporary_properties_map.retain(|(s, _)| s != source);
 }
 
 /// The engine's prayer enhancement sources (`Prayer::get_name`, bb2025) and their
@@ -1250,9 +1299,10 @@ pub fn raise_of(game: &Game, map: &SlotMap, players: &Table, g: &Scalars) -> Res
     }
     let mut r = Raise::NONE;
     // The zapped players' originals (12-26).
-    if let Some((slots, data)) = zap_entries(game, map) {
-        r.zap_slot = slots;
-        r.zap_orig = data;
+    if let Some(z) = zap_entries(game, map) {
+        r.zap_slot = z.slots;
+        r.zap_orig = z.data;
+        r.zap_jump = z.jump;
     }
     for (t, home) in [(0, true), (1, false)] {
         if !(g.masters_of_undeath[t] || infected) || g.raised[t] {
@@ -1296,19 +1346,23 @@ pub fn raise_of(game: &Game, map: &SlotMap, players: &Table, g: &Scalars) -> Res
             // (`Players::skill_before`): a frog's Very Long Legs before Leap, any other
             // player's Pogo, Leap, Very Long Legs. A team file's extra skills can list them
             // otherwise.
-            if !jump_order_held(p, r.zap_slot.contains(&(s as Slot))) {
-                return Err("a player's free jump skills (Pogo, Leap, Very Long Legs) in an order the fast core does not compute".into());
-            }
+            // (m37 r14) Held for real (`Raise::jump`): the engine's order where it is not the
+            // rule's (a frog's, a team file's, a trained skill's).
+            r.jump[s] = jump_code(p);
             r.hires.trainable_slots[s] = trainable(p);
             r.hires.categories_slots[s] = categories_of(p);
             // `players::Raise::zap_plain`: nothing temporary on the player as the table holds
             // him (the overlay, a tracked skill enhancement and a Wisdom grant apart: the table
             // of the grant shares its root's raise); else `Raise::temps`, his prayers' code.
             match temp_code(p) {
-                // (A zapped player is not plain: the zap made his table, as `Players::remade`
-                // clears the bit.)
-                Some((0, _)) if !r.zap_slot.contains(&(s as Slot)) => r.zap_plain |= 1u64 << s,
-                Some((code, _)) => r.temps[s] = code,
+                Some((code, _)) => {
+                    r.temps[s] = code;
+                    // (m37 r14) A frog with a zap entry carries his original's code, known (his
+                    // bit, as the zap sets it, `Players::remade_plain`), whatever the code.
+                    if code == 0 || r.zap_slot.contains(&(s as Slot)) {
+                        r.zap_plain |= 1u64 << s;
+                    }
+                }
                 None => {}
             }
             let kind = match p.player_type {
@@ -1547,18 +1601,35 @@ fn split_overlay(
     }
     if !even.is_empty() {
         // Each of these enhancements is the skill Hatred with the keyword as its value, and
-        // nothing else; `remove_enhancements` takes one temporary Hatred away for each, which
-        // are these when the player has no other temporary Hatred.
-        let hatreds = p.temporary_skills.iter().filter(|s| s.skill_id == ffb_model::enums::SkillId::Hatred).count();
-        if hatreds != even.len() || p.temporary_skill_sources.iter().filter(|(s, _)| s.starts_with(GETTING_EVEN)).count() != even.len() {
-            return Err("a hatred gained by Getting Even next to another temporary Hatred".into());
+        // nothing else (`add_hatred`). (m37 r14) Stripped by source: the element of the
+        // source's own skill and value goes, so a temporary Hatred of another source (Intensive
+        // Training's) stays as the table holds it (`remove_enhancements` would take the first
+        // temporary Hatred, whichever source gave it).
+        if p.temporary_skill_sources.iter().filter(|(s, _)| s.starts_with(GETTING_EVEN)).count() != even.len() {
+            return Err("a Getting Even enhancement that is not one Hatred".into());
         }
         for source in &even {
             // The fast core gains only keywords of the match's players.
             let Some(k) = map.keyword(&source[GETTING_EVEN.len()..]) else {
                 return Err(format!("a hatred gained by Getting Even of a keyword no player of the match has ({source})"));
             };
-            base.remove_enhancements(source);
+            let own = ffb_model::model::skill_def::SkillWithValue::with_value(ffb_model::enums::SkillId::Hatred, &source[GETTING_EVEN.len()..]);
+            let Some(i) = base.temporary_skills.iter().rposition(|sw| *sw == own) else {
+                return Err(format!("a Getting Even enhancement without its Hatred ({source})"));
+            };
+            // (`begin_enhancement` keys the source in every map, the empty ones too.)
+            let more = base.temporary_stat_mods.iter().any(|m| m.0 == **source)
+                || base.temporary_properties.iter().any(|(s, _)| s == source)
+                || base.temporary_modifiers_map.iter().any(|(s, v)| s == source && !v.is_empty())
+                || base.temporary_properties_map.iter().any(|(s, v)| s == source && !v.is_empty());
+            if more {
+                return Err(format!("a Getting Even enhancement with more than its Hatred ({source})"));
+            }
+            base.temporary_skills.remove(i);
+            base.temporary_skill_sources.retain(|(s, _)| s != source);
+            base.temporary_skills_map.retain(|(s, _)| s != source);
+            base.temporary_modifiers_map.retain(|(s, _)| s != source);
+            base.temporary_properties_map.retain(|(s, _)| s != source);
             over.push((ov::HATRED, k));
         }
     }
@@ -1742,28 +1813,16 @@ pub(crate) fn categories_of(p: &ffb_model::model::player::Player) -> u16 {
     m
 }
 
-/// Whether the player's free jump skills (`Player::all_skill_ids` order) are in the order
-/// `ffb_fast::players::skill_before` computes: `JUMP_ORDER_FROG` for a zapped player (`frog`),
-/// else `JUMP_ORDER`.
-pub(crate) fn jump_order_held(p: &ffb_model::model::player::Player, frog: bool) -> bool {
-    use ffb_fast::players::{JUMP_ORDER, JUMP_ORDER_FROG};
-    let order: &[ffb_fast::enums::SkillId] = if frog { &JUMP_ORDER_FROG } else { &JUMP_ORDER };
-    let mut last = None;
-    for s in p.all_skill_ids() {
-        let f = ffb_fast::enums::SkillId::from_u8(s as u8);
-        if !JUMP_ORDER.contains(&f) {
-            continue;
-        }
-        let Some(rank) = order.iter().position(|k| *k == f) else {
-            // A frog with Pogo: no order is computed for him.
-            return false;
-        };
-        if last.is_some_and(|l| l > rank) {
-            return false;
-        }
-        last = Some(rank);
+/// (m37 r14) `players::Raise::jump` of a player: the code of his free jump skills in the
+/// engine's order (`Player::all_skill_ids`), 0 where that is the order of `JUMP_ORDER`.
+pub(crate) fn jump_code(p: &ffb_model::model::player::Player) -> u8 {
+    use ffb_fast::players::jump;
+    let code = jump::of_list(p.all_skill_ids().into_iter().map(|s| ffb_fast::enums::SkillId::from_u8(s as u8)));
+    if code == jump::canonical(code) {
+        0
+    } else {
+        code
     }
-    true
 }
 
 /// `Hires::trainable_slots`: the length of `IntensiveTrainingHandler::eligible_skills` (bb2025)
@@ -1817,7 +1876,8 @@ pub(crate) fn trainable(p: &ffb_model::model::player::Player) -> u8 {
 /// engine's own `Player::from_position`, in the roster's order. Not held for a team: a roster of
 /// more than `HIRE_CANDIDATES`, a repeated key or name within a kind, a cost that is no whole
 /// thousand. Not hireable (`Hires::hireable`): a candidate with a custom keyword the match does
-/// not have, or one `player_data` refuses.
+/// not hold (`SlotMap::of` adds the candidates' own, m37 r14: only one beyond
+/// `keyword::CUSTOMS`), or one `player_data` refuses.
 fn hires_of(game: &Game, map: &SlotMap, h: &mut ffb_fast::players::Hires) -> Result<(), String> {
     use ffb_fast::players::{hire, hire_key, name_key, HIRE_CANDIDATES};
     use ffb_model::enums::PlayerType;
@@ -2221,7 +2281,8 @@ mod tests {
         ffb_engine::step::abstract_step_with_re_roll::re_roll_json(&mut obj, None, Some("Team Mascot"), None);
         assert_eq!(obj["reRollSource"], move_dodge::SOURCE_NAMES[move_dodge::SRC_TEAM_MASCOT as usize - 1]);
         assert_eq!(reroll::SOURCE_NAMES[move_dodge::SRC_TEAM_MASCOT as usize - 1], "The Ballista");
-        assert_eq!(move_dodge::SOURCE_NAMES[..5], reroll::SOURCE_NAMES[..5]);
+        assert_eq!(move_dodge::SOURCE_NAMES[..3], reroll::SOURCE_NAMES[..3]);
+        assert_eq!(move_dodge::SOURCE_NAMES[3..5], ["Pro", "Pro TRR"]);
         let mut obj = serde_json::Map::new();
         ffb_engine::step::abstract_step_with_re_roll::re_roll_json(&mut obj, None, Some("Team ReRoll"), None);
         assert_eq!(obj["reRollSource"], move_dodge::SOURCE_NAMES[source::TEAM as usize - 1]);
@@ -2586,7 +2647,8 @@ mod tests {
         let zapped = position_of(&game, &map).unwrap();
         let r = zapped.players.raise();
         assert_eq!((r.zap_slot[0] as usize, r.zap_orig[0]), (slot, prayed.players[slot]));
-        assert_eq!((r.temps[slot], r.zap_plain >> slot & 1), (temp::AV_UP, 0));
+        // (m37 r14) The frog carries his original's code, known: his bit set, as the zap sets it.
+        assert_eq!((r.temps[slot], r.zap_plain >> slot & 1), (temp::AV_UP, 1));
         let frog = temp::apply(&ffb_fast::steps::special_effect::zapped(&base.players[slot]), temp::AV_UP);
         assert_eq!(Some(zapped.players[slot]), frog);
         assert!(!zapped.g.drive_end_unheld);

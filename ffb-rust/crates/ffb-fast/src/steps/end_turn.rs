@@ -1295,20 +1295,62 @@ fn unzap_is_held(pos: &Position) -> bool {
 
 /// [`unzap_is_held`] of the players `players` with the zapped bits `zapped`.
 fn unzap_is_held_in(players: &crate::players::Players, zapped: [u32; 2]) -> bool {
-    zapped == [0; 2] || (players.raise().zap_bits() == zapped && players.unzapped().is_some())
+    // (m37 r13) Every zapped player either has an entry or is a frog for good (no entry left
+    // after his second unzap); an entry may belong to a player who is no longer zapped (his own
+    // player back after the first of two entries).
+    let entries = players.raise().zap_bits();
+    for t in 0..2 {
+        let mut b = zapped[t] & !entries[t];
+        while b != 0 {
+            let i = b.trailing_zeros() as usize;
+            b &= b - 1;
+            if !is_frog(&players[t * TEAM_SLOTS + i]) {
+                return false;
+            }
+        }
+    }
+    entries == [0; 2] || players.unzapped().is_some()
 }
 
 /// `getFaintingCount`'s unzap (bb2025 :592-599) at a drive end: every zapped player gets his
 /// original player back (`Game::unzap_player`). Nothing it does reads or rolls dice, so it runs
 /// before the knock-out recovery.
 pub fn unzap_players(pos: &mut Position) {
-    if pos.g.zapped != [0; 2] {
+    let restored = pos.players.raise().zap_bits();
+    if restored != [0; 2] {
         if let Some(players) = pos.players.unzapped() {
             pos.players = players;
-            // A frog zapped again stays zapped (`Raise::unzap`: his second entry is kept).
-            pos.g.zapped = pos.players.raise().zap_bits();
+            // (m37 r13) The zapped flag is the restored original's (`Game::restore_original`
+            // puts the list entry's player back, whose `zapped` is his own): a player's first
+            // entry is his own player (not zapped), a frog zapped again took a second entry
+            // with the frog as its original, which the next drive end puts back zapped (and
+            // with no entry left: a frog for good). A frog without an entry keeps his bit.
+            for t in 0..2 {
+                let mut b = restored[t];
+                while b != 0 {
+                    let i = b.trailing_zeros() as usize;
+                    b &= b - 1;
+                    let s = t * TEAM_SLOTS + i;
+                    if is_frog(&pos.players[s]) {
+                        pos.g.zapped[t] |= 1 << i;
+                    } else {
+                        pos.g.zapped[t] &= !(1 << i);
+                    }
+                }
+            }
         }
     }
+}
+
+/// (m37 r13) Whether the player is a frog (`special_effect::zapped`: the frog's skills, ST 1,
+/// AG 2, PA 0; a prayer's temporaries change neither).
+pub(crate) fn is_frog(p: &crate::state::PlayerData) -> bool {
+    use crate::enums::SkillId;
+    use crate::state::stat;
+    [SkillId::Dodge, SkillId::NoBall, SkillId::Titchy, SkillId::Stunty, SkillId::VeryLongLegs, SkillId::Leap].iter().all(|k| p.has_skill(*k))
+        && p.stats[stat::ST] == 1
+        && p.stats[stat::AG] == 2
+        && p.stats[stat::PA] == 0
 }
 
 /// `UtilBox::put_player_into_box`: the first free row of the box column of the player's state.
@@ -2212,6 +2254,39 @@ mod tests {
             assert_eq!((c.pos.players[frog], c.pos.players[raised], c.pos.g.zapped), (orig, cand, [0; 2]));
             assert_eq!(c.pos.players.grant().is_some(), granted);
         }
+    }
+
+    /// (m37 r13, r14) A frog zapped again, entered with both entries: the first drive end gives
+    /// his own player back, the second puts the frog back for good, zapped, with the frog's jump
+    /// order (`Raise::zap_jump`).
+    #[test]
+    fn a_drive_end_that_makes_a_frog_for_good_is_held() {
+        use crate::players::jump;
+        use crate::steps::special_effect::zapped;
+        let frog = 3usize;
+        let mut c = ctx();
+        touchdown(&mut c);
+        let mut r = *c.pos.players.raise();
+        r.zap_plain = !0;
+        c.pos.players.set_raise(r);
+        let orig = c.pos.players[frog];
+        let toad = zapped(&orig);
+        let mut t = *c.pos.players;
+        t[frog] = toad;
+        let r = c.pos.players.raise().with_zapped(frog as Slot, orig).unwrap();
+        let r = r.with_zapped(frog as Slot, toad).unwrap();
+        c.pos.players = c.pos.players.remade(&t, &r).unwrap();
+        c.pos.g.zapped[0] = 1 << frog;
+        assert!(unzap_is_held(&c.pos));
+        unzap_players(&mut c.pos);
+        assert_eq!((c.pos.players[frog], c.pos.g.zapped), (orig, [0; 2]));
+        assert_eq!(c.pos.players.raise().zap_slot[0], frog as Slot);
+        assert_eq!(c.pos.players.raise().jump[frog], 0);
+        assert!(unzap_is_held(&c.pos));
+        unzap_players(&mut c.pos);
+        assert_eq!((c.pos.players[frog], c.pos.g.zapped), (toad, [1 << frog, 0]));
+        assert_eq!(c.pos.players.raise().jump[frog], jump::FROG);
+        assert_eq!(c.pos.players.skill_before(frog as Slot, SkillId::VeryLongLegs, SkillId::Leap), Some(true));
     }
 
     /// What a frog gains while zapped (item 1 of the start lane's fifth hand-back): the engine's

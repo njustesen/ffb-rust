@@ -61,6 +61,21 @@
 //!   while a Wisdom grant is held and declined otherwise; the spell is a Zap on the grant's holder
 //!   (first half) or on its granter (second half), so the frog keeps or leaves the grant, and the
 //!   drive end that follows unzaps him.
+//! - `mercvi` (m37 r13): the first mercenary the agent hires is replaced by the first mercenary
+//!   row (position-id order) whose position has a special action's skill (Stab, Chainsaw, Ball
+//!   & Chain, Bombardier, Projectile Vomit, Breathe Fire) and Devious among its normal
+//!   categories, hired with the extra skill Violent Innovator, when the gold pays for it; so a
+//!   special action's casualty gives Violent Innovator's SPP (`grantsSppFromSpecialActionsCas`).
+//! - `mercvll` (m37 r13): as `mercvi`, the first row with Agility among its normal categories
+//!   and neither Leap nor Very Long Legs, hired with Very Long Legs (Intensive Training's Leap
+//!   next to it is `itpick`'s).
+//! - `itpick` (m37 r13): the purchase takes three prayers (when the gold pays), and Intensive
+//!   Training's skill choice is Violent Innovator when offered, else Leap for a player with Very
+//!   Long Legs, else the agent's.
+//! - `lashball` (m37 r13): a standing ball carrier without Animal Savagery, next to a standing
+//!   Animal Savagery team-mate, is activated to hand off (HAND_OVER_MOVE) and hands the ball to
+//!   him; with `lashout` that player's own hand-off or pass then rolls Animal Savagery with the
+//!   action open.
 //! - `pushchain` (m37 r14): at a pushback choice the first occupied square offered is taken (a
 //!   chain push), and Stand Firm / Side Step are answered "no", so chains grow and the answer
 //!   maps fill. A new name: the lines without it are unchanged, so [`VERSION`] stays.
@@ -116,9 +131,17 @@ pub mod force {
     pub const REGEN_REROLL: u32 = 65536;
     pub const LASH_OUT: u32 = 131072;
     pub const ZAP_WISDOM: u32 = 262144;
-    pub const PUSH_CHAIN: u32 = 524288;
-    pub const FORMATION: u32 = 1 << 20;
-    pub const SKILL_ECHO: u32 = 1 << 21;
+    pub const MERC_VI: u32 = 524288;
+    pub const MERC_VLL: u32 = 1048576;
+    pub const IT_PICK: u32 = 2097152;
+    pub const LASH_BALL: u32 = 4194304;
+    // (merge of the two lanes' r13/r14 forces: both took 524288; the bits are internal, the
+    // option names the forces.)
+    pub const PUSH_CHAIN: u32 = 8388608;
+    // (merge: the start lane's 1 << 20 is MERC_VLL's bit here.)
+    pub const FORMATION: u32 = 1 << 24;
+    // (merge: the start lane's 1 << 21 is IT_PICK's bit here.)
+    pub const SKILL_ECHO: u32 = 1 << 25;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -160,6 +183,10 @@ pub fn forces(spec: &GameSpec) -> u32 {
                 "regenreroll" => force::REGEN_REROLL,
                 "lashout" => force::LASH_OUT,
                 "zapwisdom" => force::ZAP_WISDOM,
+                "mercvi" => force::MERC_VI,
+                "mercvll" => force::MERC_VLL,
+                "itpick" => force::IT_PICK,
+                "lashball" => force::LASH_BALL,
                 "pushchain" => force::PUSH_CHAIN,
                 "formation" => force::FORMATION,
                 "skillecho" => force::SKILL_ECHO,
@@ -230,7 +257,7 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
     }
     if f & force::LASH_OUT != 0 {
         if let (Some(AgentPrompt::ActivatePlayer { eligible_players }), EngineAction::ActivatePlayer { .. }) = (gs.current_prompt(), &a) {
-            if let Some(forced) = lash_out_declaration(gs, eligible_players) {
+            if let Some(forced) = lash_out_declaration(gs, eligible_players, f & force::LASH_BALL != 0) {
                 return forced;
             }
         }
@@ -243,6 +270,37 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
     if f & force::ZAP_WISDOM != 0 {
         if let Some(forced) = zap_wisdom(gs, &a) {
             return forced;
+        }
+    }
+    if f & force::LASH_BALL != 0 {
+        if let (Some(AgentPrompt::ActivatePlayer { eligible_players }), EngineAction::ActivatePlayer { .. }) = (gs.current_prompt(), &a) {
+            if let Some(id) = ball_to_savage(gs, eligible_players.iter().map(|(id, acts)| (id.as_str(), acts.as_slice()))) {
+                return EngineAction::ActivatePlayer { player_id: id, player_action: PlayerActionChoice::HandOffMove, block_defender_id: None };
+            }
+        }
+        if let Some(AgentPrompt::Move { player_id, .. }) = gs.current_prompt() {
+            let g = &gs.game;
+            let handing = matches!(g.acting_player.player_action, Some(ffb_model::enums::PlayerAction::HandOver | ffb_model::enums::PlayerAction::HandOverMove));
+            if handing && g.acting_player.player_id.as_deref() == Some(player_id.as_str()) {
+                if let Some(to) = savage_mate(gs, player_id) {
+                    return EngineAction::HandOff { receiver_id: to };
+                }
+            }
+        }
+    }
+    if f & force::IT_PICK != 0 {
+        if let Some(AgentPrompt::SelectSkill { player_id, skill_ids, reason }) = gs.current_prompt() {
+            use ffb_model::enums::SkillId;
+            if reason == "INTENSIVE_TRAINING" {
+                let offered = |k: SkillId| skill_ids.contains(&(k as u16));
+                let vll = gs.game.player(player_id).is_some_and(|p| p.has_skill(SkillId::VeryLongLegs));
+                if offered(SkillId::ViolentInnovator) {
+                    return EngineAction::SelectSkill { skill_id: SkillId::ViolentInnovator };
+                }
+                if vll && offered(SkillId::Leap) {
+                    return EngineAction::SelectSkill { skill_id: SkillId::Leap };
+                }
+            }
         }
     }
     if f & force::BUGMAN != 0 {
@@ -407,8 +465,8 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
             home,
             mut purchases,
             star_player_position_ids,
-            mercenary_position_ids,
-            mercenary_skills,
+            mut mercenary_position_ids,
+            mut mercenary_skills,
             staff_position_ids,
         } => {
             let offer = match gs.current_prompt() {
@@ -462,6 +520,39 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
                         None => purchases.push(InducementPurchase { id: id.to_string(), count: want }),
                     }
                 }
+                // (m37 r13) `mercvi` / `mercvll`: the agent's first mercenary is replaced (the
+                // purchase's mercenary count stays), when the gold pays for the difference.
+                if f & (force::MERC_VI | force::MERC_VLL) != 0 && !mercenary_position_ids.is_empty() {
+                    if let Some((id, gold, skill)) = forced_mercenary(gs, home, mercs, f) {
+                        let old = mercs.iter().find(|(n, _)| *n == mercenary_position_ids[0]).map_or(0, |(_, c)| *c)
+                            + if mercenary_skills.first().copied().flatten().is_some() { skill_cost } else { 0 };
+                        let new = gold + skill_cost;
+                        if new - old <= left {
+                            left -= new - old;
+                            mercenary_position_ids[0] = id;
+                            if mercenary_skills.is_empty() {
+                                mercenary_skills.push(Some(skill));
+                            } else {
+                                mercenary_skills[0] = Some(skill);
+                            }
+                        }
+                    }
+                }
+                // (m37 r13) `itpick`: three prayers.
+                if f & force::IT_PICK != 0 {
+                    if let Some(c) = cost("prayers") {
+                        let have = purchases.iter().find(|p| p.id == "prayers").map_or(0, |p| p.count);
+                        let extra = (3 - have.min(3)) as i32 * c;
+                        if have < 3 && extra <= left {
+                            left -= extra;
+                            match purchases.iter_mut().find(|p| p.id == "prayers") {
+                                Some(p) => p.count = 3,
+                                None => purchases.push(InducementPurchase { id: "prayers".to_string(), count: 3 }),
+                            }
+                        }
+                    }
+                }
+                let _ = left;
             }
             EngineAction::BuyInducements { home, purchases, star_player_position_ids, mercenary_position_ids, mercenary_skills, staff_position_ids }
         }
@@ -516,13 +607,17 @@ fn formation_setup(game: &ffb_model::model::game::Game, team_id: &str) -> Engine
 /// `lashout`: the first eligible Animal Savagery player with a standing team-mate next to him
 /// who is offered a hand-off or a pass declares it (HAND_OVER_MOVE first on odd turn numbers,
 /// PASS_MOVE first on even ones).
-fn lash_out_declaration(gs: &GameState, eligible: &[(String, Vec<ffb_model::enums::PlayerAction>)]) -> Option<EngineAction> {
+fn lash_out_declaration(gs: &GameState, eligible: &[(String, Vec<ffb_model::enums::PlayerAction>)], holding: bool) -> Option<EngineAction> {
     use ffb_model::enums::PlayerAction as PA;
     let g = &gs.game;
     let odd = g.turn_data().turn_nr % 2 == 1;
     for (id, offered) in eligible {
         let Some(p) = g.player(id) else { continue };
         if !p.has_skill(ffb_model::enums::SkillId::AnimalSavagery) {
+            continue;
+        }
+        // (m37 r13) With `lashball`, only the Animal Savagery player who holds the ball.
+        if holding && g.field_model.ball_coordinate != g.field_model.player_coordinate(id) {
             continue;
         }
         let Some(here) = g.field_model.player_coordinate(id) else { continue };
@@ -573,6 +668,71 @@ fn lash_out_give(gs: &GameState, player_id: &str) -> Option<EngineAction> {
         ok.then(|| (o.to_string(), c))
     })?;
     Some(if pass { EngineAction::Pass { coord: mate.1 } } else { EngineAction::HandOff { receiver_id: mate.0 } })
+}
+
+/// `lashball`: a standing team-mate of `player_id` with Animal Savagery next to him (the first in
+/// the neighbours' order).
+fn savage_mate(gs: &GameState, player_id: &str) -> Option<String> {
+    let g = &gs.game;
+    let here = g.field_model.player_coordinate(player_id)?;
+    let home = g.team_home.has_player(player_id);
+    here.neighbours().into_iter().find_map(|c| {
+        let o = g.field_model.player_at(c)?;
+        let ok = g.team_home.has_player(o) == home
+            && g.field_model.player_state(o).is_some_and(|s| s.is_standing())
+            && g.player(o).is_some_and(|p| p.has_skill(ffb_model::enums::SkillId::AnimalSavagery));
+        ok.then(|| o.to_string())
+    })
+}
+
+/// `lashball`: the eligible standing ball carrier without Animal Savagery, offered a hand-off,
+/// with a standing Animal Savagery team-mate next to him.
+fn ball_to_savage<'a>(gs: &GameState, eligible: impl Iterator<Item = (&'a str, &'a [ffb_model::enums::PlayerAction])>) -> Option<String> {
+    use ffb_model::enums::PlayerAction as PA;
+    let g = &gs.game;
+    for (id, offered) in eligible {
+        if g.field_model.ball_coordinate.is_none() || g.field_model.ball_coordinate != g.field_model.player_coordinate(id) {
+            continue;
+        }
+        if !offered.iter().any(|a| matches!(a, PA::HandOver | PA::HandOverMove)) {
+            continue;
+        }
+        let savage = g.player(id).is_some_and(|p| p.has_skill(ffb_model::enums::SkillId::AnimalSavagery));
+        if savage || !g.field_model.player_state(id).is_some_and(|s| s.is_standing()) {
+            continue;
+        }
+        if savage_mate(gs, id).is_some() {
+            return Some(id.to_string());
+        }
+    }
+    None
+}
+
+/// `mercvi` / `mercvll`: the mercenary row (position-id order) the force hires instead of the
+/// agent's first, with its extra skill.
+fn forced_mercenary(gs: &GameState, home: bool, rows: &[(String, i32)], f: u32) -> Option<(String, i32, ffb_model::enums::SkillId)> {
+    use ffb_model::enums::{SkillCategory, SkillId};
+    let g = &gs.game;
+    let team = if home { &g.team_home } else { &g.team_away };
+    let roster = ffb_engine::step::game::start::util_inducement_catalog::roster_of(g, team)?;
+    let mut sorted: Vec<&(String, i32)> = rows.iter().collect();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    for (id, gold) in sorted {
+        let Some(p) = roster.position(id) else { continue };
+        let has = |k: SkillId| p.skills.iter().any(|s| s.skill_id == k);
+        if f & force::MERC_VI != 0 {
+            let special = [SkillId::Stab, SkillId::Chainsaw, SkillId::BallAndChain, SkillId::Bombardier, SkillId::ProjectileVomit, SkillId::BreatheFire]
+                .into_iter()
+                .any(has);
+            if special && p.skill_categories_normal.contains(&SkillCategory::Devious) && !has(SkillId::ViolentInnovator) {
+                return Some((id.clone(), *gold, SkillId::ViolentInnovator));
+            }
+        }
+        if f & force::MERC_VLL != 0 && p.skill_categories_normal.contains(&SkillCategory::Agility) && !has(SkillId::Leap) && !has(SkillId::VeryLongLegs) {
+            return Some((id.clone(), *gold, SkillId::VeryLongLegs));
+        }
+    }
+    None
 }
 
 /// `zapwisdom`: the Wisdom declaration, the wizard's use and the Zap (see the module doc).
@@ -735,6 +895,7 @@ mod tests {
         assert_eq!(forces(&spec(&v("zap"))), force::ZAP);
         assert_eq!(forces(&spec(&v("bugman+pastries+rookies2"))), force::BUGMAN | force::PASTRIES | force::ROOKIES2);
         assert_eq!(forces(&spec(&v("lashout+zapwisdom"))), force::LASH_OUT | force::ZAP_WISDOM);
+        assert_eq!(forces(&spec(&v("mercvi+mercvll+itpick+lashball"))), force::MERC_VI | force::MERC_VLL | force::IT_PICK | force::LASH_BALL);
         assert!(std::panic::catch_unwind(|| forces(&spec(&v("lightning")))).is_err());
         // A stale or missing version stops the run.
         assert!(std::panic::catch_unwind(|| forces(&spec("zap"))).is_err());

@@ -872,6 +872,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                     | StepId::ApothecaryMultiple
                     | StepId::PenaltyShootout
                     | StepId::LookIntoMyEyes
+                    // (m37 r14) The confirm of a blitz's end in its second pass
+                    // (`init_selecting::command`, CLIENT_CONFIRM).
+                    | StepId::InitSelecting
             )
         || a.kind == crate::rules::act::SELECT_WEATHER && e.step != StepId::WeatherMage
         || a.kind == crate::rules::act::WIZARD_SPELL && e.step != StepId::Wizard

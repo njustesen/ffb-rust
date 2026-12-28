@@ -334,7 +334,14 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         if plain_block_of == NO_SLOT
             && !matches!(
                 a.kind,
-                act::BLOCK | act::MOVE | act::BLITZ_MOVE | act::END_PLAYER_ACTION | act::END_TURN | act::SELECT_PLAYER | act::SELECT_NONE
+                act::BLOCK
+                    | act::MOVE
+                    | act::BLITZ_MOVE
+                    | act::END_PLAYER_ACTION
+                    | act::END_TURN
+                    | act::SELECT_PLAYER
+                    | act::SELECT_NONE
+                    | act::ACKNOWLEDGE
             )
         {
             return Flow::Unported;
@@ -360,6 +367,19 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     match a.kind {
         // A selection in the second pass of a blitz: no arm, `execute_step` with no dispatch.
         act::SELECT_PLAYER | act::SELECT_NONE if blitz_wait(&ctx.pos) => execute_step(&mut ctx.pos, e, fx, NO_PLAYER, false),
+        // (m37 r14) CLIENT_CONFIRM in the second pass of a blitz (bb2025 StepInitSelecting
+        // :103-106, the engine's `Action::Acknowledge` while the confirmation dialog of
+        // `deselect` is up): the action ends. Another acknowledgement has no arm: `execute_step`
+        // with no dispatch.
+        act::ACKNOWLEDGE if blitz_wait(&ctx.pos) => {
+            // The confirm (the agents send it only to the dialog's prompt); an acknowledgement
+            // with the dialog closed takes the engine's other arms: not ported.
+            if !confirm_open(&ctx.pos) {
+                return Flow::Unported;
+            }
+            e.p[END_PLAYER_ACTION] = 1;
+            execute_step(&mut ctx.pos, e, fx, NO_PLAYER, false)
+        }
         act::ACTIVATE => activate(&mut ctx.pos, e, fx, a.a as Slot, PlayerAction::from_u8(a.b as u8)),
         act::ACTIVATE_BLOCK => activate_block(&mut ctx.pos, e, fx, a.a as Slot, a.b),
         act::ACTIVATE_SKILL_MOVE => {
@@ -537,6 +557,16 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         }
         _ => Flow::Unported,
     }
+}
+
+/// (m37 r14) Whether `deselect`'s confirmation dialog is up: a committed target selection of a
+/// blitz that has neither blocked nor moved (the dialog `deselect` waits on; a command that
+/// changes any of these closes it).
+fn confirm_open(pos: &Position) -> bool {
+    let Some(t) = pos.target else { return false };
+    let only_standing_up = pos.acting.flag(ap::STANDING_UP) && pos.acting.current_move == 3;
+    let unmoved = pos.acting.current_move == 0 || only_standing_up;
+    t.committed && pos.acting.action.is_some_and(is_blitzing) && !pos.acting.flag(ap::HAS_BLOCKED) && unmoved
 }
 
 /// `deselect`: the acting player's action is given up. A blitz whose target is chosen but which
