@@ -130,6 +130,7 @@ mod tests {
 
     /// (m37, class a) No old state with Block: a debug assertion (every path publishes one).
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "BothDown without an old defender state")]
     fn no_old_state_with_block_is_a_debug_assertion() {
         let mut c = game(false, true);

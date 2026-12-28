@@ -150,6 +150,11 @@ pub struct Scratch {
     pub early_nearest: [u32; 256],
     pub early_any: [u32; 256],
     pub early_no_step: u32,
+    /// (m37 r17) The side check ([`enable_early_side_check`]): trials stopped early whose run to
+    /// the end is not accepted, by the decision's step kind and the end's verdict (0 refused,
+    /// 1 unported), and by the trial's command kind.
+    pub early_wrong: [[u32; 2]; 256],
+    pub early_wrong_kind: [u32; 64],
 }
 
 impl Scratch {
@@ -162,12 +167,16 @@ impl Scratch {
             rolled: 0,
             time_trials: false,
             trial_ticks: 0,
-            early: false,
+            // (m37 r17) The switch: on by itself once the generated table has no blocking
+            // post-die site left (the commit that brings it to 0 turns the early stop on).
+            early: early_stop::EARLY_STOP_ALL,
             early_stops: 0,
             early_probe: false,
             early_nearest: [0; 256],
             early_any: [0; 256],
             early_no_step: 0,
+            early_wrong: [[0; 2]; 256],
+            early_wrong_kind: [0; 64],
         }
     }
 }
@@ -559,9 +568,21 @@ fn trial_with_early_stop<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, a: 
     }
     if stopped {
         s.early_stops += 1;
-        if cfg!(debug_assertions) || s.oracle {
+        let mode = EARLY_SIDE.load(core::sync::atomic::Ordering::Relaxed);
+        let side = mode == 1;
+        if mode != 2 && (cfg!(debug_assertions) || s.oracle || side) {
             let full = trial_inner(m, ctx, a, s, |_| false).0;
-            assert_eq!(full, Trial::Accepted, "a trial stopped early is not accepted when run to its end: {a:?}");
+            if side {
+                if full != Trial::Accepted {
+                    // By the decision's step and the trial's command kind, refused (0) or
+                    // unported (1) when run to its end.
+                    let step = m.current().map_or(0, |e| e.step as usize);
+                    s.early_wrong[step][(full == Trial::Unported) as usize] += 1;
+                    s.early_wrong_kind[a.kind as usize & 63] += 1;
+                }
+            } else {
+                assert_eq!(full, Trial::Accepted, "a trial stopped early is not accepted when run to its end: {a:?}");
+            }
         }
     }
     t
@@ -607,7 +628,24 @@ fn settled_at_first_die() -> bool {
     if EARLY_FORCE_SETTLED.with(|f| f.get()) {
         return true;
     }
-    early_stop::EARLY_STOP_ALL
+    early_stop::EARLY_STOP_ALL || EARLY_SIDE.load(core::sync::atomic::Ordering::Relaxed) != 0
+}
+
+/// (m37 r17) The side runs of the early stop: every trial stops at its first die as if the
+/// table had no blocking post-die site. 0 off (every other run); 1 the check: each stopped
+/// trial is also run to its end and counted when its verdict differs
+/// ([`Scratch::early_wrong`]), not asserted (`fast-bench --legal-early`); 2 the stop alone,
+/// unchecked, for the speed measurement (`fast-bench --selfplay --early-unchecked`).
+static EARLY_SIDE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// Turns the side check on for the process ([`EARLY_SIDE`] 1).
+pub fn enable_early_side_check() {
+    EARLY_SIDE.store(1, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Turns the unchecked early stop on for the process, for a measurement only ([`EARLY_SIDE`] 2).
+pub fn enable_early_unchecked() {
+    EARLY_SIDE.store(2, core::sync::atomic::Ordering::Relaxed);
 }
 
 #[cfg(test)]
@@ -828,11 +866,73 @@ fn throw_snapshot<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, a: Action,
 /// stopped with the throw not made ([`Lister::try_before_throw`]).
 fn trial_from_throw<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, snap: &(Machine<Action>, Ctx<D>), c: Coord, s: &mut Scratch) -> (Trial, bool) {
     let t0 = if s.time_trials { ticks() } else { 0 };
+    let r = if s.early { throw_with_early_stop(m, ctx, snap, c, s) } else { throw_whole(m, ctx, snap, c, s) };
+    if s.time_trials {
+        s.trial_ticks += ticks().wrapping_sub(t0);
+    }
+    r
+}
+
+/// (m37 r17) [`trial_from_throw`] with [`Scratch::early`]: the rest of the run on [`Early`],
+/// stopped at the first step start after a die once the verdict is settled at the first die
+/// (the throw's own die). Checked as [`trial_with_early_stop`] checks: a debug build, the
+/// oracle and the side check run the stopped trial whole too (m37 r17: the team-mate throw's
+/// trials were half of k1_scope's list time and never took the early stop).
+#[cold]
+#[inline(never)]
+fn throw_with_early_stop<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, snap: &(Machine<Action>, Ctx<D>), c: Coord, s: &mut Scratch) -> (Trial, bool) {
     let m2 = &mut s.m2;
     m2.copy_from(&snap.0);
     let mut c2 = Ctx { pos: snap.1.pos, dice: snap.1.dice.clone(), path: snap.1.path };
     c2.pos.g.pass_coordinate = c;
-    let r = match m2.run_tailed::<Bb25<D>>(&mut c2, &mut s.fx) {
+    let from = ctx.dice.main_calls();
+    EARLY_FROM.with(|f| f.set(from));
+    let r = match m2.run_tailed::<Early<D>>(&mut c2, &mut s.fx) {
+        Halt::Unported(_) | Halt::Overflow => return (Trial::Unported, false),
+        Halt::Empty | Halt::Finished => return (Trial::Accepted, false),
+        Halt::Decision => {
+            if !s.m2.is_waiting() {
+                s.rolled += 1;
+                s.early_stops += 1;
+                (Trial::Accepted, false)
+            } else {
+                let rolled = c2.dice.main_calls() != from;
+                let t = if !rolled && c2.path == ctx.path && same_machine(&s.m2, m) && same_position(&c2.pos, &ctx.pos) {
+                    s.refused += 1;
+                    Trial::Refused
+                } else {
+                    s.rolled += rolled as u64;
+                    Trial::Accepted
+                };
+                return (t, before_throw(&s.m2));
+            }
+        }
+    };
+    let mode = EARLY_SIDE.load(core::sync::atomic::Ordering::Relaxed);
+    if mode != 2 && (cfg!(debug_assertions) || s.oracle || mode == 1) {
+        // (The verdict only: a stopped run reports the throw made, `false`, which costs the
+        // band's shortcut at most; the band reuses a verdict only on `true`.)
+        let full = throw_whole(m, ctx, snap, c, s);
+        if mode == 1 {
+            if full.0 != r.0 {
+                let step = m.current().map_or(0, |e| e.step as usize);
+                s.early_wrong[step][(full.0 == Trial::Unported) as usize] += 1;
+                s.early_wrong_kind[act::THROW_TEAM_MATE as usize & 63] += 1;
+            }
+        } else {
+            assert_eq!(full.0, r.0, "a team-mate throw stopped early is not accepted when run to its end");
+        }
+    }
+    r
+}
+
+/// [`trial_from_throw`] run to its end.
+fn throw_whole<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, snap: &(Machine<Action>, Ctx<D>), c: Coord, s: &mut Scratch) -> (Trial, bool) {
+    let m2 = &mut s.m2;
+    m2.copy_from(&snap.0);
+    let mut c2 = Ctx { pos: snap.1.pos, dice: snap.1.dice.clone(), path: snap.1.path };
+    c2.pos.g.pass_coordinate = c;
+    match m2.run_tailed::<Bb25<D>>(&mut c2, &mut s.fx) {
         Halt::Unported(_) | Halt::Overflow => (Trial::Unported, false),
         Halt::Decision => {
             let rolled = c2.dice.main_calls() != ctx.dice.main_calls();
@@ -846,11 +946,7 @@ fn trial_from_throw<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, snap: &(
             (t, before_throw(&s.m2))
         }
         Halt::Empty | Halt::Finished => (Trial::Accepted, false),
-    };
-    if s.time_trials {
-        s.trial_ticks += ticks().wrapping_sub(t0);
     }
-    r
 }
 
 /// A machine stopped with the team-mate throw not made: StepThrowTeamMate waits or is still on
@@ -3904,8 +4000,10 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         // The Saboteur question: the command reads USE_SKILL of a skill that can sabotage a
         // blocker on a knock-down; any other answer runs the step again, which asks again
         // (the same state). Only those skills' answers are tried (they were 60 trials a
-        // decision in the generic arm for 2 codes).
-        StepId::DropFallingPlayers if direct => {
+        // decision in the generic arm for 2 codes). (m37 r17) Not after the attacker's yes and
+        // failed roll: the step run again rolls it again, so any command is a move (the
+        // generic arm, as the oracle tries it).
+        StepId::DropFallingPlayers if direct && !crate::steps::drop_falling_players::rerun_rolls(&ctx.pos, e) => {
             let mut seen = SkillSet([0; 4]);
             for slot in l.about() {
                 if slot == NO_SLOT || slot as usize >= SLOTS {
@@ -5471,7 +5569,11 @@ mod tests {
     #[test]
     fn a_trial_stops_at_its_first_die_only_when_the_table_is_settled() {
         assert_eq!(early_stop::EARLY_STOP_ALL, early_stop::BLOCKING_POST_DIE_SITES == 0);
-        assert!(!early_stop::EARLY_STOP_ALL, "the table is settled: turn the early stop on (Scratch::early)");
+        assert!(
+            !early_stop::EARLY_STOP_ALL,
+            "the table is settled: the early stop is now on by default (Scratch::new); check it with the side runs (fast-bench --legal-early) and update this test"
+        );
+        assert!(!Scratch::new().early, "the switch follows EARLY_STOP_ALL");
         EARLY_TEST_SET.with(|s| s.set(Some(TINY_EARLY_SET)));
         let a = Action::new(act::COIN_CHOICE, 1, 0);
         for forced in [false, true] {
@@ -6039,6 +6141,15 @@ mod tests {
         let no = Action::new(act::USE_SKILL, 0, SkillId::Saboteur as i16);
         let yes = Action::new(act::USE_SKILL, 1, SkillId::Saboteur as i16);
         assert_eq!(checked(&m, &ctx, false), vec![no, yes]);
+        // (m37 r17) The attacker said yes and his roll failed: every pass rolls again, so the
+        // direct arm gives way to the trial list (m37s_r17e_skill_dir lacked 56 codes there).
+        let mut e = *m.current().unwrap();
+        assert!(!crate::steps::drop_falling_players::rerun_rolls(&ctx.pos, &e));
+        e.p[crate::steps::drop_falling_players::SABOTEUR] |= 2 << crate::steps::drop_falling_players::S_USING_ATTACKER;
+        assert!(crate::steps::drop_falling_players::rerun_rolls(&ctx.pos, &e));
+        let m = Machine::at_decision(Stack::new(), e);
+        let list = checked(&m, &ctx, false);
+        assert!(list.len() > 2, "{list:?}");
     }
 
     #[test]

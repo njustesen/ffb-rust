@@ -27,7 +27,10 @@ pub struct Bufs {
 
 impl Bufs {
     pub fn new() -> Bufs {
-        Bufs { buf: Box::new(LegalBuf::new()), s: Box::new(Scratch::new()), fx: Box::new(Fx::new()), prev: Box::new(None) }
+        let mut s = Box::new(Scratch::new());
+        // (m37 r17) `--early-unchecked`: the lists' trials stop at their first die.
+        s.early |= EARLY_UNCHECKED.load(std::sync::atomic::Ordering::Relaxed);
+        Bufs { buf: Box::new(LegalBuf::new()), s, fx: Box::new(Fx::new()), prev: Box::new(None) }
     }
 }
 
@@ -518,6 +521,9 @@ fn early_report(all: &BTreeMap<String, KindCost>, blk: &BTreeMap<(String, String
     s
 }
 
+/// (m37 r17) `--early-unchecked` ([`Bufs::new`]).
+static EARLY_UNCHECKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn pairs(o: &[(String, String)]) -> Vec<(&str, &str)> {
     o.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect()
 }
@@ -557,6 +563,15 @@ pub fn selfplay_bench(args: &[String]) {
             // kind (a flag: no value).
             "--early-probe" => {
                 early_probe = true;
+                i += 1;
+                continue;
+            }
+            // (m37 r17) The early stop on, unchecked, as if no blocking post-die site were
+            // left: what it would save (a measurement; the verdicts are not checked here, the
+            // side check is `--diff --legal-early`). A flag: no value.
+            "--early-unchecked" => {
+                EARLY_UNCHECKED.store(true, std::sync::atomic::Ordering::Relaxed);
+                ffb_fast::legal::enable_early_unchecked();
                 i += 1;
                 continue;
             }

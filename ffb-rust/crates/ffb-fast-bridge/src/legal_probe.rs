@@ -168,6 +168,19 @@ fn dialog_report(out: &mut String) {
     }
 }
 
+/// (m37 r17) `--legal-early`: the direct lists' trials stop at their first die
+/// (`legal::enable_early_side_check`), each stopped trial is run to its end too, and the
+/// differences are counted (the EARLY lines of `legal.txt`); the oracle's lists run whole.
+static EARLY: AtomicBool = AtomicBool::new(false);
+/// By decision step key: [stops, wrong refused, wrong unported]; by command kind: wrong.
+static EARLY_STATS: Mutex<(BTreeMap<String, [u64; 3]>, BTreeMap<u8, u64>)> = Mutex::new((BTreeMap::new(), BTreeMap::new()));
+
+/// Turns the early-stop side check on (before the run starts).
+pub fn enable_early() {
+    EARLY.store(true, Ordering::Relaxed);
+    ffb_fast::legal::enable_early_side_check();
+}
+
 /// Turns the probe on for this process (before the run starts).
 pub fn enable() {
     ON.store(true, Ordering::Relaxed);
@@ -501,9 +514,31 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
         let mut cell = cell.borrow_mut();
         let bs = cell.get_or_insert_with(|| Box::new((LegalBuf::new(), Scratch::new(), LegalBuf::new())));
         let (buf, scratch, obuf) = (&mut bs.0, &mut bs.1, &mut bs.2);
+        let early = EARLY.load(Ordering::Relaxed);
+        if early {
+            scratch.early = true;
+            scratch.early_stops = 0;
+            scratch.early_wrong = [[0; 2]; 256];
+            scratch.early_wrong_kind = [0; 64];
+        }
         let t0 = Instant::now();
         let status = legal::legal(m, ctx, buf, scratch);
         let ns = t0.elapsed().as_nanos();
+        if early {
+            // Only the direct list's trials; the oracle and the soundness trials run whole.
+            scratch.early = false;
+            let (wr, wu) = scratch.early_wrong.iter().fold((0u64, 0u64), |a, w| (a.0 + w[0] as u64, a.1 + w[1] as u64));
+            let mut es = EARLY_STATS.lock().unwrap();
+            let v = es.0.entry(key.clone()).or_default();
+            v[0] += scratch.early_stops;
+            v[1] += wr;
+            v[2] += wu;
+            for (k, n) in scratch.early_wrong_kind.iter().enumerate() {
+                if *n > 0 {
+                    *es.1.entry(k as u8).or_default() += *n as u64;
+                }
+            }
+        }
         let mut st = StepStats::default();
         st.decisions = 1;
         st.ns = ns;
@@ -1087,6 +1122,19 @@ pub fn report() -> String {
     drop(blk);
     for ((k, n), c) in NAMED.lock().unwrap().iter() {
         writeln!(out, "NAMED {k}: {} {c}", named_text(*n)).unwrap();
+    }
+    // (m37 r17) `--legal-early`: the direct lists' trials stopped at their first die, and those
+    // whose run to the end is not accepted (by the decision's step, by the command's kind).
+    if EARLY.load(Ordering::Relaxed) {
+        let e = EARLY_STATS.lock().unwrap();
+        let (stops, wr, wu) = e.0.values().fold((0, 0, 0), |a, v| (a.0 + v[0], a.1 + v[1], a.2 + v[2]));
+        writeln!(out, "EARLY stops {stops} wrong {} (refused {wr} unported {wu})", wr + wu).unwrap();
+        for (k, v) in e.0.iter() {
+            writeln!(out, "EARLY {k}: stops {} wrong_refused {} wrong_unported {}", v[0], v[1], v[2]).unwrap();
+        }
+        for (k, n) in e.1.iter() {
+            writeln!(out, "EARLY_KIND {k}: wrong {n}").unwrap();
+        }
     }
     dialog_report(&mut out);
     writeln!(

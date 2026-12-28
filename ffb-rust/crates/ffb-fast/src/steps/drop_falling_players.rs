@@ -132,6 +132,14 @@ fn defender_eligible(pos: &Position, e: &Entry, defender_base: Option<u32>) -> b
         && defender_base == Some(FALLING)
 }
 
+/// (m37 r17) Whether running the step again rolls: the attacker said yes and his roll failed
+/// (not triggered), so the hook rolls his Saboteur again on every pass, as the engine's does
+/// (`SaboteurBehaviour::handle_execute_step`). Any command then changes the state (the dice),
+/// not only the dialog's answers (m37s_r17e_skill_dir, the first state the skill echo reached).
+pub fn rerun_rolls(pos: &Position, e: &Entry) -> bool {
+    pos.acting.slot != NO_SLOT && pos.g.defender != NO_SLOT && attacker_eligible(pos, e) && using(e.p[SABOTEUR], S_USING_ATTACKER) == Some(true)
+}
+
 /// The side the outstanding Saboteur dialog asked (`true` the defender), as the hook asks it in
 /// the state the step waits in; `None` when the hook would ask nobody.
 pub fn asked_side(pos: &Position, e: &Entry) -> Option<bool> {
