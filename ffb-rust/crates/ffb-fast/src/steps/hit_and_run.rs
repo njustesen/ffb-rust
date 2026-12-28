@@ -150,6 +150,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     // The skill the engine marks is the unused one with the property.
     if !ctx.pos.players[slot as usize].has_skill(SkillId::HitAndRun) {
+        // (a, m37 round 6) Only Hit and Run carries `canMoveAfterBlock`, and the one temporary
+        // property the fast core grants is Incorporeal's (`players::tracked_enhancement`).
+        debug_assert!(false, "canMoveAfterBlock without Hit and Run");
         return Flow::Unported;
     }
     let (mut pos, mut entry) = (ctx.pos, *e);

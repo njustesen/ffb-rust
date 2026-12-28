@@ -144,7 +144,13 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, published: &mut [Option<(K,
         return Flow::Next;
     }
     mark_skill_used(&mut ctx.pos, biter, SkillId::QuickBite);
-    let Some(injury) = handle_quick_bite(ctx, biter, catcher) else { return Flow::Unported };
+    let Some(injury) = handle_quick_bite(ctx, biter, catcher) else {
+        // (m37 round 6, class c) `handle_quick_bite` refuses a biter with Dirty Player, Lethal
+        // Flight or A Sneaky Pair, the bb2016 defender properties and Dwarfen Grit, all refused
+        // at entry (the biter has Quick Bite, a star rule; `entry::player_gate`).
+        debug_assert!(false, "Quick Bite with Dirty Player, Lethal Flight or A Sneaky Pair is refused at entry (entry::class_c)");
+        return Flow::Unported;
+    };
     let context = DropCtx {
         injury,
         end_turn: false,

@@ -18,7 +18,7 @@ src/select.rs	is_considered_stalling	stalling route search in a kick-off return	
 src/select.rs	staller_check	pick-up partners	c	m37: the stalling test of a player who can carry a partner (I'll Carry You / canCarryPartner, dropped from Grak in bb2025): refused at entry
 src/select.rs	is_considered_stalling	squig rage carrier stalling	c	Squig Rage: no bb2025 position or star has it (ffb-fast-start data25.rs), so the entry refuses a team with it
 src/init_selecting.rs	grant_enhancement	a tracked skill enhancement the table does not hold	b	a tracked skill enhancement the players table does not hold
-src/steps/end_feeding.rs	remove_tracked_effects	a tracked skill enhancement in a table a raise led to	b	tracked enhancement removal in a table a raise led to
+src/steps/end_feeding.rs	remove_tracked_effects	a tracked skill enhancement in a table a raise led to	a	m37 r6, debug assert: every table with a grant knows its base (players::derive Tracked and Raise, TableX::build_granted)
 src/steps/end_turn.rs	ask_for_secret_weapon_bribes	bribes that are not the one inducement	b	bribes held as something other than the one Bribes inducement (the inducement set's representation)
 src/steps/end_turn.rs	use_secret_weapon_bribes	bribes that are not the one inducement	b	the same
 src/steps/end_turn.rs	argue_the_call	argue the call with several inducements of a usage	b	Argue the Call with several inducements of one usage
@@ -161,7 +161,7 @@ src/steps/trap_door.rs	start	let Ok(slot) = player	b	two players on the two trap
 src/steps/trap_door.rs	start	None => return Flow::Unported,	b	helper: reroll::use_team undecided (reroll.rs lane)
 src/steps/trap_door.rs	start	a re-roll source the step never records	a	the step sets only the team source (debug assert)
 src/steps/trap_door.rs	set_param	p.v >= SLOTS as i32	a	PLAYER_ENTERING_SQUARE is published by the fast core only, a slot
-src/steps/trap_door.rs	triggered	handle_trap_door	b	helper: injury::handle_trap_door undecided (injury.rs lane)
+src/steps/trap_door.rs	triggered	handle_trap_door	c	m37 r6, debug assert: handle_trap_door is handle_crowd_push, None only for the bb2016 Ball and Chain properties and Dwarfen Grit, both refused at entry
 src/steps/jump_up.rs	start	reroll::action_of(e.p[RR], 0) != action::JUMP_UP	a	the open offer is the step's own JUMP_UP offer
 src/steps/jump_up.rs	start	None => return Flow::Unported,	b	helper: reroll::use_source undecided (reroll.rs lane)
 src/steps/init_moving.rs	set_param	BallAndChainRrSetting	a	the fast core publishes BALL_AND_CHAIN_RR_SETTING none only
@@ -222,10 +222,10 @@ src/steps/pass_steps.rs	pass::run	dump_off && mod_state	d	reached only by a skil
 src/steps/pass_steps.rs	pass::run	{ return Flow::Unported;	b	a failed dump-off whose thrower (the blocked defender, not the acting player) has Pass or an unused single-die skill: the engine asks him (pass_skill_offer / re_roll_offer) and spends the answer on him; not ported
 src/steps/punt_steps.rs	punt_direction::execute	Dir::North | Dir::East	d	a punt square that is not one of the four squares next to the punter: only a PUNT command naming another square makes one (InitPunt stores what the command names; the lists offer the four move squares only); the engine's throw-in mechanic panics on it
 src/steps/breathe_fire.rs	start	handle_breathe_fire(ctx, slot, defender	b	a fire-breather with Violent Innovator (grantsSppFromSpecialActionsCas; the _sk teams give it to special-action players) knocking the defender down: InjuryTypeBreatheFireForSpp is not ported (injury.rs)
-src/steps/projectile_vomit.rs	start	vomit_skill(	b	a player with both Projectile Vomit and Putrid Regurgitation: the engine reads the first skill with the property; not ported
-src/steps/projectile_vomit.rs	start	handle_vomit(	b	a vomiter with an unused Old Pro or Savage Mauling (an injury modification valid for the vomit): the alternate injury context is not ported (injury.rs)
+src/steps/projectile_vomit.rs	start	vomit_skill(	c	m37 r6, debug assert: both Projectile Vomit and Putrid Regurgitation on one player (Putrid Regurgitation is Bilerot Vomitflesh's star rule, never learnt, and he has no Projectile Vomit): entry gate
+src/steps/projectile_vomit.rs	start	handle_vomit(	c	m37 r6, debug assert: a vomiter with Old Pro or Savage Mauling (Helmut Wulf's and Wilhelm Chaney's star rules; neither has a vomit skill): entry gate (Old Pro / Savage Mauling with a vomit); the rest is Grit and bb2016 properties
 src/steps/getting_even.rs	start	overlay.add(	a	a capacity of the fast state: the player overlay holds 8 entries (Position size may not grow)
-src/steps/getting_even.rs	start	CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD	b	a failed Getting Even roll of a player with an unused Halfling Luck / Thinking Man's Troll: the bb2025 single-die dialog and its source are not ported
+src/steps/getting_even.rs	start	CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD	c	m37 r6, debug assert: Halfling Luck / Thinking Man's Troll are star rules (Puggy Baconbreath, Ripper Bolgrot), and Getting Even is not for stars (the step returns before for them); on a non-star they are refused at entry
 src/steps/kickoff.rs	apply_kickoff_result::execute	pos.board.coord(slot) == normalized	d	a Quick Snap placement on the player's own square or an occupied one: only a PLACE_PLAYER command naming such a square makes it (the lists offer the free squares next to the player); the engine waits keeping the moved player in its JSON
 src/steps/prayer.rs	start	n == TRAINABLE_UNKNOWN	b	Intensive Training drawing a player whose trainable count is not known (a mercenary hired with an extra skill): not ported
 src/steps/prayer.rs	start	if n != 0 {	b	Intensive Training drawing a player with something temporary and fewer than TRAINABLE_SURE skills to learn: whether a prayer's skill empties his list is not worked out
@@ -234,7 +234,7 @@ src/steps/prayer.rs	second_run	enhance_all(pos, &[player as Slot]	d	reached only
 src/steps/prayer.rs	second_run	} else if player >= 0 {	d	reached only by a PRAYER_CHOICE command naming a slot off the team's players; the lists offer the dialog's eligible players
 src/steps/prayer.rs	flag_prayer	td.rocks == i8::MAX	a	a capacity of the fast state: the rock count is an i8
 src/steps/quick_bite.rs	execute	if n > 2 {	a	a capacity of the fast state: the payload holds two biters (three Quick Bite opponents next to one catcher)
-src/steps/quick_bite.rs	execute	handle_quick_bite(	b	a biter with Dirty Player, Lethal Flight or A Sneaky Pair: the injury modifiers of that attack are not ported (injury.rs handle_quick_bite)
+src/steps/quick_bite.rs	execute	handle_quick_bite(	c	m37 r6, debug assert: Quick Bite is Guffle Pusmaw's star rule (he has none of Dirty Player, Lethal Flight, A Sneaky Pair; stars get no advancement); a biter with one of them, or Quick Bite on a non-star, is refused at entry; the rest is Grit and bb2016 properties
 src/steps/baleful_hex.rs	execute	overlay.add(	a	a capacity of the fast state: the player overlay holds 8 entries (Position size may not grow)
 src/steps/kickoff.rs	apply_kickoff_result::execute	if !held {	a	a capacity of the fast state: the player overlay holds 8 entries (Position size may not grow)
 # m37 round 5 (lane T)
@@ -242,18 +242,18 @@ src/steps/special_effect.rs	zap_player	!pos.players.raise().temps_known(slot)	b	
 src/steps/special_effect.rs	zap_player	with_zapped(	b	a zap on a frog zapped already, or more zapped players at once than players::ZAP_HELD: the unzap at the drive end is not held for him
 src/steps/special_effect.rs	zap_player	temp::apply(	b	a zap on a player whose temporaries the frog cannot take (temp::apply: a trained skill or a skill he gains twice)
 src/steps/raiding_party.rs	execute	!prepare_client_data(	a	a capacity of the fast state: more Raiding Party squares than MoveSquares::CAP
-src/steps/animal_savagery.rs	lash_out	handle_savagery(	b	a lash out by a player with an unused injury modification valid for a block (Old Pro, Savage Mauling): the alternate injury context is not ported (injury.rs)
+src/steps/animal_savagery.rs	lash_out	handle_savagery(	c	m37 r6, debug assert: the block modifications (Old Pro, Savage Mauling, Crushing Blow, Ram, Brutal Block, Slayer, Krump and Smash, the Scourges) are bb2025 star rules; Glotl Stop (the only Animal Savagery star) has none: a block modification with Animal Savagery, or one on a non-star, is refused at entry
 src/steps/end_game.rs	mvp::execute	g.mvp_nominations <= 0	b	a game whose mvpNominations option is 0 or less (the default sets it): the engine picks the MVP without the nomination dialog; not ported
 src/steps/end_game.rs	mvp::execute	eligible(&ctx.pos, home) > 1	b	an MVP nomination for a team with one eligible player or none: the engine step waits without a prompt that a command can answer; not played
 src/steps/select_blitz_target.rs	start	{ return Flow::Unported;	b	a blitz target picked with Shot to Nothing, Excuse Me Are You a Zoat or a Frenzied Rush / Slashing Nails grant the table does not track: the skill enhancement is not held
-src/steps/referee.rs	set_param	!matches!(injury.kind, kind::FOUL	b	a defender's injury result of another kind delivered to the Referee step: the step holds the result of a foul only
-src/steps/foul.rs	start	handle_foul_modified(	b	a foul by A Sneaky Pair with an injury modification, or one whose Pro / stalling roll cannot be told apart (injury.rs handle_foul_modified); the bb2016 foul_unheld and a same-team foul are not reached
-src/steps/foul_chainsaw.rs	start	handle_chainsaw(	b	a chainsaw kickback on a fouler with an injury modification of his own (injury.rs handle_chainsaw): the alternate injury context is not ported
+src/steps/referee.rs	set_param	!matches!(injury.kind, kind::FOUL	a	m37 r6, debug assert: the Referee step is only in the foul and pile-driver sequences, below FOUL_CHAINSAW (its kickback has the mode ATTACKER) and FOUL; the only DEFENDER result reaching it is the foul's
+src/steps/foul.rs	start	handle_foul_modified(	c	m37 r6, debug assert: A Sneaky Pair (Drull, Dribl: no foul modification) with Old Pro / Savage Mauling / Lone Fouler is refused at entry; Pro is always decided since m37; the stalling roll is Some(false) outside a regular turn and its route search refuses only Squig Rage (entry) and a kick-off return (not a regular turn); foul_unheld is a bb2016 card (game_start clears it), a foul targets an opponent; the rest is Grit and bb2016 properties
+src/steps/foul_chainsaw.rs	start	handle_chainsaw_modified(	c	m37 r6: PORTED, the fouler's Old Pro (Helmut Wulf) gives the kickback an alternate (Scalars::modified[1]) for the drop-player context; the None left is Ghostly Flames (no bb2025 star) and the bb2016 properties, refused at entry (debug assert). Not reached in a comparison: USING_CHAINSAW is true at FoulChainsaw only after the GUI's FoulWithChainsaw (no agent sends it, no legal code names it) or a Pile Driver chainsaw (no bb2025 roster, _sk team or star has Chainsaw with Pile Driver); probe 0 kickbacks in 800 Helmut games
 src/steps/wisdom_of_the_white_dwarf.rs	start	WISDOM_SKILLS.iter().position(	d	a skill choice the legal list does not offer (choice_skills lists the gain-able skills only)
 src/steps/wisdom_of_the_white_dwarf.rs	start	pos.acting.wisdom_target != NO_SLOT	b	a second Wisdom of the White Dwarf grant in one activation while the first is held
 src/steps/wisdom_of_the_white_dwarf.rs	start	!players.grant_wisdom(	a	a capacity of the players' table: a Wisdom grant it cannot hold
 src/steps/special_effect.rs	zap_player	{ return Flow::Unported;	b	a zap on a player whose temporaries are not known, or who gained Hatred
-src/steps/trickster.rs	used	None => return Flow::Unported,	b	a Trickster move while the acting player has no square (eligible): not ported
+src/steps/trickster.rs	used	a Trickster move while the acting player has no square	a	m37 r6, debug assert: F_SQUARES is set only where eligible found the acting player's square, and nothing moves him while the step waits for the defender's coach
 src/steps/buy_inducements.rs	start	!set_gold(	a	a capacity of the fast state: available gold that is no whole thousand or beyond i16 thousands
 src/steps/buy_inducements.rs	start	!swap_team(	a	a capacity of the fast state: available gold that is no whole thousand or beyond i16 thousands
 src/steps/end_turn.rs	finish	star && ending_home.is_none()	b	a drive end with Star of the Show whose secret-weapon question was answered: the team whose turn ended is not kept past the first pass
@@ -261,16 +261,14 @@ src/steps/first_move_furious_outburst.rs	execute	!insert_squares(	a	a capacity o
 src/steps/second_move_furious_outburst.rs	execute	!insert_derived(	a	a capacity of the fast state: more Furious Outburst squares than MoveSquares::CAP
 src/steps/then_i_started_blastin.rs	blastin::handle	Answered::First | Answered::Unknown	d	a re-roll answer while no re-roll is pending: the legal list offers none then
 src/steps/then_i_started_blastin.rs	blastin::handle	_ => Flow::Unported,	d	a command the legal list does not offer at the blast
-src/steps/treacherous.rs	execute	can_try(	b	Treacherous after a skill used this activation with no move: whether that skill is a negative trait (hasActedIgnoringNegativeTraits) is not held
-src/steps/treacherous.rs	execute	handle_treacherous_stab(	b	a Treacherous stab on a team-mate with blocksLikeChainsaw, or by a stabber with grantsSppFromSpecialActionsCas (injury.rs handle_treacherous_stab)
-src/steps/pro.rs	start	pos.acting.slot == NO_SLOT	b	a failed Pro roll with no acting player: the team re-roll offer has no acting team to read; not ported
+src/steps/treacherous.rs	execute	handle_treacherous_stab(	c	m37 r6, debug assert: Treacherous is Hakflem's star rule; a team-mate with a chainsaw who can hold the ball (team gate), Treacherous on a non-star, with Violent Innovator or with a stab modification: refused at entry (can_try is PORTED: has_acted_ignoring_negative_traits, Jump Up used for a block counts as just stood up)
+src/steps/pro.rs	start	pos.acting.slot == NO_SLOT	a	m37 r6, debug assert: the Pro step is pushed by StepHandleDropPlayerContext for a used Old Pro only, an attacker's modification of a block, a chainsaw or a foul and their kickbacks, all in the acting player's activation
 src/steps/chomp.rs	start	chomp_fits(	a	a capacity of the fast state: a chomp the board's chomp set cannot hold
-src/steps/end_feeding.rs	start	remove_tracked_effects(	b	a tracked skill enhancement (a Frenzied Rush / Slashing Nails grant) whose player was in a table a raise led to: the table does not know him without the grant
-src/steps/remove_target_selection_state.rs	start	remove_tracked_effects(	b	a tracked skill enhancement (a Frenzied Rush / Slashing Nails grant) whose player was in a table a raise led to: the table does not know him without the grant
+src/steps/end_feeding.rs	start	remove_tracked_effects(	a	m37 r6: remove_tracked_effects errs only where Players::ungrant fails (debug-asserted there): every table with a grant knows its base (players::derive Tracked and Raise, TableX::build_granted)
+src/steps/end_feeding.rs	remove_tracked_effects	!pos.players.ungrant()	a	m37 r6, debug assert: every table with a grant knows its base (players::derive Tracked and Raise, TableX::build_granted)
+src/steps/remove_target_selection_state.rs	start	remove_tracked_effects(	a	m37 r6: as end_feeding (Players::ungrant never fails, debug-asserted in remove_tracked_effects)
 src/init_selecting.rs	deselect	!pos.players.ungrant()	b	a deselect of a player with a tracked grant in a table a raise led to: the table does not know him without the grant
-src/steps/end_furious_outburst.rs	start	pos.target.is_none()	b	the end of a Furious Outburst without a target selection state: not ported
-src/steps/init_feeding.rs	run	None => return Flow::Unported,	b	a Blood Lust feed while the acting player, with tackle zones, has no square: not ported
-src/steps/init_passing.rs	execute_step	) { return Flow::Unported;	b	a pass step whose thrower's action is no pass, hand-off, bomb, dump-off or Hail Mary: not ported
+src/steps/init_feeding.rs	run	an acting player with tackle zones off the pitch	a	m37 r6, debug assert: a player with tackle zones stands on the pitch (leaving it means a box state without tackle zones)
 src/steps/prayers.rs	start	e.p[UNHELD] != 0	a	a capacity of the fast state: a team value that is no whole thousand or beyond i16 thousands, or a prayer count beyond i16
 src/steps/riotous_rookies.rs	start	_ => return Flow::Unported,	a	a capacity of the players' table: Riotous Rookies whose rookie table the start could not hold (rookies_held)
 src/steps/riotous_rookies.rs	start	Flow::Unported	a	a capacity of the players' table: more rookies than the team's slots or a table that cannot be remade

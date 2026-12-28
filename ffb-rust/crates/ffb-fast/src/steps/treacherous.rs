@@ -15,9 +15,8 @@
 //!
 //! Every command runs the step again.
 //!
-//! Unported: a failure label of none at the end; whether he acted when he stood up, did none of
-//! the moves and used a skill this activation (the negative-trait table is not held); Jump Up
-//! used for a block action; a stab `injury::handle_treacherous_stab` does not hold.
+//! Unported: a failure label of none at the end (class a); a stab
+//! `injury::handle_treacherous_stab` does not hold (class c, refused at entry).
 //!
 //! Payload: the two flags ([`FLAGS`]) and the failure label ([`FAILURE`]).
 
@@ -47,22 +46,21 @@ pub const FIELDS: &[Field] = &[
 ];
 pub const UNSET: &[&str] = &[];
 
-/// `!hasActedIgnoringNegativeTraits() || justStoodUp()` (with FORGONE_COUNTS_AS_ACTED). `None`,
-/// not decided: no move of the four, not forgone, and a skill used this activation (whether it
-/// is a negative trait is not held), or Jump Up used for a block action.
-fn can_try(pos: &Position, slot: Slot) -> Option<bool> {
-    const ACTED: u32 = ap::HAS_MOVED | ap::HAS_FOULED | ap::HAS_BLOCKED | ap::HAS_PASSED | ap::FORGONE;
-    let acted = if pos.acting.flags & ACTED != 0 {
-        true
-    } else if pos.acting.used_skills == crate::state::SkillSet::EMPTY {
-        false
-    } else {
-        return None;
-    };
-    if !acted {
-        return Some(true);
+/// `!hasActedIgnoringNegativeTraits() || justStoodUp()` (with FORGONE_COUNTS_AS_ACTED; m37
+/// round 6: the negative-trait table of `reroll::has_acted_ignoring_negative_traits`, and Jump
+/// Up used for a block action, `ActingPlayer::just_stood_up`).
+fn can_try(pos: &Position, slot: Slot) -> bool {
+    if !reroll::has_acted_ignoring_negative_traits(pos) {
+        return true;
     }
-    let jump_up = reroll::only_skill_with(pos, slot, prop::CAN_STAND_UP_FOR_FREE)?;
+    let jump_up = match reroll::only_skill_with(pos, slot, prop::CAN_STAND_UP_FOR_FREE) {
+        Some(s) => s,
+        None => {
+            // (a) `only_skill_with` is total since m37.
+            debug_assert!(false, "reroll::only_skill_with undecided");
+            None
+        }
+    };
     let has_jump_up = jump_up.is_some();
     let jump_up_used = jump_up.is_some_and(|s| pos.acting.used_skills.has(s) || pos.used[slot as usize].has(s));
     let block_action = pos.acting.action.is_some_and(|a| {
@@ -78,14 +76,14 @@ fn can_try(pos: &Position, slot: Slot) -> Option<bool> {
         )
     });
     if has_jump_up && jump_up_used && block_action {
-        return None;
+        return true;
     }
     let current = pos.acting.current_move;
     let stood_up = (pos.acting.flag(ap::STANDING_UP) || pos.acting.flag(ap::WAS_PRONE))
         && !has_jump_up
         && current == MINIMUM_MOVE_TO_STAND_UP.min(pos.ma(slot)) as i16;
     let for_free = pos.acting.flag(ap::STANDING_UP) && has_jump_up && current == 0;
-    Some(stood_up || for_free)
+    stood_up || for_free
 }
 
 /// `treacherousTarget`: the first player of the playing team next to `at` who can be blocked
@@ -143,12 +141,18 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, published: &mut Option<i32>
         mark_skill_used(pos, acting, skill);
         return Flow::Goto(failure);
     }
-    let Some(try_it) = can_try(pos, acting) else { return Flow::Unported };
-    if try_it {
+    if can_try(pos, acting) {
         let mate = target(pos, acting);
         if mate != NO_SLOT {
             pos.g.ball = pos.board.coord(acting);
-            let Some(injury) = handle_treacherous_stab(ctx, acting, mate) else { return Flow::Unported };
+            let Some(injury) = handle_treacherous_stab(ctx, acting, mate) else {
+                // (m37 round 6, class c) `handle_treacherous_stab` refuses a team-mate with a
+                // chainsaw (who holds the ball here), a stabber with Violent Innovator or an
+                // alternate-result stab, and as `handle_stab`: all refused at entry
+                // (Treacherous is Hakflem Skuttlespike's star rule; `entry::class_c`).
+                debug_assert!(false, "Treacherous with a chainsaw team-mate who can hold the ball, Violent Innovator or a stab modification is refused at entry (entry::class_c)");
+                return Flow::Unported;
+            };
             let context = DropCtx {
                 injury,
                 end_turn: false,
@@ -342,27 +346,36 @@ mod tests {
         assert!(c.pos.turn[0].flag(td::BLITZ_USED));
     }
 
-    /// The stabs that are not held, and a used skill of this activation (the negative-trait
-    /// table is not held: `a_used_negative_trait_does_not_count_as_acting` and
-    /// `a_used_skill_counts_as_acting` stay with the engine): unported, nothing changed.
+    /// engine: step_treacherous.rs::a_used_negative_trait_does_not_count_as_acting (m37 round
+    /// 6): a used Bone Head of the activation leaves him free to stab.
+    /// `a_used_skill_counts_as_acting`: a used skill that is no negative trait counts as acting,
+    /// no stab, the skill spent.
     #[test]
-    fn the_paths_not_held_are_unported() {
-        let unchanged = |c: &Ctx<Fixed>| {
-            c.pos.g.ball == Coord::new(11, 7) && !c.pos.used[ACTOR as usize].has(SkillId::Treacherous) && !c.pos.turn[0].flag(td::PASS_USED)
-        };
-        let mut c = game(&[], true);
-        c.pos.acting.action = Some(PlayerAction::PassMove);
+    fn a_used_negative_trait_does_not_count_as_acting() {
+        let mut c = game(&[1, 1], true);
         c.pos.acting.used_skills.insert(SkillId::BoneHead);
-        assert_eq!(run(&mut c, &mut Entry::new(StepId::Treacherous)), (Flow::Unported, None));
-        assert!(unchanged(&c));
+        let (flow, d) = run(&mut c, &mut Entry::new(StepId::Treacherous));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(d.unwrap().injury.defender, MATE);
+        assert_eq!((c.dice.1, c.pos.g.ball), (2, Coord::new(10, 7)));
+        let mut c = game(&[], true);
+        c.pos.acting.used_skills.insert(SkillId::Sprint);
+        assert_eq!(run(&mut c, &mut Entry::new(StepId::Treacherous)), (Flow::Next, None));
+        assert!(c.pos.used[ACTOR as usize].has(SkillId::Treacherous));
+        assert_eq!((c.dice.1, c.pos.g.ball), (0, Coord::new(11, 7)));
+    }
+
+    /// A team-mate with a chainsaw who holds the ball: refused at entry (m37 round 6,
+    /// `entry::class_c`, the team gate).
+    #[test]
+    fn a_chainsaw_team_mate_is_refused_at_entry() {
         let mut c = game(&[], true);
         c.pos.acting.action = Some(PlayerAction::PassMove);
         let mut s = SkillSet::EMPTY;
         s.insert(SkillId::Chainsaw);
         c.pos.players[MATE as usize].set_skills(s);
-        assert_eq!(run(&mut c, &mut Entry::new(StepId::Treacherous)), (Flow::Unported, None));
-        assert!(unchanged(&c));
-        assert_eq!(c.dice.1, 0);
+        assert!(crate::entry::class_c(&c.pos).is_some());
+        crate::entry::assert_refused_at_entry((Flow::Unported, None), || run(&mut c, &mut Entry::new(StepId::Treacherous)));
     }
 
     /// engine: step_treacherous.rs::set_parameter_wiring.

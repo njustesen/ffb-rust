@@ -17,6 +17,7 @@ pub const fn early_stop(step: StepId) -> bool {
         step,
         StepId::AllYouCanEat
         | StepId::AlwaysHungry
+        | StepId::AnimalSavagery
         | StepId::Animosity
         | StepId::AssignTouchdowns
         | StepId::AutoGazeZoat
@@ -46,22 +47,27 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::FirstMoveFuriousOutburst
         | StepId::Followup
         | StepId::FoulAppearance
+        | StepId::FoulChainsaw
+        | StepId::GettingEven
         | StepId::GoForIt
         | StepId::GotoLabel
         | StepId::HailMaryPass
         | StepId::HandOver
         | StepId::HandleDropPlayerContext
+        | StepId::HitAndRun
         | StepId::Horns
         | StepId::HypnoticGaze
         | StepId::InitActivation
         | StepId::InitBlocking
         | StepId::InitBomb
         | StepId::InitEndGame
+        | StepId::InitFeeding
         | StepId::InitFouling
         | StepId::InitFuriousOutburst
         | StepId::InitInducement
         | StepId::InitLookIntoMyEyes
         | StepId::InitMoving
+        | StepId::InitPassing
         | StepId::InitPunt
         | StepId::InitScatterPlayer
         | StepId::InitStartGame
@@ -84,9 +90,15 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::PlaceCarriedPlayer
         | StepId::PlayerLoss
         | StepId::Prayers
+        | StepId::Pro
+        | StepId::ProjectileVomit
         | StepId::PuntDistance
+        | StepId::QuickBite
         | StepId::ReallyStupid
+        | StepId::ReceiveChoice
         | StepId::RecheckExplodeSkill
+        | StepId::Referee
+        | StepId::RemoveTargetSelectionState
         | StepId::ResetFumblerooskie
         | StepId::ResetToMove
         | StepId::ResolvePass
@@ -105,6 +117,8 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::ThrowKeg
         | StepId::ThrowTeamMate
         | StepId::Touchback
+        | StepId::Treacherous
+        | StepId::Trickster
         | StepId::UnchannelledFury
         | StepId::Weather
         | StepId::WeatherMage
