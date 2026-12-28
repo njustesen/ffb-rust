@@ -399,10 +399,21 @@ fn enhance(p: &mut PlayerData, r: i16) -> bool {
 /// `armor_modifier_factory.rs` / `injury_modifier_factory.rs`), which is what the fast core's
 /// foul reads from the skill alone.
 fn learn(p: &mut PlayerData, k: SkillId) -> bool {
-    if p.has_skill(k) || matches!(k, SkillId::Animosity | SkillId::Hatred | SkillId::WorkingInTandem) {
+    // (m37 round 10) A learned Leap would stand after a Very Long Legs he holds, against the
+    // free jump skills' order the fast core computes (`Players::skill_before`): unported.
+    if p.has_skill(k) || (k == SkillId::Leap && p.has_skill(SkillId::VeryLongLegs)) {
         return false;
     }
     match k {
+        // (m37 round 10) The temporary skill's value is "0" (`default_skill_value_in`); what the
+        // rules read of these three skips the temporary values or finds no keyword "0":
+        // Animosity reads the player's own value without the temporary ones, "all" when he has
+        // none (`animosity_values`: he had no Animosity), so every catcher; Hatred's attacker
+        // half reads the value without the temporary ones ("", no hatred, as before) and its
+        // defender half the keyword "0" (none); Working in Tandem's partner value is read without
+        // the temporary ones (none, as before).
+        SkillId::Animosity => p.animosity_all = true,
+        SkillId::Hatred | SkillId::WorkingInTandem => {}
         SkillId::MightyBlow => p.mighty_blow = 1,
         SkillId::BloodLust => p.blood_lust = 2,
         SkillId::Loner => {
@@ -781,14 +792,39 @@ mod tests {
         assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_SKILL, SkillId::Block as i16, 0), &mut Fx::new()), Flow::Next);
         assert!(c.pos.players[want as usize].has_skill(SkillId::Block));
         assert_eq!(e.p[SKILL], SkillId::Block as i16 + 1);
-        // A skill whose value is not held for a temporary skill is unported, and nothing changes.
+        // (m37 round 10) Leap for a player with Very Long Legs is unported (the free jump
+        // skills' order), and nothing changes.
         let mut c = pregame(1);
         set_trainable(&mut c, 0, 20);
         let mut e = entry(roll::INTENSIVE_TRAINING, true);
         assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        let s = (e.p[PLAYER] - 1) as usize;
+        let mut vll = c.pos.players[s];
+        let mut ks = *vll.skills();
+        ks.insert(SkillId::VeryLongLegs);
+        vll.set_skills(ks);
+        c.pos.players[s] = vll;
         let held = e;
-        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_SKILL, SkillId::Hatred as i16, 0), &mut Fx::new()), Flow::Unported);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_SKILL, SkillId::Leap as i16, 0), &mut Fx::new()), Flow::Unported);
         assert_eq!(e, held);
+        // (m37 round 10) Animosity, Hatred and Working in Tandem with their "0": Animosity rolls
+        // for every catcher (his own value is "all"), the others read nothing new.
+        for (k, all) in [(SkillId::Animosity, true), (SkillId::Hatred, false), (SkillId::WorkingInTandem, false)] {
+            let mut c = pregame(1);
+            set_trainable(&mut c, 0, 20);
+            let mut e = entry(roll::INTENSIVE_TRAINING, true);
+            assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+            let s = (e.p[PLAYER] - 1) as usize;
+            let before = c.pos.players[s];
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_SKILL, k as i16, 0), &mut Fx::new()), Flow::Next);
+            let p = c.pos.players[s];
+            assert!(p.has_skill(k));
+            assert_eq!((p.animosity_all, p.animosity, p.hatred, p.hates, p.tandem), (all, before.animosity, before.hatred, before.hates, before.tandem));
+        }
+        let mut c = pregame(1);
+        set_trainable(&mut c, 0, 20);
+        let mut e = entry(roll::INTENSIVE_TRAINING, true);
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
         // Mighty Blow learnt has its default value.
         assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_SKILL, SkillId::MightyBlow as i16, 0), &mut Fx::new()), Flow::Next);
         assert_eq!(c.pos.players[0].mighty_blow, 1);

@@ -2112,6 +2112,50 @@ mod tests {
         assert_eq!(*d.pos.players.raise(), *c.pos.players.raise());
     }
 
+    /// m37 round 10: the zap and the drive end's unzap in a table a raise led to (the raised
+    /// player is part of the remade table and his team has nothing more to raise, as the
+    /// engine's game reads after a raise) and in one with a tracked skill enhancement whose
+    /// player is not the frog (the grant is taken again in the remade table).
+    #[test]
+    fn a_raised_or_granted_table_is_zapped_and_unzapped() {
+        use crate::players::Grant;
+        use crate::steps::special_effect::zapped;
+        let frog = 3usize;
+        let raised = TEAM_SLOTS + 15;
+        for granted in [false, true] {
+            let mut c = ctx();
+            touchdown(&mut c);
+            let cand = c.pos.players[frog + 1];
+            let mut r = *c.pos.players.raise();
+            r.zap_plain = !0;
+            r.held[1] = true;
+            r.n[1] = 1;
+            r.slot[1] = raised as Slot;
+            r.cands[1][0] = cand;
+            c.pos.players.set_raise(r);
+            assert!(c.pos.players.add(1, 0));
+            assert_eq!(c.pos.players.cell(), [0, 1]);
+            let holder = frog + 2;
+            if granted {
+                let base = c.pos.players[holder];
+                c.pos.players.set_grant(Grant { slot: holder as Slot, skill: SkillId::FrenziedRush }, base);
+            }
+            let orig = c.pos.players[frog];
+            let mut t = *c.pos.players;
+            t[frog] = zapped(&orig);
+            let rz = c.pos.players.raise().with_zapped(frog as Slot, orig).unwrap();
+            c.pos.players = c.pos.players.remade(&t, &rz).unwrap();
+            assert_eq!((c.pos.players.cell(), c.pos.players.raise().held[1]), ([0; 2], false));
+            assert_eq!(c.pos.players.grant().is_some(), granted);
+            assert_eq!(c.pos.players[raised], cand);
+            c.pos.g.zapped[0] = 1 << frog;
+            assert!(unzap_is_held(&c.pos));
+            unzap_players(&mut c.pos);
+            assert_eq!((c.pos.players[frog], c.pos.players[raised], c.pos.g.zapped), (orig, cand, [0; 2]));
+            assert_eq!(c.pos.players.grant().is_some(), granted);
+        }
+    }
+
     /// What a frog gains while zapped (item 1 of the start lane's fifth hand-back): the engine's
     /// unzap keeps the live player's temporaries (`Game::restore_original`; engine test
     /// `a_zapped_player_keeps_the_temporary_skills_of_the_original`). A Wisdom grant is the
