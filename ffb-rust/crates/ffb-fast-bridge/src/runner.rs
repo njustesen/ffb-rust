@@ -1637,8 +1637,13 @@ fn load_apothecary_multiple(
                     // pass clears every result's `alreadyReported` and reports the others again
                     // before the step waits; a regenerated result is "not reported again"
                     // (engine :419-425), so it is the RESERVE result whose flag stays clear.
+                    // (m37 r16, m37s_r16f_probe regen2) While the several-Regenerations question
+                    // waits no result is reported yet, so the flag does not tell a crowd push's
+                    // stun from a regenerated casualty: a regenerated result was a casualty (it
+                    // has a casualty roll), a stun has none.
                     let reported = v.get("alreadyReported").and_then(Value::as_bool).unwrap_or(false);
-                    let regenerated = regen_done && !injury.request && injury.base == ffb_fast::pstate::RESERVE && !reported;
+                    let casualty = v.get("casualtyRoll").is_some_and(|c| !c.is_null());
+                    let regenerated = regen_done && !injury.request && injury.base == ffb_fast::pstate::RESERVE && !reported && casualty;
                     let st = match (w[2] & ST_STATUS, choice) {
                         // A step that has not started shares its result objects with the
                         // running step of the other team (`injuryResults` is one list of

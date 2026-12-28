@@ -87,6 +87,11 @@
 //!   column's front pushes into it, so (with `pushchain`) chains run five to nine deep and
 //!   their answer maps hold several players: the position is built by the setup instead of
 //!   hoped for from play. A new name, so [`VERSION`] stays.
+//! - `skillecho` (m37 r16): the random agent answers every skill question it has no arm for
+//!   with `UseSkill` naming Block as a placeholder; a step that gates the answer by the skill's
+//!   property (Juggernaut's, Kaboom's, Safe Pass's) does not take it and asks again forever
+//!   (the "no progress" STOPs of the star oracle). The answer names the skill asked about,
+//!   with the agent's use / decline kept. A new name, so [`VERSION`] stays.
 //!
 //! This file is not part of the cache keys: the games it changes are named by their option,
 //! whose [`VERSION`] moves when a rewrite changes.
@@ -135,6 +140,8 @@ pub mod force {
     pub const PUSH_CHAIN: u32 = 8388608;
     // (merge: the start lane's 1 << 20 is MERC_VLL's bit here.)
     pub const FORMATION: u32 = 1 << 24;
+    // (merge: the start lane's 1 << 21 is IT_PICK's bit here.)
+    pub const SKILL_ECHO: u32 = 1 << 25;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -182,6 +189,7 @@ pub fn forces(spec: &GameSpec) -> u32 {
                 "lashball" => force::LASH_BALL,
                 "pushchain" => force::PUSH_CHAIN,
                 "formation" => force::FORMATION,
+                "skillecho" => force::SKILL_ECHO,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
             };
         }
@@ -189,10 +197,28 @@ pub fn forces(spec: &GameSpec) -> u32 {
     f
 }
 
+/// `skillecho`: the random agent's placeholder answer to a skill question (`UseSkill` naming
+/// Block, `random_agent.rs` "skill_id=Block is a placeholder") with the skill the question is
+/// about. `None`: no skill question, an answer that is not the placeholder, or a question about
+/// Block itself.
+fn skill_echo(gs: &GameState, a: &EngineAction) -> Option<EngineAction> {
+    use ffb_model::enums::SkillId;
+    let Some(AgentPrompt::SkillUse { skill_name, .. }) = gs.current_prompt() else { return None };
+    let EngineAction::UseSkill { skill_id: SkillId::Block, use_skill } = *a else { return None };
+    let asked = SkillId::from_class_name(skill_name)?;
+    (asked != SkillId::Block).then_some(EngineAction::UseSkill { skill_id: asked, use_skill })
+}
+
 /// The agent's action `a` at the game's current prompt, with the forced actions `f` applied.
 pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
     if f == 0 {
         return a;
+    }
+    // (m37 r16) The skill question answered with the skill asked about (see the module doc).
+    if f & force::SKILL_ECHO != 0 {
+        if let Some(echo) = skill_echo(gs, &a) {
+            return apply(f & !force::SKILL_ECHO, gs, echo);
+        }
     }
     // (m37 r15) The column setup (see the module doc).
     if f & force::FORMATION != 0 {
@@ -916,6 +942,29 @@ mod tests {
     }
 
     /// The Fireball becomes a Zap on the same square; other actions and other spells stay.
+    /// (m37 r16) `skillecho`: the star oracle's game 587 (necromantic with Gretchen Wächter
+    /// against snotlings with Ripper Bolgrot, random agent) stopped with no prompt after the
+    /// placeholder answer to Bullseye (a Swoop without the skill); with the skill echoed it runs
+    /// to the end, without a difference.
+    #[test]
+    fn the_echoed_skill_answer_finishes_the_game() {
+        let mut spec = GameSpec {
+            home: crate::jobs::Side::parse("necromantic+star.gretchen_w_chter").unwrap(),
+            away: crate::jobs::Side::parse("snotling+star.ripper_bolgrot").unwrap(),
+            opts: Vec::new(),
+        };
+        let mut plain = Ledger::default();
+        diff_game_spec(587, &spec, AgentKind::Random, &mut plain);
+        assert_eq!(plain.stops.len(), 1, "the game stops without the echo");
+        spec.opts.push((KEY.into(), format!("skillecho@{VERSION}")));
+        assert_eq!(forces(&spec), force::SKILL_ECHO);
+        let mut echoed = Ledger::default();
+        diff_game_spec(587, &spec, AgentKind::Random, &mut echoed);
+        assert!(echoed.stops.is_empty(), "stops {:?}", echoed.stops);
+        assert!(echoed.out.is_empty(), "outs {:?}", echoed.out);
+        assert!(echoed.differences.is_empty(), "differences {:?}", echoed.differences);
+    }
+
     #[test]
     fn the_fireball_becomes_a_zap() {
         let gs = crate::harness::new_oracle_game(1, "lineman", "lineman");

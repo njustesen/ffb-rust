@@ -559,6 +559,8 @@ fn deselect(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     // Incorporeal's tracked grant (another active one: refused).
     let avoid_dodge = pos.players.grant() == Some(crate::players::Grant { slot, skill: SkillId::Incorporeal });
     if !avoid_dodge && p.has_prop(prop::CAN_AVOID_DODGING) && reroll::only_skill_with(pos, slot, prop::CAN_AVOID_DODGING) != Some(Some(SkillId::Incorporeal)) {
+        // (m37 r16, class a) In bb2025 only Incorporeal has canAvoidDodging (skill_id.rs).
+        debug_assert!(false, "InitSelecting: a canAvoidDodging skill other than Incorporeal");
         return Flow::Unported;
     }
     // `has_only_standing_up_move`
@@ -973,6 +975,8 @@ fn avoid_dodging(pos: &mut Position, slot: Slot) -> Result<(), Unported> {
         return Ok(());
     }
     if reroll::only_skill_with(pos, slot, prop::CAN_AVOID_DODGING) != Some(Some(SkillId::Incorporeal)) {
+        // (m37 r16, class a) In bb2025 only Incorporeal has canAvoidDodging.
+        debug_assert!(false, "InitSelecting: a canAvoidDodging skill other than Incorporeal");
         return Err(Unported("a canAvoidDodging skill other than Incorporeal"));
     }
     grant_enhancement(pos, slot, SkillId::Incorporeal)?;
@@ -989,6 +993,8 @@ fn gain_hail_mary(pos: &mut Position, slot: Slot) -> Result<(), Unported> {
         return Ok(());
     }
     if reroll::only_skill_with(pos, slot, prop::CAN_GAIN_HAIL_MARY) != Some(Some(SkillId::ShotToNothing)) {
+        // (m37 r16, class a) In bb2025 only Shot to Nothing has canGainHailMary.
+        debug_assert!(false, "InitSelecting: a canGainHailMary skill other than Shot to Nothing");
         return Err(Unported("a canGainHailMary skill other than Shot to Nothing"));
     }
     grant_enhancement(pos, slot, SkillId::ShotToNothing)

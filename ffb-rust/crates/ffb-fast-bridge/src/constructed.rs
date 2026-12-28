@@ -38,6 +38,29 @@
 //!   (an armour a player can have) and they get Stunty, so the targets' knock-downs break it,
 //!   their injuries join the crowd results in the step, and casualties come from 9. In `chain`
 //!   the row's fifth and sixth players (x 17 and 18) get Side Step and Stand Firm.
+//! - (m37 r16, searched scenes, still `@2`: the names are new) `fourth`, `regen2`, `raise`,
+//!   `even2`, `guffle`, `root`: one scene per game whose DICE are found too. At each home turn
+//!   (up to `SEARCH_TURNS`) the harness replays the whole game (`live_for` with the same tweak)
+//!   to that turn, builds the scene, draws k dice of the engine's counted stream (both engines
+//!   resume at the engine's call count, so the same k holds on both), and plays the activation;
+//!   the first k (up to `Goal::draws`) whose window reaches the goal is used in the real game.
+//!   No dice are set by hand: the burned draws only choose where in the stream the block starts.
+//!   - `fourth`: the crowd on the sideline wall (the push squares (12, 0) .. (14, 0) occupied, so
+//!     a push goes into the occupied square straight ahead), goal four results in one step.
+//!   - `regen2`: `crowd` with Regeneration and a Mortuary Assistant inducement for the blocked
+//!     team (the blocked team may not use a team re-roll in the other team's turn: the
+//!     inducement is what asks), goal a RegenerationReRolls question about two players.
+//!   - `raise`: the crowd without Stunty (Stunty prevents a raise from the dead) for a team with
+//!     Masters of Undeath, goal the RAISE_DEAD position question.
+//!   - `even2`: the crowd, goal Getting Even keyword questions about two players.
+//!   - `guffle`: Plague Ridden raises from a BLOCK only (not a multiple block): the Plague
+//!     Ridden player (fielded at the setup by the tweak) blocks the first target, goal the
+//!     position question or a new home player.
+//!   - `root`: a multiple block whose first target (ROOT_A) is pushed along ROOT_PATH, a chain
+//!     of five pushes into occupied squares, its last push onto the second target's square
+//!     (ROOT_B); goal the second target's push about the player now on his square.
+//!   The searched scenes decline Grab (its pushes leave the wall) and pick the pushes that keep
+//!   the chain.
 //!
 //! Interface (for a new scene): a [`Scene`] is a function of the engine's game at the home
 //! team's activation prompt that changes the game and returns the activation the home coach then
@@ -65,6 +88,13 @@ pub mod scene {
     pub const CHAIN: u32 = 1;
     pub const CROWD: u32 = 2;
     pub const CROWD_REGEN: u32 = 4;
+    /// (v3) Searched scenes (`Goal`): one per game, its dice found by replaying the game.
+    pub const FOURTH: u32 = 8;
+    pub const REGEN2: u32 = 16;
+    pub const RAISE: u32 = 32;
+    pub const EVEN2: u32 = 64;
+    pub const GUFFLE: u32 = 128;
+    pub const ROOT: u32 = 256;
 }
 
 /// The scenes of a job (0: none). Panics on a name it does not know or on another version.
@@ -83,6 +113,12 @@ pub fn scenes(spec: &GameSpec) -> u32 {
                 "chain" => scene::CHAIN,
                 "crowd" => scene::CROWD,
                 "crowdregen" => scene::CROWD_REGEN,
+                "fourth" => scene::FOURTH,
+                "regen2" => scene::REGEN2,
+                "raise" => scene::RAISE,
+                "even2" => scene::EVEN2,
+                "guffle" => scene::GUFFLE,
+                "root" => scene::ROOT,
                 other => panic!("{KEY}: unknown scene {other:?}"),
             };
         }
@@ -113,55 +149,55 @@ fn scene_list(f: u32) -> Vec<Scene> {
 /// a scene built at the first activation prompt of each home turn, and its activation declared.
 pub fn diff_game_scene(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledger) {
     let f = crate::forced::forces(spec);
-    let list = scene_list(scenes(spec));
+    let flags = scenes(spec);
+    let list = scene_list(flags);
+    let goals = goal_list(flags);
     // The activation the scene asks for, until the home coach declares it.
     let planned: RefCell<Option<EngineAction>> = RefCell::new(None);
-    let straight = scenes(spec) & scene::CHAIN != 0;
-    let sideline = scenes(spec) & (scene::CROWD | scene::CROWD_REGEN) != 0;
-    let tweak = |g: &GameState, _: usize, a: EngineAction| {
-        if matches!(g.current_prompt(), Some(AgentPrompt::ActivatePlayer { .. })) {
-            if let Some(p) = planned.borrow_mut().take() {
-                return p;
-            }
-        }
-        // `chain`: the push goes on along the row (the occupied square in the pushed player's
-        // row), so the chain runs through the block instead of leaving it diagonally.
-        // `crowd`: the push goes into the occupied square on the sideline, so the player there
-        // is pushed off the pitch (into the crowd).
-        if let Some(AgentPrompt::Pushback { defender_id, squares, .. }) = g.current_prompt() {
-            let fm = &g.game.field_model;
-            if let Some(at) = fm.player_coordinate(defender_id) {
-                let pick = if straight {
-                    squares.iter().find(|c| c.y == at.y && fm.player_at(**c).is_some())
-                } else if sideline {
-                    squares.iter().find(|c| (c.y == 0 || c.y == 14) && fm.player_at(**c).is_some())
-                } else {
-                    None
-                };
-                if let Some(c) = pick {
-                    return EngineAction::PushTo { coord: *c };
-                }
-            }
-        }
-        crate::forced::apply(f, g, a)
-    };
+    let tweak = make_tweak(f, flags, &planned);
     let mut live = live_for(seed, spec, agent, &tweak);
     let mut last_turn = (0, 0);
     let mut n = 0usize;
+    let mut found = false;
     let reach = std::env::var_os("FFB_FAST_REACH").is_some();
     let mut rebuild = |l: &mut crate::view::Live| -> bool {
-        let g = &l.g;
-        if list.is_empty() || !g.game.home_playing || g.game.turn_mode != TurnMode::Regular {
+        let Some(turn) = new_home_turn(&l.g, &mut last_turn) else {
+            return false;
+        };
+        // (v3) A searched scene: the first turn whose scene, with some number of the main
+        // stream's dice drawn first, reaches its goal in a replay of the game (both engines
+        // then read the same dice: the fast game is entered again from the engine's stream).
+        // One per game.
+        if !goals.is_empty() {
+            if found || n >= SEARCH_TURNS {
+                return false;
+            }
+            let goal = goals[n % goals.len()];
+            n += 1;
+            return match search(seed, spec, agent, f, flags, goal, turn) {
+                Some(k) => {
+                    let Some(a) = goal.build(&mut l.g) else {
+                        unreachable!("the replay built the scene on the same game");
+                    };
+                    burn(&mut l.g, k);
+                    *planned.borrow_mut() = Some(a);
+                    found = true;
+                    if reach {
+                        eprintln!("FFB_FAST_REACH scene searched: {} found", goal.name());
+                    }
+                    true
+                }
+                None => {
+                    if reach {
+                        eprintln!("FFB_FAST_REACH scene searched: {} not found", goal.name());
+                    }
+                    false
+                }
+            };
+        }
+        if list.is_empty() {
             return false;
         }
-        if !matches!(g.current_prompt(), Some(AgentPrompt::ActivatePlayer { .. })) || g.game.acting_player.player_id.is_some() {
-            return false;
-        }
-        let turn = (g.game.half, g.game.turn_data_home.turn_nr);
-        if turn == last_turn {
-            return false;
-        }
-        last_turn = turn;
         let s = list[n % list.len()];
         n += 1;
         match s(&mut l.g) {
@@ -183,6 +219,413 @@ pub fn diff_game_scene(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mu
     if let Err(m) = diff_game_core(seed, &mut live, ledger, None, None, &mut rebuild) {
         unreachable!("the live engine answers every question: {m:?}");
     }
+}
+
+/// The coach's answers of a scene job: the scene's planned activation at the activation prompt,
+/// the scene's push choices, then the job's forced actions (`forced::apply`). The same for the
+/// game and for its replays (`search`).
+fn make_tweak<'a>(f: u32, flags: u32, planned: &'a RefCell<Option<EngineAction>>) -> impl Fn(&GameState, usize, EngineAction) -> EngineAction + 'a {
+    let straight = flags & scene::CHAIN != 0;
+    let sideline = flags & !scene::CHAIN != 0;
+    let searched = !goal_list(flags).is_empty();
+    let root = flags & scene::ROOT != 0;
+    let guffle = flags & scene::GUFFLE != 0;
+    move |g: &GameState, _: usize, a: EngineAction| {
+        if matches!(g.current_prompt(), Some(AgentPrompt::ActivatePlayer { .. })) {
+            if let Some(p) = planned.borrow_mut().take() {
+                return p;
+            }
+        }
+        // (v3) `guffle`: the home setup fields the Plague Ridden player (the setups field eleven
+        // and leave him in the reserves): the first player the home coach places while he is
+        // still in the reserves is him instead.
+        if guffle {
+            if let (Some(AgentPrompt::TeamSetup { team_id, .. }), EngineAction::PlacePlayer { player_id, coord }) = (g.current_prompt(), &a) {
+                if *team_id == g.game.team_home.id {
+                    let fm = &g.game.field_model;
+                    let plague = g.game.team_home.players.iter().find(|p| {
+                        p.has_skill(SkillId::PlagueRidden) && fm.player_state(&p.id).is_some_and(|s| s.base() == ffb_model::enums::PS_RESERVE)
+                    });
+                    if let Some(p) = plague.filter(|p| p.id != *player_id) {
+                        return EngineAction::PlacePlayer { player_id: p.id.clone(), coord: *coord };
+                    }
+                }
+            }
+        }
+        // (v3) `root`: the first target (on ROOT_A) is blocked and pushed first, along ROOT_PATH.
+        if root {
+            if let Some(forced) = root_answer(g, &a) {
+                return forced;
+            }
+        }
+        // (v3) The searched scenes' attacker declines Grab (it would push into a free square,
+        // off the wall).
+        if searched {
+            if let (Some(AgentPrompt::SkillUse { skill_name, .. }), EngineAction::UseSkill { skill_id, .. }) = (g.current_prompt(), &a) {
+                if skill_name.contains("Grab") {
+                    return EngineAction::UseSkill { skill_id: *skill_id, use_skill: false };
+                }
+            }
+        }
+        // `chain`: the push goes on along the row (the occupied square in the pushed player's
+        // row), so the chain runs through the block instead of leaving it diagonally.
+        // `crowd` (and every scene on the sideline): the push goes into the occupied square on
+        // the sideline, so the player there is pushed off the pitch (into the crowd).
+        if let Some(AgentPrompt::Pushback { defender_id, squares, .. }) = g.current_prompt() {
+            let fm = &g.game.field_model;
+            if let Some(at) = fm.player_coordinate(defender_id) {
+                let pick = if straight {
+                    squares.iter().find(|c| c.y == at.y && fm.player_at(**c).is_some())
+                } else if sideline && searched {
+                    // (v3) The searched scenes' wall: the sideline square straight ahead first
+                    // (the player there has only squares off the pitch: the crowd).
+                    let side = |c: &&FieldCoordinate| (c.y == 0 || c.y == 14) && fm.player_at(**c).is_some();
+                    squares.iter().filter(side).find(|c| c.x == at.x).or_else(|| squares.iter().find(side))
+                } else if sideline {
+                    squares.iter().find(|c| (c.y == 0 || c.y == 14) && fm.player_at(**c).is_some())
+                } else {
+                    None
+                };
+                if let Some(c) = pick {
+                    return EngineAction::PushTo { coord: *c };
+                }
+            }
+        }
+        crate::forced::apply(f, g, a)
+    }
+}
+
+/// The turn (half, home turn number) when `g` is at the first activation prompt of a home turn
+/// not seen before (`last` is updated), else `None`.
+fn new_home_turn(g: &GameState, last: &mut (i32, i32)) -> Option<(i32, i32)> {
+    if !g.game.home_playing || g.game.turn_mode != TurnMode::Regular {
+        return None;
+    }
+    if !matches!(g.current_prompt(), Some(AgentPrompt::ActivatePlayer { .. })) || g.game.acting_player.player_id.is_some() {
+        return None;
+    }
+    let turn = (g.game.half as i32, g.game.turn_data_home.turn_nr as i32);
+    if turn == *last {
+        return None;
+    }
+    *last = turn;
+    Some(turn)
+}
+
+/// (v3) What a searched scene must reach in its activation (the home coach's turn from the
+/// scene on, until his next activation prompt or the turn's end).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Goal {
+    /// `fourth`: four of the opposing players on the pitch at the scene are stunned or off the
+    /// pitch (a crowd push, a knock-out, a casualty): four results of their team in the
+    /// multiple block's ApothecaryMultiple.
+    Fourth,
+    /// `regen2`: the question of several failed Regenerations (RegenerationReRolls with two
+    /// players or more).
+    Regen2,
+    /// `raise`: the RAISE_DEAD position question (SelectPosition), a necromantic home team.
+    Raise,
+    /// `even2`: two Getting Even keyword questions (SelectKeyword, two players).
+    Even2,
+    /// `guffle`: Guffle Pusmaw's (Plague Ridden) multiple block raises a killed player: the
+    /// position question, or a new player in the home team.
+    Guffle,
+    /// `root`: the second target's pushback starts on his square with another player on it
+    /// (the first target's chain pushed him away and a chain player onto it): the pushed player
+    /// is whoever stands there, and the fast step holds the root.
+    Root,
+}
+
+/// (v3) The `root` scene: the attacker on ROOT_ATTACKER, the targets on ROOT_A and ROOT_B, and
+/// ROOT_PATH the squares the first target's chain is pushed along (six pushes: past the four the
+/// chain word keeps), ending on ROOT_B, whose player then goes to a free square.
+const ROOT_ATTACKER: (i32, i32) = (5, 7);
+const ROOT_A: (i32, i32) = (6, 7);
+const ROOT_B: (i32, i32) = (4, 6);
+const ROOT_PATH: [(i32, i32); 6] = [(7, 6), (7, 5), (6, 4), (5, 4), (4, 5), (4, 6)];
+/// The squares besides the path that must be filled, so each push of the chain has no free
+/// square (a push goes into an occupied square only when none is free).
+const ROOT_FILL: [(i32, i32); 12] = [(7, 7), (7, 8), (8, 5), (8, 6), (7, 4), (8, 4), (5, 3), (6, 3), (4, 3), (4, 4), (3, 5), (3, 6)];
+
+/// The `root` answers: the multiple block's targets with the one on ROOT_A first, his dice chosen
+/// first, and the pushes along ROOT_PATH while one is offered.
+fn root_answer(g: &GameState, a: &EngineAction) -> Option<EngineAction> {
+    let fm = &g.game.field_model;
+    let sq = |(x, y): (i32, i32)| FieldCoordinate::new(x, y);
+    let first = fm.player_at(sq(ROOT_A));
+    match (g.current_prompt(), a) {
+        (Some(AgentPrompt::MultiBlockTargets { .. }), EngineAction::MultiBlock { targets }) => {
+            let first = first?;
+            // The engine resolves the pushes from the last target to the first: the target
+            // on ROOT_A goes last, his dice chosen last.
+            let i = targets.iter().position(|t| t.player_id.as_deref() == Some(first.as_str()))?;
+            let last = targets.len() - 1;
+            if i == last {
+                return None;
+            }
+            let mut t = targets.clone();
+            t.swap(last, i);
+            Some(EngineAction::MultiBlock { targets: t })
+        }
+        (Some(AgentPrompt::BlockRollsForTargets { targets, .. }), EngineAction::BlockChoice { die_index, target_id }) => {
+            let first = first?;
+            let other = targets.iter().find(|(id, needs)| *needs && id != first).map(|(id, _)| id.clone())?;
+            (target_id.as_deref() != Some(other.as_str())).then(|| EngineAction::BlockChoice { die_index: *die_index, target_id: Some(other) })
+        }
+        (Some(AgentPrompt::Pushback { squares, .. }), _) => {
+            let c = ROOT_PATH.iter().map(|p| sq(*p)).find(|c| squares.contains(c))?;
+            Some(EngineAction::PushTo { coord: c })
+        }
+        _ => None,
+    }
+}
+
+/// The `root` scene (see ROOT_PATH); `None` without two opposing players for the targets or
+/// with fewer than 19 other players on the pitch to stand on the path and around it.
+fn root_scene(gs: &mut GameState) -> Option<EngineAction> {
+    let attacker = offered(gs, PlayerAction::Block).into_iter().next()?;
+    let g = &mut gs.game;
+    let (home, away) = on_pitch(g);
+    if away.len() < 2 {
+        return None;
+    }
+    let sq = |(x, y): (i32, i32)| FieldCoordinate::new(x, y);
+    let mut at = vec![(attacker.clone(), sq(ROOT_ATTACKER)), (away[0].clone(), sq(ROOT_A)), (away[1].clone(), sq(ROOT_B))];
+    let fillers: Vec<String> = away[2..].iter().chain(home.iter().filter(|id| **id != attacker)).cloned().collect();
+    let squares: Vec<(i32, i32)> = ROOT_PATH[..5].iter().chain(ROOT_FILL.iter()).copied().collect();
+    if fillers.len() < squares.len() {
+        return None;
+    }
+    for (id, c) in fillers.iter().zip(squares.iter()) {
+        at.push((id.clone(), sq(*c)));
+    }
+    let rest: Vec<String> = fillers[squares.len()..].to_vec();
+    let used: Vec<FieldCoordinate> = at.iter().map(|(_, c)| *c).collect();
+    let spots: Vec<FieldCoordinate> = apart(rest.len() + 20, &used).into_iter().filter(|c| c.x >= 14).take(rest.len()).collect();
+    if spots.len() != rest.len() {
+        return None;
+    }
+    for (id, c) in rest.iter().zip(spots.iter()) {
+        at.push((id.clone(), *c));
+    }
+    place(g, &at, sq((20, 7)));
+    if let Some(p) = g.player_mut(&attacker) {
+        if !p.has_skill(SkillId::MultipleBlock) {
+            p.add_skill(SkillId::MultipleBlock);
+        }
+    }
+    Some(EngineAction::ActivatePlayer { player_id: attacker, player_action: PlayerActionChoice::MultipleBlock, block_defender_id: None })
+}
+
+impl Goal {
+    fn name(self) -> &'static str {
+        match self {
+            Goal::Fourth => "fourth",
+            Goal::Regen2 => "regen2",
+            Goal::Raise => "raise",
+            Goal::Even2 => "even2",
+            Goal::Guffle => "guffle",
+            Goal::Root => "root",
+        }
+    }
+
+    /// The scene of the goal (all on the sideline: `crowd`).
+    /// The attacker's strength is raised to 7 (against the targets' strength + 2 of a multiple
+    /// block: two dice, his choice), so both blocks can knock their target down.
+    fn build(self, gs: &mut GameState) -> Option<EngineAction> {
+        let a = match self {
+            // Stunty has preventRaiseFromDead: not for the raising scenes.
+            Goal::Fourth | Goal::Even2 => crowd_by(gs, false, false, true, true),
+            Goal::Raise => crowd_by(gs, false, false, true, false),
+            Goal::Regen2 => crowd_by(gs, true, false, true, true),
+            Goal::Guffle => crowd_by(gs, false, true, true, false),
+            Goal::Root => root_scene(gs),
+        }?;
+        if let EngineAction::ActivatePlayer { player_id, .. } = &a {
+            if let Some(p) = gs.game.player_mut(player_id) {
+                p.strength = p.strength.max(7);
+            }
+        }
+        // The blocked team's failed Regenerations are asked about only with a re-roll it may
+        // use in the opponent's turn: a Mortuary Assistant (two uses) when it has none.
+        if self == Goal::Regen2 {
+            use ffb_model::inducement::inducement::Inducement;
+            use ffb_model::inducement::usage::Usage;
+            let set = &mut gs.game.turn_data_away.inducement_set;
+            if !set.get_inducements().iter().any(|i| i.has_usage(Usage::REGENERATION)) {
+                set.add_inducement(Inducement::new("mortuaryAssistant", 2, vec![Usage::REGENERATION]));
+            }
+        }
+        Some(a)
+    }
+
+    /// The most dice drawn before the scene's activation: the rarer the goal, the more.
+    fn draws(self) -> u32 {
+        match self {
+            Goal::Fourth => 200,
+            Goal::Regen2 | Goal::Raise | Goal::Guffle | Goal::Root => 1000,
+            Goal::Even2 => 3000,
+        }
+    }
+}
+
+/// The goals of the bits `f`, in bit order.
+fn goal_list(f: u32) -> Vec<Goal> {
+    let mut v = Vec::new();
+    for (bit, g) in [(scene::FOURTH, Goal::Fourth), (scene::REGEN2, Goal::Regen2), (scene::RAISE, Goal::Raise), (scene::EVEN2, Goal::Even2), (scene::GUFFLE, Goal::Guffle), (scene::ROOT, Goal::Root)] {
+        if f & bit != 0 {
+            v.push(g);
+        }
+    }
+    v
+}
+
+/// The most home turns a game searches a scene at.
+const SEARCH_TURNS: usize = 4;
+/// The most decisions of a scene's activation in a replay.
+const WINDOW: usize = 400;
+/// The most decisions of a replay up to the scene's turn.
+const PREFIX: usize = 4000;
+
+/// Draws `k` dice of the engine's main stream (`GameRng::die`, counted): the scene's activation
+/// then reads the stream from there, and the fast game, entered again from the engine's state,
+/// resumes the same stream (`SeededDice::resume` at the engine's call count).
+fn burn(g: &mut GameState, k: u32) {
+    for _ in 0..k {
+        g.rng.die(6);
+    }
+}
+
+/// The number of dice to draw before the scene of `goal` at home turn `turn` so that its
+/// activation reaches the goal, found by replaying the game (the same seed, agent and answers:
+/// the game up to that turn is the same) for each number in turn; `None` when the scene cannot
+/// be built there or no number below [`Goal::draws`] reaches it.
+fn search(seed: u64, spec: &GameSpec, agent: AgentKind, f: u32, flags: u32, goal: Goal, turn: (i32, i32)) -> Option<u32> {
+    use crate::view::EngineSide;
+    for k in 0..goal.draws() {
+        let planned: RefCell<Option<EngineAction>> = RefCell::new(None);
+        let tweak = make_tweak(f, flags, &planned);
+        let mut r = live_for(seed, spec, agent, &tweak);
+        let mut last = (0, 0);
+        let mut d = 0usize;
+        // The replay up to the scene's turn (the game's first activation prompt of it).
+        loop {
+            if r.g.is_finished() || r.g.current_prompt().is_none() || d >= PREFIX {
+                return None;
+            }
+            if new_home_turn(&r.g, &mut last) == Some(turn) {
+                break;
+            }
+            let (side, a) = r.act(d).ok()?;
+            if r.apply(side, a).ok()?.is_err() {
+                return None;
+            }
+            d += 1;
+        }
+        let Some(a) = goal.build(&mut r.g) else {
+            if std::env::var_os("FFB_FAST_REACH").is_some() {
+                eprintln!("FFB_FAST_REACH search: {} scene not built", goal.name());
+            }
+            return None;
+        };
+        burn(&mut r.g, k);
+        *planned.borrow_mut() = Some(a);
+        let away0: Vec<String> = on_pitch(&r.g.game).1;
+        let home0 = r.g.game.team_home.players.len();
+        let root_b = r.g.game.field_model.player_at(FieldCoordinate::new(ROOT_B.0, ROOT_B.1)).cloned();
+        let root_x = r.g.game.field_model.player_at(FieldCoordinate::new(ROOT_PATH[4].0, ROOT_PATH[4].1)).cloned();
+        let mut keyword_players: Vec<String> = Vec::new();
+        let mut w = 0usize;
+        loop {
+            if r.g.is_finished() || r.g.current_prompt().is_none() || w >= WINDOW {
+                break;
+            }
+            let p = r.g.current_prompt();
+            let hit = match goal {
+                Goal::Fourth => {
+                    let fm = &r.g.game.field_model;
+                    away0
+                        .iter()
+                        .filter(|id| {
+                            !fm.player_coordinate(id).is_some_and(|c| c.is_on_pitch())
+                                || fm.player_state(id).is_some_and(|s| s.base() == PS_STUNNED)
+                        })
+                        .count()
+                        >= 4
+                }
+                Goal::Regen2 => matches!(p, Some(AgentPrompt::RegenerationReRolls { player_ids, .. }) if player_ids.len() >= 2),
+                Goal::Raise => matches!(p, Some(AgentPrompt::SelectPosition { .. })),
+                Goal::Even2 => {
+                    if let Some(AgentPrompt::SelectKeyword { player_id, .. }) = p {
+                        if !keyword_players.contains(player_id) {
+                            keyword_players.push(player_id.clone());
+                        }
+                    }
+                    keyword_players.len() >= 2
+                }
+                Goal::Guffle => matches!(p, Some(AgentPrompt::SelectPosition { .. })) || r.g.game.team_home.players.len() > home0,
+                // The second target's pushback asks about the player now on his square, or has
+                // pushed him already (one free square: no question): the second target went
+                // south out of the chain, and the chain's last player, pushed onto his square,
+                // has moved on from it.
+                Goal::Root => {
+                    let fm = &r.g.game.field_model;
+                    let sq = |(x, y): (i32, i32)| FieldCoordinate::new(x, y);
+                    let asked = match p {
+                        Some(AgentPrompt::Pushback { defender_id, .. }) => {
+                            fm.player_coordinate(defender_id) == Some(sq(ROOT_B)) && root_b.as_deref() != Some(defender_id.as_str())
+                        }
+                        _ => false,
+                    };
+                    let b_out = root_b.as_ref().and_then(|id| fm.player_coordinate(id)).is_some_and(|c| c == sq((3, 7)) || c == sq((4, 7)));
+                    // (With one free square, (4, 5) again, the push needs no question.)
+                    let x_on = root_x.as_ref().and_then(|id| fm.player_coordinate(id)).is_some_and(|c| c.is_on_pitch() && c != sq(ROOT_B));
+                    asked || (b_out && x_on)
+                }
+            };
+            if hit {
+                return Some(k);
+            }
+            // The activation is over: the home coach is asked for his next activation, or the
+            // turn has changed.
+            if w > 0 && planned.borrow().is_none() {
+                let at_prompt = matches!(p, Some(AgentPrompt::ActivatePlayer { .. })) && r.g.game.acting_player.player_id.is_none();
+                if at_prompt || !r.g.game.home_playing {
+                    break;
+                }
+            }
+            let (side, a) = r.act(d + w).ok()?;
+            if std::env::var_os("FFB_FAST_SEARCH_ALL").is_some() {
+                eprintln!("SEARCH k {k} w {w} {} -> {a:?}", crate::view::prompt_name(&r.g));
+            }
+            if r.apply(side, a).ok()?.is_err() {
+                break;
+            }
+            w += 1;
+        }
+        if std::env::var_os("FFB_FAST_SEARCH_ALL").is_some() {
+            let fm = &r.g.game.field_model;
+            let down = away0
+                .iter()
+                .filter(|id| !fm.player_coordinate(id).is_some_and(|c| c.is_on_pitch()) || fm.player_state(id).is_some_and(|s| s.base() == PS_STUNNED))
+                .count();
+            let cas = away0.iter().filter(|id| fm.player_state(id).is_some_and(|s| s.base() >= ffb_model::enums::PS_BADLY_HURT && s.base() <= ffb_model::enums::PS_RIP)).count();
+            let rip = away0.iter().filter(|id| fm.player_state(id).is_some_and(|s| s.base() == ffb_model::enums::PS_RIP)).count();
+            eprintln!(
+                "FFB_FAST_REACH search: {} window {} decisions, {} down, {} cas, {} rip, ends at {} (home rules {:?}, raised {}, home grew {})",
+                goal.name(),
+                w.min(9),
+                down,
+                cas,
+                rip,
+                crate::view::prompt_name(&r.g),
+                r.g.game.team_home.special_rules,
+                r.g.game.game_result.team_result(true).raised_dead,
+                r.g.game.team_home.players.len() - home0
+            );
+        }
+    }
+    None
 }
 
 /// The players on the pitch (standing, moving, prone or stunned), home first then away.
@@ -297,14 +740,46 @@ fn chain(gs: &mut GameState) -> Option<EngineAction> {
 
 /// `crowd` and `crowdregen` (see the module doc).
 fn crowd_with(gs: &mut GameState, regen: bool) -> Option<EngineAction> {
-    let attacker = offered(gs, PlayerAction::Block).into_iter().next()?;
+    crowd_by(gs, regen, false, false, true)
+}
+
+/// `crowd_with`, the attacker the first home player offered a block (`plague`: the first with
+/// Plague Ridden, Guffle Pusmaw; `None` when he is not offered one). `wall` (v3, the searched
+/// scenes): the targets at (12, 1) and (13, 1), the wall (11, 0), (12, 0), (13, 0), (14, 0),
+/// (14, 1) and an eighth player at (10, 0): each target's push squares are all taken, and the
+/// wall player straight ahead (the tweak's choice) has only squares off the pitch, so each
+/// push sends a wall player into the crowd and leaves the target on the wall's square.
+fn crowd_by(gs: &mut GameState, regen: bool, plague: bool, wall: bool, stunty: bool) -> Option<EngineAction> {
+    // Plague Ridden: Guffle may stand where no block is offered; he is placed next to the
+    // targets all the same (any activation offered to him).
+    // (A Guffle in the reserves cannot be brought on here: the engine does not take the
+    // activation of a player the prompt did not offer. The tweak fields him at the setup.)
+    let attacker = if plague {
+        if !matches!(gs.current_prompt(), Some(AgentPrompt::ActivatePlayer { .. })) {
+            return None;
+        }
+        let fm = &gs.game.field_model;
+        gs.game
+            .team_home
+            .players
+            .iter()
+            .filter(|p| p.has_skill(SkillId::PlagueRidden))
+            .find(|p| fm.player_state(&p.id).is_some_and(|s| [PS_STANDING, PS_MOVING, PS_PRONE, PS_STUNNED].contains(&s.base())))
+            .map(|p| p.id.clone())?
+    } else {
+        offered(gs, PlayerAction::Block).into_iter().next()?
+    };
     let g = &mut gs.game;
     let (home, away) = on_pitch(g);
     if away.len() < 8 {
         return None;
     }
     let sq = |x, y| FieldCoordinate::new(x, y);
-    let spots = [sq(11, 1), sq(13, 1), sq(10, 0), sq(10, 1), sq(11, 0), sq(14, 0), sq(14, 1), sq(13, 0)];
+    let spots = if wall {
+        [sq(12, 1), sq(13, 1), sq(11, 0), sq(12, 0), sq(13, 0), sq(14, 0), sq(14, 1), sq(10, 0)]
+    } else {
+        [sq(11, 1), sq(13, 1), sq(10, 0), sq(10, 1), sq(11, 0), sq(14, 0), sq(14, 1), sq(13, 0)]
+    };
     let mut at = vec![(attacker.clone(), sq(12, 2))];
     for (id, c) in away.iter().zip(spots.iter()) {
         at.push((id.clone(), *c));
@@ -332,13 +807,19 @@ fn crowd_with(gs: &mut GameState, regen: bool) -> Option<EngineAction> {
     for id in away.iter().take(spots.len()) {
         if let Some(p) = g.player_mut(id) {
             p.armour = p.armour.min(3);
-            if !p.has_skill(SkillId::Stunty) {
+            if stunty && !p.has_skill(SkillId::Stunty) {
                 p.add_skill(SkillId::Stunty);
             }
             if regen && !p.has_skill(SkillId::Regeneration) {
                 p.add_skill(SkillId::Regeneration);
             }
         }
+    }
+    // Plague Ridden raises from a BLOCK or BLITZ only (`can_raise_infected`): a plain block on the
+    // first target, pushed straight into the wall.
+    if plague {
+        let target = away.first()?.clone();
+        return Some(EngineAction::ActivatePlayer { player_id: attacker, player_action: PlayerActionChoice::Block, block_defender_id: Some(target) });
     }
     Some(EngineAction::ActivatePlayer { player_id: attacker, player_action: PlayerActionChoice::MultipleBlock, block_defender_id: None })
 }
