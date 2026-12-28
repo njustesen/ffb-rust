@@ -3391,6 +3391,11 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             // not a star, mercenary or infamous staff, not dead or missing), any set of them; the
             // step takes any non-empty list.
             use crate::steps::end_game::mvp;
+            // (m37 r10) The engine's wait without a prompt (a nominating team with one eligible
+            // player or none): nothing is listed.
+            if e.phase & mvp::PH_PARKED != 0 {
+                return Status::Listed;
+            }
             let pos = &ctx.pos;
             let home = e.p[mvp::HOME_CHOICES] < e.p[mvp::HOME_MVPS];
             let t = !home as usize;
@@ -5575,6 +5580,11 @@ mod tests {
         assert_eq!(list.len(), 10);
         assert!(list.iter().all(|a| a.kind == act::MVP_NOMINATION && (1..=2).contains(&a.path.len())));
         assert_eq!(binomial(16, 6), 8008);
+        // (m37 r10) The parked wait (the engine waits without a prompt): nothing listed.
+        let mut e = e;
+        e.phase |= mvp::PH_PARKED;
+        let m = Machine::at_decision(Stack::new(), e);
+        assert!(listed(&m, &ctx).is_empty());
     }
 
     /// StepPickMeUp: every set of the players left, the empty one included.

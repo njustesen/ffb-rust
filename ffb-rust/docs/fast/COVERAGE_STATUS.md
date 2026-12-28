@@ -682,7 +682,12 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
   - Intercept, 5 misses (4 Yoink!, 1 Thinking Man's Troll): the dialog's named skill
     (`intercept::dialog_skill`, step_intercept.rs :700-712) was not listed as
     INTERCEPT_WITH_SKILL. The interceptor is now the catcher slot of the re-roll sources.
-  - InitMoving, 1 miss: a Ball and Chain BlitzMove path (see below).
+  - InitMoving, 1 miss: the **agent's off-dialog answer**. In star seed 5955 (chaos_pact v
+    snotling, random agent), decision 491, Kreek Rustgouger (Ball and Chain) is on a
+    BlitzMove after his block, with 0 move left. The engine's Move prompt offers five
+    adjacent squares: (9,6), (9,8), (11,6), (11,7), (11,8). The agent sends a four-square
+    path through (9,8). The engine ignores it (no die, the same prompt at decision 492), and
+    the fast core does the same (0 differences). Nothing to list.
 
   The two dialog faults are fixed with an `Entry::phase` bit in each step (`PH_FURY`,
   `PH_PRIMAL`). The bit is set when the step asks its skill question and cleared when the
@@ -690,6 +695,12 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
   `dialog_loads`) and compares it (`decided`). Tests
   `the_fury_dialog_after_a_spent_re_roll_is_told_from_the_re_roll_offer` and the re-roll case
   in `the_re_roll_of_a_failed_roll`.
+
+  The cache-only star oracle on the fixed build (`m37s_r10c_or_star`, 6,560 games, 100 %
+  hits) finds 1 agent miss (was 27): the off-dialog Ball and Chain path above. The other
+  totals: sound_refused 0, agent_unported 0, oracle_equal 4,982,098 of 4,982,098, 0
+  differences, 0 OUTs. Its 68 STOPs are unchanged: 56 Juggernaut, 6 Kaboom, 2 Safe Pass, and
+  4 with no prompt.
 - **The 4 "no prompt" STOPs** (star seeds 587, 2311, 5643, 7296) are the engine's agent and
   the engine, not the list. In each, after a Throw Team-Mate, the SkillUse Bullseye prompt
   (StepSwoop / StepInitScatterPlayer) is answered by the engine's random agent with
@@ -706,6 +717,16 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
   (`agent::offered_team_source`), never at the block dialog. The other steps that record the
   source (PickUp, Catch, RightStuff, JumpUp, Intercept) return Unported only when a name is
   held and the step waits again: 0 OUTs in every set.
+
+  The star oracle's new NAMED tally (agent USE_RE_ROLL with a name, per step) shows where a
+  Drive Bonus re-roll is answered. It is reached at the rush (GoForIt 478), the dodge
+  (MoveDodge 452), the pick-up (PickUp 55), the pass (Pass 30) and the catch
+  (CatchScatterThrowIn 19). It is also reached at the negative traits (Really Stupid 60, Bone
+  Head 24, Unchannelled Fury 19, Take Root 13, Animal Savagery 12, Blood Lust 9), at Throw
+  Team-Mate 11, Right Stuff 5, Jump 1, and others. All of these hold the name or take it at
+  once: 0 differences, 0 OUTs. The block is never reached, for the reason above, so no set
+  can reach it with the engine's agents. The star set is the set for the other five; no new
+  set is needed.
 - **PickUp: Secure the Ball for a non-acting picker** is ported (`secure_rescue_other`,
   `secure_offer_other`: his Sure Hands, else the other-player offer; the engine's
   `ask_for_reroll_if_available_request`, 1121 :320-328). Test
@@ -731,9 +752,26 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
     it is not held.
   - Swift as the Breeze's option (jump.rs 616, 715) needs a re-roll-modifier-choice action
     kind, which is an API change. It stays blocked.
-- Blocking post-die sites (`unported_sites.py --blocking`): 62 → 59 (739 sites in all):
-  multi_block 10; prayer 5; drop_falling_players, end_turn, jump, special_effect 4;
-  pass_steps 3; init_selecting, apothecary, block_chainsaw, catch_scatter_throw_in, end_game,
+- **Merged origin/fast-core-legal aa2c2b329** (league options). The list now offers nothing
+  at the Mvp step's parked wait (`mvp::PH_PARKED`, the engine's wait without a prompt; a
+  check in `an_mvp_nomination_lists_the_sets_of_the_size_asked`). The Trickster hunk the
+  other lane wrote is already in, as `move_squares`: the step fills those with
+  `trickster::eligible` at the wait. The engine's behaviour on an ineligible square is under
+  "Suspected engine defects" (the Rust engine re-runs the step; Java ignores the command).
+- Gates on the merged tree (debug `m37s_r10d_debug.exe`, fast `m37s_r10d.exe`):
+  - forced2 760 games: 0 differences, 0 OUTs; 15 STOPs (13 Saboteur, 2 Juggernaut).
+  - m37s_r9 jump 160 / init 120 / catch 200 / star 200, m37s_blockgate 240, m37s_r5 160:
+    0 differences, 0 panics, 0 OUTs.
+  - Engine self-play: f1 720 games, 0 differences, 718 over and 2 JD-002 Referee waits
+    (61081, 61095); k1 200 games, 0 differences, all over.
+  - Fast self-play f1: 719 over and 1 JD-002 (61089).
+  - `--verify-fastpath` lineman 1-20: 0 mismatches, position 3,496 bytes (unchanged).
+  - Unit tests: ffb-fast 1,567 and bridge 110 on the round's commit, and 1,571 and 110 on
+    the merged tree: all pass.
+- Blocking post-die sites (`unported_sites.py --blocking`): 62 → 59 on this lane's commit,
+  57 after the merge (the other lane's end_game sites; 738 sites in all): multi_block 10;
+  prayer 5; drop_falling_players, end_turn, jump, special_effect 4; pass_steps 3;
+  init_selecting, apothecary, block_chainsaw, catch_scatter_throw_in,
   select_blitz_target_end, wisdom_of_the_white_dwarf 2; 11 other files 1.
 
 ## 12-27 The certification build (m36)
