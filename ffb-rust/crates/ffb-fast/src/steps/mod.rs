@@ -295,8 +295,8 @@ pub enum FieldKind {
     /// team slot 17 or up refuses the step).
     TeamSet(bool),
     /// StepEndBlocking's knocked-down players, a list of player ids of both teams (`null` or
-    /// `[]`: none), written by `end_blocking::put_knocked_set`: a bit a team slot below 20 of
-    /// each team and two entries for higher team slots (a third such player refuses the step).
+    /// `[]`: none), written by `end_blocking::put_knocked_set`: up to seven players of any slots
+    /// (an eighth refuses the step; m37 r11).
     KnockedSet,
     /// A `FieldCoordinateBounds` object → `kickoff::BOUNDS_HALF_HOME` / `BOUNDS_HALF_AWAY`;
     /// `null` or absent → 0. Other bounds refuse the step.
@@ -777,6 +777,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if a.kind == crate::rules::act::INTERCEPT_WITH_SKILL && e.step != StepId::Intercept {
         return Flow::Unported;
     }
+    // (m37 r11) The re-roll modifier choice: only StepJump reads it (Swift as the Breeze).
+    if a.kind == crate::rules::act::RE_ROLL_MODIFIER_CHOICE && e.step != StepId::Jump {
+        return Flow::Unported;
+    }
     // The answers to the argue and bribe questions: only StepBribes and StepEndTurn read them.
     if matches!(a.kind, crate::rules::act::ARGUE_THE_CALL | crate::rules::act::USE_BRIBE)
         && !matches!(e.step, StepId::Bribes | StepId::EndTurn)
@@ -898,7 +902,8 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     // reads them here.
     // The throw also answers the wait of StepInitPassing, and StepInitSelecting's CLIENT_PASS
     // (the parked thrower's throw, `init_selecting::command`).
-    if matches!(a.kind, crate::rules::act::HAND_OFF | crate::rules::act::FOUL) && e.step != StepId::InitMoving
+    if a.kind == crate::rules::act::HAND_OFF && e.step != StepId::InitMoving
+        || a.kind == crate::rules::act::FOUL && !matches!(e.step, StepId::InitMoving | StepId::InitFouling)
         || a.kind == crate::rules::act::PASS
             && !matches!(e.step, StepId::InitMoving | StepId::InitPassing | StepId::Pass | StepId::InitSelecting)
     {

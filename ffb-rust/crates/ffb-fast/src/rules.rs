@@ -269,6 +269,11 @@ pub mod act {
     /// skill): `a` = the interceptor's slot, `b` = the skill's `SkillId`. Only `StepIntercept`
     /// takes it.
     pub const INTERCEPT_WITH_SKILL: u8 = 91;
+    /// (m37 r11) `Action::ReRollModifierChoice { player_id, skills: [skill], re_rolled_action:
+    /// "JUMP" }` (CLIENT_RE_ROLL_MODIFIER_CHOICE) naming one modifier option of the acting
+    /// player: `a` = the skill's `SkillId`, `b` = 0. Only `StepJump` takes it (the option of
+    /// the after-roll modifier-ignoring skill, Swift as the Breeze).
+    pub const RE_ROLL_MODIFIER_CHOICE: u8 = 92;
     // (100-109: the never-reached rules, 12-26.)
     /// `Action::KickOffResultChoice { result }`: `a` = the result as `steps::kickoff::result`
     /// numbers it (its 2d6 total). Only `StepKickoffResultRoll` takes it.

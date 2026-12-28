@@ -461,15 +461,18 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
         let used = e.p[STATE] & USED == 0
             && match reroll::source_of(e.p[STATE], RR_SHIFT) {
                 src::NONE => false,
-                src::TEAM => match reroll::use_team(&mut ctx.pos, &mut ctx.dice, catcher) {
-                    Some(used) => used,
-                    None => return Caught::Unported,
-                },
-                src::CATCH => match reroll::use_skill(&mut ctx.pos, &mut ctx.dice, catcher, SkillId::Catch) {
-                    Some(used) => used,
-                    None => return Caught::Unported,
-                },
-                _ => return Caught::Unported,
+                // (m37 r11, class a) `use_team` and `use_skill` are total since m37.
+                src::TEAM => reroll::use_team_held(&mut ctx.pos, &mut ctx.dice, catcher),
+                src::CATCH => {
+                    let used = reroll::use_skill(&mut ctx.pos, &mut ctx.dice, catcher, SkillId::Catch);
+                    debug_assert!(used.is_some(), "reroll::use_skill is total since m37");
+                    used == Some(true)
+                }
+                // (class a) The source field holds the two names of [`SOURCE_NAMES`] only.
+                _ => {
+                    debug_assert!(false, "Catch: a re-roll source outside the step's table");
+                    return Caught::Unported;
+                }
             };
         if used {
             e.p[STATE] |= USED;

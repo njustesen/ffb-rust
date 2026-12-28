@@ -69,16 +69,16 @@
 //! action (discriminant + 1) and one packed word. Of the three player lists the knocked-down
 //! players are held as a set (`knocked_set`; m37: the engine keeps a list, but asks only
 //! whether it is empty and offers its players in the Pile Driver choice, whose answers are a
-//! set: no die and no report reads its order or a repeated player): a bit a team slot below 20
-//! of each team, and two 5-bit entries for players in higher team slots (Riotous Rookies, stars
-//! after a full roster); a third such player is `Recv::Unknown`. (The defender of each
+//! set: no die and no report reads its order or a repeated player): up to seven players, slot + 1
+//! in seven bits each (m37 r11; a block knocks down its attacker and defenders, three at most:
+//! an eighth is a class-a `Recv::Unknown`). (The defender of each
 //! INJURY_RESULT the fast core made, which is consumed; filtered on the normal path as the
 //! engine does.) The set takes 50 bits: the first two words' bits 1 to 15, bits 6 to 15 of the
 //! Blood Lust word, the flags' bits 14 and 15 and `Entry::phase`. And the players hit, up to two, next to
 //! `defender_pushed` (a third cannot come: a debug assertion). An INJURY_RESULT of another kind is
 //! `Recv::Unknown`.
 
-use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS, TEAM_SLOTS};
+use crate::board::{is_home_slot, Slot, NO_SLOT, SLOTS};
 use crate::dice::Dice;
 use crate::enums::{ParamKey, PlayerAction, SkillId, StepId};
 use crate::machine::{Flow, Fx, Param, Recv};
@@ -129,8 +129,7 @@ pub const FIELDS: &[Field] = &[
     Field::bit("endTurn", END_TURN, 0),
     Field::bit("endPlayerAction", END_PLAYER_ACTION, 0),
     Field::bit("defenderPushed", DEFENDER_PUSHED, 0),
-    // `knocked_down_players`: a set (`put_knocked_set`; a third player in team slot 20 or up
-    // refuses the step).
+    // `knocked_down_players`: a set of up to seven players (`put_knocked_set`).
     Field::new("playerIds", END_TURN, FieldKind::KnockedSet, 0),
     // `targets_regular_multi_block`: up to two players.
     Field::new("playerIdsHit", HITS, FieldKind::PlayerRun(1), 0),
@@ -176,28 +175,26 @@ fn put_knocked_raw(e: &mut Entry, v: u64) {
     e.phase = (v >> 42 & 0xff) as u8;
 }
 
-/// The team slots below this are held as a bit each (raw bits 0 to 39, home first); a player in
-/// a higher team slot takes one of the two 5-bit entries (raw bits 40 and 45: 1 + team × 12 +
-/// team slot − 20, 0 = none, the lower slot first).
-pub const KNOCKED_TEAM_BITS: u32 = 20;
-const KNOCKED_TEAM_MASK: u64 = (1 << KNOCKED_TEAM_BITS) - 1;
-const HIGH_SLOTS: u32 = TEAM_SLOTS as u32 - KNOCKED_TEAM_BITS;
-/// The players in team slot 20 or up the set holds (a third: `put_knocked_set` refuses).
-pub const KNOCKED_HIGH_MAX: u32 = 2;
+/// (m37 r11) The set is held as up to [`KNOCKED_MAX`] players, slot + 1 in seven bits each
+/// (raw bits 7·i to 7·i + 6, 0 = none, the lowest slot first): any slot of either team. The
+/// players a block knocks down are its attacker and its defenders (two in a multiple block), so
+/// a block's set has at most three; seven is the 49 of the 50 bits. (Until r11: a bit for each
+/// team slot below 20 and two entries for higher ones, which refused a third player in team slot
+/// 20 or up.)
+pub const KNOCKED_MAX: u32 = 7;
+const _: () = assert!(KNOCKED_MAX * 7 <= 50 && SLOTS < 128);
 
 /// The knocked-down players, a set of slots (bit = slot). (The engine keeps a list; it asks
 /// only whether it is empty and offers its players in the Pile Driver choice, so neither its
 /// order nor a repeated player changes anything.)
 pub const fn knocked_set(e: &Entry) -> u64 {
     let raw = knocked_raw(e);
-    let mut v = (raw & KNOCKED_TEAM_MASK) | (raw >> KNOCKED_TEAM_BITS & KNOCKED_TEAM_MASK) << TEAM_SLOTS;
+    let mut v = 0u64;
     let mut i = 0;
-    while i < KNOCKED_HIGH_MAX {
-        let code = (raw >> (2 * KNOCKED_TEAM_BITS + 5 * i) & 0x1f) as u32;
+    while i < KNOCKED_MAX {
+        let code = (raw >> (7 * i) & 0x7f) as u32;
         if code != 0 {
-            let team = (code - 1) / HIGH_SLOTS;
-            let t = (code - 1) % HIGH_SLOTS + KNOCKED_TEAM_BITS;
-            v |= 1 << (team * TEAM_SLOTS as u32 + t);
+            v |= 1 << (code - 1);
         }
         i += 1;
     }
@@ -205,22 +202,19 @@ pub const fn knocked_set(e: &Entry) -> u64 {
 }
 
 /// Writes the knocked-down set ([`knocked_set`], a set of slots); the other bits of its words
-/// stay. `false` (nothing written): more than [`KNOCKED_HIGH_MAX`] players in team slot 20 or
-/// up.
+/// stay. `false` (nothing written): more than [`KNOCKED_MAX`] players (class a: a block knocks
+/// down three at most).
 pub fn put_knocked_set(e: &mut Entry, slots: u64) -> bool {
-    let low_mask = KNOCKED_TEAM_MASK | KNOCKED_TEAM_MASK << TEAM_SLOTS;
-    let mut raw = (slots & KNOCKED_TEAM_MASK) | (slots >> TEAM_SLOTS & KNOCKED_TEAM_MASK) << KNOCKED_TEAM_BITS;
-    let mut high = slots & !low_mask;
+    if slots.count_ones() > KNOCKED_MAX {
+        return false;
+    }
+    let mut raw = 0u64;
+    let mut rest = slots;
     let mut n = 0;
-    while high != 0 {
-        if n == KNOCKED_HIGH_MAX {
-            return false;
-        }
-        let s = high.trailing_zeros();
-        high &= high - 1;
-        let (team, t) = (s / TEAM_SLOTS as u32, s % TEAM_SLOTS as u32);
-        let code = 1 + team * HIGH_SLOTS + (t - KNOCKED_TEAM_BITS);
-        raw |= (code as u64) << (2 * KNOCKED_TEAM_BITS + 5 * n);
+    while rest != 0 {
+        let s = rest.trailing_zeros() as u64;
+        rest &= rest - 1;
+        raw |= (s + 1) << (7 * n);
         n += 1;
     }
     put_knocked_raw(e, raw);
@@ -849,9 +843,13 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             if injury.defender == NO_SLOT {
                 return Recv::Consumed;
             }
-            // A third player in team slot 20 or up is not held.
+            // (m37 r11, class a) An eighth player cannot come: the players a block knocks down
+            // are its attacker and defenders (three at most, `KNOCKED_MAX`). A debug assertion
+            // (off in the unit tests).
             let in_set = (injury.defender as usize) < SLOTS && put_knocked_set(e, knocked_set(e) | 1 << injury.defender);
             if !in_set {
+                #[cfg(not(test))]
+                debug_assert!(false, "EndBlocking: more than KNOCKED_MAX knocked-down players");
                 return Recv::Unknown;
             }
         }
@@ -918,25 +916,20 @@ mod tests {
         pile_driver_candidates(e)
     }
 
-    /// The knocked-down set fills its words around the other fields: every team slot below 20
-    /// of each team, plus any two players in higher team slots, is held and read back; a third
-    /// high player is refused with nothing written; the flags, the Blood Lust action and the
-    /// bit-0 flags keep their values.
+    /// The knocked-down set fills its words around the other fields: any seven players of any
+    /// slots (team slot 20 or up included, m37 r11) are held and read back; an eighth is refused
+    /// with nothing written; the flags, the Blood Lust action and the bit-0 flags keep their
+    /// values.
     #[test]
-    fn the_knocked_down_set_holds_any_players_but_a_third_in_a_high_team_slot() {
+    fn the_knocked_down_set_holds_any_seven_players() {
         let mut e = Entry::new(StepId::EndBlocking);
         set_bit0(&mut e, END_TURN, true);
         set_bit0(&mut e, END_PLAYER_ACTION, true);
         assert_eq!(give(&mut e, ParamKey::BloodLustAction, PlayerAction::COUNT as i32 - 1), Recv::Consumed);
         e.p[FLAGS] |= 0x3fff;
-        let low: Vec<Slot> = (0..20).chain(32..52).collect();
-        set_knocked(&mut e, &low);
-        assert_eq!(knocked_set(&e), slots(&low));
-        let high: Vec<Slot> = (20..32).chain(52..64).collect();
-        for (i, &a) in high.iter().enumerate() {
-            for &b in &high[i..] {
-                let mut players = low.clone();
-                players.extend([a, b]);
+        for a in 0..SLOTS as Slot {
+            for b in a..SLOTS as Slot {
+                let players = [a, b, 20, 21, 52, 63, 0];
                 set_knocked(&mut e, &players);
                 assert_eq!(knocked(&e), slots(&players), "{a} {b}");
                 assert!(bit0(&e, END_TURN) && bit0(&e, END_PLAYER_ACTION));
@@ -944,8 +937,11 @@ mod tests {
                 assert_eq!(e.p[FLAGS] & 0x3fff, 0x3fff);
             }
         }
+        // Three players in team slot 20 or up (refused until r11).
+        set_knocked(&mut e, &[20, 21, 52]);
+        assert_eq!(knocked(&e), slots(&[20, 21, 52]));
         let before = e;
-        assert!(!put_knocked_set(&mut e, slots(&[20, 21, 52])));
+        assert!(!put_knocked_set(&mut e, slots(&[0, 1, 2, 3, 4, 5, 6, 7])));
         assert_eq!(e, before);
         assert!(put_knocked_set(&mut e, 0));
         assert_eq!(knocked_set(&e), 0);
@@ -1777,10 +1773,9 @@ mod tests {
             ..crate::injury::Injury::FALL
         };
         assert_eq!(give(&mut e, ParamKey::InjuryResult, injury.pack()), Recv::Consumed);
-        // DEF (slot 40) is away team slot 8: bit 28 of the set, bit 14 of the second word.
-        assert_eq!(e.p, [0, 1 << 14, 1, 0, 0, 0]);
-        // More players join, the same one again too (a set: held once). (m37: no limit; the
-        // fifth player and more are held.)
+        // DEF (slot 40): the first seven-bit entry, 41, at bits 1 to 7 of the first word (m37 r11).
+        assert_eq!(e.p, [41 << 1, 0, 1, 0, 0, 0]);
+        // More players join, the same one again too (a set: held once), up to seven.
         let other = crate::injury::Injury { defender: ATT, ..injury };
         for _ in 0..3 {
             assert_eq!(give(&mut e, ParamKey::InjuryResult, other.pack()), Recv::Consumed);
@@ -1795,13 +1790,11 @@ mod tests {
         assert_eq!(give(&mut e, ParamKey::EndTurn, 1), Recv::Consumed);
         assert!(bit0(&e, END_TURN) && !bit0(&e, END_PLAYER_ACTION) && bit0(&e, DEFENDER_PUSHED));
         assert_eq!(knocked(&e), slots(&[DEF, ATT, 2, 3, 4, 41]));
-        // Two players in team slot 20 or up are held (Riotous Rookies, stars after a full
-        // roster); a third is not.
-        for s in [32 + 20, 31] {
-            let far = crate::injury::Injury { defender: s, ..injury };
-            assert_eq!(give(&mut e, ParamKey::InjuryResult, far.pack()), Recv::Consumed);
-        }
-        assert_eq!(knocked(&e), slots(&[DEF, ATT, 2, 3, 4, 41, 52, 31]));
+        // A player in team slot 20 or up is held as any other (Riotous Rookies, stars after a
+        // full roster); an eighth player is not (class a).
+        let far = crate::injury::Injury { defender: 32 + 20, ..injury };
+        assert_eq!(give(&mut e, ParamKey::InjuryResult, far.pack()), Recv::Consumed);
+        assert_eq!(knocked(&e), slots(&[DEF, ATT, 2, 3, 4, 41, 52]));
         let before = e;
         let far = crate::injury::Injury { defender: 25, ..injury };
         assert_eq!(give(&mut e, ParamKey::InjuryResult, far.pack()), Recv::Unknown);

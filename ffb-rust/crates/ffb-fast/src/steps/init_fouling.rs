@@ -4,11 +4,11 @@
 //! Ported: `execute_step` whole (the end of the turn or of the action; without an acting
 //! player or a defender the step waits; a player that has fouled or a defender that cannot be
 //! fouled waits; else the game's defender is set and the foul is booked), and the commands
-//! `Action::EndTurn` and `Action::EndPlayerAction`.
+//! `Action::EndTurn`, `Action::EndPlayerAction` and (m37 r11) `Action::Foul` (`act::FOUL`).
 //!
 //! Not carried: the fouls count of the player's result (statistics).
 //!
-//! Unported: every other command (`Foul`, `FoulWithChainsaw`, `ChangePlayerAction`, and the
+//! Unported: every other command (`FoulWithChainsaw`, `ChangePlayerAction`, and the
 //! commands the engine step ignores and then runs `execute_step` for).
 //!
 //! Payload: the label to go to at the end, the defender (slot + 1, 0 = none), the flags.
@@ -51,6 +51,14 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     match a.kind {
         act::END_TURN => e.p[FLAGS] |= F_END_TURN,
         act::END_PLAYER_ACTION => e.p[FLAGS] |= F_END_PLAYER_ACTION,
+        // (m37 r11) `Action::Foul { target_id }`: the player to foul (a foul dispatched without
+        // one, `init_selecting`, waits here for it).
+        act::FOUL => {
+            if a.a < 0 || a.a >= SLOTS as i16 {
+                return Flow::Unported;
+            }
+            e.p[DEFENDER] = a.a + 1;
+        }
         _ => return Flow::Unported,
     }
     execute(ctx, e, fx)
@@ -171,6 +179,23 @@ mod tests {
         assert_eq!(start(&mut c, &mut entry(Some(VICTIM)), &mut fx), Flow::Continue);
         assert!(fx.published(0).is_none());
         assert_eq!(c.pos.g.defender, NO_SLOT);
+    }
+
+    /// `foul_command_sets_defender_then_resolves`, `the_foul_sets_the_games_defender` (m37 r11):
+    /// waiting without a defender, `Action::Foul` names him and the foul is booked; a value that
+    /// is no slot is not held.
+    #[test]
+    fn the_foul_command_names_the_defender() {
+        let mut c = ctx();
+        let mut e = entry(None);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::FOUL, VICTIM as i16, 0), &mut fx), Flow::Next);
+        assert_eq!(c.pos.g.defender, VICTIM);
+        assert!(c.pos.acting.flag(ap::HAS_FOULED));
+        assert_eq!(keys(&fx), [Some((ParamKey::UsingChainsaw, 0)), Some((ParamKey::BlockDefenderId, VICTIM as i32)), None]);
+        let mut e = entry(None);
+        assert_eq!(command(&mut ctx(), &mut e, &Action::new(act::FOUL, SLOTS as i16, 0), &mut Fx::new()), Flow::Unported);
     }
 
     /// `valid_foul_publishes_defender_id`, `the_foul_sets_the_games_defender`.
