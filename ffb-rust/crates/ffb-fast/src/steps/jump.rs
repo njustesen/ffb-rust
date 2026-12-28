@@ -137,10 +137,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let used = if src == source::NONE {
             false
         } else {
-            match reroll::use_source(pos, &mut ctx.dice, src) {
-                Some(used) => used,
-                None => return Flow::Unported,
-            }
+            super::re_rolled(reroll::use_source(pos, &mut ctx.dice, src))
         };
         if !used {
             return handle_failure(&mut ctx.pos, e, fx);
@@ -453,7 +450,8 @@ fn leap<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool) -> Fl
     if reroll::action_of(e.p[RR], 0) != action::JUMP {
         reroll::set_action(&mut e.p[RR], 0, action::JUMP);
         match reroll::offer_with(pos, false) {
-            Offer::Unknown => return Flow::Unported,
+            // (m37 r6, class a) `reroll::offer_with` decides every offer since m37: no offer.
+            Offer::Unknown => debug_assert!(false, "reroll::offer_with undecided"),
             Offer::Asked => {
                 // An offer only a single-die skill raises names that skill, which is not held.
                 if reroll::has_unused_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {

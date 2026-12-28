@@ -84,11 +84,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             return Flow::Unported;
         }
         e.p[AWAITING_RESCUE] = 0;
-        let used = src != source::NONE
-            && match reroll::use_source(pos, &mut ctx.dice, src) {
-                Some(used) => used,
-                None => return Flow::Unported,
-            };
+        let used = src != source::NONE && super::re_rolled(reroll::use_source(pos, &mut ctx.dice, src));
         if !used {
             return fail_jump_up(pos, e, fx);
         }
@@ -142,7 +138,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         && match reroll::choice(pos, action::JUMP_UP, false) {
             Choice::Asked(_) => true,
             Choice::None => false,
-            Choice::Unknown => return Flow::Unported,
+            Choice::Unknown => {
+                // (m37 r6, class a) `reroll::choice` is Unknown only for an acting player off
+                // the playing team, which play never makes (the fast path's random positions do).
+                #[cfg(not(test))]
+                debug_assert!(false, "JumpUp: a player off the playing team");
+                return Flow::Unported;
+            }
         };
     if !asked {
         return fail_jump_up(pos, e, fx);

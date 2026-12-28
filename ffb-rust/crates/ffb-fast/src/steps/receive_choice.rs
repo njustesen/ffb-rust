@@ -60,11 +60,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             v if v == NONE as i32 => 0,
             0 => 1,
             1 => 2,
-            // (a) The coin toss publishes home, away or none.
-            _ => {
-                debug_assert!(false, "a CHOOSING_TEAM_ID that is no team");
-                return Recv::Unknown;
-            }
+            _ => return Recv::Unknown,
         };
     }
     Recv::Pass

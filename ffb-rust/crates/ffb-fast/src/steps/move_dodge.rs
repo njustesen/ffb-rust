@@ -498,7 +498,11 @@ fn dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, do_roll: bool) -
     if options {
         // The options alone justify the dialog, so it is always shown. What it lists beside
         // them has to be known for the answer.
+        // (m37 r6, class a) `reroll::choice` is Unknown only for an acting player off the
+        // playing team, which play never makes (the fast path's random positions do).
         if re_roll_possible && reroll::choice(pos, action::DODGE, canceled) == Choice::Unknown {
+            #[cfg(not(test))]
+            debug_assert!(false, "MoveDodge: a dodger off the playing team");
             return Flow::Unported;
         }
         if !due_to_diving_tackle && re_roll_possible {
@@ -520,9 +524,7 @@ fn dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, do_roll: bool) -
                         e.p[RE_ROLL_USED] |= 1;
                         reroll::set_source(&mut e.p[RE_ROLL_USED], RR_SHIFT, reroll::source_of_skill(skill));
                         // The result of `use_reroll` is not read.
-                        if reroll::use_skill(pos, &mut ctx.dice, slot, skill).is_none() {
-                            return Flow::Unported;
-                        }
+                        let _ = super::re_rolled(reroll::use_skill(pos, &mut ctx.dice, slot, skill));
                         return dodge(ctx, e, fx, true);
                     }
                     Some(true) => {}
@@ -531,7 +533,12 @@ fn dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, do_roll: bool) -
             }
         }
         match reroll::choice(pos, action::DODGE, canceled) {
-            Choice::Unknown => return Flow::Unported,
+            Choice::Unknown => {
+                // (m37 r6, class a) A dodger off the playing team, as above.
+                #[cfg(not(test))]
+                debug_assert!(false, "MoveDodge: a dodger off the playing team");
+                return Flow::Unported;
+            }
             Choice::Asked(_) => {
                 if due_to_diving_tackle {
                     e.p[RE_ROLL_USED] |= OFFERED;

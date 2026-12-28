@@ -330,6 +330,26 @@ pub enum FieldKind {
     SkillList,
 }
 
+/// The answer of a `reroll::use_*` helper (`use_skill`, `use_source`, `use_pro`, `use_team`),
+/// which is always `Some` since m37 (m37 r6, class a): `true` when the re-roll is spent and
+/// works. `None` is a debug assertion and re-rolls nothing.
+#[inline]
+pub(crate) fn re_rolled(used: Option<bool>) -> bool {
+    debug_assert!(used.is_some(), "the reroll use helpers are total since m37");
+    used == Some(true)
+}
+
+/// `injury::drop_player` for a player on the board in a mode other than THROWN_PLAYER (m37 r6,
+/// class a): its only refusal is the Ball and Chain injury of a thrown player or of a slot off
+/// the board (`handle_ball_and_chain`), so a refusal is a debug assertion; it changes nothing
+/// before refusing.
+#[inline]
+pub(crate) fn drop_held<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, slot: crate::board::Slot, eligible: bool, mode: crate::enums::ApothecaryMode) {
+    debug_assert!(mode != crate::enums::ApothecaryMode::ThrownPlayer, "drop_held of a thrown player");
+    let dropped = crate::injury::drop_player(ctx, fx, slot, eligible, mode);
+    debug_assert!(dropped.is_ok(), "drop_player refused a player on the board");
+}
+
 /// Up to five block dice in one word: three bits a die, the first die lowest; 0 = no dice.
 pub const fn pack_dice(dice: &[i32]) -> i16 {
     let mut w = 0i16;

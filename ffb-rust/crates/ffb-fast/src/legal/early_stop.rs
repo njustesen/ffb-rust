@@ -2,9 +2,11 @@
 //! `--check` fails when this file is stale.
 //!
 //! The early-stop set: the step kinds whose `start` / `set_param` / `init_param` reach no
-//! unported or refusal site (docs/fast/UNPORTED_SITES.md, "Step kinds"), and which push
-//! only kinds of the set. A trial whose remaining run is made of these kinds only, after its
-//! first die, ends accepted: nothing it can still reach turns it away.
+//! unported or refusal site a release run of an entered game can reach (every class but a,
+//! impossible by construction, and c (asserted), refused at entry;
+//! docs/fast/UNPORTED_SITES.md, "Step kinds"), and which push only kinds of the set. A
+//! trial whose remaining run is made of these kinds only, after its first die, ends
+//! accepted: nothing it can still reach turns it away.
 
 use crate::enums::StepId;
 
@@ -13,50 +15,101 @@ use crate::enums::StepId;
 pub const fn early_stop(step: StepId) -> bool {
     matches!(
         step,
-        StepId::AlwaysHungry
+        StepId::AllYouCanEat
+        | StepId::AlwaysHungry
+        | StepId::Animosity
         | StepId::AssignTouchdowns
+        | StepId::AutoGazeZoat
+        | StepId::BalefulHex
+        | StepId::BlackInk
+        | StepId::BlockChoice
+        | StepId::BlockDodge
+        | StepId::BlockStatistics
+        | StepId::BloodLust
         | StepId::Bombardier
         | StepId::BoneHead
+        | StepId::BothDown
+        | StepId::Bribes
+        | StepId::CatchOfTheDay
+        | StepId::Chomp
         | StepId::CoinChoice
+        | StepId::ConsumeParameter
         | StepId::DedicatedFans
+        | StepId::DispatchPassing
         | StepId::DivingTackle
+        | StepId::DropActingPlayer
+        | StepId::DropDivingTackler
+        | StepId::DwarfenWisdom
         | StepId::EatTeamMate
         | StepId::EjectPlayer
         | StepId::EndGame
+        | StepId::FirstMoveFuriousOutburst
+        | StepId::Followup
         | StepId::FoulAppearance
+        | StepId::GoForIt
         | StepId::GotoLabel
+        | StepId::HailMaryPass
+        | StepId::HandOver
+        | StepId::HandleDropPlayerContext
         | StepId::Horns
+        | StepId::HypnoticGaze
         | StepId::InitActivation
+        | StepId::InitBlocking
+        | StepId::InitBomb
         | StepId::InitEndGame
+        | StepId::InitFouling
         | StepId::InitFuriousOutburst
         | StepId::InitInducement
         | StepId::InitLookIntoMyEyes
+        | StepId::InitMoving
         | StepId::InitPunt
         | StepId::InitScatterPlayer
         | StepId::InitStartGame
         | StepId::InitThrowTeamMate
+        | StepId::Intercept
+        | StepId::Juggernaut
+        | StepId::JumpUp
         | StepId::KickoffAnimation
         | StepId::KickoffResultRoll
+        | StepId::KickoffScatterRoll
         | StepId::KickoffScatterRollAskAfter
+        | StepId::MasterChef
+        | StepId::MissedPass
+        | StepId::Move
         | StepId::NextStep
         | StepId::PenaltyShootout
         | StepId::PettyCash
         | StepId::PickMeUp
+        | StepId::PlaceBall
         | StepId::PlaceCarriedPlayer
         | StepId::PlayerLoss
+        | StepId::Prayers
+        | StepId::PuntDistance
         | StepId::ReallyStupid
+        | StepId::RecheckExplodeSkill
         | StepId::ResetFumblerooskie
         | StepId::ResetToMove
+        | StepId::ResolvePass
         | StepId::RightStuff
+        | StepId::RiotousRookies
+        | StepId::SecondMoveFuriousOutburst
         | StepId::SetDefender
+        | StepId::Shadowing
+        | StepId::Spectators
         | StepId::StallingPlayer
+        | StepId::SteadyFooting
+        | StepId::TakeRoot
+        | StepId::Tentacles
+        | StepId::ThenIStartedBlastin
         | StepId::ThrowARock
+        | StepId::ThrowKeg
         | StepId::ThrowTeamMate
         | StepId::Touchback
         | StepId::UnchannelledFury
         | StepId::Weather
         | StepId::WeatherMage
         | StepId::Winnings
+        | StepId::Wrestle
         | StepId::NextStepAndRepeat
     )
 }

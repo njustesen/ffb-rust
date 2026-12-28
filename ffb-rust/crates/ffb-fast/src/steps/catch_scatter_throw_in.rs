@@ -802,10 +802,8 @@ fn spiked_ball<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, under: Slot) -> Flow {
         debug_assert!(false, "Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)");
         return Flow::Unported;
     };
-    if injury.armor_broken && crate::injury::drop_player(ctx, fx, under, false, ApothecaryMode::Catcher).is_err() {
-        // (a) `drop_player` refuses the mode THROWN_PLAYER only.
-        debug_assert!(false, "drop_player refused");
-        return Flow::Unported;
+    if injury.armor_broken {
+        super::drop_held(ctx, fx, under, false, ApothecaryMode::Catcher);
     }
     fx.publish(ParamKey::InjuryResult, injury.pack());
     crate::seqs::spiked_ball(fx, mode::SCATTER_BALL as i32 - 1);

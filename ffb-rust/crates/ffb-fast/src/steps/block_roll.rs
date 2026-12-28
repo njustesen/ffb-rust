@@ -390,23 +390,26 @@ fn implicit_re_roll<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, face: i32) {
     }
 }
 
-/// The skill with `canAddBlockDie` among the target selection's used skills: `Some(None)` for
-/// none, `Some(Some(skill))` for one. `None`, not decided: several (the engine takes the first
-/// in its set's order).
-fn add_block_die_skill(used: &crate::state::SkillSet) -> Option<Option<SkillId>> {
+/// The skill with `canAddBlockDie` among the target selection's used skills, if any. (m37 r6,
+/// class a) Two such skills in one set would need the set's order: the skills with the
+/// property are one skill and its edition twins (the unit test
+/// `the_skills_that_add_a_block_die_are_one_skill`), never both on one player, and the
+/// selection records only the acting player's own skills: debug-asserted, the first in skill
+/// order taken.
+fn add_block_die_skill(used: &crate::state::SkillSet) -> Option<SkillId> {
     let mut found = None;
     let mut i = 0;
     while i < SkillId::COUNT {
         let s = SkillId::ALL[i];
         i += 1;
         if used.has(s) && crate::props::skill_props(s).has(prop::CAN_ADD_BLOCK_DIE) {
-            if found.is_some() {
-                return None;
+            debug_assert!(found.is_none(), "two skills that add a block die in one target selection");
+            if found.is_none() {
+                found = Some(s);
             }
-            found = Some(s);
         }
     }
-    Some(found)
+    found
 }
 
 /// `start` (`execute_step`).
@@ -664,10 +667,8 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
                     debug_assert!(false, "BlockRoll re-roll without an acting player or dice");
                     return Flow::Continue;
                 }
-                match reroll::use_skill(pos, &mut ctx.dice, slot, skill) {
-                    None => return Flow::Unported,
-                    Some(false) => return Flow::Continue,
-                    Some(true) => {}
+                if !super::re_rolled(reroll::use_skill(pos, &mut ctx.dice, slot, skill)) {
+                    return Flow::Continue;
                 }
                 if e.p[DIE_INDEX] > 0 {
                     let die = ctx.dice.block_die();
@@ -708,10 +709,8 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
                 };
                 // The skill the arm marks, looked up before anything changes.
                 let marked = reroll::only_skill_with(pos, slot, prop::CAN_RE_ROLL_ANY_NUMBER_OF_BLOCK_DICE).flatten();
-                match reroll::use_skill(pos, &mut ctx.dice, slot, SkillId::SavageBlow) {
-                    None => return Flow::Unported,
-                    Some(false) => return Flow::Continue,
-                    Some(true) => {}
+                if !super::re_rolled(reroll::use_skill(pos, &mut ctx.dice, slot, SkillId::SavageBlow)) {
+                    return Flow::Continue;
                 }
                 if count == 0 {
                     // `rollBlockDice(fNrOfDice)`.
@@ -751,10 +750,8 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
                 }
                 // The skill the Brawler arm marks, looked up before anything changes.
                 let marked = reroll::only_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_BOTH_DOWN).flatten();
-                match reroll::use_skill(pos, &mut ctx.dice, slot, SkillId::Brawler) {
-                    None => return Flow::Unported,
-                    Some(false) => return Flow::Continue,
-                    Some(true) => {}
+                if !super::re_rolled(reroll::use_skill(pos, &mut ctx.dice, slot, SkillId::Brawler)) {
+                    return Flow::Continue;
                 }
                 if let Some(s) = marked {
                     if pos.g.options & opt::ALLOW_BRAWLER_ON_BOTH_BLOCKS == 0 {
@@ -771,10 +768,8 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
                     debug_assert!(false, "BlockRoll re-roll without an acting player or dice");
                     return Flow::Continue;
                 }
-                match reroll::use_skill(pos, &mut ctx.dice, slot, SkillId::Hatred) {
-                    None => return Flow::Unported,
-                    Some(false) => return Flow::Continue,
-                    Some(true) => {}
+                if !super::re_rolled(reroll::use_skill(pos, &mut ctx.dice, slot, SkillId::Hatred)) {
+                    return Flow::Continue;
                 }
                 implicit_re_roll(ctx, e, 1);
                 return Flow::Continue;
@@ -785,10 +780,8 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
                     return Flow::Continue;
                 }
                 let marked = reroll::only_skill_with(pos, slot, prop::CAN_REROLL_ONCE_PER_TURN).flatten();
-                match reroll::use_pro(pos, &mut ctx.dice, slot) {
-                    None => return Flow::Unported,
-                    Some(false) => return Flow::Continue,
-                    Some(true) => {}
+                if !super::re_rolled(reroll::use_pro(pos, &mut ctx.dice, slot)) {
+                    return Flow::Continue;
                 }
                 // `handle_initial_roll_and_reroll_with_explicit_selection`, the Pro arm.
                 if let Some(s) = marked {
@@ -817,10 +810,7 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
         // The target selection's `canAddBlockDie` skill (`selection_state_add_block_die_skill`).
         let add_die = match pos.target {
             None => None,
-            Some(t) => match add_block_die_skill(&t.used_skills) {
-                Some(s) => s,
-                None => return Flow::Unported,
-            },
+            Some(t) => add_block_die_skill(&t.used_skills),
         };
         let dauntless = e.p[STATE] & SUCCESSFUL_DAUNTLESS != 0;
         e.p[NR_OF_DICE] = total_block_dice(pos, dauntless, e.phase & PH_DOUBLE_TARGET_STRENGTH != 0) as i16;
@@ -1556,7 +1546,7 @@ mod tests {
     /// `handle_initial_roll_and_reroll_with_explicit_selection` with the selection state's
     /// `canAddBlockDie` skill (no engine test of its own; the engine's comment at :884-895):
     /// one more die on a block of one or two dice, the skill then marked used; none on three
-    /// dice or dice against; two such skills are not decided.
+    /// dice or dice against.
     #[test]
     fn the_target_selections_skill_adds_a_block_die() {
         use crate::state::{ts, TargetSel};
@@ -1584,7 +1574,16 @@ mod tests {
         let mut e = Entry::new(StepId::BlockRoll);
         assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
         assert_eq!(e.p[NR_OF_DICE], 1);
-        assert_eq!(add_block_die_skill(&used), Some(None));
+        assert_eq!(add_block_die_skill(&used), None);
+    }
+
+    /// (m37 r6) The skills with `canAddBlockDie`: one skill (and its edition twins, never both
+    /// on one player), so a target selection never holds two (`add_block_die_skill`'s
+    /// assertion).
+    #[test]
+    fn the_skills_that_add_a_block_die_are_one_skill() {
+        let with: Vec<SkillId> = SkillId::ALL.iter().copied().filter(|s| crate::props::skill_props(*s).has(prop::CAN_ADD_BLOCK_DIE)).collect();
+        assert_eq!(with, vec![SkillId::GoredByTheBull], "{with:?}");
     }
 
     /// Dice against the attacker: three dice for half the strength, the count negative.
