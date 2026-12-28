@@ -103,7 +103,11 @@ pub mod blastin {
         let skill = if reroll::has_unused_skill_with(&ctx.pos, slot, prop::CAN_BLAST_REMOTE_PLAYER) {
             match reroll::only_skill_with(&ctx.pos, slot, prop::CAN_BLAST_REMOTE_PLAYER) {
                 Some(Some(s)) => Some(s),
-                _ => return Flow::Unported,
+                // (a) An unused canBlastRemotePlayer skill is there, and one skill holds it.
+                _ => {
+                    debug_assert!(false, "an unused canBlastRemotePlayer skill that is not found");
+                    return Flow::Unported;
+                }
             }
         } else {
             None
@@ -218,6 +222,7 @@ pub mod blastin {
             return Flow::Next;
         }
         let Some(injury) = handle_blastin(ctx, player) else {
+            debug_assert!(false, "Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)");
             return Flow::Unported;
         };
         let pos = &mut ctx.pos;

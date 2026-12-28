@@ -116,6 +116,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::EndTurn => e.p[END_TURN] = (p.v != 0) as i16,
         ParamKey::BloodLustAction => {
             if p.v < -1 || p.v >= i16::MAX as i32 {
+                debug_assert!(false, "a BLOOD_LUST_ACTION off the action codes");
                 return Recv::Unknown;
             }
             e.p[BLOODLUST_ACTION] = p.v as i16 + 1;

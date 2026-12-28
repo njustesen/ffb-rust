@@ -77,7 +77,11 @@ pub mod throw_keg {
         let skill = if reroll::has_unused_skill_with(&ctx.pos, slot, prop::CAN_THROW_KEG) {
             match reroll::only_skill_with(&ctx.pos, slot, prop::CAN_THROW_KEG) {
                 Some(Some(s)) => Some(s),
-                _ => return Flow::Unported,
+                // (a) An unused canThrowKeg skill is there, and one skill holds the property.
+                _ => {
+                    debug_assert!(false, "an unused canThrowKeg skill that is not found");
+                    return Flow::Unported;
+                }
             }
         } else {
             None
@@ -138,6 +142,7 @@ pub mod throw_keg {
             return Flow::Next;
         }
         let Some(injury) = handle_fall(ctx, player, ApothecaryMode::Defender, kind::KEG_HIT) else {
+            debug_assert!(false, "Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)");
             return Flow::Unported;
         };
         let context = DropCtx {
@@ -168,6 +173,8 @@ pub mod throw_keg {
             } else if p.v >= 0 && p.v < SLOTS as i32 {
                 e.p[TARGET] = p.v as i16 + 1;
             } else {
+                // (a) The fast core publishes a slot or none.
+                debug_assert!(false, "a TARGET_PLAYER_ID that is no slot");
                 return Recv::Unknown;
             }
         }

@@ -283,7 +283,11 @@ fn used<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let changed = old.change_chomped(false);
         match state_word(changed.0 as i32) {
             Some(w) => entry.p[OLD_DEFENDER_STATE] = w,
-            None => return Flow::Unported,
+            None => {
+                // (a) A held state less its chomped bit is a held state.
+                debug_assert!(false, "a released state that has no word");
+                return Flow::Unported;
+            }
         }
         released = Some(changed);
     }
@@ -299,6 +303,8 @@ fn used<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Continue;
     }
     if !leave(&mut pos, &entry) {
+        // (a) `update_move_squares` never errs.
+        debug_assert!(false, "update_move_squares refused");
         return Flow::Unported;
     }
     (ctx.pos, *e) = (pos, entry);
@@ -398,7 +404,11 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::UsingChomp => set_kind(e, K_CHOMP, p.v),
         ParamKey::OldDefenderState => match state_word(p.v) {
             Some(w) => e.p[OLD_DEFENDER_STATE] = w,
-            None => return Recv::Unknown,
+            None => {
+                // (a) The fast core publishes held states only.
+                debug_assert!(false, "an OLD_DEFENDER_STATE that has no word");
+                return Recv::Unknown;
+            }
         },
         _ => {}
     }
@@ -761,7 +771,7 @@ mod tests {
         assert_eq!(e, before);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x101 }), Recv::Pass);
         assert_eq!(e.p[OLD_DEFENDER_STATE], state_word(0x101).unwrap());
-        assert_eq!(set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x8_0000 }), Recv::Unknown);
+        crate::entry::assert_impossible(Recv::Unknown, || set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: 0x8_0000 }));
         init_param(&mut e, &Param { key: ParamKey::TricksterTrigger, v: trickster_trigger::HYPNOTIC_GAZE });
         assert_eq!(e.p[TRIGGER] as i32, trickster_trigger::HYPNOTIC_GAZE);
     }

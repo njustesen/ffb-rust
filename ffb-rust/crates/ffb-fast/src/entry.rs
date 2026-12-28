@@ -18,6 +18,8 @@
 //!   Assassin on one player;
 //! - `ignoreFirstArmourBreak`, `preventArmourModifications`,
 //!   `preventDamagingInjuryModifications` (bb2016 cards; no bb2025 skill, roster, star or prayer);
+//! - a keyword that is not held (`keyword::UNHELD`: more custom keywords in the match than
+//!   `keyword::CUSTOMS`; no bb2025 roster or star has a custom keyword);
 //! - a conceded or admin-mode game (`Scalars::end_unheld`): the fast core has no concede
 //!   command, so only a position entered from the engine can hold one;
 //! - a CHAINSAW_TURNOVER option value the chainsaw steps do not name, and
@@ -36,6 +38,13 @@ pub fn class_c(pos: &Position) -> Option<&'static str> {
     }
     if pos.g.end_unheld {
         return Some("a conceded or admin-mode game");
+    }
+    // (m37 round 5) The option is on by default (`game_option_factory`); off, an Animal Savagery
+    // lash out that does not end the turn continues the action (`fallback_action`), not held.
+    if pos.g.options & crate::state::opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION == 0
+        && (0..SLOTS).any(|s| pos.players[s].has_skill(SkillId::AnimalSavagery))
+    {
+        return Some("Animal Savagery with the option animalSavageryLashOutEndsActivation off");
     }
     if pos.g.chainsaw_turnover == crate::state::chainsaw_turnover::OTHER {
         return Some("a CHAINSAW_TURNOVER option value the steps do not name");
@@ -70,6 +79,13 @@ fn player_gate(p: &PlayerData) -> Option<&'static str> {
     if p.has_skill(SkillId::TwoForOne) || p.has_prop(prop::REDUCES_LONER_ROLL_IF_PARTNER_IS_HURT) {
         return Some("Two for One");
     }
+    // (m37 round 5) A Ball and Chain player who can be thrown: his drop in the mode
+    // THROWN_PLAYER (`handle_ball_and_chain`) has the fumbled kick's kind code.
+    if p.has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL)
+        && (p.has_prop(prop::CAN_BE_THROWN) || p.has_prop(prop::CAN_BE_THROWN_IF_STRENGTH_IS3OR_LESS))
+    {
+        return Some("Ball and Chain on a player who can be thrown");
+    }
     if p.has_skill(SkillId::GhostlyFlames) {
         return Some("Ghostly Flames");
     }
@@ -95,6 +111,9 @@ fn player_gate(p: &PlayerData) -> Option<&'static str> {
     {
         return Some("a bb2016 card property (Lucky Charm and the like)");
     }
+    if (p.keywords | p.get_even | p.animosity) & crate::state::keyword::UNHELD != 0 {
+        return Some("a keyword that is not held (more custom keywords than keyword::CUSTOMS)");
+    }
     if p.temp_props().has(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS) {
         return Some("grantsSppFromSpecialActionsCas as a temporary property");
     }
@@ -111,6 +130,7 @@ pub fn strip_unfielded(pos: &mut Position) {
     if pos.g.chainsaw_turnover == crate::state::chainsaw_turnover::OTHER {
         pos.g.chainsaw_turnover = crate::state::chainsaw_turnover::KICKBACK;
     }
+    pos.g.options |= crate::state::opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION;
     let mut s = 0;
     while s < SLOTS {
         if player_gate(&pos.players[s]).is_some() {
@@ -133,6 +153,18 @@ pub fn assert_refused_at_entry<R: PartialEq + std::fmt::Debug>(release: R, f: im
         let e = r.expect_err("the class-c site was not reached");
         let msg = e.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| e.downcast_ref::<String>().cloned()).unwrap_or_default();
         assert!(msg.contains("refused at entry"), "{msg}");
+    } else {
+        assert_eq!(r.expect("no panic without debug assertions"), release);
+    }
+}
+
+/// For the unit tests of a class-a site (impossible, `debug_assert!(false, ..)` plus the natural
+/// refusal): `f` reaches it. With debug assertions it panics; without, it returns `release`.
+#[cfg(test)]
+pub fn assert_impossible<R: PartialEq + std::fmt::Debug>(release: R, f: impl FnOnce() -> R) {
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    if cfg!(debug_assertions) {
+        assert!(r.is_err(), "the class-a site was not reached");
     } else {
         assert_eq!(r.expect("no panic without debug assertions"), release);
     }

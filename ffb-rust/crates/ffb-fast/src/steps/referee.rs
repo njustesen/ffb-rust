@@ -56,6 +56,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     if pos.g.foul_unheld {
+        // (a) Only the bridge's converter sets it (a bb2016 card); `game_start` clears it.
+        debug_assert!(false, "a foul the fast core does not hold");
         return Flow::Unported;
     }
     let broken = facts & F_ARMOUR_BROKEN != 0;
@@ -108,7 +110,11 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             return Recv::Consumed;
         }
         ParamKey::InjuryResult => {
-            let Some(injury) = Injury::unpack(p.v) else { return Recv::Unknown };
+            let Some(injury) = Injury::unpack(p.v) else {
+                // (a) The fast core publishes packed results only.
+                debug_assert!(false, "an INJURY_RESULT that does not unpack");
+                return Recv::Unknown;
+            };
             if injury.mode == ApothecaryMode::Defender {
                 if !matches!(injury.kind, kind::FOUL | kind::FOUL_CHAINSAW | kind::FOUL_FOR_SPP) {
                     return Recv::Unknown;
@@ -262,7 +268,8 @@ mod tests {
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::InjuryResult, v: fall.pack() }), Recv::Unknown);
         let mut c = ctx(false);
         c.pos.g.foul_unheld = true;
-        assert_eq!(run(&mut c, &mut entry(true, 0)), Flow::Unported);
+        let mut e = entry(true, 0);
+        crate::entry::assert_impossible(Flow::Unported, || start(&mut c, &mut e, &mut Fx::new()));
     }
 
     /// step_referee.rs `opponent_biased_referee_rolls_for_an_unspotted_foul`: a foul the referee

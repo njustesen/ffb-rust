@@ -943,7 +943,12 @@ fn ask_for_secret_weapon_bribes(pos: &mut Position, s: &State, home: bool) -> Re
         return Ok(false);
     }
     match bribes_left(pos, home) {
-        None => Err(Unported("bribes that are not the one inducement")),
+        None => {
+            // (a) Only the bridge's converter of a running engine game sets `bribes_used`
+            // below 0.
+            debug_assert!(false, "bribes that are not held as the one inducement");
+            Err(Unported("bribes that are not the one inducement"))
+        }
         Some(left) => Ok(left > 0),
     }
 }
@@ -1099,7 +1104,12 @@ fn finish<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, s: &mut State, ending_home: 
         && !(pos.g.half == 2 && draw_with_overtime(pos));
     let ask = drive_end && !is_end_of_game;
     match secret_weapon_gates(&mut ctx.pos, s, ask) {
-        Err(_) => return Flow::Unported,
+        Err(_) => {
+            // (a) The only refusal is `bribes_used` below 0, which only the bridge's converter
+            // of a running engine game sets.
+            debug_assert!(false, "bribes that are not held as the one inducement");
+            return Flow::Unported;
+        }
         Ok(true) => return if store(e, s) { Flow::Continue } else { Flow::Unported },
         Ok(false) => {}
     }

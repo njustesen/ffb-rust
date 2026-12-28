@@ -89,6 +89,8 @@ fn execute(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[FLAGS] & (F_END_TURN | F_END_PLAYER_ACTION) != 0 || pos.acting.flag(ap::STANDING_UP) {
         let failure = Label::from_u8(e.p[FAILURE] as u8);
         if failure == Label::None {
+            // (a) `seqs::black_ink` pushes the step with the failure label END_SELECTING.
+            debug_assert!(false, "a star-skill step without its failure label");
             return Flow::Unported;
         }
         return Flow::Goto(failure);

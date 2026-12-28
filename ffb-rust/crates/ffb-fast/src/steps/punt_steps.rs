@@ -387,7 +387,12 @@ pub mod punt_direction {
             return throw_in(ctx, e, fx);
         }
         match re_roll_head(ctx, e.p[STATE], action::PUNT_DIRECTION, answered) {
-            None => return Flow::Unported,
+            // (a) `re_roll_head` is undecided only for a source the step never records (the
+            // offer records "TRR", a skill answer Kick or the other skill it names, with it).
+            None => {
+                debug_assert!(false, "punt direction: a re-roll source the step never records");
+                return Flow::Unported;
+            }
             Some(false) => return leave(ctx, e, fx),
             Some(true) => {}
         }
@@ -400,7 +405,11 @@ pub mod punt_direction {
             return Flow::Unported;
         }
         let roll = ctx.dice.d6(RollKind::ThrowIn);
-        let Some(dir) = throw_in_direction(template, roll) else { return Flow::Unported };
+        // (a) The template is orthogonal (checked above).
+        let Some(dir) = throw_in_direction(template, roll) else {
+            debug_assert!(false, "a diagonal punt template");
+            return Flow::Unported;
+        };
         e.p[STATE] = e.p[STATE] & !DIR_MASK | (dir as i16 + 1) << DIR_SHIFT;
         let indicator = from.step(dir, 1);
         let pos = &mut ctx.pos;
@@ -411,7 +420,11 @@ pub mod punt_direction {
             pos.g.out_of_bounds = true;
         }
         match re_roll_tail(ctx, &mut e.p[STATE], action::PUNT_DIRECTION) {
-            None => Flow::Unported,
+            // (a) `re_roll_tail` always decides since m37.
+            None => {
+                debug_assert!(false, "re_roll_tail undecided");
+                Flow::Unported
+            }
             Some(true) => Flow::Continue,
             Some(false) => leave(ctx, e, fx),
         }
@@ -500,7 +513,11 @@ pub mod punt_distance {
     fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, answered: Option<SkillId>) -> Flow {
         ctx.pos.g.ball_moving = true;
         match re_roll_head(ctx, e.p[STATE], action::PUNT_DISTANCE, answered) {
-            None => return Flow::Unported,
+            // (a) As in StepPuntDirection.
+            None => {
+                debug_assert!(false, "punt distance: a re-roll source the step never records");
+                return Flow::Unported;
+            }
             Some(false) => return leave(ctx, fx),
             Some(true) => {}
         }
@@ -532,7 +549,11 @@ pub mod punt_distance {
             pos.g.ball = last;
         }
         match re_roll_tail(ctx, &mut e.p[STATE], action::PUNT_DISTANCE) {
-            None => Flow::Unported,
+            // (a) `re_roll_tail` always decides since m37.
+            None => {
+                debug_assert!(false, "re_roll_tail undecided");
+                Flow::Unported
+            }
             Some(true) => Flow::Continue,
             Some(false) => leave(ctx, fx),
         }
@@ -543,6 +564,8 @@ pub mod punt_distance {
         match p.key {
             ParamKey::Direction => {
                 if !(0..8).contains(&p.v) {
+                    // (a) DIRECTION is published by StepPuntDirection only: a direction.
+                    debug_assert!(false, "a DIRECTION out of range");
                     return Recv::Unknown;
                 }
                 e.p[STATE] = e.p[STATE] & !DIR_MASK | (p.v as i16 + 1) << DIR_SHIFT;
@@ -615,11 +638,15 @@ pub mod end_punt {
         match p.key {
             ParamKey::CatcherId => {
                 if !put_slot(e, CATCHER, p.v) {
+                    // (a) CATCHER_ID is published by the fast core only: a slot or none.
+                    debug_assert!(false, "CATCHER_ID that is no slot");
                     return Recv::Unknown;
                 }
             }
             ParamKey::PlayerId => {
                 if !put_slot(e, PLAYER, p.v) {
+                    // (a) PLAYER_ID is published by the fast core only: a slot or none.
+                    debug_assert!(false, "PLAYER_ID that is no slot");
                     return Recv::Unknown;
                 }
             }
@@ -936,7 +963,7 @@ mod tests {
         assert_eq!(punt_distance::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
         e.p[punt_distance::FROM] = sq_word(from);
         assert_eq!(punt_distance::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
-        assert_eq!(give(&mut e, ParamKey::Direction, 8, punt_distance::set_param), Recv::Unknown);
+        crate::entry::assert_impossible(Recv::Unknown, || give(&mut e.clone(), ParamKey::Direction, 8, punt_distance::set_param));
     }
 
     /// step_end_punt.rs `default_start_pushes_end_player_action_sequence`,

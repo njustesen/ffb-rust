@@ -41,7 +41,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let skill = if acted && slot != NO_SLOT && reroll::has_unused_skill_with(pos, slot, property) {
         match reroll::only_skill_with(pos, slot, property) {
             Some(Some(s)) => Some(s),
-            _ => return Flow::Unported,
+            // (a) An unused skill with the property is there, and one skill holds it.
+            _ => {
+                debug_assert!(false, "an unused teleport skill that is not found");
+                return Flow::Unported;
+            }
         }
     } else {
         None

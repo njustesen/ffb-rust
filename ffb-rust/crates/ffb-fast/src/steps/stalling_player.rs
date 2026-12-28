@@ -51,7 +51,10 @@ pub fn handle_staller<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, fx: &mut Fx) -> Flo
         return Flow::Next;
     }
     let _x = ctx.dice.die(26, RollKind::Other);
-    let Some(injury) = handle_rock(ctx, slot) else { return Flow::Unported };
+    let Some(injury) = handle_rock(ctx, slot) else {
+        debug_assert!(false, "Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)");
+        return Flow::Unported;
+    };
     let context = DropCtx {
         injury,
         end_turn: false,
@@ -298,7 +301,7 @@ mod tests {
         let Some(Sfc::Drop(d)) = Sfc::unpack(published[0].1) else { panic!("a drop-player context") };
         assert_eq!((d.injury.base, d.injury.armor_broken, d.injury.request), (crate::pstate::KNOCKED_OUT, true, false));
         let mut c = with(crate::enums::SkillId::DwarfenGrit, &[1, 13, 5, 5]);
-        assert_eq!(run_fixed(&mut c).0, Flow::Unported);
+        crate::entry::assert_refused_at_entry(Flow::Unported, || run_fixed(&mut c).0);
         assert_eq!(c.dice.1, vec![6, 26, 6, 6]);
     }
 

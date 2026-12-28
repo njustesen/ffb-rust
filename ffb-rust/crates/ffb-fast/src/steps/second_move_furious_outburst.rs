@@ -88,7 +88,11 @@ fn execute(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[COORD] == 0 {
         let t = selected(pos);
         if t != NO_SLOT {
-            let Some(state) = pos.board.state(t) else { return Flow::Unported };
+            let Some(state) = pos.board.state(t) else {
+                // (a) The selected target is a fielded player: he has a state.
+                debug_assert!(false, "a selected target without a state");
+                return Flow::Unported;
+            };
             pos.board.set_state(t, state.change_selected_stab_target(false));
         }
         let mut squares = [Coord::NONE; 48];

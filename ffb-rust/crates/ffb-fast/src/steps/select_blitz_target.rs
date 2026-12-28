@@ -147,6 +147,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             // The engine writes the last turn mode itself before the setter; with no turn mode
             // the two differ.
             if pos.g.turn_mode_null {
+                // (a) Only the bridge's converter sets it; a fast game always has a turn mode.
+                debug_assert!(false, "a game without a turn mode");
                 return Flow::Unported;
             }
             set_turn_mode(pos, TurnMode::SelectBlitzTarget);
@@ -156,7 +158,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let selected = (e.p[SELECTED] - 1) as Slot;
     if selected == acting {
         // The withdrawal after a Squig Rage roll, and `has_acted_apart_from_roll`.
-        let Some(has_acted) = has_acted_apart_from_roll(pos) else { return Flow::Unported };
+        let Some(has_acted) = has_acted_apart_from_roll(pos) else {
+            debug_assert!(false, "Squig Rage is refused at entry (entry::class_c)");
+            return Flow::Unported;
+        };
         if has_acted && e.p[CONFIRMED] & F_CONFIRMED == 0 {
             // The confirmation dialog.
             return Flow::Continue;
@@ -174,7 +179,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if pos.is_active_team(selected) {
         return Flow::Continue;
     }
-    let Some(has_acted) = has_acted_apart_from_roll(pos) else { return Flow::Unported };
+    let Some(has_acted) = has_acted_apart_from_roll(pos) else {
+        debug_assert!(false, "Squig Rage is refused at entry (entry::class_c)");
+        return Flow::Unported;
+    };
     let mut target = TargetSel { status: ts::SELECTED, selected, committed: has_acted, ..TargetSel::NEW };
     let mut players = pos.players;
     if let Some(skill) = used_skill(e) {

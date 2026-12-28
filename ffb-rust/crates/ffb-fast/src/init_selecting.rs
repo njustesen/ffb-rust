@@ -284,6 +284,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Continue;
     }
     if rage_player(pos) {
+        debug_assert!(false, "Squig Rage is refused at entry (entry::class_c)");
         return Flow::Unported;
     }
     if !acted && has_player {
@@ -1270,6 +1271,8 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
         // keg declared without one is given up at the declaration.)
         if e.p[DISPATCH] == dispatch_word(PlayerAction::ThrowKeg) {
             if target == NO_PLAYER {
+                // (a) A keg declared without a target is given up at the declaration.
+                debug_assert!(false, "a keg dispatched without its target");
                 return Flow::Unported;
             }
             fx.publish(ParamKey::DispatchPlayerAction, PlayerAction::ThrowKeg as i32);
@@ -1280,6 +1283,8 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
         // declared without one is given up at the declaration.)
         if e.p[DISPATCH] == dispatch_word(PlayerAction::Gaze) {
             if target == NO_PLAYER {
+                // (a) A gaze declared without a victim is given up at the declaration.
+                debug_assert!(false, "a gaze dispatched without its victim");
                 return Flow::Unported;
             }
             fx.publish(ParamKey::DispatchPlayerAction, PlayerAction::Gaze as i32);
@@ -1301,7 +1306,11 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
                     return Flow::Goto(label);
                 }
                 Ok(false) => {}
-                Err(Unported(_)) => return Flow::Unported,
+                Err(Unported(_)) => {
+                    // (a) `no_step` never errs.
+                    debug_assert!(false, "no_step refused");
+                    return Flow::Unported;
+                }
             }
         }
         fx.publish(ParamKey::DispatchPlayerAction, PlayerAction::Move as i32);

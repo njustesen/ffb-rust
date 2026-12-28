@@ -29,6 +29,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, fx: &mut Fx) -> Flow {
     let on_pitch = ctx.pos.board.coord(slot).is_on_pitch();
     let not_stunned = ctx.pos.board.state(slot).is_some_and(|s| s.base() != STUNNED);
     if on_pitch && not_stunned && crate::injury::drop_player(ctx, fx, slot, true, ApothecaryMode::DroppedByOwnPlayer).is_err() {
+        // (a) `drop_player` refuses the mode THROWN_PLAYER only.
+        debug_assert!(false, "drop_player refused");
         return Flow::Unported;
     }
     Flow::Next

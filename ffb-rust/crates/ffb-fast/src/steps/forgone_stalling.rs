@@ -42,7 +42,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 // `handle_staller`: the roll against the turn number, the rock's steady
                 // footing context.
                 Ok(true) => handle_staller(ctx, slot, fx),
-                Err(_) => Flow::Unported,
+                // (a) The refusals are Squig Rage (refused at entry) and the kick-off return
+                // (the turn mode is Regular here).
+                Err(_) => {
+                    debug_assert!(false, "is_considered_stalling refused");
+                    Flow::Unported
+                }
             };
         }
     }

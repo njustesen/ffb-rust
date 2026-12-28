@@ -140,6 +140,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     let granting = if pos.players[acting as usize].has_skill(SkillId::WisdomOfTheWhiteDwarf) {
         true
     } else if pos.players[acting as usize].has_prop(prop::CAN_GRANT_SKILLS_TO_TEAM_MATES) {
+        // (a) Wisdom of the White Dwarf is the only skill with the property (props.rs).
+        debug_assert!(false, "another canGrantSkillsToTeamMates skill");
         return Flow::Unported;
     } else {
         false

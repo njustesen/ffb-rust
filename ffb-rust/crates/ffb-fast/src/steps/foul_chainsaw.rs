@@ -63,13 +63,21 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     let turnover = ctx.pos.g.chainsaw_turnover;
-    if Some(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8)) != kind::context_label(kind::CHAINSAW_FOUL_KICKBACK, ApothecaryMode::Attacker)
-        || turnover == chainsaw_turnover::OTHER
-    {
+    if turnover == chainsaw_turnover::OTHER {
+        debug_assert!(false, "a CHAINSAW_TURNOVER option of another value is refused at entry (entry::class_c)");
+        return Flow::Unported;
+    }
+    if Some(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8)) != kind::context_label(kind::CHAINSAW_FOUL_KICKBACK, ApothecaryMode::Attacker) {
+        // (a) The foul sequence pushes the step with the kickback's context label.
+        debug_assert!(false, "a foul chainsaw step without its failure label");
         return Flow::Unported;
     }
     let re_rolled = match reroll::answered(&mut ctx.pos, &mut ctx.dice, e.p[RR], 0, action::CHAINSAW) {
-        Answered::Unknown => return Flow::Unported,
+        Answered::Unknown => {
+            // (a) Unknown is never produced since m37 (`use_source_of` is total).
+            debug_assert!(false, "an undecided re-roll");
+            return Flow::Unported;
+        }
         Answered::Failed => None,
         Answered::ReRoll => Some(true),
         Answered::First => Some(false),

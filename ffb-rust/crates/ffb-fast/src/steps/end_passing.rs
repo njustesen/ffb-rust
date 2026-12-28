@@ -149,8 +149,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     let animosity = pos.acting.flag(ap::SUFFERING_ANIMOSITY);
+    // (m37 round 5) The animosity re-try (Java path 4: a failed animosity with no pass
+    // coordinate, the hand-off): the Pass sequence again, without a target.
     if animosity && !end_player_action && pos.g.pass_coordinate == Coord::NONE {
-        return Flow::Unported;
+        seqs::pass(fx, &seqs::PassParams { target_coordinate: Coord::NONE });
+        return Flow::Next;
     }
     let thrower_is_acting = thrower == pos.acting.slot;
     let other_team = |s: Slot| thrower != NO_SLOT && s != NO_SLOT && is_home_slot(s) != is_home_slot(thrower);
@@ -215,6 +218,8 @@ fn put_slot(e: &mut Entry, at: usize, v: i32) -> Recv {
     } else if v >= 0 && v < SLOTS as i32 {
         v as i16 + 1
     } else {
+        // (a) The fast core publishes a slot or none.
+        debug_assert!(false, "a player parameter that is no slot");
         return Recv::Unknown;
     };
     Recv::Consumed
@@ -243,12 +248,14 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::RevertEndTurn => set_flag(e, F_END_TURN, false),
         ParamKey::PassingDistance => {
             if p.v < 0 || p.v >= DISTANCE_NAMES.len() as i32 {
+                debug_assert!(false, "a PASSING_DISTANCE off the table");
                 return Recv::Unknown;
             }
             e.p[DISTANCE] = p.v as i16 + 1;
         }
         ParamKey::BloodLustAction => {
             if p.v < -1 || p.v >= i16::MAX as i32 {
+                debug_assert!(false, "a BLOOD_LUST_ACTION off the action codes");
                 return Recv::Unknown;
             }
             e.p[BLOODLUST_ACTION] = p.v as i16 + 1;
@@ -561,7 +568,16 @@ mod tests {
         let mut c = game(PlayerAction::Pass);
         c.pos.acting.set_flag(ap::SUFFERING_ANIMOSITY, true);
         c.pos.g.pass_coordinate = Coord::NONE;
-        assert_eq!(start(&mut c, &mut step(&[]), &mut Fx::new()), Flow::Unported);
+        // (m37 round 5) step_end_passing.rs path 4: the animosity re-try pushes the Pass
+        // sequence again, without a target coordinate, and nothing else happens.
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut step(&[]), &mut fx), Flow::Next);
+        assert_eq!(fx.pushed()[0].step, StepId::InitPassing);
+        assert!(fx.published(0).is_none());
+        // With END_PLAYER_ACTION, or with a pass coordinate, it is not the re-try.
+        let mut fx = Box::new(Fx::new());
+        let _ = start(&mut c, &mut step(&[(ParamKey::EndPlayerAction, 1)]), &mut fx);
+        assert!(fx.pushed().iter().all(|s| s.step != StepId::InitPassing));
         // A dump-off: the thrower is not the acting player.
         let mut c = game(PlayerAction::Pass);
         c.pos.acting.slot = OPP;

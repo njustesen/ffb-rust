@@ -58,13 +58,19 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let slot = (e.p[PLAYER] - 1) as Slot;
     let pos = &mut ctx.pos;
-    let Some(state) = pos.board.state(slot) else { return Flow::Unported };
+    let Some(state) = pos.board.state(slot) else {
+        // (a) The Pro step is pushed for a fielded player: he has a state.
+        debug_assert!(false, "a Pro step for a player without a state");
+        return Flow::Unported;
+    };
     let re_rolled = e.p[RR] & ACTION_MASK == OLD_PRO;
     let mut do_roll = true;
     let mut successful = false;
     let src = reroll::source_of(e.p[RR], 0);
     if re_rolled && src != source::NONE {
         if src != source::TEAM {
+            // (a) The step records the team re-roll as its only source.
+            debug_assert!(false, "a Pro re-roll from another source");
             return Flow::Unported;
         }
         match reroll::use_team(pos, &mut ctx.dice, slot) {

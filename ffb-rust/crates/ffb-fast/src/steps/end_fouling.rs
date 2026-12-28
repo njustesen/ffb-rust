@@ -50,6 +50,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if pos.acting.flag(ap::SUFFERING_BLOOD_LUST) && e.p[BLOODLUST_ACTION] != 0 {
         let action = PlayerAction::from_u8((e.p[BLOODLUST_ACTION] - 1) as u8);
         if slot == NO_SLOT {
+            // (a) SUFFERING_BLOOD_LUST is a flag of the acting player.
+            debug_assert!(false, "Blood Lust without an acting player");
             return Flow::Unported;
         }
         crate::select::change_player_action_held(pos, slot, action, false);
@@ -92,6 +94,7 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::CheckForgo => set_flag(e, F_CHECK_FORGO, p.v != 0),
         ParamKey::BloodLustAction => {
             if p.v < NONE as i32 || p.v >= i16::MAX as i32 {
+                debug_assert!(false, "a BLOOD_LUST_ACTION off the action codes");
                 return Recv::Unknown;
             }
             e.p[BLOODLUST_ACTION] = p.v as i16 + 1;

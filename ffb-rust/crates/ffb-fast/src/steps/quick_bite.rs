@@ -128,6 +128,8 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, published: &mut [Option<(K,
         }
         // `playerIds.extend(opponents)` onto a list that is empty here.
         if e.p[IDS] != 0 {
+            // (a) Only this branch writes the biters, and it leaves undecided.
+            debug_assert!(false, "Quick Bite: biters stored before the decision");
             return Flow::Unported;
         }
         e.p[IDS] = (found[0] as i16 + 1) | if n == 2 { (found[1] as i16 + 1) << 7 } else { 0 };

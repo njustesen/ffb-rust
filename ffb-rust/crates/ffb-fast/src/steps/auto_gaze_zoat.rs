@@ -106,7 +106,11 @@ fn execute(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     let skill = match only_skill_with(pos, acting, prop::CAN_GAZE_AUTOMATICALLY_THREE_SQUARES_AWAY) {
         Some(Some(s)) => s,
         Some(None) => return Flow::Next,
-        None => return Flow::Unported,
+        None => {
+            // (a) `only_skill_with` is always `Some` since m37.
+            debug_assert!(false, "only_skill_with undecided");
+            return Flow::Unported;
+        }
     };
     if pos.used[acting as usize].has(skill) {
         return Flow::Next;
@@ -114,6 +118,8 @@ fn execute(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[FLAGS] & (F_END_TURN | F_END_PLAYER_ACTION) != 0 || pos.acting.flag(ap::STANDING_UP) {
         let failure = Label::from_u8(e.p[FAILURE] as u8);
         if failure == Label::None {
+            // (a) `seqs::auto_gaze_zoat` pushes the step with the failure label END_SELECTING.
+            debug_assert!(false, "a star-skill step without its failure label");
             return Flow::Unported;
         }
         return Flow::Goto(failure);
@@ -195,7 +201,11 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
                 e.p[OLD] = w;
                 e.phase |= PH_OLD;
             }
-            None => return Recv::Unknown,
+            None => {
+                // (a) The fast core publishes held states only.
+                debug_assert!(false, "an OLD_PLAYER_STATE that has no word");
+                return Recv::Unknown;
+            }
         },
         _ => {}
     }

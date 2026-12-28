@@ -123,6 +123,8 @@ pub const fn entry(roll: i16, home: bool) -> Entry {
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     if e.p[TEAM] == 0 {
+        // (a) `StepPrayers` pushes the step with its team (`entry`).
+        debug_assert!(false, "a prayer step without its team");
         return Flow::Unported;
     }
     // The second run: the dialog's answer as the step holds it.
@@ -141,12 +143,16 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
             };
             let (picked, k) = draw(ctx, team, added, n);
             if !enhance_all(&mut ctx.pos, &picked[..k], e.p[ROLL]) {
+                // (a) The draw's selector leaves out a player who has the added skill, and a
+                // pre-game table has no grant, no Wisdom and nobody raised (`Players::remade`).
+                debug_assert!(false, "a drawn prayer the fast core cannot apply");
                 return Flow::Unported;
             }
         }
         roll::BLESSED_STATUE_OF_NUFFLE if blessing => {
             let (picked, k) = draw(ctx, t, None, 1);
             if !enhance_all(&mut ctx.pos, &picked[..k], e.p[ROLL]) {
+                debug_assert!(false, "a drawn prayer the fast core cannot apply");
                 return Flow::Unported;
             }
         }
@@ -243,6 +249,8 @@ fn second_run(pos: &mut Position, e: &mut Entry) -> Flow {
                 return Flow::Unported;
             }
         } else if e.p[ROLL] == roll::INTENSIVE_TRAINING && player >= 0 {
+            // (a) The Intensive Training player is the step's own draw (no command sets it).
+            debug_assert!(false, "an Intensive Training player off his team");
             return Flow::Unported;
         }
     } else if matches!(e.p[ROLL], roll::IRON_MAN | roll::KNUCKLE_DUSTERS)
@@ -432,7 +440,10 @@ fn flag_prayer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, t: usize) -> Flow {
         }
         roll::UNDER_SCRUTINY => g.under_scrutiny[1 - t] = true,
         // (The player prayers are `start`'s.)
-        roll::STILETTO..=roll::BLESSED_STATUE_OF_NUFFLE | roll::INTENSIVE_TRAINING => return Flow::Unported,
+        roll::STILETTO..=roll::BLESSED_STATUE_OF_NUFFLE | roll::INTENSIVE_TRAINING => {
+            debug_assert!(false, "a player prayer that start does not handle");
+            return Flow::Unported;
+        }
         // No prayer for the roll: no handler, the report only.
         _ => {}
     }
@@ -451,7 +462,11 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             }
             Err(_) => Recv::Unknown,
         },
-        ParamKey::TeamId => Recv::Unknown,
+        ParamKey::TeamId => {
+            // (a) No fast step publishes TEAM_ID.
+            debug_assert!(false, "a TEAM_ID parameter");
+            Recv::Unknown
+        }
         _ => Recv::Pass,
     }
 }
@@ -479,7 +494,7 @@ mod tests {
         let mut e = Entry::new(StepId::Prayer);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::PrayerRoll, v: 5 }), Recv::Pass);
         assert_eq!(e.p[ROLL], 5);
-        assert_eq!(set_param(&mut e, &Param { key: ParamKey::TeamId, v: 0 }), Recv::Unknown);
+        crate::entry::assert_impossible(Recv::Unknown, || set_param(&mut e.clone(), &Param { key: ParamKey::TeamId, v: 0 }));
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::EndTurn, v: 1 }), Recv::Pass);
         let e = entry(12, true);
         assert_eq!(e.p[..FIRST_RUN + 1], [12, 2, 1]);
@@ -542,7 +557,7 @@ mod tests {
     fn a_step_without_a_team_is_unported_and_a_second_run_without_a_dialog_does_nothing() {
         let mut e = entry(roll::MOLES_UNDER_THE_PITCH, true);
         e.p[TEAM] = 0;
-        assert_eq!(start(&mut ctx(), &mut e, &mut Fx::new()), Flow::Unported);
+        crate::entry::assert_impossible(Flow::Unported, || start(&mut ctx(), &mut e, &mut Fx::new()));
         let mut e = entry(roll::MOLES_UNDER_THE_PITCH, true);
         e.p[FIRST_RUN] = 0;
         let mut c = ctx();

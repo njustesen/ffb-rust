@@ -802,7 +802,10 @@ fn handle_bomb<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Caught 
 /// drop publishes replaces it in the engine: the same mode, which the pushed step takes from the
 /// published parameter here) with SpikedBallApo above it.
 fn spiked_ball<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, under: Slot) -> Flow {
-    let Some(injury) = crate::injury::handle_spiked_ball(ctx, under) else { return Flow::Unported };
+    let Some(injury) = crate::injury::handle_spiked_ball(ctx, under) else {
+        debug_assert!(false, "Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)");
+        return Flow::Unported;
+    };
     if injury.armor_broken {
         super::drop_held(ctx, fx, under, false, ApothecaryMode::Catcher);
     }

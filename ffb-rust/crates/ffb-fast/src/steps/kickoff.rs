@@ -259,7 +259,12 @@ pub mod dwarfen_wisdom {
     /// `execute_step`.
     fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry) -> Flow {
         if ctx.pos.g.turn_mode == TurnMode::DwarfenWisdom {
-            let Some(home) = team(e) else { return Flow::Unported };
+            // (a) The step stores its team before its dialog, and only its own command sets
+            // DWARFEN_WISDOM (`leave` sets KICKOFF again).
+            let Some(home) = team(e) else {
+                debug_assert!(false, "the DWARFEN_WISDOM turn mode without the step's team");
+                return Flow::Unported;
+            };
             let pos = &mut ctx.pos;
             if e.p[STATE] & S_END_TURN != 0 {
                 e.p[STATE] &= !S_END_TURN;
@@ -497,6 +502,9 @@ pub mod swarming {
                         }
                     }
                     if refresh_players_for_turn_start(pos).is_err() {
+                        // (a) It refuses only a players table that holds `hasToMissTurn`, which
+                        // no bb2025 skill has (only the Baleful Hex overlay grants it).
+                        debug_assert!(false, "a players table with hasToMissTurn");
                         return Flow::Unported;
                     }
                     if receiving {
@@ -623,7 +631,11 @@ pub mod master_chef {
                 if !pos.has_unused_prop(s as Slot, p) {
                     continue;
                 }
-                let Some(skill) = skill_with(pos, s, p) else { return Flow::Unported };
+                // (a) Leader is the one skill with the property, and no temporary grant has it.
+                let Some(skill) = skill_with(pos, s, p) else {
+                    debug_assert!(false, "a leader property without the one skill");
+                    return Flow::Unported;
+                };
                 pos.used[s].insert(skill);
                 let c = pos.board.coord(s as Slot);
                 if c.is_some() && !c.is_box() {
@@ -721,6 +733,9 @@ pub mod init_kickoff {
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, fx: &mut Fx) -> Flow {
         // (`game.turn_mode` reads START_GAME also while the mode is still unset.)
         if ctx.pos.g.turn_mode == TurnMode::StartGame && !crate::steps::end_turn::start_game(&mut ctx.pos) {
+            // `start_game` refuses only Two for One and a used Ghostly Flames / Then I Started
+            // Blastin' / I'll Carry You.
+            debug_assert!(false, "Two for One and the bb2020 once-a-half skills are refused at entry (entry::class_c)");
             return Flow::Unported;
         }
         let home = ctx.pos.g.home_playing;
@@ -813,6 +828,8 @@ pub mod scatter_roll {
             let at = word_sq(e.p[KICKER]);
             let kicker = ctx.pos.board.player_at(at);
             if kicker == NO_SLOT {
+                // (a) Nobody moves while the Kick question waits.
+                debug_assert!(false, "the kicker left his square during the Kick question");
                 return Flow::Unported;
             }
             return match use_kick {
@@ -1925,6 +1942,9 @@ pub mod apply_kickoff_result {
                 for of_home in [true, false] {
                     let hit = if of_home { total_home <= total_away } else { total_home >= total_away };
                     if hit && stun_players(ctx, fx, of_home, stunned).is_err() {
+                        // (a) `stun_player` refuses only a Ball & Chain player in the mode
+                        // THROWN_PLAYER; these are the team modes.
+                        debug_assert!(false, "stun_player refused a team apothecary mode");
                         return Flow::Unported;
                     }
                 }

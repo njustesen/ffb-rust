@@ -224,6 +224,8 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             } else if p.v >= 0 && p.v < SLOTS as i32 {
                 p.v as i16 + 1
             } else {
+                // (a) The fast core publishes a slot or none.
+                debug_assert!(false, "a CATCHER_ID that is no slot");
                 return Recv::Unknown;
             }
         }
@@ -234,6 +236,8 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::TargetCoordinate => {
             let c = Coord::unpack(p.v as i16);
             if !c.is_on_pitch() {
+                // (a) The Pass sequence is built with a target on the pitch or none.
+                debug_assert!(false, "a TARGET_COORDINATE off the pitch");
                 return Recv::Unknown;
             }
             e.p[TARGET] = c.pack() + 1;
