@@ -367,6 +367,10 @@ impl<D: Dice> Steps for Bb25<D> {
         if e.step == StepId::EndSelecting {
             steps::end_selecting::in_game(&mut ctx.pos, e, p);
         }
+        // (m37 r16) The trap door step reads where an entering player stands.
+        if e.step == StepId::TrapDoor {
+            return steps::trap_door::set_param_at(&ctx.pos, e, p);
+        }
         steps::set_param(e, p)
     }
 

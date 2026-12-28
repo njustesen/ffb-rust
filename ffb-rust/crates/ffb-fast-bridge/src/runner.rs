@@ -1573,6 +1573,22 @@ pub fn load_payload_cont(s: &OracleStep, map: &SlotMap) -> Result<(Entry, Option
         }
         return Ok((load_payload(&low, map)?, ffb_fast::steps::end_turn::sets_cont(high)));
     }
+    // (m37 r16) TrapDoor before its player is resolved: the order of `entering_square_ids`
+    // (the unsaved fields), so two players on the doors are ordered (`trap_door::order_cont`).
+    if s.entry.step == StepId::TrapDoor {
+        let e = load_payload(s, map)?;
+        let mut cont = None;
+        if e.p[ffb_fast::steps::trap_door::PLAYER] & ffb_fast::steps::trap_door::PLAYER_MASK == 0 {
+            if let Some(ids) = unsaved_of(s).and_then(|u| u.get("enteringSquareIds")).and_then(Value::as_array) {
+                let mut slots = Vec::with_capacity(ids.len());
+                for id in ids {
+                    slots.push(id.as_str().and_then(|i| map.slot(i)).ok_or("TrapDoor: enteringSquareIds")?);
+                }
+                cont = ffb_fast::steps::trap_door::order_cont(&slots);
+            }
+        }
+        return Ok((e, cont));
+    }
     if s.entry.step != StepId::ApothecaryMultiple {
         return Ok((load_payload(s, map)?, None));
     }
@@ -2774,6 +2790,15 @@ fn pushback_held(
     Ok(h)
 }
 
+/// (m37 r16) A TrapDoor order entry on the stack that left players out
+/// (`trap_door::CONT_ORDER_CUT`): the entry gate of `enter_view`.
+fn trap_door_order_cut(stack: &Stack) -> bool {
+    use ffb_fast::steps::trap_door::{CONT_ORDER, CONT_ORDER_CUT};
+    stack.entries().iter().any(|c| {
+        c.flags & ffb_fast::stack::F_CONT != 0 && c.step == StepId::TrapDoor && c.phase & (CONT_ORDER | CONT_ORDER_CUT) == CONT_ORDER | CONT_ORDER_CUT
+    })
+}
+
 /// (m37 r15) Takes the ApothecaryMultiple continuation entry of the waiting step `step` off the
 /// stack top (`loaded` put it there); `None` for another step or none.
 fn take_cont_of(stack: &mut Stack, step: StepId) -> Option<Entry> {
@@ -3324,7 +3349,12 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
     if current.step == StepId::BuyInducements && view.inducements {
         return Err("BuyInducements with an inducement in a team's set".into());
     }
-    // `StepTrapDoor::entering_square_ids` is loaded (`load_unsaved`, m34).
+    // `StepTrapDoor::entering_square_ids` is loaded (`load_unsaved`, m34), and its order
+    // (`trap_door::order_cont`, m37 r16) up to ORDER_MAX players: a TrapDoor with more distinct
+    // entering players than that is refused at entry (class c), as its order does not fit.
+    if trap_door_order_cut(&stack) {
+        return Err("TrapDoor: more entering players than the order holds (refused at entry)".into());
+    }
     // `StepInitFeeding::end_player_action` has no JSON key. The EndPlayerAction generator gives
     // it to the step, whose pusher has left the stack; `StepEndPassing` passes its own flag
     // (false for a hungry thrower), every other pusher `true`, so the stack does not say
@@ -3596,6 +3626,11 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         if e.step == StepId::EndTurn {
             p.1 = c.map_or([0; ffb_fast::stack::PAYLOAD], |c| c.p);
         }
+        // (m37 r16) TrapDoor: the door bits where they decide, from the step's bits or the
+        // engine's order (`trap_door::canonical`); the order entry itself is not compared.
+        if e.step == StepId::TrapDoor {
+            p.0 = ffb_fast::steps::trap_door::canonical(&f.ctx.pos, e, c.map(std::slice::from_ref).unwrap_or(&[]));
+        }
         p
     };
     // The `Entry::phase` bits the JSON does carry: whether `usingDivingTackle` holds a value
@@ -3629,7 +3664,10 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         _ => 0,
     };
     // The offer marks of the continuation (its phase holds nothing else).
-    let decided_c = |c: Option<&Entry>| c.map_or(0, |c| c.phase & 7 * ffb_fast::steps::multi_block::apothecary_multiple::PH_OFFER);
+    // (m37 r16) Only ApothecaryMultiple's: TrapDoor's order entry is read through `seen`.
+    let decided_c = |c: Option<&Entry>| {
+        c.filter(|c| c.step == StepId::ApothecaryMultiple).map_or(0, |c| c.phase & 7 * ffb_fast::steps::multi_block::apothecary_multiple::PH_OFFER)
+    };
     let same = |a: &Entry, ac: Option<&Entry>, b: &Entry, bc: Option<&Entry>| {
         a.step == b.step
             && a.label == b.label
@@ -4268,6 +4306,24 @@ mod dialog_load_tests {
         let e = ld(StepId::TrapDoor, json!({"enteringSquareIds": ["a0", "h1"]})).unwrap();
         assert_eq!((e.p[ENTERED], e.p[ENTERED + 2]), (1 << 1, 1 << 8));
         assert_eq!((e.p[PLAYER] & LAST) >> LAST_SHIFT, 2);
+        // (m37 r16) The order entry: each player at his last publish; the cut one refused.
+        {
+            use ffb_fast::steps::trap_door as td;
+            let mut j = serde_json::Map::new();
+            j.insert(UNSAVED.into(), json!({"enteringSquareIds": ["a0", "h1", "a0"]}));
+            let s = OracleStep { entry: Entry::new(StepId::TrapDoor), json: Value::Object(j) };
+            let (_, c) = load_payload_cont(&s, &m).unwrap();
+            // (a0 is slot 40, h1 slot 1: LAST above.)
+            assert_eq!(c, td::order_cont(&[40, 1, 40]));
+            let c = c.unwrap();
+            assert_eq!((c.flags & ffb_fast::stack::F_CONT != 0, c.phase, c.p[0]), (true, td::CONT_ORDER, 2 | 41 << 8));
+            let mut st = Stack::new();
+            assert!(st.push(c));
+            assert!(!trap_door_order_cut(&st));
+            let many: Vec<u8> = (0..20).collect();
+            assert!(st.push(td::order_cont(&many).unwrap()));
+            assert!(trap_door_order_cut(&st));
+        }
         use ffb_fast::steps::look_into_my_eyes::look_into_my_eyes::F_PUSH_SELECT;
         assert_eq!(ld(StepId::LookIntoMyEyes, json!({"pushSelect": true})).unwrap().p[0], F_PUSH_SELECT);
         use ffb_fast::steps::multi_block::apothecary_multiple::{ACTING, RESULTS};

@@ -6,9 +6,13 @@
 //!
 //! 1. The player: the step's `playerId` once resolved; else the last player published as
 //!    PLAYER_ENTERING_SQUARE who stands on a trap door (none: the next step). The entering
-//!    players are held as a set of slots and the last one published ([`ENTERED`], [`LAST`]):
-//!    two entering players on the two trap doors of whom neither was published last cannot be
-//!    ordered, and are unported. The resolved player is kept (`playerId`).
+//!    players are held as a set of slots and the last one published ([`ENTERED`], [`LAST`]).
+//!    (m37 r16) Two entering players on the two trap doors of whom neither was published last:
+//!    the one whose door entry came later, from the door bits the delivery sets
+//!    ([`set_param_at`]: the door of the latest entering player who stood on a door), or for a
+//!    step entered from the engine from its order entry ([`order_cont`], the engine's
+//!    `entering_square_ids` order; an order too long for it is refused at entry). The resolved
+//!    player is kept (`playerId`).
 //! 2. `has_ball`: THROWN_PLAYER_HAS_BALL when given, else `UtilPlayer::has_ball`.
 //! 3. The re-roll answer (`reRolledAction` TRAP_DOOR): a declined offer, or a team re-roll that
 //!    does not work (`reroll::use_team`, with its Loner roll), is the fall without a new die.
@@ -29,7 +33,7 @@
 //!    none when THROWN_PLAYER_HAS_BALL was given; the player leaves the pitch (the ball stays
 //!    on the square). The next step.
 //!
-//! Unported: the two entering players that cannot be ordered, a Pro
+//! Unported: the two entering players nothing orders (class a, asserted in [`start`]), a Pro
 //! `reroll::pro_available` does not decide, a turn mode
 //! `reroll` does not decide, a recorded source that is not the team re-roll, a use
 //! `reroll::use_team` does not decide, a fall `handle_trap_door` does not hold, any command but
@@ -37,7 +41,8 @@
 //!
 //! Payload (a fresh entry is all zeros, which is the engine step's `new()`): [`FLAGS`]
 //! (`playerWasPushed`, `thrownPlayerHasBall` + 1, the re-roll state), [`PLAYER`] (`playerId`
-//! + 1 in bits 0 to 6; the last entering player + 1 in bits 7 to 13, [`LAST`]) and the
+//! + 1 in bits 0 to 6; the last entering player + 1 in bits 7 to 13, [`LAST`]; the door bits
+//! [`DOOR_SEEN`] and [`DOOR_LATER`] in bits 14 and 15) and the
 //! entering players ([`ENTERED`], four words, a bit a slot). The engine keeps the entering
 //! players outside its JSON (`entering_square_ids`): the bridge loads them from the engine
 //! step's unsaved fields (m34) and compares them; [`HIDDEN`] names the bits the JSON itself
@@ -92,8 +97,125 @@ pub const FIELDS: &[Field] = &[
 /// `AbstractStepWithReRoll`'s key that no bb2025 step sets.
 pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
 
-/// The bits of each payload word the engine's JSON does not show ([`LAST`] and [`ENTERED`]).
-pub const HIDDEN: [i16; crate::stack::PAYLOAD] = [0, LAST, -1, -1, -1, -1];
+/// (m37 r16) Bit 14 of [`PLAYER`]: an entering player stood on a trap door when his
+/// PLAYER_ENTERING_SQUARE reached the step ([`set_param_at`]); not in the engine's JSON.
+pub const DOOR_SEEN: i16 = 1 << 14;
+/// (m37 r16) Bit 15 of [`PLAYER`]: the latest such player stood on `TRAP_DOOR_SQUARES[1]`
+/// (clear: on `[0]`).
+pub const DOOR_LATER: i16 = i16::MIN;
+/// Both door bits.
+pub const DOOR_BITS: i16 = DOOR_SEEN | DOOR_LATER;
+
+/// The bits of each payload word the engine's JSON does not show ([`LAST`], the door bits and
+/// [`ENTERED`]).
+pub const HIDDEN: [i16; crate::stack::PAYLOAD] = [0, LAST | DOOR_BITS, -1, -1, -1, -1];
+
+/// (m37 r16) `Entry::phase` of the step's continuation entry (`stack::F_CONT`, made by the
+/// bridge from the engine's `entering_square_ids`): the entering players in the order of their
+/// last publish, a byte each (slot + 1; the latest last), at most [`ORDER_MAX`]. The step reads
+/// it to order the two players on the trap doors when its door bits were not set by itself
+/// (a step entered from the engine).
+pub const CONT_ORDER: u8 = 1;
+/// The phase bit of an order that held more players than [`ORDER_MAX`] (the earliest left out).
+pub const CONT_ORDER_CUT: u8 = 2;
+/// The players an order holds: two bytes a payload word.
+pub const ORDER_MAX: usize = 2 * crate::stack::PAYLOAD;
+
+/// (m37 r16) The continuation entry of the entering players `ids` (slots, in publish order,
+/// repeats allowed): each player at his last publish. `None` for fewer than two players (the
+/// order of one decides nothing).
+pub fn order_cont(ids: &[Slot]) -> Option<Entry> {
+    let mut order = [0u8; ORDER_MAX];
+    let mut n = 0usize;
+    let mut cut = false;
+    for (i, &s) in ids.iter().enumerate().rev() {
+        // From the latest publish back: a player's first sighting is his last publish.
+        if ids[i + 1..].contains(&s) {
+            continue;
+        }
+        if n == ORDER_MAX {
+            cut = true;
+            break;
+        }
+        order[n] = s + 1;
+        n += 1;
+    }
+    if n < 2 {
+        return None;
+    }
+    let mut c = Entry::new(crate::enums::StepId::TrapDoor);
+    c.flags |= crate::stack::F_CONT;
+    c.phase = CONT_ORDER | if cut { CONT_ORDER_CUT } else { 0 };
+    // Stored latest last.
+    for k in 0..n {
+        let b = order[n - 1 - k] as u16;
+        let w = k / 2;
+        c.p[w] = (c.p[w] as u16 | b << (8 * (k % 2))) as i16;
+    }
+    Some(c)
+}
+
+/// The players of an order continuation entry, latest last (0 = none).
+fn order_of(c: &Entry) -> [u8; ORDER_MAX] {
+    let mut o = [0u8; ORDER_MAX];
+    for (k, b) in o.iter_mut().enumerate() {
+        *b = (c.p[k / 2] as u16 >> (8 * (k % 2))) as u8;
+    }
+    o
+}
+
+/// (m37 r16) Which of the two players on the trap doors (`found`, both entered, neither the
+/// last published) made the later door entry: the door index, from the step's door bits, else
+/// from an order continuation entry among `conts`. `None`: neither tells.
+pub fn later_door(e: &Entry, found: [Slot; 2], conts: &[Entry]) -> Option<usize> {
+    if e.p[PLAYER] & DOOR_SEEN != 0 {
+        return Some((e.p[PLAYER] & DOOR_LATER != 0) as usize);
+    }
+    for c in conts.iter().filter(|c| c.step == crate::enums::StepId::TrapDoor && c.phase & CONT_ORDER != 0) {
+        let o = order_of(c);
+        for &b in o.iter().rev() {
+            if b != 0 && b - 1 == found[0] {
+                return Some(0);
+            }
+            if b != 0 && b - 1 == found[1] {
+                return Some(1);
+            }
+        }
+    }
+    None
+}
+
+/// (m37 r16) The two entering players on the trap doors whom the set and [`LAST`] cannot order
+/// (`TRAP_DOOR_SQUARES` order), or `None`.
+pub fn door_tie(pos: &Position, e: &Entry) -> Option<[Slot; 2]> {
+    if e.p[PLAYER] & PLAYER_MASK != 0 || !pos.g.trap_doors {
+        return None;
+    }
+    let last = (e.p[PLAYER] & LAST) >> LAST_SHIFT;
+    let mut found = [NO_SLOT; 2];
+    for (i, c) in TRAP_DOOR_SQUARES.iter().enumerate() {
+        let s = pos.board.player_at(*c);
+        if s == NO_SLOT || !entered(e, s) || last == s as i16 + 1 {
+            return None;
+        }
+        found[i] = s;
+    }
+    Some(found)
+}
+
+/// (m37 r16) The payload as the bridge compares it: the door bits only where they decide (a
+/// [`door_tie`]), then as [`later_door`] reads them.
+pub fn canonical(pos: &Position, e: &Entry, conts: &[Entry]) -> [i16; crate::stack::PAYLOAD] {
+    let mut p = e.p;
+    p[PLAYER] &= !DOOR_BITS;
+    if let Some(found) = door_tie(pos, e) {
+        match later_door(e, found, conts) {
+            Some(d) => p[PLAYER] |= DOOR_SEEN | if d == 1 { DOOR_LATER } else { 0 },
+            None => p[PLAYER] |= DOOR_LATER,
+        }
+    }
+    p
+}
 
 fn entered(e: &Entry, s: Slot) -> bool {
     (e.p[ENTERED + s as usize / 16] as u16) >> (s as usize % 16) & 1 == 1
@@ -106,8 +228,9 @@ pub fn reads_entering(pos: &Position, e: &Entry) -> bool {
 }
 
 /// The step's player: the resolved one, else the entering player on a trap door
-/// (`NO_SLOT`: none). `Err`: two that cannot be ordered.
-fn player(pos: &Position, e: &Entry) -> Result<Slot, ()> {
+/// (`NO_SLOT`: none). Two on the two doors of whom neither was published last: the one of the
+/// later door entry ([`later_door`], m37 r16). `Err`: two that nothing orders.
+fn player(pos: &Position, e: &Entry, conts: &[Entry]) -> Result<Slot, ()> {
     let p = e.p[PLAYER] & PLAYER_MASK;
     if p != 0 {
         return Ok((p - 1) as Slot);
@@ -128,13 +251,26 @@ fn player(pos: &Position, e: &Entry) -> Result<Slot, ()> {
         [s, NO_SLOT] | [NO_SLOT, s] => Ok(s),
         [a, _] if last == a as i16 + 1 => Ok(a),
         [_, b] if last == b as i16 + 1 => Ok(b),
-        _ => Err(()),
+        f => later_door(e, f, conts).map(|d| f[d]).ok_or(()),
     }
 }
 
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
-    let Ok(slot) = player(&ctx.pos, e) else { return Flow::Unported };
+    let Ok(slot) = player(&ctx.pos, e, fx.conts()) else {
+        // (a, m37 r16) Two entering players on the two doors, neither published last: each
+        // stands on the square of his last PLAYER_ENTERING_SQUARE (every move publishes it, and
+        // the publish reaches this step after the move), so the later of the two door entries
+        // reached the step with its player on a door and set the door bits (`set_param_at`);
+        // a step entered from the engine has the order of `entering_square_ids` in its
+        // continuation entry (`order_cont`), which holds the latest ORDER_MAX players, and the
+        // later of the two is among them unless ORDER_MAX others entered after him, and such an
+        // order is refused at entry (`CONT_ORDER_CUT`, the bridge's `trap_door_order_cut`).
+        debug_assert!(false, "TrapDoor: two entering players on the doors that nothing orders");
+        return Flow::Unported;
+    };
+    // The order is read once: the player is resolved.
+    fx.set_conts(&[]);
     if slot == NO_SLOT {
         return Flow::Next;
     }
@@ -222,6 +358,23 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         return Flow::Unported;
     }
     start(ctx, e, fx)
+}
+
+/// (m37 r16) [`set_param`] with the position the parameter reaches the step in: an entering
+/// player who stands on a trap door sets the door bits ([`DOOR_SEEN`], [`DOOR_LATER`]), so the
+/// later of two door entries is known (`player`).
+#[inline]
+pub fn set_param_at(pos: &Position, e: &mut Entry, p: &Param) -> Recv {
+    let r = set_param(e, p);
+    if p.key == ParamKey::PlayerEnteringSquare && r == Recv::Consumed && pos.g.trap_doors {
+        let at = pos.board.coord(p.v as Slot);
+        if at == TRAP_DOOR_SQUARES[0] {
+            e.p[PLAYER] = e.p[PLAYER] & !DOOR_LATER | DOOR_SEEN;
+        } else if at == TRAP_DOOR_SQUARES[1] {
+            e.p[PLAYER] |= DOOR_BITS;
+        }
+    }
+    r
 }
 
 /// `set_parameter` with `consumes_parameter`.
@@ -377,10 +530,60 @@ mod tests {
         let mut e = entering(&[AWAY, P1]);
         assert_eq!(run(&mut c, &mut e).0, Flow::Next);
         assert_eq!(e.p[PLAYER] & PLAYER_MASK, P1 as i16 + 1);
+        // (m37 r16) Neither published last: the later door entry. With the position at each
+        // publish (`set_param_at`): AWAY entered his door after P1 entered his.
         let mut c = game(&[3]);
         place(&mut c, AWAY, DOOR);
         place(&mut c, P1, OTHER_DOOR);
-        assert_eq!(run(&mut c, &mut entering(&[AWAY, P1, 7])).0, Flow::Unported);
+        place(&mut c, 7, Coord::new(10, 7));
+        let mut e = Entry::new(StepId::TrapDoor);
+        for s in [AWAY, P1, AWAY, 7] {
+            assert_eq!(set_param_at(&c.pos, &mut e, &Param { key: ParamKey::PlayerEnteringSquare, v: s as i32 }), Recv::Consumed);
+        }
+        assert_eq!(door_tie(&c.pos, &e), Some([AWAY, P1]));
+        assert_eq!(run(&mut c, &mut e).0, Flow::Next);
+        assert_eq!(e.p[PLAYER] & PLAYER_MASK, AWAY as i16 + 1);
+        // From the engine's order (the bridge's continuation entry): P1 latest of the two.
+        let mut c = game(&[3]);
+        place(&mut c, AWAY, DOOR);
+        place(&mut c, P1, OTHER_DOOR);
+        let mut e = entering(&[AWAY, P1, 7]);
+        let cont = order_cont(&[P1, AWAY, P1, 7]).unwrap();
+        assert_eq!(later_door(&e, [AWAY, P1], &[cont]), Some(1));
+        assert_eq!(later_door(&e, [AWAY, P1], &[order_cont(&[P1, AWAY, 7]).unwrap()]), Some(0));
+        let mut fx = Box::new(Fx::new());
+        fx.set_conts(&[cont]);
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert_eq!(e.p[PLAYER] & PLAYER_MASK, P1 as i16 + 1);
+        assert!(fx.conts().is_empty());
+        // The canonical payload: the door bits as decided, either way.
+        let mut c = game(&[3]);
+        place(&mut c, AWAY, DOOR);
+        place(&mut c, P1, OTHER_DOOR);
+        let plain = entering(&[AWAY, P1, 7]);
+        let mut bits = plain;
+        bits.p[PLAYER] |= DOOR_BITS;
+        assert_eq!(canonical(&c.pos, &bits, &[]), canonical(&c.pos, &plain, &[order_cont(&[AWAY, P1, 7]).unwrap()]));
+        // Nothing orders them: class a.
+        let mut c = game(&[3]);
+        place(&mut c, AWAY, DOOR);
+        place(&mut c, P1, OTHER_DOOR);
+        crate::entry::assert_impossible(Flow::Unported, || run(&mut c, &mut entering(&[AWAY, P1, 7])).0);
+    }
+
+    /// (m37 r16) The order continuation entry: each player at his last publish, the latest
+    /// last; at most ORDER_MAX, the earliest cut; none for one player.
+    #[test]
+    fn the_order_entry_holds_the_last_publishes() {
+        assert!(order_cont(&[4, 4, 4]).is_none());
+        let c = order_cont(&[1, 2, 1, 3]).unwrap();
+        assert_eq!(c.phase, CONT_ORDER);
+        assert_eq!(&order_of(&c)[..4], &[3, 2, 4, 0]);
+        let many: Vec<Slot> = (0..20).collect();
+        let c = order_cont(&many).unwrap();
+        assert_eq!(c.phase, CONT_ORDER | CONT_ORDER_CUT);
+        assert_eq!(order_of(&c)[ORDER_MAX - 1], 20);
+        assert_eq!(order_of(&c)[0], 20 - ORDER_MAX as u8 + 1);
     }
 
     /// `player_on_trap_door_rolls_and_emits_event`, `trap_door_report_added_on_roll`: a 2 or

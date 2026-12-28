@@ -103,6 +103,13 @@
 //!   first standing opposing player on the pitch; with `inducementWizardsMax` 2 or more the
 //!   purchase takes two wizards (when the gold pays), so one team can zap its frog again. A new
 //!   name, so [`VERSION`] stays.
+//! - `lashmate` (m37 lane T r16): an Animal Savagery player who holds the ball, with a standing
+//!   team-mate next to him, declares a hand-off (odd turn numbers) or a pass (even) with that
+//!   team-mate as its receiver (the composite declaration), so his Animal Savagery is rolled in
+//!   the pass sequence, which knows the catcher; the lash-out choice during a hand-off or a pass
+//!   is that team-mate when he is offered. With `lashball` (the ball to the Animal Savagery
+//!   player) and animalSavageryLashOutEndsActivation off, each such lash out resets the action
+//!   to its move (HAND_OVER_MOVE, PASS: ResetToMove). A new name, so [`VERSION`] stays.
 //!
 //! This file is not part of the cache keys: the games it changes are named by their option,
 //! whose [`VERSION`] moves when a rewrite changes.
@@ -157,6 +164,8 @@ pub mod force {
     pub const LASH_ANY: u32 = 1 << 26;
     /// (m37 lane T r15) `zap2`.
     pub const ZAP2: u32 = 1 << 27;
+    /// (m37 lane T r16) `lashmate`.
+    pub const LASH_MATE: u32 = 1 << 28;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -207,6 +216,7 @@ pub fn forces(spec: &GameSpec) -> u32 {
                 "skillecho" => force::SKILL_ECHO,
                 "lashany" => force::LASH_ANY,
                 "zap2" => force::ZAP2,
+                "lashmate" => force::LASH_MATE,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
             };
         }
@@ -282,6 +292,17 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
     if f & force::LASH_ANY != 0 {
         if let (Some(AgentPrompt::ActivatePlayer { eligible_players }), EngineAction::ActivatePlayer { .. }) = (gs.current_prompt(), &a) {
             if let Some(forced) = lash_any_declaration(gs, eligible_players) {
+                return forced;
+            }
+        }
+    }
+    // (m37 lane T r16) The lash out aimed at the team-mate the ball goes to (see the module doc).
+    if f & force::LASH_MATE != 0 {
+        if let Some(forced) = lash_at_mate(gs) {
+            return forced;
+        }
+        if let (Some(AgentPrompt::ActivatePlayer { eligible_players }), EngineAction::ActivatePlayer { .. }) = (gs.current_prompt(), &a) {
+            if let Some(forced) = lash_mate_declaration(gs, eligible_players) {
                 return forced;
             }
         }
@@ -785,6 +806,69 @@ fn lash_out_give(gs: &GameState, player_id: &str) -> Option<EngineAction> {
     Some(if pass { EngineAction::Pass { coord: mate.1 } } else { EngineAction::HandOff { receiver_id: mate.0 } })
 }
 
+/// `lashmate`: Animal Savagery's lash-out choice (PlayerChoice ANIMAL_SAVAGERY) during a hand-off
+/// or a pass is the team-mate `lash_out_give` gives the ball to (the first standing team-mate
+/// next to the acting player), when he is offered: the lash out hits the catcher, and with
+/// animalSavageryLashOutEndsActivation off the action is reset (ResetToMove).
+fn lash_at_mate(gs: &GameState) -> Option<EngineAction> {
+    use ffb_model::enums::PlayerAction as PA;
+    let Some(AgentPrompt::PlayerChoice { eligible_players, reason, .. }) = gs.current_prompt() else { return None };
+    if reason != "ANIMAL_SAVAGERY" {
+        return None;
+    }
+    let g = &gs.game;
+    if !matches!(g.acting_player.player_action, Some(PA::HandOver | PA::HandOverMove | PA::Pass | PA::PassMove)) {
+        return None;
+    }
+    let id = g.acting_player.player_id.as_deref()?;
+    let here = g.field_model.player_coordinate(id)?;
+    let home = g.team_home.has_player(id);
+    let mate = here.neighbours().into_iter().find_map(|c| {
+        let o = g.field_model.player_at(c)?;
+        let ok = g.team_home.has_player(o) == home && g.field_model.player_state(o).is_some_and(|s| s.is_standing());
+        ok.then(|| o.to_string())
+    })?;
+    eligible_players.contains(&mate).then(|| EngineAction::PlayerChoice { player_id: Some(mate.clone()), player_ids: vec![mate], mode: reason.clone() })
+}
+
+/// `lashmate`: the eligible Animal Savagery player who holds the ball, with a standing team-mate
+/// next to him, offered a hand-off or a pass, declares it with that team-mate as its receiver
+/// (the composite HAND_OVER / PASS declaration: HAND_OVER on odd turn numbers, PASS on even
+/// ones, whichever is offered first in that order), so his Animal Savagery is rolled inside the
+/// pass sequence, which knows the catcher.
+fn lash_mate_declaration(gs: &GameState, eligible: &[(String, Vec<ffb_model::enums::PlayerAction>)]) -> Option<EngineAction> {
+    use ffb_model::enums::PlayerAction as PA;
+    let g = &gs.game;
+    let odd = g.turn_data().turn_nr % 2 == 1;
+    for (id, offered) in eligible {
+        let Some(p) = g.player(id) else { continue };
+        if !p.has_skill(ffb_model::enums::SkillId::AnimalSavagery) {
+            continue;
+        }
+        let Some(here) = g.field_model.player_coordinate(id) else { continue };
+        if g.field_model.ball_coordinate != Some(here) || g.field_model.ball_moving {
+            continue;
+        }
+        let home = g.team_home.has_player(id);
+        let Some(mate) = here.neighbours().into_iter().find_map(|c| {
+            let o = g.field_model.player_at(c)?;
+            let ok = g.team_home.has_player(o) == home && g.field_model.player_state(o).is_some_and(|s| s.is_standing());
+            ok.then(|| o.to_string())
+        }) else {
+            continue;
+        };
+        let hand = offered.iter().any(|a| matches!(a, PA::HandOver | PA::HandOverMove));
+        let pass = offered.iter().any(|a| matches!(a, PA::Pass | PA::PassMove));
+        let choice = match (odd, hand, pass) {
+            (true, true, _) | (false, true, false) => PlayerActionChoice::HandOff,
+            (_, _, true) => PlayerActionChoice::Pass,
+            _ => continue,
+        };
+        return Some(EngineAction::ActivatePlayer { player_id: id.clone(), player_action: choice, block_defender_id: Some(mate) });
+    }
+    None
+}
+
 /// `lashball`: a standing team-mate of `player_id` with Animal Savagery next to him (the first in
 /// the neighbours' order).
 fn savage_mate(gs: &GameState, player_id: &str) -> Option<String> {
@@ -1010,6 +1094,7 @@ mod tests {
         assert_eq!(forces(&spec(&v("zap"))), force::ZAP);
         assert_eq!(forces(&spec(&v("bugman+pastries+rookies2"))), force::BUGMAN | force::PASTRIES | force::ROOKIES2);
         assert_eq!(forces(&spec(&v("lashout+zapwisdom"))), force::LASH_OUT | force::ZAP_WISDOM);
+        assert_eq!(forces(&spec(&v("lashball+lashmate"))), force::LASH_BALL | force::LASH_MATE);
         assert_eq!(forces(&spec(&v("mercvi+mercvll+itpick+lashball"))), force::MERC_VI | force::MERC_VLL | force::IT_PICK | force::LASH_BALL);
         assert!(std::panic::catch_unwind(|| forces(&spec(&v("lightning")))).is_err());
         // A stale or missing version stops the run.

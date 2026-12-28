@@ -23,18 +23,18 @@ end and hold it to the same verdict.
 
 ## Totals
 
-747 sites; 96 class-c sites asserted at entry.
+746 sites; 96 class-c sites asserted at entry.
 
 | phase | a | b | c | d | unclassified | total |
 |---|---|---|---|---|---|---|
-| post-die | 314 | 7 | 89 | 8 | 0 | 418 |
+| post-die | 316 | 4 | 89 | 8 | 0 | 417 |
 | decision | 76 | 3 | 7 | 239 | 0 | 325 |
 | other | 4 | 0 | 0 | 0 | 0 | 4 |
-| all | 394 | 10 | 96 | 247 | 0 | 747 |
+| all | 396 | 7 | 96 | 247 | 0 | 746 |
 
 | kind | count |
 |---|---|
-| flow | 642 |
+| flow | 641 |
 | recv | 88 |
 | err | 17 |
 
@@ -43,7 +43,7 @@ goes when the helper's own sites go; `own`: the step's own condition):
 
 | phase | own | helper |
 |---|---|---|
-| post-die | 271 | 147 |
+| post-die | 269 | 148 |
 | decision | 282 | 43 |
 | other | 3 | 1 |
 
@@ -51,33 +51,29 @@ goes when the helper's own sites go; `own`: the step's own condition):
 
 (m37 r7) The post-die sites a release run of an entered game can reach (every class but a, d and
 c asserted). While any is left, `legal/early_stop.rs` `EARLY_STOP_ALL` is false: a trial's
-verdict is not settled at its first die. Left: 7.
+verdict is not settled at its first die. Left: 4.
 
 | file | blocking post-die sites |
 |---|---|
-| src/steps/prayer.rs | 2 |
 | src/steps/special_effect.rs | 2 |
 | src/steps/end_turn.rs | 1 |
 | src/steps/select_blitz_target.rs | 1 |
-| src/steps/trap_door.rs | 1 |
 
 ## Step kinds
 
-Clean start closure (no blocking site reachable from `start` / `set_param`): 173 of 178 kinds.
-Early-stop set (clean, and every kind they push is in the set): 146 kinds.
+Clean start closure (no blocking site reachable from `start` / `set_param`): 175 of 178 kinds.
+Early-stop set (clean, and every kind they push is in the set): 150 kinds.
 
-Early-stop set: AllYouCanEat, AlwaysHungry, AnimalSavagery, Animosity, Apothecary, ApothecaryMultiple, ApplyKickoffResult, AssignTouchdowns, AutoGazeZoat, BalefulHex, BlackInk, BlockBallAndChain, BlockChainsaw, BlockChoice, BlockDodge, BlockRoll, BlockRollMultiple, BlockStatistics, BloodLust, Bombardier, BoneHead, BothDown, BreatheFire, Bribes, CatchOfTheDay, CatchScatterThrowIn, Chomp, CoinChoice, ConsumeParameter, Dauntless, DauntlessMultiple, DedicatedFans, DispatchPassing, DivingTackle, DoubleStrength, DropActingPlayer, DropDivingTackler, DropFallingPlayers, DwarfenWisdom, EatTeamMate, EjectPlayer, EndGame, FallDown, FirstMoveFuriousOutburst, Followup, ForgoneStalling, Foul, FoulAppearance, FoulAppearanceMultiple, FoulChainsaw, GettingEven, GoForIt, GotoLabel, HailMaryPass, HandOver, HandleDropPlayerContext, HitAndRun, Horns, HypnoticGaze, InitActivation, InitBlocking, InitBomb, InitEndGame, InitFeeding, InitFouling, InitFuriousOutburst, InitInducement, InitKickoff, InitLookIntoMyEyes, InitMoving, InitPassing, InitPunt, InitScatterPlayer, InitSelecting, InitStartGame, InitThrowTeamMate, Intercept, Juggernaut, Jump, JumpUp, Kickoff, KickoffAnimation, KickoffResultRoll, KickoffScatterRoll, KickoffScatterRollAskAfter, MasterChef, MissedPass, Move, MoveBallAndChain, MoveDodge, MultipleBlockFork, Mvp, NextStep, NextStepAndRepeat, Pass, PenaltyShootout, PettyCash, PickMeUp, PickUp, PileDriver, PlaceBall, PlaceCarriedPlayer, PlayerLoss, Prayers, Pro, ProjectileVomit, PuntDirection, PuntDistance, Pushback, QuickBite, RaidingParty, ReallyStupid, ReceiveChoice, RecheckExplodeSkill, Referee, RemoveTargetSelectionState, ResetFumblerooskie, ResolvePass, RightStuff, RiotousRookies, SecondMoveFuriousOutburst, SetDefender, Setup, Shadowing, Spectators, Stab, StallingPlayer, StandUp, SteadyFooting, Swarming, Swoop, TakeRoot, Tentacles, ThenIStartedBlastin, ThrowARock, ThrowKeg, ThrowTeamMate, Touchback, Treacherous, Trickster, UnchannelledFury, Weather, WeatherMage, Winnings, WisdomOfTheWhiteDwarf, Wrestle.
+Early-stop set: AllYouCanEat, AlwaysHungry, AnimalSavagery, Animosity, Apothecary, ApothecaryMultiple, ApplyKickoffResult, AssignTouchdowns, AutoGazeZoat, BalefulHex, BlackInk, BlockBallAndChain, BlockChainsaw, BlockChoice, BlockDodge, BlockRoll, BlockRollMultiple, BlockStatistics, BloodLust, Bombardier, BoneHead, BothDown, BreatheFire, Bribes, CatchOfTheDay, CatchScatterThrowIn, Chomp, CoinChoice, ConsumeParameter, Dauntless, DauntlessMultiple, DedicatedFans, DispatchPassing, DispatchScatterPlayer, DivingTackle, DoubleStrength, DropActingPlayer, DropDivingTackler, DropFallingPlayers, DwarfenWisdom, EatTeamMate, EjectPlayer, EndGame, EndScatterPlayer, FallDown, FirstMoveFuriousOutburst, Followup, ForgoneStalling, Foul, FoulAppearance, FoulAppearanceMultiple, FoulChainsaw, GettingEven, GoForIt, GotoLabel, HailMaryPass, HandOver, HandleDropPlayerContext, HitAndRun, Horns, HypnoticGaze, InitActivation, InitBlocking, InitBomb, InitEndGame, InitFeeding, InitFouling, InitFuriousOutburst, InitInducement, InitKickoff, InitLookIntoMyEyes, InitMoving, InitPassing, InitPunt, InitScatterPlayer, InitSelecting, InitStartGame, InitThrowTeamMate, Intercept, Juggernaut, Jump, JumpUp, Kickoff, KickoffAnimation, KickoffResultRoll, KickoffScatterRoll, KickoffScatterRollAskAfter, MasterChef, MissedPass, Move, MoveBallAndChain, MoveDodge, MultipleBlockFork, Mvp, NextStep, NextStepAndRepeat, Pass, PenaltyShootout, PettyCash, PickMeUp, PickUp, PileDriver, PlaceBall, PlaceCarriedPlayer, PlayerLoss, Prayer, Prayers, Pro, ProjectileVomit, PuntDirection, PuntDistance, Pushback, QuickBite, RaidingParty, ReallyStupid, ReceiveChoice, RecheckExplodeSkill, Referee, RemoveTargetSelectionState, ResetFumblerooskie, ResolvePass, RightStuff, RiotousRookies, SecondMoveFuriousOutburst, SetDefender, Setup, Shadowing, Spectators, Stab, StallingPlayer, StandUp, SteadyFooting, Swarming, Swoop, TakeRoot, Tentacles, ThenIStartedBlastin, ThrowARock, ThrowKeg, ThrowTeamMate, Touchback, TrapDoor, Treacherous, Trickster, UnchannelledFury, Weather, WeatherMage, Winnings, WisdomOfTheWhiteDwarf, Wrestle.
 
 Unported step kinds a ported kind's start closure can push (each would halt the machine with
 `Halt::Unported(kind)`): none.
 
 | step kind | sites in its start closure | functions | pushes kinds outside the early-stop set |
 |---|---|---|---|
-| Prayer | 2 | 97 |  |
 | SpecialEffect | 2 | 198 |  |
 | EndTurn | 1 | 208 | BlitzTurn, EndKickoff, KickoffReturn |
 | SelectBlitzTarget | 1 | 114 | EndFeeding |
-| TrapDoor | 1 | 118 |  |
 | AllYouCanEat | 0 | 92 |  |
 | AlwaysHungry | 0 | 96 |  |
 | AnimalSavagery | 0 | 241 |  |
@@ -114,7 +110,7 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | DedicatedFans | 0 | 4 |  |
 | DispatchDumpOff | 0 | 31 | DumpOff |
 | DispatchPassing | 0 | 4 |  |
-| DispatchScatterPlayer | 0 | 96 | EndScatterPlayer, TrapDoor |
+| DispatchScatterPlayer | 0 | 96 |  |
 | DivingTackle | 0 | 46 |  |
 | DoubleStrength | 0 | 17 |  |
 | DropActingPlayer | 0 | 162 |  |
@@ -124,19 +120,19 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | DwarfenWisdom | 0 | 73 |  |
 | EatTeamMate | 0 | 12 |  |
 | EjectPlayer | 0 | 72 |  |
-| EndBlocking | 0 | 241 | DumpOff, EndBlocking, EndFeeding, EndFouling, EndMoving, TrapDoor |
-| EndBomb | 0 | 213 | DumpOff, EndFeeding, EndMoving, EndPassing, PassBlock, ResetToMove, TrapDoor |
+| EndBlocking | 0 | 241 | DumpOff, EndBlocking, EndFeeding, EndFouling, EndMoving |
+| EndBomb | 0 | 213 | DumpOff, EndFeeding, EndMoving, EndPassing, PassBlock, ResetToMove |
 | EndFeeding | 0 | 137 | EndPassing, EndSelecting, EndTurn, PassBlock, ResetToMove |
-| EndFouling | 0 | 204 | DumpOff, EndFeeding, EndMoving, EndSelecting, TrapDoor |
+| EndFouling | 0 | 204 | DumpOff, EndFeeding, EndMoving, EndSelecting |
 | EndFuriousOutburst | 0 | 109 | EndFeeding |
 | EndGame | 0 | 2 |  |
 | EndInducement | 0 | 94 | EndSelecting, EndTurn |
 | EndKickoff | 0 | 68 | EndTurn |
-| EndMoving | 0 | 242 | DispatchScatterPlayer, DumpOff, EndBlocking, EndFeeding, EndFouling, EndMoving, EndPassing, EndThrowTeamMate ... |
-| EndPassing | 0 | 213 | DumpOff, EndBomb, EndFeeding, EndMoving, EndPassing, PassBlock, ResetToMove, ResolveBomb ... |
+| EndMoving | 0 | 242 | DumpOff, EndBlocking, EndFeeding, EndFouling, EndMoving, EndPassing, EndThrowTeamMate, PassBlock ... |
+| EndPassing | 0 | 213 | DumpOff, EndBomb, EndFeeding, EndMoving, EndPassing, PassBlock, ResetToMove, ResolveBomb |
 | EndPunt | 0 | 78 | EndFeeding |
-| EndScatterPlayer | 0 | 83 | EndScatterPlayer, TrapDoor |
-| EndSelecting | 0 | 265 | DispatchDumpOff, DispatchScatterPlayer, DumpOff, EndBlocking, EndFeeding, EndFouling, EndMoving, EndPassing ... |
+| EndScatterPlayer | 0 | 83 |  |
+| EndSelecting | 0 | 265 | DispatchDumpOff, DumpOff, EndBlocking, EndFeeding, EndFouling, EndMoving, EndPassing, EndSelecting ... |
 | EndThenIStartedBlastin | 0 | 151 | EndFeeding |
 | EndThrowKeg | 0 | 65 | EndFeeding |
 | EndThrowTeamMate | 0 | 111 | EndFeeding |
@@ -203,6 +199,7 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | PlaceBall | 0 | 72 |  |
 | PlaceCarriedPlayer | 0 | 2 |  |
 | PlayerLoss | 0 | 2 |  |
+| Prayer | 0 | 97 |  |
 | Prayers | 0 | 17 |  |
 | Pro | 0 | 77 |  |
 | ProjectileVomit | 0 | 124 |  |
@@ -217,13 +214,13 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | Referee | 0 | 15 |  |
 | RemoveTargetSelectionState | 0 | 42 |  |
 | ResetFumblerooskie | 0 | 41 |  |
-| ResetToMove | 0 | 196 | DumpOff, EndMoving, TrapDoor |
+| ResetToMove | 0 | 196 | DumpOff, EndMoving |
 | ResolveBomb | 0 | 74 | SpecialEffect |
 | ResolvePass | 0 | 21 |  |
 | RightStuff | 0 | 151 |  |
 | RiotousRookies | 0 | 97 |  |
 | SecondMoveFuriousOutburst | 0 | 74 |  |
-| SelectBlitzTargetEnd | 0 | 213 | DumpOff, EndFeeding, EndMoving, EndSelecting, TrapDoor |
+| SelectBlitzTargetEnd | 0 | 213 | DumpOff, EndFeeding, EndMoving, EndSelecting |
 | SetDefender | 0 | 2 |  |
 | Setup | 0 | 111 |  |
 | Shadowing | 0 | 46 |  |
@@ -241,6 +238,7 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | ThrowKeg | 0 | 120 |  |
 | ThrowTeamMate | 0 | 120 |  |
 | Touchback | 0 | 26 |  |
+| TrapDoor | 0 | 120 |  |
 | Treacherous | 0 | 95 |  |
 | Trickster | 0 | 172 |  |
 | UnchannelledFury | 0 | 103 |  |
@@ -340,7 +338,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/mod.rs | 33 | 1 | 0 | 34 | 2 | 32 | 0 | 3 | 0 | 0 | 31 | 0 |
 | src/steps/kickoff.rs | 33 | 0 | 0 | 33 | 13 | 20 | 0 | 9 | 0 | 6 | 18 | 0 |
 | src/steps/apothecary.rs | 23 | 2 | 0 | 25 | 11 | 14 | 0 | 8 | 0 | 4 | 13 | 0 |
-| src/steps/prayer.rs | 19 | 2 | 0 | 21 | 16 | 5 | 0 | 12 | 2 | 0 | 7 | 0 |
+| src/steps/prayer.rs | 18 | 2 | 0 | 20 | 15 | 5 | 0 | 13 | 0 | 0 | 7 | 0 |
 | src/steps/end_turn.rs | 15 | 0 | 4 | 19 | 9 | 10 | 0 | 9 | 1 | 3 | 6 | 0 |
 | src/steps/pushback.rs | 16 | 2 | 0 | 18 | 5 | 13 | 0 | 11 | 0 | 1 | 6 | 0 |
 | src/steps/catch_scatter_throw_in.rs | 16 | 1 | 0 | 17 | 8 | 9 | 0 | 8 | 0 | 3 | 6 | 0 |
@@ -376,7 +374,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/projectile_vomit.rs | 5 | 0 | 0 | 5 | 4 | 1 | 0 | 1 | 0 | 3 | 1 | 0 |
 | src/steps/shadowing.rs | 5 | 0 | 0 | 5 | 1 | 4 | 0 | 2 | 0 | 0 | 3 | 0 |
 | src/steps/tentacles.rs | 5 | 0 | 0 | 5 | 2 | 3 | 0 | 4 | 0 | 0 | 1 | 0 |
-| src/steps/trap_door.rs | 4 | 1 | 0 | 5 | 4 | 1 | 0 | 2 | 1 | 1 | 1 | 0 |
+| src/steps/trap_door.rs | 4 | 1 | 0 | 5 | 4 | 1 | 0 | 3 | 0 | 1 | 1 | 0 |
 | src/steps/baleful_hex.rs | 4 | 0 | 0 | 4 | 3 | 1 | 0 | 4 | 0 | 0 | 0 | 0 |
 | src/steps/breathe_fire.rs | 4 | 0 | 0 | 4 | 4 | 0 | 0 | 2 | 0 | 2 | 0 | 0 |
 | src/steps/dauntless.rs | 4 | 0 | 0 | 4 | 2 | 2 | 0 | 3 | 0 | 0 | 1 | 0 |
@@ -458,7 +456,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | class | rule | sites |
 |---|---|---|
 | c | a gate the entry refuses (`entry::class_c`), debug-asserted at the site | 53 |
-| a | impossible by construction, debug-asserted in the refusal's branch | 174 |
+| a | impossible by construction, debug-asserted in the refusal's branch | 175 |
 | a | dispatch: unported step kind (machine checks `ported` first) | 2 |
 | d | dispatch: action kind another step reads | 31 |
 | a | argument out of range / bad slot / bad code | 40 |
@@ -469,7 +467,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | b | a rule of the engine not ported (said so at the site) | 0 |
 | b | a skill's rule not ported (the skill or property the condition names) | 0 |
 | b | a re-roll offer or choice the fast core does not decide (`reroll.rs` `Offer::Unknown` / `Choice::Unknown`) | 0 |
-| (any) | by hand (`docs/fast/tools/unported_classes.tsv`) | 266 |
+| (any) | by hand (`docs/fast/tools/unported_classes.tsv`) | 264 |
 | unclassified | (none matched) | 0 |
 
 ## Sites
@@ -547,7 +545,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/injury.rs | apply | 3626 | err | post-die | own | c (asserted) | `if boxed && !state_dependent_properties_held(pos) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a knock-out or casualty"));` | m37: the same (Two for One), refused at entry |
 | src/injury.rs | regenerate | 3651 | err | post-die | own | c (asserted) | `if !state_dependent_properties_held(pos) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a regeneration"));` | m37: the same (Two for One) at a regeneration, refused at entry |
 | src/machine.rs | set_param_cont | 320 | recv | other | own | a | `fn set_param_cont(_ctx: &mut Self::Ctx, _e: &mut Entry, _cont: &mut Entry, _p: &Param) -> Recv { Recv::Unknown` | m37 r15: the trait's default; only a step whose set_param answers Recv::Spill is asked (ApothecaryMultiple, rules.rs) |
-| src/rules.rs | set_param_cont | 377 | recv | other | own | a | `_ => Recv::Unknown,` | m37 r15: only ApothecaryMultiple's set_param answers Recv::Spill |
+| src/rules.rs | set_param_cont | 381 | recv | other | own | a | `_ => Recv::Unknown,` | m37 r15: only ApothecaryMultiple's set_param answers Recv::Spill |
 | src/select.rs | is_considered_stalling | 107 | err | post-die | own | c (asserted) | `if p.has_prop(prop::REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION) { debug_assert!(false, "Squig Rage is refused at entry (entry::class_c)"); return Err(Unported("squig rage carrier stalling"));` | Squig Rage: no bb2025 position or star has it (ffb-fast-start data25.rs), so the entry refuses a team with it |
 | src/select.rs | is_considered_stalling | 118 | err | post-die | own | a | `if pos.g.turn_mode == TurnMode::KickoffReturn { debug_assert!(false, "a ball carrier in the Kick-Off Return window"); return Err(Unported("stalling route search in a kick-off return"));` | m37 r11, debug assert: the Kick-Off Return window opens between the kick-off scatter (ball_in_play false, ball_moving true) and the kick-off animation; nothing in it holds the ball, so has_ball answered first. Was:the stalling test's route search in a kick-off return (home half as the field) |
 | src/select.rs | staller_check | 258 | err | decision | own | c (asserted) | `if slot != NO_SLOT && pos.players[slot as usize].has_prop(prop::CAN_CARRY_PARTNER) { debug_assert!(false, "I'll Carry You is refused at entry (entry::class_c)"); return Err(Unported("pick-up partners"));` | m37: the stalling test of a player who can carry a partner (I'll Carry You / canCarryPartner, dropped from Grak in bb2025): refused at entry |
@@ -1040,11 +1038,10 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/place_ball.rs | start | 167 | flow | post-die | own | a | `_ => Flow::Unported,` | PLACE runs from the command only |
 | src/steps/place_ball.rs | command | 239 | flow | decision | own | d | `let flow = if e.p[PHASE] == ASK { e.phase &= !(PH_OWN \| PH_TURNED); start(ctx, e, fx) } else if e.phase & PH_OWN == 0 { Flow::Unported } else { start(ctx, e, fx) };` |  |
 | src/steps/place_ball.rs | command | 246 | flow | decision | own | d | `if e.phase & PH_OWN == 0 \|\| e.p[PLAYER] == 0 \|\| e.p[MODE] != mode::SCATTER_BALL { return Flow::Unported;` |  |
-| src/steps/prayer.rs | start | 128 | flow | post-die | own | a | `if e.p[TEAM] == 0 { debug_assert!(false, "a prayer step without its team"); return Flow::Unported;` |  |
-| src/steps/prayer.rs | start | 149 | flow | post-die | own | a | `if !enhance_all(&mut ctx.pos, &picked[..k], e.p[ROLL]) { debug_assert!(false, "a drawn prayer the fast core cannot apply"); return Flow::Unported;` |  |
-| src/steps/prayer.rs | start | 156 | flow | post-die | own | a | `if !enhance_all(&mut ctx.pos, &picked[..k], e.p[ROLL]) { debug_assert!(false, "a drawn prayer the fast core cannot apply"); return Flow::Unported;` |  |
-| src/steps/prayer.rs | start | 198 | flow | post-die | own | b | `if n == TRAINABLE_UNKNOWN { return Flow::Unported;` | m37 lane T r15: probe count 0 over every set (skill_dir, forced2/3, m37h, bloodlust, bnc, bnc2, feed, options, fo, zapwisdom, lashout, eng_k1/f1, mercvi, mercvll, mvllwe, lashball, bncrush, bnctest, lb1, zapwisdomrec, zap2, lashany). Reached only where trainable_count_with is None (Hires::categories_slots CATEGORIES_UNKNOWN: a hire outside the hire tables, or a player with a temporary property; or no count maker registered, TRAINABLE_COUNT, a library user that did not call the start or the bridge) and the stored count is unknown too. A player trained twice is impossible in bb2025 (StepPrayers draws a team's prayers without repeat, roll 8 hard-coded is the Blessed Statue), so the counts cover every pregame; not proven for a categories-unknown hire. m37 r10: Intensive Training drawing a player whose trainable count is not known and whose live count cannot be made (Hires::categories_slots unknown, no count maker, a temporary property of his; m37 r14: the overlay entries are counted: the Snack and the Hex change nothing eligible_skills reads, a gained Hatred is counted with Hatred; a frog is counted from his original's categories); a mercenary hired with an extra skill has his live count where the categories are known |
-| src/steps/prayer.rs | start | 212 | flow | post-die | own | b | `if n != 0 { return Flow::Unported;` | m37 lane T r15: probe count 0 over every set (as the row above). m37 r10: Intensive Training drawing a player with something temporary, fewer than TRAINABLE_SURE skills to learn, and no live count (as the row above) |
+| src/steps/prayer.rs | start | 126 | flow | post-die | own | a | `if e.p[TEAM] == 0 { debug_assert!(false, "a prayer step without its team"); return Flow::Unported;` |  |
+| src/steps/prayer.rs | start | 147 | flow | post-die | own | a | `if !enhance_all(&mut ctx.pos, &picked[..k], e.p[ROLL]) { debug_assert!(false, "a drawn prayer the fast core cannot apply"); return Flow::Unported;` |  |
+| src/steps/prayer.rs | start | 154 | flow | post-die | own | a | `if !enhance_all(&mut ctx.pos, &picked[..k], e.p[ROLL]) { debug_assert!(false, "a drawn prayer the fast core cannot apply"); return Flow::Unported;` |  |
+| src/steps/prayer.rs | start | 207 | flow | post-die | helper | a | `let Some(n) = crate::players::trainable_count_with(&ctx.pos.players, picked[0], hatred) else { debug_assert!(false, "Intensive Training: a drawn player whose count cannot be made"); return Flow::Unported;` |  |
 | src/steps/prayer.rs | command | 229 | flow | decision | own | d | `if e.p[TEAM] == 0 \|\| e.p[FIRST_RUN] != 0 { return Flow::Unported;` |  |
 | src/steps/prayer.rs | command | 238 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
 | src/steps/prayer.rs | command | 241 | flow | decision | own | d | `if a.b != want { return Flow::Unported;` |  |
@@ -1198,11 +1195,11 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/throw_keg_steps.rs | throw_keg::command | 163 | flow | decision | own | d | `if !reroll::answer(&mut e.p[RR], 0, a.kind) { return Flow::Unported;` |  |
 | src/steps/throw_keg_steps.rs | throw_keg::set_param | 178 | recv | post-die | own | a | `} else { debug_assert!(false, "a TARGET_PLAYER_ID that is no slot"); return Recv::Unknown;` |  |
 | src/steps/throw_team_mate.rs | command | 188 | flow | decision | own | d | `if !reroll::answer(&mut e.p[RR], 0, a.kind) { return Flow::Unported;` |  |
-| src/steps/trap_door.rs | start | 137 | flow | post-die | helper | b | `let Ok(slot) = player(&ctx.pos, e) else { return Flow::Unported };` | m37 lane T r15: probe count 0 over every set. The order bit cannot go into a continuation entry (stack::F_CONT): PLAYER_ENTERING_SQUARE is consumed in the stack walk (Recv::Spill takes only parameters that are not consumed) and set_param has neither the position (to tell a door square) nor Fx (to write a continuation); porting needs the machine to hand set_param the position or a spill for consumed parameters (machine.rs, the other lane's). Before: two players on the two trap doors that the entry cannot order. m37 r4: not provably impossible: the doors are 13 squares apart ((6,1), (19,13)), so a Move or Block sequence needs a push chain of 14 players to put entering players on both; ordering them needs the order of the entering players (the entry holds the set and the last one). m37 r12 bound: the engine takes the on-door player whose last PLAYER_ENTERING_SQUARE comes latest (StepTrapDoor execute_step, entering_square_ids reversed); a player's last entry is his square, so of two players on the doors the later one made the latest entry onto a door square, and one bit (which door had the latest door entry) would decide it, but set_param has no position to tell a door entry and the JSON list has ids only; reaching it needs two of one step's entering players 13 squares apart (Chebyshev, (6,1) to (19,13)): a push chain of 12 or more in one line from the mover, or the mover's path plus a chain; the kick-off moves get a TrapDoor step each (StepApplyKickoffResult :627-633); probe count 0 on skill_dir, forced2, star and the r12 sets. m37 r14: the constructed scene trapdoors (constructed.rs: a push onto (19,13) while a player stands on (6,1)) reaches the step with an entering player on a door (186 in 10 games, 0 differences); the payload is full (FLAGS, PLAYER with LAST, four ENTERED words), so the order bit has no room; two entering players on both doors stay unported |
-| src/steps/trap_door.rs | start | 160 | flow | post-die | own | a | `_ => { debug_assert!(false, "trap door: a re-roll source the step never records"); return Flow::Unported;` | the step sets only the team source (debug assert) |
-| src/steps/trap_door.rs | triggered | 201 | flow | post-die | helper | c (asserted) | `let Some(injury) = handle_trap_door(ctx, attacker, slot) else { debug_assert!(false, "TrapDoor: a bb2016 card property is refused at entry (entry::class_c)"); return Flow::Unported;` | m37 r8: handle_trap_door is handle_crowd_push, None only for a bb2016 card property (injury::unfielded_props; entry::class_c), debug-asserted |
-| src/steps/trap_door.rs | command | 222 | flow | decision | own | d | `if reroll::action_of(e.p[FLAGS], RR_SHIFT) != TRAP_DOOR \|\| !reroll::answer(&mut e.p[FLAGS], RR_SHIFT, a.kind) { return Flow::Unported;` |  |
-| src/steps/trap_door.rs | set_param | 232 | recv | post-die | own | a | `if p.v < 0 \|\| p.v >= SLOTS as i32 { return Recv::Unknown;` | PLAYER_ENTERING_SQUARE is published by the fast core only, a slot |
+| src/steps/trap_door.rs | start | 270 | flow | post-die | helper | a | `let Ok(slot) = player(&ctx.pos, e, fx.conts()) else { debug_assert!(false, "TrapDoor: two entering players on the doors that nothing orders"); return Flow::Unported;` | m37 lane T r16, ported, debug assert: the tie of two entering players on both doors is decided as the engine does (the on-door player whose last PLAYER_ENTERING_SQUARE came latest). Natively every consumed PLAYER_ENTERING_SQUARE goes through Rules::set_param -> trap_door::set_param_at, which has the position and records in the PLAYER word (DOOR_SEEN, DOOR_LATER) which door the latest door entry was on; a loaded entry (bridge) gets the publish order of its enteringSquareIds as a continuation entry (trap_door::order_cont, F_CONT; more distinct players than ORDER_MAX 12 refused at entry). So the Err arm (neither) is unreachable. The comparison reads trap_door::canonical (door bits only where a tie decides). No machine.rs change, Position 3,496 unchanged. Real play cannot reach the tie: the doors are 13 apart (Chebyshev, (6,1) to (19,13)) and a TrapDoor step lives for one move square or one block's push chain (end_moving re-pushes the sequence per square), so a chain of more than 22 players would be needed; unit tests cover both doors (set_param_at, order_cont, canonical). Before (r4-r15): The order bit cannot go into a continuation entry (stack::F_CONT): PLAYER_ENTERING_SQUARE is consumed in the stack walk (Recv::Spill takes only parameters that are not consumed) and set_param has neither the position (to tell a door square) nor Fx (to write a continuation); porting needs the machine to hand set_param the position or a spill for consumed parameters (machine.rs, the other lane's). Before: two players on the two trap doors that the entry cannot order. m37 r4: not provably impossible: the doors are 13 squares apart ((6,1), (19,13)), so a Move or Block sequence needs a push chain of 14 players to put entering players on both; ordering them needs the order of the entering players (the entry holds the set and the last one). m37 r12 bound: the engine takes the on-door player whose last PLAYER_ENTERING_SQUARE comes latest (StepTrapDoor execute_step, entering_square_ids reversed); a player's last entry is his square, so of two players on the doors the later one made the latest entry onto a door square, and one bit (which door had the latest door entry) would decide it, but set_param has no position to tell a door entry and the JSON list has ids only; reaching it needs two of one step's entering players 13 squares apart (Chebyshev, (6,1) to (19,13)): a push chain of 12 or more in one line from the mover, or the mover's path plus a chain; the kick-off moves get a TrapDoor step each (StepApplyKickoffResult :627-633); probe count 0 on skill_dir, forced2, star and the r12 sets. m37 r14: the constructed scene trapdoors (constructed.rs: a push onto (19,13) while a player stands on (6,1)) reaches the step with an entering player on a door (186 in 10 games, 0 differences); the payload is full (FLAGS, PLAYER with LAST, four ENTERED words), so the order bit has no room; two entering players on both doors stay unported |
+| src/steps/trap_door.rs | start | 296 | flow | post-die | own | a | `_ => { debug_assert!(false, "trap door: a re-roll source the step never records"); return Flow::Unported;` | the step sets only the team source (debug assert) |
+| src/steps/trap_door.rs | triggered | 337 | flow | post-die | helper | c (asserted) | `let Some(injury) = handle_trap_door(ctx, attacker, slot) else { debug_assert!(false, "TrapDoor: a bb2016 card property is refused at entry (entry::class_c)"); return Flow::Unported;` | m37 r8: handle_trap_door is handle_crowd_push, None only for a bb2016 card property (injury::unfielded_props; entry::class_c), debug-asserted |
+| src/steps/trap_door.rs | command | 358 | flow | decision | own | d | `if reroll::action_of(e.p[FLAGS], RR_SHIFT) != TRAP_DOOR \|\| !reroll::answer(&mut e.p[FLAGS], RR_SHIFT, a.kind) { return Flow::Unported;` |  |
+| src/steps/trap_door.rs | set_param | 385 | recv | post-die | own | a | `if p.v < 0 \|\| p.v >= SLOTS as i32 { return Recv::Unknown;` | PLAYER_ENTERING_SQUARE is published by the fast core only, a slot |
 | src/steps/treacherous.rs | execute | 139 | flow | post-die | own | a | `if failure == Label::None { debug_assert!(false, "a star-skill step without its failure label"); return Flow::Unported;` |  |
 | src/steps/treacherous.rs | execute | 154 | flow | post-die | helper | c (asserted) | `let Some(injury) = handle_treacherous_stab(ctx, acting, mate) else { debug_assert!(false, "Treacherous with a chainsaw team-mate who can hold the ball, Violent Innovator or a stab modification is refused at entry (entry:` | m37 r6, debug assert: Treacherous is Hakflem's star rule; a team-mate with a chainsaw who can hold the ball (team gate), Treacherous on a non-star, with Violent Innovator or with a stab modification: refused at entry (can_try is PORTED: has_acted_ignoring_negative_traits, Jump Up used for a block counts as just stood up) |
 | src/steps/trickster.rs | used | 267 | flow | post-die | helper | a | `None => { debug_assert!(false, "a Trickster move while the acting player has no square"); return Flow::Unported;` | m37 r6, debug assert: F_SQUARES is set only where eligible found the acting player's square, and nothing moves him while the step waits for the defender's coach |
