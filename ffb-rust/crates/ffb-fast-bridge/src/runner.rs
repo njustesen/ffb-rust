@@ -580,9 +580,11 @@ fn injury_words_with(v: &Value, map: &SlotMap, modified_hidden: bool) -> Result<
         // round trip refuses another).
         Some("throwARock") if o.get("attackerId").is_none_or(Value::is_null) => kind::THROW_A_ROCK,
         // The block of a defender who was prone or stunned, mode DEFENDER (the round trip
-        // refuses another); the "for SPP" types are not made.
-        Some("blockProne") => kind::BLOCK_PRONE,
-        Some("blockStunned") => kind::BLOCK_STUNNED,
+        // refuses another). The "for SPP" types (a Ball and Chain with
+        // `grantsSppFromSpecialActionsCas` on an opponent) roll alike: the fast core holds them as
+        // the plain kinds, told apart by that property alone (m37 round 11).
+        Some("blockProne") | Some("blockProneForSpp") => kind::BLOCK_PRONE,
+        Some("blockStunned") | Some("blockStunnedForSpp") => kind::BLOCK_STUNNED,
         // The Saboteur's own knock-out and the sabotaged player's fall, mode DEFENDER or ATTACKER,
         // with the other player of the block as the attacker (the round trip refuses another).
         Some("saboteur") => kind::SABOTEUR,
@@ -2920,10 +2922,60 @@ fn resolve_pass_unloadable(pos: &ffb_fast::state::Position, current: &Entry, sta
         && ffb_fast::board::is_home_slot(thrower) != (pos.g.home_playing != (mode == TurnMode::DumpOff))
 }
 
+/// (m37 round 11) The action `StepResetToMove` holds below a decision (no JSON key), with the
+/// option `animalSavageryLashOutEndsActivation` off and Animal Savagery used in this
+/// activation; `None`: it holds none.
+///
+/// The one publisher of RESET_PLAYER_ACTION is the lash out's `fallback_action` arm
+/// (`AnimalSavageryBehaviour::lash_out`, last branch) for a lash out at the team-mate to throw
+/// or to hand to (`hit_target_team_mate`), not at a team-mate holding the ball (`end_turn`), with
+/// an action; it publishes USE_ALTERNATE_LABEL with it, which the activation's GotoLabel stores
+/// (`useAlternateLabel`, in its JSON) and which no step between the lash out and that GotoLabel
+/// takes. Every wait of the lashed-out player's injury (SteadyFooting, HandleDropPlayerContext,
+/// Apothecary, CatchScatterThrowIn) lies above that GotoLabel. The other publishers of
+/// USE_ALTERNATE_LABEL there: the lash out at an opponent (the game's defender, which the lash
+/// out sets to the victim, is an opponent then) and `AnimalSavageryControlCommand` for a lash out
+/// at a team-mate holding the ball, which also ends the turn (the drop context's `end_turn`,
+/// which the sequence's EndPassing / EndThrowTeamMate stores as `endTurn`). So the action is held
+/// exactly when the GotoLabel below the decision holds `useAlternateLabel`, the game's defender
+/// is a team-mate of the acting player, and the sequence's end step holds no `endTurn`; it is
+/// `fallback_action` of the acting player's action, which nothing changes before the
+/// ResetToMove runs.
+fn lash_out_reset_action(pos: &ffb_fast::state::Position, entries: &[ffb_fast::stack::Entry]) -> Option<ffb_fast::enums::PlayerAction> {
+    use ffb_fast::board::{is_home_slot, NO_SLOT};
+    use ffb_fast::enums::PlayerAction as A;
+    let alt = entries
+        .iter()
+        .rev()
+        .find(|e| e.step == StepId::GotoLabel)
+        .is_some_and(|e| e.p[ffb_fast::rules::goto_label::USE_ALTERNATE] != 0);
+    let (slot, victim) = (pos.acting.slot, pos.g.defender);
+    if !alt || slot == NO_SLOT || victim == NO_SLOT || is_home_slot(slot) != is_home_slot(victim) {
+        return None;
+    }
+    let end_turn = entries.iter().any(|e| match e.step {
+        StepId::EndPassing => e.p[ffb_fast::steps::end_passing::FLAGS] & ffb_fast::steps::end_passing::F_END_TURN != 0,
+        StepId::EndThrowTeamMate => {
+            e.p[ffb_fast::steps::end_throw_team_mate::FLAGS] & ffb_fast::steps::end_throw_team_mate::F_END_TURN != 0
+        }
+        _ => false,
+    });
+    if end_turn {
+        return None;
+    }
+    match pos.acting.action {
+        Some(A::KickTeamMate | A::KickTeamMateMove) => Some(A::KickTeamMateMove),
+        Some(A::HandOver | A::HandOverMove) => Some(A::HandOverMove),
+        Some(A::Pass | A::PassMove) => Some(A::Pass),
+        Some(A::ThrowTeamMate | A::ThrowTeamMateMove) => Some(A::ThrowTeamMateMove),
+        _ => None,
+    }
+}
+
 /// [`enter`] at a view of the engine.
 pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, String> {
     let sv = view.stack.as_ref().as_ref().map_err(Clone::clone)?;
-    let (stack, current) = sv.loaded.clone()?;
+    let (mut stack, current) = sv.loaded.clone()?;
     let mut current = current.ok_or("no waiting step")?;
     if !rules::ported(current.step) {
         return Err(format!("{:?}", current.step));
@@ -2995,18 +3047,18 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
     //    the constructor is given); no step and no command changes it. So the option read at
     //    this decision is the option of every earlier lash-out of the game.
     //
-    // (m37 round 10) With the option off (the fast core holds `fallback_action` now), a
-    // ResetToMove below the decision may hold the action a lash out of this activation reset
-    // (the apothecary of the lashed-out player waits before it runs): the action is not in the
-    // JSON, so such a stack is not entered. Without Animal Savagery used in this activation no
-    // ResetToMove holds one (the argument above, 1 and 2).
+    // (m37 round 11) With the option off, a ResetToMove below the decision may hold the action
+    // a lash out of this activation reset (the waits of the lashed-out player's injury come
+    // before it runs). It is worked out from the stack JSON and the position
+    // (`lash_out_reset_action`), so the stack is entered with it.
     if let Ok(pos) = view.pos.as_ref() {
         let off = pos.g.options & ffb_fast::state::opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION == 0;
-        if off
-            && pos.acting.used_skills.has(ffb_fast::enums::SkillId::AnimalSavagery)
-            && (current.step == StepId::ResetToMove || stack.entries().iter().any(|e| e.step == StepId::ResetToMove))
-        {
-            return Err("ResetToMove: the action a lash out reset is not in the stack JSON".into());
+        if off && pos.acting.used_skills.has(ffb_fast::enums::SkillId::AnimalSavagery) {
+            if let Some(a) = lash_out_reset_action(pos, stack.entries()) {
+                if let Some(e) = stack.entries_mut().iter_mut().rev().find(|e| e.step == StepId::ResetToMove) {
+                    e.phase = a as u8 + 1;
+                }
+            }
         }
     }
     // The coach setting `setting.dodgeBlock` (read by StepBlockDodge) is not in the position:
@@ -3076,12 +3128,6 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
         if at.is_some() && (at.y == 0 || at.y == 14 || at.x == 0 || at.x == 25) {
             return Err("InitPunt: the punt-to-crowd answer is not in the stack JSON".into());
         }
-    }
-    let resets =stack.entries().iter().filter(|e| e.step == StepId::ResetToMove).count();
-    if resets > (current.step == StepId::InitThrowTeamMate) as usize
-        && pos.g.options & ffb_fast::state::opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION == 0
-    {
-        return Err("ResetToMove on the stack (its action has no JSON key)".into());
     }
     let dice = SeededDice::resume(seed, view.calls, view.collections.clone()?);
     Ok(Fast { m: Machine::at_decision(stack, current), ctx: Ctx { pos, dice, path: sv.path.clone()? } })
@@ -3823,6 +3869,41 @@ mod dialog_load_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// m37 round 11: the ResetToMove's action is worked out from the activation's GotoLabel
+    /// (`useAlternateLabel`), the victim (the game's defender) and the end step's `endTurn`
+    /// (engine `AnimalSavageryBehaviour::lash_out`, `fallback_action`).
+    #[test]
+    fn the_reset_action_of_a_lash_out_is_worked_out() {
+        use ffb_fast::enums::PlayerAction as A;
+        use ffb_fast::stack::Entry;
+        let mut pos = ffb_fast::state::Position::blank();
+        pos.acting.slot = 1;
+        pos.acting.action = Some(A::PassMove);
+        pos.g.defender = 2;
+        let mut goto = Entry::new(StepId::GotoLabel);
+        goto.p[ffb_fast::rules::goto_label::USE_ALTERNATE] = 1;
+        let reset = Entry::new(StepId::ResetToMove);
+        let end = Entry::new(StepId::EndPassing);
+        let entries = [end, reset, goto, Entry::new(StepId::Apothecary)];
+        assert_eq!(lash_out_reset_action(&pos, &entries), Some(A::Pass));
+        pos.acting.action = Some(A::HandOver);
+        assert_eq!(lash_out_reset_action(&pos, &entries), Some(A::HandOverMove));
+        pos.acting.action = Some(A::ThrowTeamMate);
+        assert_eq!(lash_out_reset_action(&pos, &entries), Some(A::ThrowTeamMateMove));
+        pos.acting.action = Some(A::KickTeamMate);
+        assert_eq!(lash_out_reset_action(&pos, &entries), Some(A::KickTeamMateMove));
+        // An opponent lashed out at, no alternate label, a turn the lash out ends: none.
+        pos.g.defender = 40;
+        assert_eq!(lash_out_reset_action(&pos, &entries), None);
+        pos.g.defender = 2;
+        let mut plain = entries;
+        plain[2].p[ffb_fast::rules::goto_label::USE_ALTERNATE] = 0;
+        assert_eq!(lash_out_reset_action(&pos, &plain), None);
+        let mut ended = entries;
+        ended[0].p[ffb_fast::steps::end_passing::FLAGS] |= ffb_fast::steps::end_passing::F_END_TURN;
+        assert_eq!(lash_out_reset_action(&pos, &ended), None);
+    }
 
     /// The plumbing on one game: no difference, every decision accounted for (in, or out with a
     /// reason).

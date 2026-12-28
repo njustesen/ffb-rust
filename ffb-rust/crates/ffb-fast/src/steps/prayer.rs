@@ -260,7 +260,13 @@ fn second_run(pos: &mut Position, e: &mut Entry) -> Flow {
             let skill = SkillId::from_u8((e.p[SKILL] - 1) as u8);
             let mut t = *pos.players;
             let raise = pos.players.raise().with_temp(player as Slot, (skill as u16 + 1) << temp::TRAINED_SHIFT);
-            if !learn(&mut t[player as usize], skill) || !remake(pos, &t, &raise) {
+            // (m37 round 11) The jump order of a Leap learned next to Very Long Legs is read
+            // from the recorded trained skill; a player whose temporaries are not known keeps
+            // the step unported.
+            let order_unknown = skill == SkillId::Leap
+                && t[player as usize].has_skill(SkillId::VeryLongLegs)
+                && !raise.temps_known(player as Slot);
+            if order_unknown || !learn(&mut t[player as usize], skill) || !remake(pos, &t, &raise) {
                 return Flow::Unported;
             }
         } else if e.p[ROLL] == roll::INTENSIVE_TRAINING && player >= 0 {
@@ -414,9 +420,10 @@ fn enhance(p: &mut PlayerData, r: i16) -> bool {
 /// `armor_modifier_factory.rs` / `injury_modifier_factory.rs`), which is what the fast core's
 /// foul reads from the skill alone.
 fn learn(p: &mut PlayerData, k: SkillId) -> bool {
-    // (m37 round 10) A learned Leap would stand after a Very Long Legs he holds, against the
-    // free jump skills' order the fast core computes (`Players::skill_before`): unported.
-    if p.has_skill(k) || (k == SkillId::Leap && p.has_skill(SkillId::VeryLongLegs)) {
+    // (m37 round 11) A learned Leap stands after a Very Long Legs he holds (a mercenary hired
+    // with it; the Slann and the frog have Leap already): `Players::skill_before` ranks the
+    // trained skill of `Raise::temps` last, as the engine lists its temporary skills.
+    if p.has_skill(k) {
         return false;
     }
     match k {
@@ -807,21 +814,40 @@ mod tests {
         assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_SKILL, SkillId::Block as i16, 0), &mut Fx::new()), Flow::Next);
         assert!(c.pos.players[want as usize].has_skill(SkillId::Block));
         assert_eq!(e.p[SKILL], SkillId::Block as i16 + 1);
-        // (m37 round 10) Leap for a player with Very Long Legs is unported (the free jump
-        // skills' order), and nothing changes.
-        let mut c = pregame(1);
-        set_trainable(&mut c, 0, 20);
-        let mut e = entry(roll::INTENSIVE_TRAINING, true);
-        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
-        let s = (e.p[PLAYER] - 1) as usize;
-        let mut vll = c.pos.players[s];
-        let mut ks = *vll.skills();
-        ks.insert(SkillId::VeryLongLegs);
-        vll.set_skills(ks);
-        c.pos.players[s] = vll;
-        let held = e;
-        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_SKILL, SkillId::Leap as i16, 0), &mut Fx::new()), Flow::Unported);
-        assert_eq!(e, held);
+        // (m37 round 11) Leap for a player with Very Long Legs (a mercenary hired with it): the
+        // trained skill is recorded and ranks last in the free jump skills' order (engine
+        // `Player::all_skill_ids`: the temporary skills last). Unknown temporaries: unported,
+        // nothing changes.
+        for known in [true, false] {
+            let mut c = pregame(1);
+            set_trainable(&mut c, 0, 20);
+            let mut e = entry(roll::INTENSIVE_TRAINING, true);
+            assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+            let s = (e.p[PLAYER] - 1) as usize;
+            let mut vll = c.pos.players[s];
+            let mut ks = *vll.skills();
+            ks.insert(SkillId::VeryLongLegs);
+            vll.set_skills(ks);
+            c.pos.players[s] = vll;
+            let mut r = *c.pos.players.raise();
+            if known {
+                r.zap_plain |= 1 << s;
+            } else {
+                r.zap_plain &= !(1 << s);
+                r.temps[s] = 0;
+            }
+            c.pos.players.set_raise(r);
+            let held = e;
+            let flow = command(&mut c, &mut e, &Action::new(act::SELECT_SKILL, SkillId::Leap as i16, 0), &mut Fx::new());
+            if known {
+                assert_eq!(flow, Flow::Next);
+                assert!(c.pos.players[s].has_skill(SkillId::Leap));
+                assert_eq!(c.pos.players.skill_before(s as Slot, SkillId::VeryLongLegs, SkillId::Leap), Some(true));
+            } else {
+                assert_eq!(flow, Flow::Unported);
+                assert_eq!(e, held);
+            }
+        }
         // (m37 round 10) Animosity, Hatred and Working in Tandem with their "0": Animosity rolls
         // for every catcher (his own value is "all"), the others read nothing new.
         for (k, all) in [(SkillId::Animosity, true), (SkillId::Hatred, false), (SkillId::WorkingInTandem, false)] {

@@ -109,8 +109,12 @@ pub fn is_considered_stalling(pos: &Position, slot: Slot) -> Result<bool, Unport
     if adjacent_with_tacklezones(pos, !is_home_slot(slot), pos.board.coord(slot)) > 0 {
         return Ok(false);
     }
-    // `is_on_field` of the search is the home half in this mode.
+    // `is_on_field` of the search is the home half in this mode. (m37 round 11, class a) Never
+    // met: the Kick-Off Return window opens between the kick-off scatter (`ball_in_play` false,
+    // `ball_moving` true) and the kick-off animation that puts the ball in play, and nothing in
+    // the window catches or picks up the ball, so guard 1 (`has_ball`) has answered.
     if pos.g.turn_mode == TurnMode::KickoffReturn {
+        debug_assert!(false, "a ball carrier in the Kick-Off Return window");
         return Err(Unported("stalling route search in a kick-off return"));
     }
     Ok(open_path_to_endzone(pos, slot, pos.g.trap_doors))
@@ -374,10 +378,12 @@ mod tests {
         assert_eq!(stalling(&carrier(40, 6, 7, 6), 40), Some(true));
         assert_eq!(stalling(&carrier(40, 7, 7, 6), 40), Some(false));
         assert_eq!(stalling(&carrier(40, 19, 7, 6), 40), Some(false));
-        // Not in a kick-off return (the search's field is the home half there).
+        // In a kick-off return the ball is not in play yet (kick-off scatter): guard 1 answers.
         let mut pos = carrier(3, 21, 7, 6);
         pos.g.turn_mode = TurnMode::KickoffReturn;
-        assert_eq!(stalling(&pos, 3), None);
+        pos.g.ball_in_play = false;
+        pos.g.ball_moving = true;
+        assert_eq!(stalling(&pos, 3), Some(false));
     }
 
     /// Players close their squares; opposing tackle zones close theirs, but not an end zone

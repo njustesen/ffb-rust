@@ -59,7 +59,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             handle_fall(ctx, slot, ApothecaryMode::Attacker, kind)
         }
     };
-    let Some(injury) = injury else { return Flow::Unported };
+    // (m37 round 11, class c) The fall helpers are `None` only for the faller's unused Dwarfen
+    // Grit (category 9, never gained in play; entry::player_gate) or a bb2016 card property
+    // (injury::unfielded_props); their slots are the acting player's and the type's.
+    let Some(injury) = injury else {
+        debug_assert!(false, "FallDown: Dwarfen Grit or a card property (entry::class_c)");
+        return Flow::Unported;
+    };
     // Every type but the crowd push (`fallingDownCausesTurnover` false) is a turnover outside a
     // pass block.
     let context = DropCtx {

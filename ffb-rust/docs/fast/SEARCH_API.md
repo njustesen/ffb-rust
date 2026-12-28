@@ -327,6 +327,17 @@ listed code in the verification sets), `Status::Stopped(Empty | Overflow)` (the 
 of stack or of room: also never reached by a listed code there, except the engine's own stalls,
 class B in `COVERAGE_STATUS.md`, where the existing engine stops too).
 
+**Stated limit: at most 8 zaps a game** (m37 round 11). The fast state holds the players a
+wizard zapped in `players::ZAP_HELD` = 8 entries (`Raise::zap_slot`; the position may not
+grow). Only the wizard zaps; a use is never given back, so a game zaps at most once per wizard
+bought, and `inducementWizardsMax` has no maximum in the engine (default 1). A game that could
+zap a ninth time is refused when it starts (`entry::zaps_possible`: the wizard uses left plus
+the entries held above 8) and at the purchase that would go above 8; a converted position with
+more than 8 zapped players is marked `drive_end_unheld` and refused at the drive end. This is
+an option gate, not a rule the fast core plays differently: within 8 zaps (every game with at
+most 8 wizards) the zap, a frog zapped again, the frog's Wisdom grant and the drive-end unzap
+are played as the engine plays them.
+
 **Determinism**: a game is a function of its start (teams, options, seed) and the sequence of
 (action, seed) pairs applied (`apply_seeded`; `apply_code` = decode + `apply_seeded`). The same
 game, action and seed give the same game whatever dice it held before

@@ -12,7 +12,7 @@ use crate::enums::StepId;
 
 /// (m37 r7) The post-die sites of the whole table a release run of an entered game can reach
 /// (every class but a and c asserted; docs/fast/UNPORTED_SITES.md, "Blocking post-die sites").
-pub const BLOCKING_POST_DIE_SITES: u32 = 36;
+pub const BLOCKING_POST_DIE_SITES: u32 = 32;
 
 /// (m37 r7) No blocking post-die site is left anywhere: a trial that has drawn a die is
 /// accepted whatever runs after it, so `legal::trial` may stop at its first die.
@@ -40,8 +40,10 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::Bombardier
         | StepId::BoneHead
         | StepId::BothDown
+        | StepId::BreatheFire
         | StepId::Bribes
         | StepId::CatchOfTheDay
+        | StepId::CatchScatterThrowIn
         | StepId::Chomp
         | StepId::CoinChoice
         | StepId::ConsumeParameter
@@ -59,6 +61,8 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::EndGame
         | StepId::FirstMoveFuriousOutburst
         | StepId::Followup
+        | StepId::ForgoneStalling
+        | StepId::Foul
         | StepId::FoulAppearance
         | StepId::FoulAppearanceMultiple
         | StepId::FoulChainsaw
@@ -87,6 +91,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::InitThrowTeamMate
         | StepId::Intercept
         | StepId::Juggernaut
+        | StepId::Jump
         | StepId::JumpUp
         | StepId::KickoffAnimation
         | StepId::KickoffResultRoll
@@ -96,6 +101,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::MissedPass
         | StepId::Move
         | StepId::MoveBallAndChain
+        | StepId::MoveDodge
         | StepId::Mvp
         | StepId::NextStep
         | StepId::PenaltyShootout
@@ -111,6 +117,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::ProjectileVomit
         | StepId::PuntDistance
         | StepId::QuickBite
+        | StepId::RaidingParty
         | StepId::ReallyStupid
         | StepId::ReceiveChoice
         | StepId::RecheckExplodeSkill

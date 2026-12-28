@@ -248,15 +248,14 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             };
             Some(injury)
         } else if old_down {
-            // A Ball and Chain with `grantsSppFromSpecialActionsCas` against an opponent has the
-            // "for SPP" types, which are not made.
-            let a = &pos.players[attacker as usize];
-            if a.has_prop(prop::MOVES_RANDOMLY)
-                && a.has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS)
-                && is_home_slot(attacker) != is_home_slot(defender)
-            {
-                return Flow::Unported;
-            }
+            // (m37 round 11) A Ball and Chain with `grantsSppFromSpecialActionsCas` against an
+            // opponent has the "for SPP" types (`InjuryTypeBlockProneForSpp` /
+            // `BlockStunnedForSpp`): the same armour and injury rolls (`do_armor_roll`,
+            // `do_injury_roll_for_player`), worth SPP, which the fast core does not keep; held as
+            // the plain kinds, told apart by that property alone (as the fire's). No modification
+            // lists them but Dwarfen Grit (refused at entry), and the Ball and Chain player's Old
+            // Pro and Savage Mauling are refused at entry, so the plain type's lookup gives none
+            // either.
             handle_block_prone(ctx, attacker, defender, old.is_stunned())
         } else {
             // With the attacker's modification the alternate result rides along with the
@@ -271,7 +270,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 None => None,
             }
         };
-        let Some(injury) = injury else { return Flow::Unported };
+        // (m37 round 11, class c) handle_block_modified / handle_block_prone are `None` only for
+        // the defender's unused Dwarfen Grit (category 9, never gained in play; entry::player_gate)
+        // or a bb2016 card property; their modification cases are asserted in the helpers.
+        let Some(injury) = injury else {
+            debug_assert!(false, "DropFallingPlayers: Dwarfen Grit or a card property (entry::class_c)");
+            return Flow::Unported;
+        };
         let context = DropCtx {
             injury,
             end_turn: dropped_own_team,
@@ -320,7 +325,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 None => None,
             }
         };
-        let Some(injury) = injury else { return Flow::Unported };
+        // (m37 round 11, class c) As the defender's above.
+        let Some(injury) = injury else {
+            debug_assert!(false, "DropFallingPlayers: Dwarfen Grit or a card property (entry::class_c)");
+            return Flow::Unported;
+        };
         if triggered_attacker {
             // The Saboteur's own drop: no Steady Footing, the context and the result as they are.
             let context = DropCtx {
@@ -799,18 +808,21 @@ mod tests {
         assert_eq!(start(&mut c, &mut prone_before(PRONE), &mut fx), Flow::Next);
         assert_eq!(fx.published(0).map(|p| p.key), Some(ParamKey::SteadyFootingContext));
         assert!(fx.published(1).is_none());
-        // The "for SPP" types (`ball_and_chain_violent_innovator_hits_for_spp`) are not made.
-        let mut c = game(MOVING, HIT_ON_GROUND);
+        // (m37 round 11) The "for SPP" types (`ball_and_chain_violent_innovator_hits_for_spp`):
+        // the same rolls, held as the plain kinds. Broken (5 + 4 >= 9), injury 4 + 4: KNOCKED_OUT.
+        let mut c = Ctx { pos: game(MOVING, HIT_ON_GROUND).pos, dice: Fixed(&[5, 4, 4, 4], 0), path: Path::EMPTY };
         let mut skills = crate::state::SkillSet::EMPTY;
         skills.insert(crate::enums::SkillId::BallAndChain);
         skills.insert(crate::enums::SkillId::ViolentInnovator);
         c.pos.players[ATT as usize].set_skills(skills);
-        if c.pos.players[ATT as usize].has_prop(prop::MOVES_RANDOMLY)
-            && c.pos.players[ATT as usize].has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS)
-        {
-            assert_eq!(start(&mut c, &mut prone_before(PRONE), &mut Box::new(Fx::new())), Flow::Unported);
-            assert_eq!(c.dice.calls, 0);
-        }
+        c.pos.players[DEF as usize].stats[crate::state::stat::AV] = 9;
+        assert!(c.pos.players[ATT as usize].has_prop(prop::MOVES_RANDOMLY));
+        assert!(c.pos.players[ATT as usize].has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS));
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut prone_before(PRONE), &mut fx), Flow::Next);
+        assert_eq!(c.dice.1, 4);
+        let want = ctx(crate::pstate::KNOCKED_OUT, true, kind::BLOCK_PRONE);
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::SteadyFootingContext, v: want.pack() }));
     }
 
     /// injury_type_block_prone.rs `armour_roll` (`do_armor_roll`: no modifier): a prone Looney

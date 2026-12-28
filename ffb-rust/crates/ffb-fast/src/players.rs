@@ -650,6 +650,10 @@ pub enum Change {
     Tracked(Slot),
     /// The slot's player takes the Wisdom grant of `WISDOM_SKILLS[k]`.
     Wisdom(Slot, u8),
+    /// (m37 round 11) A Wisdom grant made before is taken again in a remade table (a zap, a
+    /// raise, an unzap): as `Wisdom`, but no granter is asked for (the engine's enhancement
+    /// stays on its player whatever happens to the granter, a zapped one included).
+    WisdomKept(Slot, u8),
     /// The team (0 home, 1 away) raises its candidate (`Raise::cands`).
     Raise(u8, u8),
 }
@@ -677,15 +681,16 @@ pub fn derive(from: &'static TableX, change: Change, keep: &mut dyn FnMut(TableX
             x.grant = Some(Grant { slot, skill: k });
             x.base = Some(from);
         }
-        Change::Wisdom(slot, k) => {
+        Change::Wisdom(slot, k) | Change::WisdomKept(slot, k) => {
             let (s, k) = (slot as usize, k as usize);
             if s >= SLOTS || k >= 4 || from.grant.is_some() || from.wisdom.is_some() {
                 return None;
             }
             let p = &from.t[s];
             let team = s / TEAM_SLOTS;
-            let grantor = (team * TEAM_SLOTS..(team + 1) * TEAM_SLOTS)
-                .any(|i| from.t[i].has_prop(crate::props::prop::CAN_GRANT_SKILLS_TO_TEAM_MATES));
+            let grantor = matches!(change, Change::WisdomKept(..))
+                || (team * TEAM_SLOTS..(team + 1) * TEAM_SLOTS)
+                    .any(|i| from.t[i].has_prop(crate::props::prop::CAN_GRANT_SKILLS_TO_TEAM_MATES));
             if !grantor || *p == PlayerData::EMPTY || p.has_skill(WISDOM_SKILLS[k]) {
                 return None;
             }
@@ -1055,6 +1060,18 @@ impl Players {
         self.take(t)
     }
 
+    /// (m37 round 11) The Wisdom grant `w`, made before, is taken again in a remade table
+    /// (`Change::WisdomKept`: no granter asked for). `false` as for [`Players::grant_wisdom`].
+    pub fn keep_wisdom(&mut self, w: Grant) -> bool {
+        match WISDOM_SKILLS.iter().position(|k| *k == w.skill) {
+            Some(k) => {
+                let t = derived(self.0, Change::WisdomKept(w.slot, k as u8));
+                self.take(t)
+            }
+            None => false,
+        }
+    }
+
     #[inline]
     fn take(&mut self, t: Option<&'static TableX>) -> bool {
         match t {
@@ -1155,10 +1172,7 @@ impl Players {
         let mut p = self;
         let ok = match (grant, wisdom) {
             (Some(g), _) => p.grant_tracked(g.slot),
-            (None, Some(w)) => match WISDOM_SKILLS.iter().position(|k| *k == w.skill) {
-                Some(k) => p.grant_wisdom(w.slot, k),
-                None => false,
-            },
+            (None, Some(w)) => p.keep_wisdom(w),
             (None, None) => true,
         };
         if ok && p.0.t == *want && p.0.grant == grant && p.0.wisdom == wisdom {
@@ -1242,10 +1256,12 @@ impl Players {
     ///   (`ZappedPosition`'s skills; he has no Pogo);
     /// - any other player: Pogo, Leap, Very Long Legs. No bb2025 roster or star holds two of
     ///   them but the Slann positions (Leap, Very Long Legs, in that order) and none can be given
-    ///   Pogo (a special-rule skill); a learned skill comes after the roster's, and the one
-    ///   learn that would break the rule (Intensive Training's Leap for a player with Very Long
-    ///   Legs) is unported (`prayer::learn`). A team file whose extra skills break it is refused
-    ///   at the bridge's entry (`runner::jump_order_held`).
+    ///   Pogo (a special-rule skill); a learned skill comes after the roster's and the extra ones
+    ///   (m37 round 11: the trained skill of `Raise::temps` ranks last, so Intensive Training's
+    ///   Leap for a mercenary hired with Very Long Legs stands after it, as the engine lists
+    ///   them; Intensive Training comes once a team, rolls are drawn without repeats). A team
+    ///   file whose extra skills break it is refused at the bridge's entry
+    ///   (`runner::jump_order_held`).
     pub fn skill_before(&self, slot: Slot, a: crate::enums::SkillId, b: crate::enums::SkillId) -> Option<bool> {
         let s = slot as usize;
         if s >= SLOTS || a == b {
@@ -1257,8 +1273,16 @@ impl Players {
         }
         let frog = self.raise().zap_slot.contains(&slot);
         let order: &[crate::enums::SkillId] = if frog { &JUMP_ORDER_FROG } else { &JUMP_ORDER };
-        let ia = order.iter().position(|k| *k == a)?;
-        let ib = order.iter().position(|k| *k == b)?;
+        // (m37 round 11) A skill Intensive Training taught him is a temporary one and comes
+        // after the roster's and the extra ones (`Raise::temps`, the trained skill; the
+        // conversion records it the same way): a Leap learned next to a mercenary's Very Long
+        // Legs stands after it.
+        let trained = if self.raise().temps_known(slot) { self.raise().temps[s] >> temp::TRAINED_SHIFT } else { 0 };
+        let rank = |k: crate::enums::SkillId| {
+            order.iter().position(|x| *x == k).map(|i| if trained == k as u16 + 1 { i + order.len() } else { i })
+        };
+        let ia = rank(a)?;
+        let ib = rank(b)?;
         Some(ia < ib)
     }
 }
@@ -1337,6 +1361,22 @@ impl Players {
     pub fn grant_wisdom(&mut self, slot: Slot, k: usize) -> bool {
         let t = self.grants.and_then(|g| g.wisdom.get(slot as usize).and_then(|w| w.get(k)).copied().flatten());
         self.take(t)
+    }
+
+    /// As the shared table's (`Change::WisdomKept`), made in place.
+    pub fn keep_wisdom(&mut self, w: Grant) -> bool {
+        let s = w.slot as usize;
+        if s >= SLOTS || self.grant.is_some() || self.wisdom.is_some() || !WISDOM_SKILLS.contains(&w.skill) {
+            return false;
+        }
+        let p = self.t[s];
+        if p == PlayerData::EMPTY || p.has_skill(w.skill) {
+            return false;
+        }
+        self.base = Some(p);
+        self.t[s] = wisdom_enhancement(&p, w.skill);
+        self.wisdom = Some(w);
+        true
     }
 
     #[inline]
@@ -1541,11 +1581,16 @@ mod tests {
         pos.players[1] = with(&[Leap, VeryLongLegs]);
         pos.players[2] = with(&[Pogo, Leap]);
         pos.players[3] = with(&[Leap, VeryLongLegs, Block]);
+        // (m37 round 11) A mercenary hired with Very Long Legs who learned Leap (Intensive
+        // Training, the trained skill recorded): Very Long Legs first.
+        pos.players[4] = with(&[Leap, VeryLongLegs]);
         let mut r = *pos.players.raise();
         let orig = pos.players[3];
         r = r.with_zapped(3, orig).unwrap();
+        r.temps[4] = (Leap as u16 + 1) << temp::TRAINED_SHIFT;
         pos.players.set_raise(r);
         let p = &pos.players;
+        assert_eq!((p.skill_before(4, VeryLongLegs, Leap), p.skill_before(4, Leap, VeryLongLegs)), (Some(true), Some(false)));
         assert_eq!((p.skill_before(1, Leap, VeryLongLegs), p.skill_before(1, VeryLongLegs, Leap)), (Some(true), Some(false)));
         assert_eq!((p.skill_before(2, Pogo, Leap), p.skill_before(2, Leap, Pogo)), (Some(true), Some(false)));
         assert_eq!(p.skill_before(3, VeryLongLegs, Leap), Some(true));
