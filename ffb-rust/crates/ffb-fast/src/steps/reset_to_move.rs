@@ -1,9 +1,10 @@
 //! `StepResetToMove`: `ffb-engine/src/step/step_reset_to_move.rs`.
 //!
-//! Ported: the step without an action (the next step), and RESET_PLAYER_ACTION (stored and
-//! consumed). Not ported: the reset itself (the stack is cleared, the Move sequence pushed, the
-//! acting player's action changed), which only an Animal Savagery lash-out at the team-mate to
-//! throw asks for; no fast step publishes it (m37: a debug assertion).
+//! Ported: the step without an action (the next step), RESET_PLAYER_ACTION (stored and
+//! consumed), and (m37 round 10) the reset itself (the stack cleared, the Move sequence pushed,
+//! the acting player's action changed, the defender cleared), which the Animal Savagery lash out
+//! at the team-mate to throw or to hand to asks for with the option
+//! `animalSavageryLashOutEndsActivation` off.
 //!
 //! The engine step writes no JSON: its action has no key. It is kept in `Entry::phase`
 //! (discriminant + 1, 0 = none), and the bridge does not enter a position with this step on
@@ -19,13 +20,28 @@ use crate::steps::Field;
 pub const FIELDS: &[Field] = &[];
 pub const UNSET: &[&str] = &[];
 
-/// `start`.
-///
-/// (m37, class a) No fast step publishes RESET_PLAYER_ACTION (the Animal Savagery lash-out at
-/// the team-mate to throw, its only publisher in the engine, is refused in animal_savagery.rs),
-/// so the step never holds an action: a debug assertion, and the next step.
-pub fn start<D: Dice>(_ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
-    debug_assert!(e.phase == 0, "ResetToMove with an action to reset");
+/// `start`: with an action (m37 round 10: the Animal Savagery lash out at the team-mate to
+/// throw or to hand to, with `animalSavageryLashOutEndsActivation` off, publishes it) the stack
+/// is cleared, the acting player's action changed (`change_player_action` with his jumping
+/// flag), the defender cleared and the Move sequence (default parameters) pushed; then the next
+/// step.
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    if e.phase == 0 {
+        return Flow::Next;
+    }
+    let action = PlayerAction::ALL[e.phase as usize - 1];
+    let pos = &mut ctx.pos;
+    let slot = pos.acting.slot;
+    if slot != crate::board::NO_SLOT {
+        let jumping = pos.acting.flag(crate::state::ap::JUMPING);
+        crate::select::change_player_action_held(pos, slot, action, jumping);
+    }
+    pos.g.defender = crate::board::NO_SLOT;
+    fx.clear_stack();
+    crate::seqs::move_(
+        fx,
+        &crate::seqs::MoveParams { move_stack_len: 0, gaze_victim: crate::board::NO_SLOT, move_start: crate::geom::Coord::NONE, bloodlust_action: None },
+    );
     Flow::Next
 }
 
@@ -65,14 +81,21 @@ mod tests {
         assert_eq!(e.phase, PlayerAction::Move as u8 + 1);
     }
 
-    /// (m37, class a) An action to reset is never published: a debug assertion at the start.
+    /// `reset_player_action_clears_stack_and_pushes_move` (m37 round 10): the stack cleared, the
+    /// Move sequence pushed, the acting player's action changed, the defender cleared.
     #[test]
-    #[cfg(debug_assertions)]
-    #[should_panic(expected = "an action to reset")]
-    fn a_held_action_is_a_debug_assertion() {
+    fn a_held_action_resets_to_the_move_sequence() {
         let mut c = Ctx { pos: Position::blank(), dice: SeededDice::new(0), path: Path::EMPTY };
+        c.pos.acting.slot = 3;
+        c.pos.acting.action = Some(PlayerAction::HandOver);
+        c.pos.g.defender = 5;
         let mut e = Entry::new(StepId::ResetToMove);
-        e.phase = 1;
-        start(&mut c, &mut e, &mut Fx::new());
+        assert_eq!(set_param(&mut e, &Param { key: ParamKey::ResetPlayerAction, v: PlayerAction::HandOverMove as i32 }), Recv::Consumed);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert!(fx.clears_stack());
+        assert!(!fx.pushed().is_empty());
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::HandOverMove));
+        assert_eq!(c.pos.g.defender, crate::board::NO_SLOT);
     }
 }

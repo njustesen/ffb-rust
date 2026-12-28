@@ -258,6 +258,16 @@ fn play<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, c: DropCtx) -> Fl
         if c.end_turn {
             fx.publish(ParamKey::EndTurn, 1);
         }
+        // The victim state keys of a lash out at the thrown player whose action does not go on
+        // (`AnimalSavageryBehaviour::lash_out`, the option off: THROWN_PLAYER_STATE, then
+        // OLD_DEFENDER_STATE), each with the state of the game's defender.
+        if c.savagery_thrown_keys() {
+            let defender = ctx.pos.g.defender;
+            if let Some(state) = ctx.pos.board.state(defender) {
+                fx.publish(ParamKey::ThrownPlayerState, state.0 as i32);
+                fx.publish(ParamKey::OldDefenderState, state.0 as i32);
+            }
+        }
     } else if !c.already_dropped && c.end_turn_without_knockdown && c.end_turn {
         fx.publish(ParamKey::EndTurn, 1);
     }
@@ -413,6 +423,28 @@ mod tests {
         let (_, fx) = handle(&mut c, d);
         assert_eq!(fx.published(0).map(|p| p.key), Some(ParamKey::InjuryResult));
         assert_eq!(c.pos.board.state(3), Some(PState(MOVING | BIT_ACTIVE)));
+    }
+
+    /// m37 round 10, `victim_state_key_published` with the additional keys: a lash out at the
+    /// thrown player (the option off) publishes THROWN_PLAYER_STATE and OLD_DEFENDER_STATE, each
+    /// the game's defender's state after the drop, before INJURY_RESULT.
+    #[test]
+    fn a_savagery_lash_out_at_the_thrown_player_publishes_the_victim_states() {
+        use crate::enums::ApothecaryMode;
+        use crate::injury::kind;
+        let mut c = on_the_pitch();
+        c.pos.g.defender = 3;
+        let mut d = fallen(PRONE, false);
+        d.injury = Injury { mode: ApothecaryMode::AnimalSavagery, attacker: 5, kind: kind::BLOCK, ..d.injury };
+        d.end_turn = false;
+        d.end_turn_without_knockdown = true;
+        assert!(d.savagery_thrown_keys());
+        let (flow, fx) = handle(&mut c, d);
+        assert_eq!(flow, Flow::Next);
+        let prone = PState(PRONE).0 as i32;
+        assert_eq!(fx.published(0), Some(Param { key: ParamKey::ThrownPlayerState, v: prone }));
+        assert_eq!(fx.published(1), Some(Param { key: ParamKey::OldDefenderState, v: prone }));
+        assert_eq!(fx.published(2).map(|p| p.key), Some(ParamKey::InjuryResult));
     }
 
     /// The Furious Outburst stab's context (12-26): the result goes out as the plain stab, the

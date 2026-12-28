@@ -661,7 +661,8 @@ impl Injury {
 
 /// A drop-player context: the injury result (its defender is the context's player, its mode
 /// the context's mode) and the flags of the engine's `DropPlayerContext`. No label and no
-/// victim state key are held.
+/// victim state key are held, but the two keys of an Animal Savagery lash out
+/// ([`DropCtx::savagery_thrown_keys`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct DropCtx {
     pub injury: Injury,
@@ -709,6 +710,15 @@ impl DropCtx {
             v |= DropCtx::WITHOUT_KNOCKDOWN;
         }
         v
+    }
+
+    /// (m37 round 10) The victim state keys THROWN_PLAYER_STATE and OLD_DEFENDER_STATE of a lash
+    /// out at the thrown player whose action does not go on (`AnimalSavageryBehaviour::lash_out`
+    /// with `animalSavageryLashOutEndsActivation` off). A context of the mode ANIMAL_SAVAGERY
+    /// never sets `end_turn_without_knockdown` (and is always dropped, so the flag is read
+    /// nowhere else): the flag carries them for that mode.
+    pub const fn savagery_thrown_keys(self) -> bool {
+        matches!(self.injury.mode, ApothecaryMode::AnimalSavagery) && self.end_turn_without_knockdown
     }
 
     pub const fn unpack(v: i32) -> Option<DropCtx> {

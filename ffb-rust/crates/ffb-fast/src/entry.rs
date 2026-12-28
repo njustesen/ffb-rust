@@ -76,13 +76,8 @@ pub fn class_c(pos: &Position) -> Option<&'static str> {
     if zaps_possible(pos) > crate::players::ZAP_HELD {
         return Some("more wizard uses and zapped players than players::ZAP_HELD");
     }
-    // (m37 round 5) The option is on by default (`game_option_factory`); off, an Animal Savagery
-    // lash out that does not end the turn continues the action (`fallback_action`), not held.
-    if pos.g.options & crate::state::opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION == 0
-        && (0..SLOTS).any(|s| pos.players[s].has_skill(SkillId::AnimalSavagery))
-    {
-        return Some("Animal Savagery with the option animalSavageryLashOutEndsActivation off");
-    }
+    // (m37 round 10: the gate "Animal Savagery with animalSavageryLashOutEndsActivation off" is
+    // gone; the action that goes on, `fallback_action`, is ported.)
     let mut s = 0;
     while s < SLOTS {
         if let Some(why) = player_gate(&pos.players[s]) {
