@@ -248,6 +248,19 @@ fn candidates(a: &Action, map: &SlotMap, game: &GameState) -> Vec<EngineAction> 
             v.push(EngineAction::UseMultiBlockDiceReRoll { dice_indexes });
         }
         act::FURIOUS_OUTBURST_SQUARE => v.push(EngineAction::FuriousOutburstSquare { coord: sq(a.a) }),
+        // (m37 r11) The jump's re-roll modifier choice of one skill, for the acting player.
+        act::RE_ROLL_MODIFIER_CHOICE => {
+            let player_id = game.game().acting_player.player_id.clone();
+            for (engine, _) in crate::enum_maps::SKILL_IDS {
+                if engine as i16 == a.a {
+                    v.push(EngineAction::ReRollModifierChoice {
+                        player_id: player_id.clone(),
+                        skills: vec![engine],
+                        re_rolled_action: Some("JUMP".to_string()),
+                    });
+                }
+            }
+        }
         act::KICKOFF_RESULT_CHOICE => {
             use ffb_model::enums::KickoffResult as K;
             for result in [

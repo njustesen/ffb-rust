@@ -637,6 +637,7 @@ the Kick 'Em / Vicious Vines blocks. New list rules (direct = listed without a t
 | 81 `BLOCK_CHOICE_FOR_TARGET` | Small | StepBlockRollMultiple: every die of the roll for each target of the roll; tried |
 | 82 `RE_ROLL_FOR_TARGET` | Small | StepBlockRollMultiple, StepDauntlessMultiple, StepFoulAppearanceMultiple: re-roll for target 0, 1, 2 and ACKNOWLEDGE; tried |
 | 90 `FURIOUS_OUTBURST_SQUARE` | SquareA | StepFirstMoveFuriousOutburst: the squares within 1 of the selected opponent; StepSecondMoveFuriousOutburst: within 3 of the mover; with the ends; tried |
+| 92 `RE_ROLL_MODIFIER_CHOICE` (m37 round 11) | Small (a = `SkillId`, b 0) | StepJump waiting in the failed jump's re-roll offer whose `modifierOptions` hold the one skill (Swift as the Breeze, which saves the jump without a roll): that skill (`jump::modifier_option`), beside the offer's re-rolls and its decline; tried. Additive: the codes before it, their order in the lists and the list format are unchanged. `legal_bridge.rs` maps it to the engine's `ReRollModifierChoice` (re-rolled action JUMP) |
 | 100 `KICKOFF_RESULT_CHOICE` | Small | StepKickoffResultRoll (overtime choice): results 2..=12; tried |
 | ACKNOWLEDGE at StepPenaltyShootout | NoCode | tried |
 | StepQuickBite | existing | USE_SKILL yes/no for the on-pitch players with the catch-attack property, SELECT_PLAYER of the candidates the step holds, SELECT_NONE; tried |

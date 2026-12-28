@@ -786,6 +786,87 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
   pass_steps, special_effect 3; init_selecting, apothecary, block_chainsaw,
   catch_scatter_throw_in, end_turn, select_blitz_target_end 2; 12 other files 1.
 
+### Lane S, round 11 (representation work: Swift as the Breeze, the knocked-down set, the blitz target's end)
+
+- **EndBlocking, a slot of 20 or more (item 4): no state growth.** The knocked-down set no
+  longer keeps a 20-bit mask per team. It keeps up to seven entries of slot + 1, seven bits
+  each, in the same 50 raw bits (49 used), so any slot 0 to 63 fits (`end_blocking::KNOCKED_MAX`,
+  `knocked_set`, `put_knocked_set`). One block knocks down at most four players: the attacker,
+  two defenders of a multiple block, and a player pushed into the crowd. An eighth player is
+  class a, debug-asserted in `set_param`. Position size is unchanged, so no byte cost goes to
+  the user. Tests: the 27 end_blocking tests, rewritten for the entries.
+- **Jump: Swift as the Breeze (item 3), ported with an additive action kind.** The new kind
+  is `act::RE_ROLL_MODIFIER_CHOICE` = 92 (Small: a = `SkillId`, b 0). It is documented in
+  `LEGAL_ACTIONS.md` (round 5 table) and `SEARCH_API.md` (kinds table). No existing code, list
+  order or list format changed.
+  - jump.rs:
+    - Payload: bit 15 of the re-roll word is the engine's `usingModifierIgnoringSkill` (`SWIFT_SHIFT`).
+    - The failed roll asks with `modifierChoiceOffered` set when the skill would save the jump (`swift_saves`).
+    - The re-roll offer after a used re-roll asks too (re_roll_possible false).
+    - Against Diving Tackle the skill's leap does not trip.
+    - The command checks the option (`modifier_option`), marks the skill used and leaps without a roll.
+  - The list offers the skill beside the offer's re-rolls (legal.rs catch-all at StepJump). `legal_dialog.rs` takes it from the engine's `modifierOptions`.
+  - `legal_bridge.rs` maps it to `ReRollModifierChoice` (JUMP). The runner maps the engine's one-skill choice back to it.
+  - Tests:
+    - `swift_as_the_breeze_is_a_modifier_option`;
+    - `swift_as_the_breeze_after_a_re_roll_and_against_diving_tackle`;
+    - `swift_as_the_breeze_without_an_option_changes_nothing` (20 jump tests pass).
+  - Forced set `m37s_r11_swift`: halfling + Jordell Freshbreeze v slann, both ways, 78901-78960, `harnessForce=leapdt+swift@3`. The new force bit 16384 `swift` picks the one-skill option.
+    - Result: 120 games, 80,986 decisions, 100 % native, 0 differences, 0 STOPs, 0 OUTs.
+    - Probe run (`m37s_r11_swift_b`, an `eprintln` in forced.rs, removed after): 4 forced choices of [SwiftAsTheBreeze] at rolls 3/5, 4/5, 4/5 and 2/4, all followed with 0 differences.
+  - The two free modifier skills (jump.rs 673, 753) still wait for `Players::skill_before` from the other lane.
+- **SelectBlitzTargetEnd, both sites ported.**
+  - The Blood Lust selected branch (engine :145-166). It clears the target's mark, sets defender none, sets the Blood Lust action, marks the blitz used, then the move sequence with `bloodlust_action`.
+  - The cancelled selection with used skills. When the player has acted, each skill is marked used. The Frenzied Rush / Slashing Nails grant is taken back, and a grant the table does not track is class a, asserted. The position is restored on any failure.
+  - Tests: `a_blood_lust_blitzer_drops_the_target_and_moves`, `a_cancelled_selection_with_a_used_skill`.
+- **InitSelecting 1188 (a foul dispatched without a target)**:
+  - InitFouling takes `act::FOUL` naming the defender.
+  - The legal list offers it for the foul targets.
+  - A foul dispatch without a target publishes only DispatchPlayerAction, as the engine does.
+  - Tests: `the_foul_command_names_the_defender` and new asserts in `the_other_dispatches_take_the_engine_tail`.
+- **CatchScatterThrowIn**:
+  - `catch_ball` uses `use_team_held` for the team re-roll.
+  - Its other refusals are asserted: Catch's own re-roll is always held, and a source outside the step's table cannot occur.
+  - The two sites are class a.
+- **Pushback, a defender both rooted and chomped**:
+  - The engine runs Take Root and Monstrous Mouth (both priority 1) in its registry's HashMap order. Either one ends the push with the same parameters, and the last value of each is the same. Only the report differs, and the fast core keeps no reports.
+  - The fast core takes it as chomped.
+  - Test: the `both` case in `a_rooted_or_chomped_defender_is_not_pushed`.
+  - The site (685) stays for the other `hooks` refusals: a skill/property mismatch, no OLD_DEFENDER_STATE before a Stand Firm or Side Step, and a third player in an answer map.
+- **multi_block, Indomitable's choice of two (570)**:
+  - The engine's StepDoubleStrength shows `DialogPlayerChoiceParameter(INDOMITABLE)` and returns `cont()` without `with_prompt`.
+  - Its answer, `Action::IndomitableChoice`, has no producer in the harness: it is used only by the step, the server's command handler and the client encoder. No agent arm, forced action or bridge mapping exists.
+  - So no harness game can answer it, and the forced set would need an engine-side prompt first. Not ported.
+  - The other nine multi_block sites (fourth result, shared result, mid-loop Regeneration offer, Pastries, raise tails, two Getting Even results) are not done this round.
+- **The star oracle's last miss, an off-dialog agent answer** (round 10 probe output, star
+  set): `AGENT_MISS seed 5955 decision 491 InitMoving: miss kind 2 path [(9, 8), (8, 8), (7, 9),
+  (6, 8)] (n 96) acting 48 action Some(BlitzMove) at Coord { x: 10, y: 7 } ma 4 move 0 flags
+  0x400 skills [BallAndChain, ...]`. The heuristic agent answers a Ball and Chain blitzer's
+  move with a path the engine's dialog does not offer: Ball and Chain moves by the scatter, not
+  by a chosen path. The agent plays off the dialog, so the list is not missing anything.
+- **Sites in other lanes' files** (not edited here):
+  - injury.rs helpers: block_chainsaw 149/193, drop_falling_players 258/274/323, fall_down 62, stab 74.
+  - select.rs 114 (the stalling route search in a kick-off return).
+  - end_turn 655 (the drive-end unzap; the other lane is porting it).
+  - jump 673/753 (`Players::skill_before`).
+- Gates (debug `m37s_r11c_debug.exe`, fast `m37s_r11c.exe`):
+  - m37s_r11_swift 120 games: 0 differences, 0 STOPs, 0 OUTs.
+  - m37s_blockgate 240 games: 0 differences, 0 OUTs, 1 Juggernaut STOP (also in round 10's run).
+  - m37s_r5 160: 0 differences, 0 STOPs, 0 OUTs.
+  - m37s_r9 sets: jump 160 and init 120 clean; catch 200 has 1 Safe Pass STOP and star 200 has 3 Juggernaut STOPs, both also seen in round 10. 0 differences and 0 OUTs in all four.
+  - forced2 380 games (random agent): 0 differences, 0 OUTs; 15 STOPs (13 Saboteur, 2 Juggernaut), as in round 10.
+  - Engine self-play: f1 720 games and k1 200 games, 0 differences, 0 STOPs.
+  - Fast self-play f1: 719 over, 1 JD-002 Referee (empty list).
+  - `--verify-fastpath` lineman 1-20: 0 mismatches, position 3,496 bytes (unchanged).
+  - Legal oracle on m37s_r11_swift (`m37s_r11c_or_swift`, no cache):
+    - oracle_equal 80,746 of 80,746; agent_miss 0, sound_refused 0, extra 0;
+    - Jump 25 of 25 equal (the modifier option included).
+  - Unit tests: ffb-fast 1,576 and bridge 110, all pass.
+  - `unported_sites.py --check`: up to date (739 sites).
+- Blocking post-die sites (`--blocking`): 53 → 45.
+  - By file: multi_block 10; prayer 5; drop_falling_players 4; pass_steps and special_effect 3; apothecary, block_chainsaw, end_turn and jump 2; 12 other files 1 each.
+  - Removed this round: catch_scatter_throw_in 2 (class a), select_blitz_target_end 2 (ported), jump 2 (Swift as the Breeze ported), init_selecting 1188 (ported), end_blocking (class a).
+
 ## 12-27 The certification build (m36)
 
 The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit

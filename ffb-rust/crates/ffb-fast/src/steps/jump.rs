@@ -49,21 +49,27 @@
 //! offer is the "TRR" offer (a bare accept the team re-roll, an accept naming the skill spends
 //! it).
 //!
+//! (m37 r11) Swift as the Breeze (`canChooseToIgnoreJumpModifierAfterRoll`): a failed kept roll
+//! the unused skill would save (it succeeds against `max(2, AG)`, below the minimum with the
+//! pending Diving Tackle) is asked with the re-roll modifier choice whatever re-roll is left (also
+//! after a used re-roll, and at the Diving Tackle question), `modifierChoiceOffered` then set.
+//! Its option (`act::RE_ROLL_MODIFIER_CHOICE` naming the skill, [`modifier_option`]) sets
+//! `usingModifierIgnoringSkill`: the step runs again without a roll, the skill is marked used and
+//! the jump succeeds (the Diving Tackle question still comes, it no longer trips the jumper).
+//!
 //! Unported, with the free modifiers optional: two free skills to ask about (their order in the
 //! player's list is not held), several skills with Pogo's property or that cancel Prehensile
-//! Tail. Always: a failed roll of a player with Consummate Professional (refused at entry), or
-//! one the unused skill that ignores the jump modifiers after the roll (Swift as the Breeze)
-//! would save (the rescue options, answered with the re-roll modifier choice, which has no fast
-//! action kind; without an option that skill changes nothing), a player choice outside the
-//! Diving Tackle wait, and a re-roll answer while no jump re-roll is under way (both refused at
-//! the decision). A skill answer that does not name the pending free skill, and any other
-//! command, wait on with nothing changed, whatever the step waits for (the engine's
-//! `_ => cont()`).
+//! Tail. Always: a failed roll of a player with Consummate Professional (refused at entry), a
+//! player choice outside the Diving Tackle wait, a modifier choice the open dialog does not
+//! offer, and a re-roll answer while no jump re-roll is under way (all refused at the decision).
+//! A skill answer that does not name the pending free skill, and any other command, wait on with
+//! nothing changed, whatever the step waits for (the engine's `_ => cont()`).
 //!
 //! Payload: the failure label, the move start (`steps::sq_word`, 0 = none), the roll with the
 //! pending free skill, `usingDivingTackle`, `alreadyReported` and `dtRerollAsked` ([`ROLL`]), the
-//! re-roll state with the status, `freeModifiersOptional`, the Bounding Leap in use and
-//! `modifierChoiceOffered` ([`RR`]), the selected and the declined free skill.
+//! re-roll state with the status, `freeModifiersOptional`, the Bounding Leap in use,
+//! `modifierChoiceOffered` and `usingModifierIgnoringSkill` ([`RR`]), the selected and the
+//! declined free skill.
 
 use crate::board::NO_SLOT;
 use crate::dice::{Dice, RollKind};
@@ -96,6 +102,10 @@ const FMO_SHIFT: u8 = STATUS_SHIFT + 3;
 const IGNORE_SHIFT: u8 = FMO_SHIFT + 2;
 /// (m37 r9) `modifierChoiceOffered`, one bit in [`RR`].
 const MCO_SHIFT: u8 = IGNORE_SHIFT + 1;
+/// (m37 r11) `usingModifierIgnoringSkill` (Swift as the Breeze chosen in the re-roll modifier
+/// choice), the top bit of [`RR`].
+const SWIFT_SHIFT: u8 = MCO_SHIFT + 1;
+const _: () = assert!(SWIFT_SHIFT == 15);
 /// (m37 r9) `usingDivingTackle` + 1 (0 = none, 1 = false, 2 = true), two bits of [`ROLL`] above
 /// the pending skill.
 const DT_SHIFT: u8 = PENDING_SHIFT + 8;
@@ -130,6 +140,7 @@ pub const FIELDS: &[Field] = &[
     Field::new("freeModifiersOptional", RR, FieldKind::Bool, 0).plus_one().packed(FMO_SHIFT, 2),
     Field::flag("usingModifierIgnoringSkillBeforeRoll", RR).packed(IGNORE_SHIFT, 1),
     Field::flag("modifierChoiceOffered", RR).packed(MCO_SHIFT, 1),
+    Field::flag("usingModifierIgnoringSkill", RR).packed(SWIFT_SHIFT, 1),
     Field::new("usingDivingTackle", ROLL, FieldKind::Bool, 0).plus_one().packed(DT_SHIFT, 2),
     Field::flag("alreadyReported", ROLL).packed(REPORTED_SHIFT, 1),
     Field::flag("dtRerollAsked", ROLL).packed(DT_ASKED_SHIFT, 1),
@@ -165,10 +176,19 @@ pub fn recorded_source(n: u16) -> Option<i16> {
 }
 
 /// The keys of both JSON forms of the engine step (before and after its first run) that no
-/// ported path sets: the single-use re-roll's player and the after-roll modifier-ignoring skill
-/// in use (Swift as the Breeze, chosen with the re-roll modifier choice, which has no fast
-/// action kind).
-pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "usingModifierIgnoringSkill"];
+/// ported path sets: the single-use re-roll's player.
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll"];
+
+/// (m37 r11) `usingModifierIgnoringSkill`: the after-roll modifier-ignoring skill (Swift as the
+/// Breeze) was chosen in the re-roll modifier choice.
+#[inline]
+fn swift(e: &Entry) -> bool {
+    (e.p[RR] >> SWIFT_SHIFT) & 1 == 1
+}
+
+fn set_swift(e: &mut Entry) {
+    e.p[RR] |= (1u16 << SWIFT_SHIFT) as i16;
+}
 
 /// (m37 r9) `usingDivingTackle`: `None` before the opposing coach answered.
 pub fn using_dt(e: &Entry) -> Option<bool> {
@@ -502,10 +522,7 @@ fn free_candidate(pos: &Position, e: &Entry, from: Coord, to: Coord, free: &[Opt
 /// is reported once (`alreadyReported`) and USING_DIVING_TACKLE goes out after the leap's other
 /// parameters. The declared Bounding Leap is marked used at the end of every leap.
 fn leap<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool) -> Flow {
-    let dt_on = using_dt(e) == Some(true) && {
-        let d = ctx.pos.g.defender;
-        (d as usize) < crate::board::SLOTS && ctx.pos.players[d as usize].has_prop(prop::CAN_ATTEMPT_TO_TACKLE_JUMPING_PLAYER)
-    };
+    let dt_on = dt_accepted(&ctx.pos, e);
     let report = dt_on && !bit(e.p[ROLL], REPORTED_SHIFT);
     if report {
         e.p[ROLL] |= 1 << REPORTED_SHIFT;
@@ -518,6 +535,15 @@ fn leap<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool) -> Fl
         fx.publish(ParamKey::UsingDivingTackle, 1);
     }
     flow
+}
+
+/// An accepted Diving Tackle: the opposing coach chose a player (the game's defender) who has
+/// `canAttemptToTackleJumpingPlayer`.
+fn dt_accepted(pos: &Position, e: &Entry) -> bool {
+    using_dt(e) == Some(true) && {
+        let d = pos.g.defender;
+        (d as usize) < crate::board::SLOTS && pos.players[d as usize].has_prop(prop::CAN_ATTEMPT_TO_TACKLE_JUMPING_PLAYER)
+    }
 }
 
 fn leap_body<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool, dt_on: bool) -> Flow {
@@ -581,7 +607,19 @@ fn leap_body<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool, 
         e.p[RR] &= !(1 << MCO_SHIFT);
     }
     let pos = &mut ctx.pos;
-    if reroll::skill_roll_successful((e.p[ROLL] & ROLL_MASK) as i32, minimum) {
+    // (m37 r11) `leap_1121` :398-415: with the after-roll modifier-ignoring skill chosen (Swift
+    // as the Breeze, `usingModifierIgnoringSkill`) the unused skill is marked used and the jump
+    // succeeds as a successful roll does (`check_diving_tackle_1121` while the opposing coach has
+    // not answered; it no longer trips the jumper).
+    let chosen = swift(e);
+    if chosen {
+        if let Some(Some(skill)) = reroll::only_skill_with(pos, slot, prop::CAN_CHOOSE_TO_IGNORE_JUMP_MODIFIER_AFTER_ROLL) {
+            if !pos.used[slot as usize].has(skill) && !pos.acting.used_skills.has(skill) {
+                reroll::mark_skill_used(pos, slot, skill);
+            }
+        }
+    }
+    if chosen || reroll::skill_roll_successful((e.p[ROLL] & ROLL_MASK) as i32, minimum) {
         // `check_diving_tackle_1121` before the opposing coach answered.
         if using_dt(e).is_none() {
             if let Some(flow) = check_diving_tackle(pos, e, from, to, fo, &free, selected) {
@@ -611,10 +649,10 @@ fn leap_body<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool, 
     } else {
         minimum_roll(pos, from, to, pending_dt)
     };
-    match ignore_after_roll_option(pos, e, ignore, options_minimum) {
-        Some(false) => {}
-        _ => return Flow::Unported,
-    }
+    // (m37 r11) The option of Swift as the Breeze (`find_options_1121`).
+    let Some(option) = ignore_after_roll_option(pos, e, ignore, options_minimum) else {
+        return Flow::Unported;
+    };
     set_status(e, FAILURE);
     if ignore {
         // The first failure: the declared Bounding Leap's re-roll is used by itself (the jump's
@@ -647,12 +685,23 @@ fn leap_body<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool, 
     }
     if reroll::action_of(e.p[RR], 0) != action::JUMP {
         reroll::set_action(&mut e.p[RR], 0, action::JUMP);
-        // `ask_for_rescue` with no option: `modifierChoiceOffered` becomes false.
-        e.p[RR] &= !(1 << MCO_SHIFT);
-        if rescue_offered(pos) {
+        // `ask_for_rescue`: `modifierChoiceOffered` becomes whether an option is offered. (m37
+        // r11) With the option the re-roll modifier choice is asked whatever re-roll is left.
+        if option {
+            e.p[RR] |= 1 << MCO_SHIFT;
+        } else {
+            e.p[RR] &= !(1 << MCO_SHIFT);
+        }
+        if option || rescue_offered(pos) {
             set_status(e, WAITING_FOR_RE_ROLL);
             return Flow::Continue;
         }
+    } else if option {
+        // (m37 r11) :1051-1056: the re-roll is gone, but the option can still save the jump
+        // (the modifier choice without re-rolls).
+        e.p[RR] |= 1 << MCO_SHIFT;
+        set_status(e, WAITING_FOR_RE_ROLL);
+        return Flow::Continue;
     }
     handle_failure(pos, e, fx)
 }
@@ -695,7 +744,9 @@ fn check_diving_tackle(pos: &Position, e: &mut Entry, from: Coord, to: Coord, fo
     } else {
         minimum_roll(pos, from, to, true)
     };
-    let trips = !ignore && !reroll::skill_roll_successful((e.p[ROLL] & ROLL_MASK) as i32, minimum);
+    // :606-607: a skill ignoring the modifiers (also the one chosen after the roll) ignores
+    // Diving Tackle's too.
+    let trips = !ignore && !swift(e) && !reroll::skill_roll_successful((e.p[ROLL] & ROLL_MASK) as i32, minimum);
     if trips && !bit(e.p[ROLL], DT_ASKED_SHIFT) && !bit(e.p[RR], MCO_SHIFT) {
         if fo && pending(e).is_none() {
             match free_candidate(pos, e, from, to, free, selected, true) {
@@ -709,12 +760,12 @@ fn check_diving_tackle(pos: &Position, e: &mut Entry, from: Coord, to: Coord, fo
             }
         }
         if e.p[DECLINED] == 0 {
-            // The options (`find_options_1121` with Diving Tackle's modifier): not held.
-            match ignore_after_roll_option(pos, e, ignore, minimum) {
-                Some(false) => {}
-                _ => return Some(Flow::Unported),
-            }
-            if reroll::action_of(e.p[RR], 0) != action::JUMP && rescue_offered(pos) {
+            // The options (`find_options_1121` with Diving Tackle's modifier; m37 r11: the
+            // option of Swift as the Breeze), asked whatever re-roll is left.
+            let Some(option) = ignore_after_roll_option(pos, e, ignore, minimum) else {
+                return Some(Flow::Unported);
+            };
+            if option || (reroll::action_of(e.p[RR], 0) != action::JUMP && rescue_offered(pos)) {
                 e.p[ROLL] |= 1 << DT_ASKED_SHIFT;
                 e.p[RR] |= 1 << MCO_SHIFT;
                 set_status(e, WAITING_FOR_RE_ROLL);
@@ -731,24 +782,72 @@ fn check_diving_tackle(pos: &Position, e: &mut Entry, from: Coord, to: Coord, fo
 /// without Consummate Professional (the only other non-free candidate): none with the declared
 /// Bounding Leap in use or a declined free skill (no options then); else the skill, unused in his
 /// own set and the activation's, lowers the minimum (to `max(2, AG)`, `minimum_roll` with it)
-/// below `minimum`, and the roll succeeds against that. (`modifierChoiceOffered` is false on
-/// every ported path.) `None`: not decided here (several such skills, or one of REGULAR usage,
-/// which would be a free skill).
+/// below `minimum`, and the roll succeeds against that; none once offered
+/// (`modifierChoiceOffered`). `None`: not decided here (never since m37 r11: `only_skill_with`
+/// always answers and Swift as the Breeze is a tracked skill; debug-asserted).
 fn ignore_after_roll_option(pos: &Position, e: &Entry, ignore: bool, minimum: i32) -> Option<bool> {
-    let slot = pos.acting.slot;
-    let skill = match reroll::only_skill_with(pos, slot, prop::CAN_CHOOSE_TO_IGNORE_JUMP_MODIFIER_AFTER_ROLL)? {
-        None => return Some(false),
-        Some(s) => s,
-    };
-    if !reroll::tracked(skill) {
-        return None;
-    }
-    // (m37 r9) No options once offered (`modifierChoiceOffered`).
-    if ignore || bit(e.p[RR], MCO_SHIFT) || e.p[DECLINED] != 0 || pos.used[slot as usize].has(skill) || pos.acting.used_skills.has(skill) {
+    let Some(skill) = swift_skill(pos)? else { return Some(false) };
+    if bit(e.p[RR], MCO_SHIFT) {
         return Some(false);
     }
+    Some(swift_saves(pos, e, ignore, minimum, skill))
+}
+
+/// The acting player's after-roll modifier-ignoring skill (`canChooseToIgnoreJumpModifierAfterRoll`:
+/// Swift as the Breeze), `Some(None)` without one. `None`: not decided (several such skills, or one
+/// of REGULAR usage, which would be a free skill): no bb2025 player (class a, debug-asserted).
+fn swift_skill(pos: &Position) -> Option<Option<SkillId>> {
+    let Some(only) = reroll::only_skill_with(pos, pos.acting.slot, prop::CAN_CHOOSE_TO_IGNORE_JUMP_MODIFIER_AFTER_ROLL) else {
+        debug_assert!(false, "Jump: several after-roll modifier-ignoring skills");
+        return None;
+    };
+    match only {
+        Some(s) if !reroll::tracked(s) => {
+            debug_assert!(false, "Jump: an after-roll modifier-ignoring skill of REGULAR usage");
+            None
+        }
+        o => Some(o),
+    }
+}
+
+/// The option of `skill` (Swift as the Breeze) against `minimum`, `modifierChoiceOffered` aside:
+/// not with the declared Bounding Leap in use or a declined free skill, the skill unused in his
+/// own set and the activation's, the minimum without modifiers (`max(2, AG)`) below `minimum` and
+/// the kept roll successful against it.
+fn swift_saves(pos: &Position, e: &Entry, ignore: bool, minimum: i32, skill: SkillId) -> bool {
+    let slot = pos.acting.slot;
+    if slot == NO_SLOT || ignore || e.p[DECLINED] != 0 || pos.used[slot as usize].has(skill) || pos.acting.used_skills.has(skill) {
+        return false;
+    }
     let without = (pos.players[slot as usize].stats[stat::AG] as i32).max(2);
-    Some(without < minimum && reroll::skill_roll_successful((e.p[ROLL] & ROLL_MASK) as i32, without))
+    without < minimum && reroll::skill_roll_successful((e.p[ROLL] & ROLL_MASK) as i32, without)
+}
+
+/// (m37 r11) The modifier option the open re-roll dialog offers (`modifierOptions` of the
+/// DialogReRollModifierChoiceParameter, the one-skill option of Swift as the Breeze), `None`
+/// when the step does not wait at that dialog with it. Recomputed from the position: the step
+/// waits for the re-roll answer with `modifierChoiceOffered` set and the skill not chosen yet,
+/// and the option holds against the minimum with the Diving Tackle modifier that was pending or
+/// accepted when it was asked (nothing it reads changes while the step waits). Read by the legal
+/// list and by [`command`].
+pub fn modifier_option(pos: &Position, e: &Entry) -> Option<SkillId> {
+    if status(e) != WAITING_FOR_RE_ROLL || !bit(e.p[RR], MCO_SHIFT) || swift(e) || pos.acting.slot == NO_SLOT {
+        return None;
+    }
+    let skill = swift_skill(pos)??;
+    let (from, to) = jump_squares(pos, e);
+    let dt = match using_dt(e) {
+        None => jump_tackle_pending(pos, from, to),
+        Some(_) => dt_accepted(pos, e),
+    };
+    let minimum = if (e.p[RR] >> FMO_SHIFT) & 3 == 2 {
+        let free = free_skills(pos)?;
+        let selected = selected_bits(e, &free)?;
+        minimum_with(pos, from, to, true, &free, selected, dt)
+    } else {
+        minimum_roll(pos, from, to, dt)
+    };
+    swift_saves(pos, e, ignoring(e), minimum, skill).then_some(skill)
 }
 
 /// `handle_failure`.
@@ -782,10 +881,30 @@ fn handle_failure(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
 /// nothing and the step waits on (`_ => StepOutcome::cont()`).
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     // The engine's last arm answers any other command, whatever the step waits for (also the
-    // pre-roll skill question, which is not held): nothing changes. (The modifier choice has no
-    // fast action kind.)
-    if !matches!(a.kind, act::USE_RE_ROLL | act::DECLINE_RE_ROLL | act::USE_SKILL | act::SELECT_PLAYER | act::SELECT_NONE) {
+    // pre-roll skill question, which is not held): nothing changes.
+    if !matches!(
+        a.kind,
+        act::USE_RE_ROLL | act::DECLINE_RE_ROLL | act::USE_SKILL | act::SELECT_PLAYER | act::SELECT_NONE | act::RE_ROLL_MODIFIER_CHOICE
+    ) {
         return Flow::Continue;
+    }
+    // (m37 r11) CLIENT_RE_ROLL_MODIFIER_CHOICE (:785-791, `commit_modifier_choice` :804-843):
+    // the option of Swift as the Breeze the open dialog offers ([`modifier_option`]; any other
+    // choice is refused at the decision, the engine waits on with nothing changed). It sets
+    // `usingModifierIgnoringSkill` and `modifierChoiceOffered`, and the step runs again without
+    // using a re-roll or rolling (`modifier_choice_applied`): the jump succeeds.
+    if a.kind == act::RE_ROLL_MODIFIER_CHOICE {
+        match modifier_option(&ctx.pos, e) {
+            Some(s) if a.a == s as i16 && a.b == 0 => {}
+            _ => return Flow::Unported,
+        }
+        set_swift(e);
+        e.p[RR] |= 1 << MCO_SHIFT;
+        let pos = &ctx.pos;
+        if !pos.acting.flag(ap::JUMPING) || !can_still_jump(pos) {
+            return Flow::Next;
+        }
+        return leap(ctx, e, fx, false);
     }
     // CLIENT_USE_SKILL: only the pending free modifier skill (`commit_free_modifier_skill`: into
     // the selected or the declined skills); the kept roll is judged again without the re-roll
@@ -991,31 +1110,105 @@ mod tests {
     /// step_jump.rs `leap_1121` with Swift as the Breeze (`find_options_1121`): a failed roll
     /// that would not succeed against `max(2, AG)` either (a 1, or a 2 for AG3) has no option, so
     /// the skill changes nothing (the plain re-roll offer, else the fall); a roll it would save
-    /// (a 3 with a tackle zone, 4+) is the modifier choice, not held; a used skill offers nothing.
+    /// (a 3 with a tackle zone, 4+) is the modifier choice (m37 r11, the next test); a used skill
+    /// offers nothing.
     #[test]
     fn swift_as_the_breeze_without_an_option_changes_nothing() {
-        let swift = |dice: &'static [i32], rerolls: i8, tz: bool| {
-            let mut c = jumper(dice, rerolls);
-            let mut skills = SkillSet::EMPTY;
-            skills.insert(SkillId::Leap);
-            skills.insert(SkillId::SwiftAsTheBreeze);
-            c.pos.players[J as usize] = PlayerData::new([6, 3, 3, 4, 8], skills, PropSet::EMPTY);
-            if tz {
-                c.pos.board.set_coord(OPP, Coord::new(8, 6));
-                c.pos.board.set_state(OPP, PState(STANDING));
-            }
-            c
-        };
-        assert!(swift(&[], 0, false).pos.players[J as usize].has_prop(prop::CAN_CHOOSE_TO_IGNORE_JUMP_MODIFIER_AFTER_ROLL));
-        let mut c = swift(&[1], 0, true);
+        assert!(breeze(&[], 0, false).pos.players[J as usize].has_prop(prop::CAN_CHOOSE_TO_IGNORE_JUMP_MODIFIER_AFTER_ROLL));
+        let mut c = breeze(&[1], 0, true);
         assert_eq!(start(&mut c, &mut entry(), &mut Box::new(Fx::new())), Flow::Goto(Label::STEADY_FOOTING));
-        let mut c = swift(&[2], 1, false);
-        assert_eq!(start(&mut c, &mut entry(), &mut Box::new(Fx::new())), Flow::Continue);
-        let mut c = swift(&[3], 0, true);
-        assert_eq!(start(&mut c, &mut entry(), &mut Box::new(Fx::new())), Flow::Unported);
-        let mut c = swift(&[3], 0, true);
+        let mut c = breeze(&[2], 1, false);
+        let mut e = entry();
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!(modifier_option(&c.pos, &e), None);
+        assert!(!bit(e.p[RR], MCO_SHIFT));
+        let mut c = breeze(&[3], 0, true);
         c.pos.used[J as usize].insert(SkillId::SwiftAsTheBreeze);
         assert_eq!(start(&mut c, &mut entry(), &mut Box::new(Fx::new())), Flow::Goto(Label::STEADY_FOOTING));
+    }
+
+    /// The jumper of [`jumper`] with Swift as the Breeze; `tz`: an opponent next to the landing
+    /// square (the leap 4+).
+    fn breeze(dice: &'static [i32], rerolls: i8, tz: bool) -> Box<Ctx<Fixed>> {
+        let mut c = jumper(dice, rerolls);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Leap);
+        skills.insert(SkillId::SwiftAsTheBreeze);
+        c.pos.players[J as usize] = PlayerData::new([6, 3, 3, 4, 8], skills, PropSet::EMPTY);
+        if tz {
+            c.pos.board.set_coord(OPP, Coord::new(8, 6));
+            c.pos.board.set_state(OPP, PState(STANDING));
+        }
+        c
+    }
+
+    fn swift_used(c: &Ctx<Fixed>) -> bool {
+        c.pos.used[J as usize].has(SkillId::SwiftAsTheBreeze) || c.pos.acting.used_skills.has(SkillId::SwiftAsTheBreeze)
+    }
+
+    /// (m37 r11) step_jump.rs `swift_as_the_breeze_is_a_modifier_option` (1121 leap :398-415,
+    /// askForRescue :524-538, commitModifierChoice :206-236): a 3 fails the 4+ leap and passes
+    /// `max(2, AG)`, so the modifier choice is asked with no re-roll left (`modifierChoiceOffered`);
+    /// choosing the skill sets `usingModifierIgnoringSkill`, rolls nothing, spends the skill and
+    /// the leap succeeds. Another skill is refused at the decision; the decline falls.
+    #[test]
+    fn swift_as_the_breeze_is_a_modifier_option() {
+        let mut c = breeze(&[3], 0, true);
+        let mut e = entry();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(status(&e), WAITING_FOR_RE_ROLL);
+        assert!(bit(e.p[RR], MCO_SHIFT) && !swift(&e));
+        assert_eq!(modifier_option(&c.pos, &e), Some(SkillId::SwiftAsTheBreeze));
+        let other = Action::new(act::RE_ROLL_MODIFIER_CHOICE, SkillId::Leap as i16, 0);
+        assert_eq!(command(&mut c, &mut e.clone(), &other, &mut fx), Flow::Unported);
+        let mut d = e;
+        assert_eq!(command(&mut c, &mut d, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Goto(Label::STEADY_FOOTING));
+        assert!(!swift_used(&c));
+        let mut c = breeze(&[3], 0, true);
+        let mut e = entry();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        let choice = Action::new(act::RE_ROLL_MODIFIER_CHOICE, SkillId::SwiftAsTheBreeze as i16, 0);
+        assert_eq!(command(&mut c, &mut e, &choice, &mut fx), Flow::Next);
+        assert!(swift(&e) && swift_used(&c) && !c.pos.acting.flag(ap::JUMPING));
+        assert_eq!(c.dice.main_calls(), 1);
+        assert_eq!(published(&fx), vec![(ParamKey::Jumped, 1)]);
+        assert_eq!(modifier_option(&c.pos, &e), None);
+    }
+
+    /// (m37 r11) 1121 leap :1051-1056: after a used re-roll fails again the option is still asked
+    /// (the modifier choice without re-rolls); 1121 checkDivingTackle :606-628: a leap Diving
+    /// Tackle's +2 would trip is asked the option too, and once chosen the opposing coach's
+    /// accepted tackle no longer trips the jumper.
+    #[test]
+    fn swift_as_the_breeze_after_a_re_roll_and_against_diving_tackle() {
+        let mut c = breeze(&[3, 3], 1, true);
+        let mut e = entry();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(modifier_option(&c.pos, &e), Some(SkillId::SwiftAsTheBreeze));
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Continue);
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (2, 0));
+        assert_eq!(modifier_option(&c.pos, &e), Some(SkillId::SwiftAsTheBreeze));
+        let choice = Action::new(act::RE_ROLL_MODIFIER_CHOICE, SkillId::SwiftAsTheBreeze as i16, 0);
+        assert_eq!(command(&mut c, &mut e, &choice, &mut fx), Flow::Next);
+        // Diving Tackle: a 4 passes the 4+ leap, not the 5+ with the +2; no re-roll.
+        let mut c = tackled(&[4], 0);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Leap);
+        skills.insert(SkillId::SwiftAsTheBreeze);
+        c.pos.players[J as usize].set_skills(skills);
+        let mut e = entry();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert!(bit(e.p[ROLL], DT_ASKED_SHIFT) && status(&e) == WAITING_FOR_RE_ROLL);
+        assert_eq!(modifier_option(&c.pos, &e), Some(SkillId::SwiftAsTheBreeze));
+        assert_eq!(command(&mut c, &mut e, &choice, &mut fx), Flow::Continue);
+        assert!(waiting_for_diving_tackle(&e) && swift_used(&c));
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_PLAYER, OPP as i16, 0), &mut fx), Flow::Next);
+        assert_eq!(c.dice.main_calls(), 1);
+        assert_eq!(published(&fx), vec![(ParamKey::Jumped, 1), (ParamKey::UsingDivingTackle, 1)]);
     }
 
     /// `failure_goes_to_failure_label`, `failure_roll_gt_1_publishes_coordinate_from`,

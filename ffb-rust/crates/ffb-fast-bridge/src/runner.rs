@@ -1040,7 +1040,8 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
                     let s = map.slot(id.as_str().ok_or_else(bad)?).ok_or_else(bad)?;
                     bits |= 1u64.checked_shl(s as u32).ok_or_else(bad)?;
                 }
-                // A third player in team slot 20 or up (`put_knocked_set` writes nothing then).
+                // More than seven players (`put_knocked_set` writes nothing then; a block knocks
+                // down three at most).
                 let mut held = e;
                 if !end_blocking::put_knocked_set(&mut held, bits) {
                     return Err(bad());
@@ -2072,6 +2073,11 @@ pub fn action_of(a: &EngineAction, map: &SlotMap) -> Option<Action> {
         // agree).
         EngineAction::InterceptWithSkill { player_id, skill_id } => {
             Some(Action::new(act::INTERCEPT_WITH_SKILL, map.slot(player_id)? as i16, *skill_id as i16))
+        }
+        // (m37 r11) The re-roll modifier choice of one skill (the jump's Swift as the Breeze
+        // option; StepJump checks the player, the action and the option).
+        EngineAction::ReRollModifierChoice { skills, .. } if skills.len() == 1 => {
+            Some(Action::new(act::RE_ROLL_MODIFIER_CHOICE, skills[0] as i16, 0))
         }
         EngineAction::UseReRoll { use_reroll: false } => Some(Action::new(act::DECLINE_RE_ROLL, 0, 0)),
         // The bare accept: the source the step recorded.

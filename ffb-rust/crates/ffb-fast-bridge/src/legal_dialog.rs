@@ -184,11 +184,16 @@ pub fn offer(gs: &GameState) -> Option<Offer> {
                 .filter_map(|key| ffb_model::factory::skill_factory::SkillFactory::from_json_value_in(game.rules, json.get(*key)).ok().flatten())
                 .map(|s| s as u8)
                 .collect();
+            // (m37 r11) The re-roll modifier choice with options: the client's option buttons
+            // send CLIENT_RE_ROLL_MODIFIER_CHOICE.
+            let options = did == Some(DialogId::RE_ROLL_MODIFIER_CHOICE)
+                && json["modifierOptions"].as_array().is_some_and(|o| !o.is_empty());
+            let base = if options { RE_ROLL.or(k(&[act::RE_ROLL_MODIFIER_CHOICE])) } else { RE_ROLL };
             if named.is_empty() {
-                RE_ROLL
+                base
             } else {
                 skills_yes = Some(named);
-                RE_ROLL.or(k(&[act::USE_SKILL]))
+                base.or(k(&[act::USE_SKILL]))
             }
         }
         P::ReRollForTargets { .. } | P::BlockRollsForTargets { .. } => {

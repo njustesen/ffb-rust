@@ -2924,12 +2924,21 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         }
         StepId::CoinChoice => l.yes_no(act::COIN_CHOICE),
         StepId::ReceiveChoice => l.yes_no(act::RECEIVE_CHOICE),
-        // StepInitFouling takes END_TURN and END_PLAYER_ACTION only (`init_fouling::command`;
-        // every other command is unported).
+        // StepInitFouling takes END_TURN, END_PLAYER_ACTION and (m37 r11) FOUL
+        // (`init_fouling::command`; every other command is unported). Waiting without the player
+        // to foul (a foul dispatched without one): the client's foul state offers a downed
+        // opponent next to the fouler.
         StepId::InitFouling if direct => {
             for slot in 0..SLOTS as u8 {
                 if on_pitch(&ctx.pos, slot) {
                     l.skip(Action::new(act::BLOCK, slot as i16, 0));
+                }
+            }
+            if acting != NO_SLOT && e.p[crate::steps::init_fouling::DEFENDER] == 0 && !ctx.pos.acting.flag(crate::state::ap::HAS_FOULED) {
+                for slot in 0..SLOTS as u8 {
+                    if foul_target(&ctx.pos, acting, slot) {
+                        l.try_kind(act::FOUL, slot as i16, 0);
+                    }
                 }
             }
             l.ends();
@@ -4128,6 +4137,13 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             l.players(act::SELECT_PLAYER);
             l.try_kind(act::SELECT_NONE, 0, 0);
             l.ends();
+            // (m37 r11) StepJump at the re-roll modifier choice: its option of Swift as the
+            // Breeze (`jump::modifier_option`).
+            if e.step == StepId::Jump {
+                if let Some(skill) = crate::steps::jump::modifier_option(&ctx.pos, e) {
+                    l.try_kind(act::RE_ROLL_MODIFIER_CHOICE, skill as i16, 0);
+                }
+            }
         }
     }
     if l.overflow {

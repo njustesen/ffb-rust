@@ -412,6 +412,7 @@ list rule since round 5 (`LEGAL_ACTIONS.md`):
 | 81 | `BLOCK_CHOICE_FOR_TARGET` | Small (die, target slot) | StepBlockRollMultiple |
 | 82 | `RE_ROLL_FOR_TARGET` | Small (target 0-2) | StepBlockRollMultiple, StepDauntlessMultiple, StepFoulAppearanceMultiple |
 | 90 | `FURIOUS_OUTBURST_SQUARE` | SquareA | StepFirstMoveFuriousOutburst, StepSecondMoveFuriousOutburst |
+| 92 | `RE_ROLL_MODIFIER_CHOICE` | Small (a = `SkillId` of the one modifier skill, b 0) | StepJump: the failed jump's re-roll offer that holds a modifier option (Swift as the Breeze; added m37 round 11, additive: no existing code or order changed) |
 | 100 | `KICKOFF_RESULT_CHOICE` | Small (result 2-12) | StepKickoffResultRoll (overtime choice) |
 
 `fast-bench --selfplay` plays such games (`crates/ffb-fast-bridge/src/legal_selfplay.rs`) and

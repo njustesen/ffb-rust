@@ -29,7 +29,7 @@
 //! - a push into the crowd with an injury that is not held (`injury::handle_crowd_push`);
 //! - a chain of more than [`CHAIN_MAX`] pushes; a push onto an occupied square that was not
 //!   offered; an answer map with a third player;
-//! - a player who is both rooted and chomped; an attacker who has Grab or Eye Gouge without
+//! - an attacker who has Grab or Eye Gouge without
 //!   the skill's properties (or the properties without the skill).
 //!
 //! Eye Gouge (priority 3) sets the eye-gouged bit of the game's defender whenever the hooks
@@ -435,13 +435,16 @@ pub fn hooks(pos: &Position, e: &mut Entry) -> Outcome {
     let d = &pos.players[defender as usize];
     let a = &pos.players[attacker as usize];
     let state = pos.board.state(defender);
-    // Take Root and Monstrous Mouth (both priority 1) end the push and stop the other hooks; a
-    // defender who is both is not held (their order).
+    // Take Root and Monstrous Mouth (both priority 1) end the push and stop the other hooks. (m37
+    // r11) A defender who is both: the engine's order of the two is its registry's HashMap
+    // order, but either hook ends the push the same way. The chomped one publishes the cleared
+    // starting square once more, first, and the parameters' last values are the same, so the
+    // position after the step is the same. Only the report text differs, and the fast core
+    // keeps no reports. Taken as chomped.
     match state.map_or((false, false), |s| (s.is_rooted(), s.is_chomped())) {
         (true, false) => return Outcome::StandsFirm,
-        (false, true) => return Outcome::Chomped,
+        (_, true) => return Outcome::Chomped,
         (false, false) => {}
-        (true, true) => return Outcome::Unported,
     }
     // Grab is found by the skill and cancels Side Step by its two properties; Eye Gouge is
     // found by its property. An attacker with one and not the other is not held.
@@ -1209,7 +1212,10 @@ mod tests {
     /// engine: monstrous_mouth_behaviour.rs::chomped_defender_forces_push
     #[test]
     fn a_rooted_or_chomped_defender_is_not_pushed() {
-        for (bit, first) in [(BIT_ROOTED, ParamKey::FollowupChoice), (crate::pstate::BIT_CHOMPED, ParamKey::StartingPushbackSquare)] {
+        // (m37 r11) Rooted and chomped: either hook (their order is the engine's HashMap order)
+        // leaves the same position; taken as chomped.
+        let both = BIT_ROOTED | crate::pstate::BIT_CHOMPED;
+        for (bit, first) in [(BIT_ROOTED, ParamKey::FollowupChoice), (crate::pstate::BIT_CHOMPED, ParamKey::StartingPushbackSquare), (both, ParamKey::StartingPushbackSquare)] {
             let mut c = game();
             c.pos.board.set_state(DEF, PState(STANDING | bit));
             with_skill(&mut c, ATT, SkillId::Grab);
@@ -1441,10 +1447,8 @@ mod tests {
         c.pos.g.defender = 41;
         assert_eq!(wait(&mut c, &mut step()), Flow::Unported);
         assert_eq!(push(&mut c, &mut step(), Coord::new(7, 5)).0, Flow::Unported);
-        // The hooks.
-        let mut c = game();
-        c.pos.board.set_state(DEF, PState(STANDING | BIT_ROOTED | crate::pstate::BIT_CHOMPED));
-        assert_eq!(wait(&mut c, &mut step()), Flow::Unported);
+        // The hooks. (A rooted and chomped defender is ported since m37 r11:
+        // `a_rooted_or_chomped_defender_is_not_pushed`.)
         // The property of Grab or Eye Gouge without the skill.
         for p in [prop::CAN_PUSH_BACK_TO_ANY_SQUARE, prop::CAN_REMOVE_OPPONENT_ASSISTS] {
             let mut c = game();

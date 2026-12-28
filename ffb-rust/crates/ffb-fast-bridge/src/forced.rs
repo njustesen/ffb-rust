@@ -77,6 +77,7 @@ pub mod force {
     pub const PINNED_GAZER: u32 = 2048;
     pub const DIVING_CATCH: u32 = 4096;
     pub const FO_END_TURN: u32 = 8192;
+    pub const SWIFT: u32 = 16384;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -113,6 +114,7 @@ pub fn forces(spec: &GameSpec) -> u32 {
                 "pinnedgazer" => force::PINNED_GAZER,
                 "divingcatch" => force::DIVING_CATCH,
                 "foendturn" => force::FO_END_TURN,
+                "swift" => force::SWIFT,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
             };
         }
@@ -135,6 +137,22 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
         if let Some(AgentPrompt::PlayerChoice { reason, .. }) = gs.current_prompt() {
             if reason == "FURIOUS_OUTBURST" {
                 return EngineAction::EndTurn;
+            }
+        }
+    }
+    // (m37 r11) The re-roll modifier choice with an option (the jump's Swift as the Breeze; the
+    // agents only answer the re-roll): the first one-skill option is chosen.
+    if f & force::SWIFT != 0 {
+        if let (Some(AgentPrompt::ReRollOffer { .. }), Some(DialogParameter::ReRollModifierChoice(d))) =
+            (gs.current_prompt(), gs.game.dialog_parameter.as_ref())
+        {
+            let jump = d.re_rolled_action.as_deref() == Some("Jump");
+            if let Some(o) = d.modifier_options.iter().find(|o| jump && o.skills.len() == 1) {
+                return EngineAction::ReRollModifierChoice {
+                    player_id: d.player_id.clone(),
+                    skills: o.skills.clone(),
+                    re_rolled_action: d.re_rolled_action.clone(),
+                };
             }
         }
     }

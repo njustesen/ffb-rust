@@ -1182,13 +1182,12 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
         }
         let standing_up = pos.acting.flag(ap::STANDING_UP);
         if e.p[DISPATCH] == dispatch_word(PlayerAction::Foul) {
-            // With the player to foul, for EndSelecting. (A foul declared without one waits at
-            // InitFouling for a command that is not mapped.)
-            if target == NO_PLAYER {
-                return Flow::Unported;
-            }
+            // With the player to foul, for EndSelecting. (m37 r11) A foul dispatched without one
+            // publishes the action alone: InitFouling then waits for `act::FOUL`.
             fx.publish(ParamKey::DispatchPlayerAction, PlayerAction::Foul as i32);
-            fx.publish(ParamKey::FoulDefenderId, target as i32);
+            if target != NO_PLAYER {
+                fx.publish(ParamKey::FoulDefenderId, target as i32);
+            }
             return if standing_up { Flow::Next } else { Flow::Goto(label) };
         }
         if e.p[DISPATCH] == dispatch_word(PlayerAction::Block) {
@@ -1410,6 +1409,12 @@ mod tests {
         assert_eq!(run(PlayerAction::HailMaryBomb, DEF as i16, false), (label, vec![(ParamKey::DispatchPlayerAction, hmb)], true));
         assert_eq!(run(PlayerAction::HailMaryBomb, DEF as i16, true), (Flow::Next, vec![(ParamKey::DispatchPlayerAction, hmb)], true));
         assert_eq!(run(PlayerAction::HailMaryBomb, NO_PLAYER, false), (label, vec![(ParamKey::EndPlayerAction, 1)], false));
+        // (m37 r11) :1845-1847: a FOUL with a target publishes FOUL_DEFENDER_ID; without one
+        // the dispatch alone (InitFouling then waits for the foul command).
+        let foul = PlayerAction::Foul as i32;
+        assert_eq!(run(PlayerAction::Foul, DEF as i16, false), (label, vec![(ParamKey::DispatchPlayerAction, foul), (ParamKey::FoulDefenderId, DEF as i32)], true));
+        assert_eq!(run(PlayerAction::Foul, NO_PLAYER, false), (label, vec![(ParamKey::DispatchPlayerAction, foul)], true));
+        assert_eq!(run(PlayerAction::Foul, NO_PLAYER, true), (Flow::Next, vec![(ParamKey::DispatchPlayerAction, foul)], true));
     }
 
     /// The engine's CLIENT_USE_FUMBLEROOSKIE arm (:337-346, no test of its own): the held ball

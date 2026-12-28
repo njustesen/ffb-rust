@@ -6,18 +6,19 @@
 //! acting player is released, the selection goes, the Select sequence is pushed); a selected
 //! target (the action is BLITZ_MOVE again, the folded blitz target is set, the blitz is used,
 //! the Select sequence is pushed); a skipped selection (the same, and the player has moved); a
-//! failed selection (END_MOVING ending the action); no selection (the next step).
+//! failed selection (END_MOVING ending the action); no selection (the next step). (m37 r11) A
+//! cancelled selection that used a skill (marked used, the tracked grant taken off) and a
+//! selected target of a player suffering Blood Lust with a Blood Lust action.
 //!
-//! Unported: a cancelled selection that used a skill (its enhancement is not carried) or of a
-//! Squig Rage player; a selected target of a player suffering Blood Lust with a Blood Lust
-//! action.
+//! Unported: a cancelled selection of a Squig Rage player (refused at entry); a grant of the
+//! selection's skill that `Players::ungrant` cannot take off.
 //!
 //! Payload: end turn, the Blood Lust action (discriminant + 1, 0 = none).
 
 use crate::acting::acted;
 use crate::board::NO_SLOT;
 use crate::dice::Dice;
-use crate::enums::{ParamKey, PlayerAction};
+use crate::enums::{ParamKey, PlayerAction, SkillId};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
 use crate::rules::Ctx;
@@ -56,23 +57,43 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let slot = pos.acting.slot;
     match t.status {
         ts::CANCELED => {
-            // The used skills are marked used or their enhancements taken off: neither is
-            // carried for a skill of the selection. `has_acted_apart_from_roll` of a Squig Rage
-            // player is not ported.
-            if !t.used_skills.is_empty() {
-                return Flow::Unported;
-            }
+            // `has_acted_apart_from_roll` of a Squig Rage player is not ported.
             if slot != NO_SLOT && pos.players[slot as usize].has_prop(prop::REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION) {
                 debug_assert!(false, "Squig Rage is refused at entry (entry::class_c)");
                 return Flow::Unported;
             }
-            let stalling = pos.g.stalling;
-            if !acted(pos) {
+            let before = *pos;
+            // (m37 r11) :74-90: the selection's used skills are marked used when the player has
+            // acted, else the stalling mark is reset; their enhancements are taken off. The one
+            // enhancement a selection can leave is the tracked grant of Frenzied Rush or Slashing
+            // Nails (`select_blitz_target` refuses the others), taken off with `ungrant`.
+            let has_acted = acted(pos);
+            if !has_acted {
                 pos.g.stalling = false;
+            }
+            let used = t.used_skills;
+            for s in 0..SkillId::COUNT {
+                let skill = SkillId::from_u8(s as u8);
+                if !used.has(skill) {
+                    continue;
+                }
+                if has_acted && slot != NO_SLOT {
+                    crate::reroll::mark_skill_used(pos, slot, skill);
+                }
+                if matches!(skill, SkillId::FrenziedRush | SkillId::SlashingNails)
+                    && pos.players.grant() == Some(crate::players::Grant { slot, skill })
+                    && !pos.players.ungrant()
+                {
+                    // (a) `select_blitz_target` took the selection only with a tracked grant,
+                    // which `ungrant` takes off.
+                    debug_assert!(false, "SelectBlitzTargetEnd: the selection's grant is not tracked");
+                    *pos = before;
+                    return Flow::Unported;
+                }
             }
             if change_player_action_to_none(pos).is_err() {
                 debug_assert!(false, "a Squig Rage retire, refused at entry (entry::class_c)");
-                pos.g.stalling = stalling;
+                *pos = before;
                 return Flow::Unported;
             }
             pos.target = None;
@@ -80,14 +101,37 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             Flow::Next
         }
         ts::SELECTED => {
-            if pos.acting.flag(ap::SUFFERING_BLOOD_LUST) && e.p[BLOODLUST_ACTION] != 0 {
-                return Flow::Unported;
-            }
             if slot != NO_SLOT {
                 crate::select::change_player_action_held(pos, slot, PlayerAction::BlitzMove, false);
             }
             if t.selected != NO_SLOT {
                 pos.folded_blitz_target = t.selected;
+            }
+            // (m37 r11) :145-166: a blitzer suffering Blood Lust with a Blood Lust action drops
+            // the blitz target (its mark goes), has no defender, takes the Blood Lust action,
+            // uses the blitz and goes on with the Move sequence carrying that action.
+            if pos.acting.flag(ap::SUFFERING_BLOOD_LUST) && e.p[BLOODLUST_ACTION] != 0 {
+                let action = PlayerAction::from_u8((e.p[BLOODLUST_ACTION] - 1) as u8);
+                if t.selected != NO_SLOT {
+                    if let Some(state) = pos.board.state(t.selected) {
+                        pos.board.set_state(t.selected, state.change_selected_blitz_target(false));
+                    }
+                }
+                pos.g.defender = NO_SLOT;
+                if slot != NO_SLOT {
+                    crate::select::change_player_action_held(pos, slot, action, false);
+                }
+                pos.set_blitz_used(true);
+                seqs::move_(
+                    fx,
+                    &seqs::MoveParams {
+                        move_stack_len: 0,
+                        gaze_victim: NO_SLOT,
+                        move_start: crate::geom::Coord::NONE,
+                        bloodlust_action: Some(action),
+                    },
+                );
+                return Flow::Next;
             }
             pos.set_blitz_used(true);
             push_select(fx);
@@ -260,16 +304,51 @@ mod tests {
         assert_eq!(run(&mut c, &mut step()), (Flow::Next, Vec::new()));
     }
 
-    /// The Blood Lust arm is unported and changes nothing.
+    /// (m37 r11) step_select_blitz_target_end.rs :145-166: a selected target of a blitzer
+    /// suffering Blood Lust with a Blood Lust action: the target's mark goes, no defender, the
+    /// action is the Blood Lust action, the blitz is used and the Move sequence (with the action)
+    /// follows.
     #[test]
-    fn a_blood_lust_action_is_unported() {
+    fn a_blood_lust_blitzer_drops_the_target_and_moves() {
         let mut c = game(ts::SELECTED);
         c.pos.acting.set_flag(ap::SUFFERING_BLOOD_LUST, true);
+        c.pos.board.set_state(DEF, PState(STANDING | BIT_ACTIVE).change_selected_blitz_target(true));
+        c.pos.g.defender = DEF;
         let mut e = step();
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::BloodLustAction, v: PlayerAction::Move as i32 }), Recv::Pass);
         let (flow, pushed) = run(&mut c, &mut e);
-        assert_eq!(flow, Flow::Unported);
-        assert!(pushed.is_empty());
-        assert!(!c.pos.active_turn().flag(td::BLITZ_USED));
+        assert_eq!(flow, Flow::Next);
+        let mut want = Box::new(Fx::new());
+        seqs::move_(
+            &mut want,
+            &seqs::MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE, bloodlust_action: Some(PlayerAction::Move) },
+        );
+        assert_eq!(pushed, want.pushed().to_vec());
+        assert_eq!(c.pos.board.state(DEF), Some(PState(STANDING | BIT_ACTIVE)));
+        assert_eq!(c.pos.g.defender, NO_SLOT);
+        assert_eq!(c.pos.acting.action, Some(PlayerAction::Move));
+        assert!(c.pos.active_turn().flag(td::BLITZ_USED));
+        assert_eq!(c.pos.folded_blitz_target, DEF);
+    }
+
+    /// (m37 r11) :66-101: a cancelled selection that used a skill: acted, the skill is marked
+    /// used and the stalling mark stays; not acted, it is reset; either way the player is
+    /// released and the Select sequence follows.
+    #[test]
+    fn a_cancelled_selection_with_a_used_skill() {
+        for has_moved in [false, true] {
+            let mut c = game(ts::CANCELED);
+            c.pos.g.stalling = true;
+            c.pos.acting.set_flag(ap::HAS_MOVED, has_moved);
+            let mut t = c.pos.target.unwrap();
+            t.used_skills.insert(SkillId::Juggernaut);
+            c.pos.target = Some(t);
+            let (flow, pushed) = run(&mut c, &mut step());
+            assert_eq!((flow, pushed), (Flow::Next, select_seq()));
+            assert_eq!(c.pos.g.stalling, has_moved);
+            // (The mark goes to the activation's set, which the release then clears.)
+            assert_eq!(c.pos.acting.slot, NO_SLOT);
+            assert!(c.pos.target.is_none());
+        }
     }
 }
