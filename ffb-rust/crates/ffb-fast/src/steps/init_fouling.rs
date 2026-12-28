@@ -99,6 +99,8 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             } else if p.v >= 0 && p.v < SLOTS as i32 {
                 p.v as i16 + 1
             } else {
+                // (a) The fast core publishes a slot or none.
+                debug_assert!(false, "a FOUL_DEFENDER_ID that is no slot");
                 return Recv::Unknown;
             }
         }

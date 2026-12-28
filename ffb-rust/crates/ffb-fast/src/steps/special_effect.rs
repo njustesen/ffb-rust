@@ -81,6 +81,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         } else if e.p[EFFECT] == special_effect_key::BOMB as i16 + 1 || fireball {
             roll >= 4
         } else {
+            // (a) The bomb and the wizard (fireball, zap: `wizard` refuses lightning before it
+            // pushes the step) are the only pushers.
+            debug_assert!(false, "a special effect the fast core never pushes");
             return Flow::Unported;
         };
         if !success {
@@ -94,7 +97,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         _ if fireball => {
             // `InjuryTypeFireball`; the context `DropPlayerContext::with_injury(result, player,
             // SPECIAL_EFFECT, true)`. No END_TURN for the fireball.
-            let Some(injury) = handle_fireball(ctx, slot) else { return Flow::Unported };
+            let Some(injury) = handle_fireball(ctx, slot) else {
+                // `handle_fireball` refuses only Dwarfen Grit and the bb2016 card properties.
+                debug_assert!(false, "Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)");
+                return Flow::Unported;
+            };
             let d = DropCtx {
                 injury,
                 end_turn: false,
@@ -106,7 +113,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             fx.publish(ParamKey::SteadyFootingContext, Sfc::Drop(d).pack());
             return Flow::Next;
         }
-        _ => return Flow::Unported,
+        _ => {
+            debug_assert!(false, "a special effect the fast core never pushes");
+            return Flow::Unported;
+        }
     }
     let pos = &ctx.pos;
     let bomber = pos.g.original_bombardier;
@@ -116,7 +126,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         && (bomber as usize) < SLOTS
         && is_home_slot(bomber) != is_home_slot(slot)
         && pos.players[bomber as usize].has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS);
-    let Some(injury) = handle_bomb(ctx, slot, if for_spp { bomber } else { NO_SLOT }) else { return Flow::Unported };
+    let Some(injury) = handle_bomb(ctx, slot, if for_spp { bomber } else { NO_SLOT }) else {
+        // `handle_bomb` refuses only Dwarfen Grit and the bb2016 card properties.
+        debug_assert!(false, "Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)");
+        return Flow::Unported;
+    };
     let causes_turnover = causes_turnover(&ctx.pos, slot, is_standing);
     fx.publish(ParamKey::SteadyFootingContext, Sfc::DropFromBomb { injury, was_active, causes_turnover }.pack());
     Flow::Next
@@ -235,6 +249,8 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             } else if p.v >= 0 && p.v < SLOTS as i32 {
                 p.v as i16 + 1
             } else {
+                // (a) The bomb and the wizard publish a player or none.
+                debug_assert!(false, "a PLAYER_ID that is no slot");
                 return Recv::Unknown;
             }
         }
@@ -242,6 +258,8 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
         ParamKey::GotoLabelOnFailure => e.p[GOTO_ON_FAILURE] = p.v as i16,
         ParamKey::SpecialEffectKey => {
             if p.v < 0 || p.v >= special_effect_key::NAMES.len() as i32 {
+                // (a) Every pusher names a key of the table.
+                debug_assert!(false, "a SPECIAL_EFFECT_KEY off the table");
                 return Recv::Unknown;
             }
             e.p[EFFECT] = p.v as i16 + 1;
@@ -494,12 +512,12 @@ mod tests {
         assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
         let mut e = step(MATE, true);
         e.p[EFFECT] = special_effect_key::LIGHTNING as i16 + 1;
-        assert_eq!(start(&mut game(1), &mut e, &mut Fx::new()), Flow::Unported);
+        crate::entry::assert_impossible(Flow::Unported, || start(&mut game(1), &mut e, &mut Fx::new()));
         assert_eq!(start(&mut game(1), &mut step(MATE, false), &mut Box::new(Fx::new())), Flow::Next);
         let e = step(OPP, true);
         assert_eq!(e.p[..4], [Label::END_SPECIAL_EFFECT as i16, OPP as i16 + 1, 1, special_effect_key::BOMB as i16 + 1]);
         let mut e = Entry::new(StepId::SpecialEffect);
-        assert_eq!(set_param(&mut e, &Param { key: ParamKey::SpecialEffectKey, v: 4 }), Recv::Unknown);
+        crate::entry::assert_impossible(Recv::Unknown, || set_param(&mut e, &Param { key: ParamKey::SpecialEffectKey, v: 4 }));
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::PlayerId, v: NO_PLAYER as i32 }), Recv::Pass);
         assert_eq!(e.p[PLAYER], 0);
     }

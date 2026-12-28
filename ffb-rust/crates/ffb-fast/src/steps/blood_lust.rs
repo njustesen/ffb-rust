@@ -182,7 +182,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 debug_assert!(used.is_some(), "use_team undecided");
                 used.unwrap_or(false)
             }
-            _ => return Flow::Unported,
+            // (a) The step records the team re-roll as its only source.
+            _ => {
+                debug_assert!(false, "a Blood Lust re-roll from another source");
+                return Flow::Unported;
+            }
         };
         if !used {
             failure = true;

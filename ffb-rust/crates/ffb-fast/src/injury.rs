@@ -3363,7 +3363,11 @@ pub fn drop_player<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, slot: Slot, eligible_
         return Ok(());
     }
     if ctx.pos.players[slot as usize].has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL) {
-        let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else { return Err(Unported("ball and chain placed prone")) };
+        let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else {
+            // Only the mode THROWN_PLAYER: a thrown Ball and Chain player.
+            debug_assert!(false, "Ball and Chain on a player who can be thrown is refused at entry (entry::class_c)");
+            return Err(Unported("ball and chain placed prone"));
+        };
         fx.publish(ParamKey::InjuryResult, injury.pack());
         return drop_ball(&mut ctx.pos, fx, slot, coord, eligible_for_safe_pair_of_hands);
     }
@@ -3422,7 +3426,11 @@ pub fn stun_player<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, slot: Slot, mode: Apo
     }
     let ball_and_chain = ctx.pos.players[slot as usize].has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL);
     if ball_and_chain {
-        let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else { return Err(Unported("ball and chain stunned")) };
+        let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else {
+            // Only the mode THROWN_PLAYER: a thrown Ball and Chain player.
+            debug_assert!(false, "Ball and Chain on a player who can be thrown is refused at entry (entry::class_c)");
+            return Err(Unported("ball and chain stunned"));
+        };
         fx.then_publish(ParamKey::InjuryResult, injury.pack());
     }
     let pos = &mut ctx.pos;
@@ -5771,7 +5779,9 @@ mod tests {
         assert_eq!(fx.published(0), Some(crate::machine::Param { key: ParamKey::InjuryResult, v: rip.pack() }));
         // Not held, no die: the mode THROWN_PLAYER.
         let mut c = chained(&[]);
-        assert!(drop_player(&mut *c, &mut Box::new(Fx::new()), P, true, ApothecaryMode::ThrownPlayer).is_err());
+        crate::entry::assert_refused_at_entry(true, || {
+            drop_player(&mut *c, &mut Box::new(Fx::new()), P, true, ApothecaryMode::ThrownPlayer).is_err()
+        });
         assert_eq!(c.dice.main_calls(), 0);
         // The kind packs in every mode but THROWN_PLAYER; a block injury keeps its attacker.
         for m in 0..ApothecaryMode::COUNT as u8 {

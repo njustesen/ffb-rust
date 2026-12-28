@@ -216,6 +216,9 @@ fn execute(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[FLAGS] & (F_END_TURN | F_END_PLAYER_ACTION) != 0 {
         let failure = Label::from_u8(e.p[FAILURE] as u8);
         if failure == Label::None || !reset_state(pos, e) {
+            // (a) `seqs::raiding_party` pushes the failure label END_SELECTING, and
+            // `update_move_squares` never errs.
+            debug_assert!(false, "a Raiding Party step without its failure label");
             return Flow::Unported;
         }
         return Flow::Goto(failure);
@@ -268,6 +271,8 @@ fn execute(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     pos.acting.used_skills.insert(SkillId::RaidingParty);
     pos.used[acting as usize].insert(SkillId::RaidingParty);
     if !reset_state(pos, e) {
+        // (a) `update_move_squares` never errs.
+        debug_assert!(false, "update_move_squares refused");
         return Flow::Unported;
     }
     let failure = Label::from_u8(e.p[FAILURE] as u8);
@@ -275,6 +280,8 @@ fn execute(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     if success == Label::None {
         pick_up(fx, mover, failure);
     } else {
+        // (a) `seqs::raiding_party` pushes no success label.
+        debug_assert!(false, "a Raiding Party step with a success label");
         return Flow::Unported;
     }
     Flow::Next

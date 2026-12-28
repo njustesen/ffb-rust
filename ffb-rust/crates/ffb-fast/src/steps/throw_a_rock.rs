@@ -85,7 +85,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if roll < 4 {
         return Flow::Next;
     }
-    let Some(injury) = handle_rock(ctx, target) else { return Flow::Unported };
+    let Some(injury) = handle_rock(ctx, target) else {
+        debug_assert!(false, "Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)");
+        return Flow::Unported;
+    };
     let context = DropCtx {
         injury: Injury { mode: ApothecaryMode::Defender, ..injury },
         end_turn: false,

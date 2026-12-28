@@ -144,6 +144,8 @@ pub const fn init_bits(inducements: bool, predefined: bool, even_ctv: bool, over
 /// `start` = `execute_step` in INIT (`init`), which runs before the first decision of a game.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[PHASE] != INIT || e.phase & (PH_GOLD_HOME | PH_GOLD_AWAY) != 0 {
+        // (a) `start` runs once, on the step as it was built; `command` runs the later phases.
+        debug_assert!(false, "a Buy Inducements step started twice");
         return Flow::Unported;
     }
     // Every check before the first change.
@@ -1106,7 +1108,7 @@ mod tests {
         for mut e in [waiting(INIT, Some(0), None), waiting(HOME, None, None)] {
             e.phase |= INIT_OVERDOG_SPENDING;
             let before = e;
-            assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+            crate::entry::assert_impossible(Flow::Unported, || start(&mut c, &mut e, &mut Fx::new()));
             assert_eq!(e, before);
         }
         c.pos.g.pregame.treasury = [0, 12_345];

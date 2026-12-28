@@ -32,6 +32,8 @@ pub mod init_end_game {
 
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         if ctx.pos.g.end_unheld || e.p[ADMIN_MODE] != 0 || ctx.pos.g.status == crate::enums::GameStatus::Finished {
+            // ADMIN_MODE comes with a concession or admin end only; a finished game ends once.
+            debug_assert!(false, "a conceded or admin-mode game is refused at entry (entry::class_c)");
             return Flow::Unported;
         }
         crate::steps::end_turn::set_turn_mode(&mut ctx.pos, TurnMode::EndGame);
@@ -71,7 +73,10 @@ pub mod assign_touchdowns {
     /// TOUCHDOWNS and TEAM_ID come only from a concession, which InitEndGame does not port.
     pub fn set_param(_e: &mut Entry, p: &Param) -> Recv {
         match p.key {
-            ParamKey::Touchdowns | ParamKey::TeamId => Recv::Unknown,
+            ParamKey::Touchdowns | ParamKey::TeamId => {
+                debug_assert!(false, "a concession's parameters: a conceded game is refused at entry (entry::class_c)");
+                Recv::Unknown
+            }
             _ => Recv::Pass,
         }
     }
@@ -257,6 +262,8 @@ pub mod mvp {
             let pick = nominee(a, (ctx.dice.die(len as u32, RollKind::Other) - 1) as usize);
             let (list, choices) = if for_home { (HOME_MVP, HOME_CHOICES) } else { (AWAY_MVP, AWAY_CHOICES) };
             if !push(&mut e.p[list], pick) {
+                // (a) A team names at most two MVPs (EXTRA_MVP), and each pick is pushed once.
+                debug_assert!(false, "a third MVP pick");
                 return Flow::Unported;
             }
             e.p[choices] += 1;
@@ -430,10 +437,10 @@ mod tests {
         // A concession, a finished game, admin mode.
         let mut c = ctx(1);
         c.pos.g.end_unheld = true;
-        assert_eq!(init_end_game::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        crate::entry::assert_refused_at_entry(Flow::Unported, || init_end_game::start(&mut c, &mut e, &mut Fx::new()));
         let mut c = ctx(1);
         e.p[init_end_game::ADMIN_MODE] = 1;
-        assert_eq!(init_end_game::start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        crate::entry::assert_refused_at_entry(Flow::Unported, || init_end_game::start(&mut c, &mut e, &mut Fx::new()));
     }
 
     /// The nomination path of `StepMvp::execute_step`: home is asked, then away; each

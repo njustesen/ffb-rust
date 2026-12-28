@@ -334,6 +334,8 @@ fn failure<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let slot = pos.acting.slot;
     let at = pos.board.coord(slot);
     if at == Coord::NONE {
+        // (a) The roll is made for the acting player on the pitch.
+        debug_assert!(false, "Animal Savagery of a player off the pitch");
         return Flow::Unported;
     }
     let home = pos.g.home_playing;
@@ -342,6 +344,8 @@ fn failure<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // him: the skill-use question.
         if pos.players[slot as usize].has_prop(prop::CAN_LASH_OUT_AGAINST_OPPONENTS) {
             let Some(skill) = reroll::only_skill_with(pos, slot, prop::CAN_LASH_OUT_AGAINST_OPPONENTS) else {
+                // (a) `only_skill_with` is always Some since m37.
+                debug_assert!(false, "only_skill_with undecided");
                 return Flow::Unported;
             };
             let unused = skill.is_some_and(|s| !pos.acting.used_skills.has(s) && !pos.used[slot as usize].has(s));
@@ -379,12 +383,15 @@ fn failure<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 fn lash_out<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, fx: &mut Fx, target: Slot) -> Flow {
     let slot = ctx.pos.acting.slot;
     if slot == NO_SLOT || target as usize >= crate::board::SLOTS {
+        // (a) The targets are players next to the acting player.
+        debug_assert!(false, "a lash out without its players");
         return Flow::Unported;
     }
     let against_opponent = is_home_slot(slot) != is_home_slot(target);
     let end_turn = has_ball(&ctx.pos, target) && !against_opponent;
     // The continued action (`fallback_action`, the option off) is not held.
     if !end_turn && ctx.pos.g.options & opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION == 0 {
+        debug_assert!(false, "Animal Savagery with its option off is refused at entry (entry::class_c)");
         return Flow::Unported;
     }
     if ctx.pos.g.defender != NO_SLOT {
@@ -774,7 +781,8 @@ mod tests {
     fn the_lash_out_with_the_option_off_is_unported() {
         let mut c = ctx(&[1], PlayerAction::Move);
         with_mate(&mut c, MATE, Coord::new(6, 5));
-        assert_eq!(start(&mut c, &mut entry(&[]), &mut Fx::new()), Flow::Unported);
+        let mut e = entry(&[]);
+        crate::entry::assert_refused_at_entry(Flow::Unported, || start(&mut c, &mut e, &mut Fx::new()));
     }
 
     /// `AnimalSavageryBehaviour::lash_out` at a team-mate who holds the ball, with

@@ -123,6 +123,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[FLAGS] & (F_END_TURN | F_END_PLAYER_ACTION) != 0 {
         let (mut pos, mut entry) = (ctx.pos, *e);
         if !reset_state(&mut pos, &mut entry) {
+            // (a) `update_move_squares` never errs.
+            debug_assert!(false, "update_move_squares refused");
             return Flow::Unported;
         }
         (ctx.pos, *e) = (pos, entry);
@@ -159,6 +161,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     pos.board.set_coord(slot, dest);
     mark_skill_used(&mut pos, slot, SkillId::HitAndRun);
     if !reset_state(&mut pos, &mut entry) {
+        // (a) `update_move_squares` never errs.
+        debug_assert!(false, "update_move_squares refused");
         return Flow::Unported;
     }
     (ctx.pos, *e) = (pos, entry);

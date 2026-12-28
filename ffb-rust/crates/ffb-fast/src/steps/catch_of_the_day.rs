@@ -84,6 +84,8 @@ fn execute<D: Dice>(pos: &mut Position, e: &mut Entry, dice: &mut D) -> Flow {
     if e.p[FLAGS] & (F_END_TURN | F_END_PLAYER_ACTION) != 0 {
         let failure = Label::from_u8(e.p[FAILURE] as u8);
         if failure == Label::None {
+            // (a) The sequence pushes the step with its failure label.
+            debug_assert!(false, "a star-skill step without its failure label");
             return Flow::Unported;
         }
         mark_action_used(pos, acting);

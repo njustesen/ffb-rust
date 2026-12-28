@@ -67,6 +67,8 @@ fn use_wizard(pos: &mut Position, home_team: bool) {
 fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
     if pos.g.turn_mode_null {
+        // (a) Only the bridge's converter sets it; a fast game always has a turn mode.
+        debug_assert!(false, "a game without a turn mode");
         return Flow::Unported;
     }
     if e.p[END_INDUCEMENT] != 0 {

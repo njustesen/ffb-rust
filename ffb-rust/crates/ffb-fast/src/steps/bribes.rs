@@ -112,6 +112,10 @@ fn bribes_left(pos: &Position) -> Option<i8> {
     Some(if t.bribes > t.bribes_used { t.bribes - t.bribes_used } else { 0 })
 }
 
+/// (a) Only the bridge's converter of a running engine game sets `bribes_used` below 0; the fast
+/// core's own inducement purchase never does.
+const BRIBES_UNHELD: &str = "bribes that are not held as the one inducement";
+
 /// `ask_for_bribes`: the question while a bribe is left, else the answer is "no".
 fn ask_for_bribes(pos: &Position, s: &mut State) -> Result<(), ()> {
     s.bribes_choice = Some(false);
@@ -219,6 +223,9 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, s: &mut State, fx: &mut Fx) -> 
         if s.argue_choice == Some(true) {
             // `roll_argue`.
             if ctx.pos.g.argue_unheld {
+                // (a) Only the bridge's converter of a running engine game sets it; the fast
+                // core's own inducement purchase never does.
+                debug_assert!(false, "argue inducements that are not held");
                 return Flow::Unported;
             }
             let friends = ctx.pos.g.friends_with_ref[team];
@@ -250,18 +257,23 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, s: &mut State, fx: &mut Fx) -> 
     }
     if s.argue_choice.is_some() && s.argue_successful != Some(true) {
         if s.bribes_choice.is_none() && ask_for_bribes(&ctx.pos, s).is_err() {
+            debug_assert!(false, "{}", BRIBES_UNHELD);
             return Flow::Unported;
         }
         if s.bribes_choice == Some(true) && s.bribe_successful.is_none() {
             // `roll_bribes`: one use of the bribes, when one is left.
             match bribes_left(&ctx.pos) {
-                None => return Flow::Unported,
+                None => {
+                    debug_assert!(false, "{}", BRIBES_UNHELD);
+                    return Flow::Unported;
+                }
                 Some(left) if left > 0 => {
                     ctx.pos.turn[team].bribes_used += 1;
                     let successful = ctx.dice.d6(RollKind::Other) > 1;
                     s.bribe_successful = Some(successful);
                     let only_one = ctx.pos.g.options & opt::ONLY_ONE_BRIBE_PER_SEND_OFF != 0;
                     if !only_one && !successful && ask_for_bribes(&ctx.pos, s).is_err() {
+                        debug_assert!(false, "{}", BRIBES_UNHELD);
                         return Flow::Unported;
                     }
                 }
@@ -502,13 +514,13 @@ mod tests {
         let mut e = entry();
         let mut fx = Box::new(Fx::new());
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
-        assert_eq!(argue(&mut c, &mut e, &mut fx, true), Flow::Unported);
+        crate::entry::assert_impossible(Flow::Unported, || argue(&mut c, &mut e, &mut fx, true));
         assert_eq!(c.dice.calls, 0);
         let mut c = ctx(&[]);
         c.pos.turn[0].bribes_used = -1;
         let mut e = entry();
         start(&mut c, &mut e, &mut fx);
-        assert_eq!(argue(&mut c, &mut e, &mut fx, false), Flow::Unported);
+        crate::entry::assert_impossible(Flow::Unported, || argue(&mut c, &mut e, &mut fx, false));
         // A command that is neither answer.
         let mut c = ctx(&[]);
         let mut e = entry();

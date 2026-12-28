@@ -73,7 +73,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Unported;
     }
     let re_rolled = match reroll::answered(&mut ctx.pos, &mut ctx.dice, e.p[RR], 0, action::CHAINSAW) {
-        Answered::Unknown => return Flow::Unported,
+        Answered::Unknown => {
+            // (a) Unknown is never produced since m37 (`use_source_of` is total).
+            debug_assert!(false, "an undecided re-roll");
+            return Flow::Unported;
+        }
         Answered::Failed => None,
         Answered::ReRoll => Some(true),
         Answered::First => Some(false),

@@ -77,7 +77,11 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             match p.v {
                 0 => {}
                 1 => e.p[BLOCK_SET] = 1,
-                _ => return Recv::Unknown,
+                // (a) The fast core publishes the two sets it holds only.
+                _ => {
+                    debug_assert!(false, "a PARAMETERS_TO_CONSUME set that is not held");
+                    return Recv::Unknown;
+                }
             }
             Recv::Pass
         }
@@ -122,6 +126,6 @@ mod tests {
         }
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::TargetPlayerId, v: 3 }), Recv::Pass);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::InjuryResult, v: 3 }), Recv::Pass);
-        assert_eq!(set_param(&mut e, &Param { key: ParamKey::ParametersToConsume, v: 2 }), Recv::Unknown);
+        crate::entry::assert_impossible(Recv::Unknown, || set_param(&mut e, &Param { key: ParamKey::ParametersToConsume, v: 2 }));
     }
 }

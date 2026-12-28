@@ -233,3 +233,49 @@ src/steps/quick_bite.rs	execute	if n > 2 {	a	a capacity of the fast state: the p
 src/steps/quick_bite.rs	execute	handle_quick_bite(	b	a biter with Dirty Player, Lethal Flight or A Sneaky Pair: the injury modifiers of that attack are not ported (injury.rs handle_quick_bite)
 src/steps/baleful_hex.rs	execute	overlay.add(	a	a capacity of the fast state: the player overlay holds 8 entries (Position size may not grow)
 src/steps/kickoff.rs	apply_kickoff_result::execute	if !held {	a	a capacity of the fast state: the player overlay holds 8 entries (Position size may not grow)
+# m37 round 5 (lane T)
+src/steps/special_effect.rs	zap_player	!pos.players.raise().temps_known(slot)	b	a wizard's zap on a player whose temporaries are not known (a prayer gave him something the code does not record), or who gained a Hatred: the frog's temporaries are not worked out
+src/steps/special_effect.rs	zap_player	with_zapped(	b	a zap on a frog zapped already, or more zapped players at once than players::ZAP_HELD: the unzap at the drive end is not held for him
+src/steps/special_effect.rs	zap_player	temp::apply(	b	a zap on a player whose temporaries the frog cannot take (temp::apply: a trained skill or a skill he gains twice)
+src/steps/raiding_party.rs	execute	!prepare_client_data(	a	a capacity of the fast state: more Raiding Party squares than MoveSquares::CAP
+src/steps/animal_savagery.rs	lash_out	handle_savagery(	b	a lash out by a player with an unused injury modification valid for a block (Old Pro, Savage Mauling): the alternate injury context is not ported (injury.rs)
+src/steps/end_game.rs	mvp::execute	g.mvp_nominations <= 0	b	a game whose mvpNominations option is 0 or less (the default sets it): the engine picks the MVP without the nomination dialog; not ported
+src/steps/end_game.rs	mvp::execute	eligible(&ctx.pos, home) > 1	b	an MVP nomination for a team with one eligible player or none: the engine step waits without a prompt that a command can answer; not played
+src/steps/select_blitz_target.rs	start	{ return Flow::Unported;	b	a blitz target picked with Shot to Nothing, Excuse Me Are You a Zoat or a Frenzied Rush / Slashing Nails grant the table does not track: the skill enhancement is not held
+src/steps/referee.rs	set_param	!matches!(injury.kind, kind::FOUL	b	a defender's injury result of another kind delivered to the Referee step: the step holds the result of a foul only
+src/steps/foul.rs	start	handle_foul_modified(	b	a foul by A Sneaky Pair with an injury modification, or one whose Pro / stalling roll cannot be told apart (injury.rs handle_foul_modified); the bb2016 foul_unheld and a same-team foul are not reached
+src/steps/foul_chainsaw.rs	start	handle_chainsaw(	b	a chainsaw kickback on a fouler with an injury modification of his own (injury.rs handle_chainsaw): the alternate injury context is not ported
+src/steps/wisdom_of_the_white_dwarf.rs	start	WISDOM_SKILLS.iter().position(	d	a skill choice the legal list does not offer (choice_skills lists the gain-able skills only)
+src/steps/wisdom_of_the_white_dwarf.rs	start	pos.acting.wisdom_target != NO_SLOT	b	a second Wisdom of the White Dwarf grant in one activation while the first is held
+src/steps/wisdom_of_the_white_dwarf.rs	start	!players.grant_wisdom(	a	a capacity of the players' table: a Wisdom grant it cannot hold
+src/steps/special_effect.rs	zap_player	{ return Flow::Unported;	b	a zap on a player whose temporaries are not known, or who gained Hatred
+src/steps/trickster.rs	used	None => return Flow::Unported,	b	a Trickster move while the acting player has no square (eligible): not ported
+src/steps/buy_inducements.rs	start	!set_gold(	a	a capacity of the fast state: available gold that is no whole thousand or beyond i16 thousands
+src/steps/buy_inducements.rs	start	!swap_team(	a	a capacity of the fast state: available gold that is no whole thousand or beyond i16 thousands
+src/steps/end_turn.rs	finish	star && ending_home.is_none()	b	a drive end with Star of the Show whose secret-weapon question was answered: the team whose turn ended is not kept past the first pass
+src/steps/first_move_furious_outburst.rs	execute	!insert_squares(	a	a capacity of the fast state: more Furious Outburst squares than MoveSquares::CAP
+src/steps/second_move_furious_outburst.rs	execute	!insert_derived(	a	a capacity of the fast state: more Furious Outburst squares than MoveSquares::CAP
+src/steps/then_i_started_blastin.rs	blastin::handle	Answered::First | Answered::Unknown	d	a re-roll answer while no re-roll is pending: the legal list offers none then
+src/steps/then_i_started_blastin.rs	blastin::handle	_ => Flow::Unported,	d	a command the legal list does not offer at the blast
+src/steps/treacherous.rs	execute	can_try(	b	Treacherous after a skill used this activation with no move: whether that skill is a negative trait (hasActedIgnoringNegativeTraits) is not held
+src/steps/treacherous.rs	execute	handle_treacherous_stab(	b	a Treacherous stab on a team-mate with blocksLikeChainsaw, or by a stabber with grantsSppFromSpecialActionsCas (injury.rs handle_treacherous_stab)
+src/steps/pro.rs	start	pos.acting.slot == NO_SLOT	b	a failed Pro roll with no acting player: the team re-roll offer has no acting team to read; not ported
+src/steps/chomp.rs	start	chomp_fits(	a	a capacity of the fast state: a chomp the board's chomp set cannot hold
+src/steps/end_feeding.rs	start	remove_tracked_effects(	b	a tracked skill enhancement (a Frenzied Rush / Slashing Nails grant) whose player was in a table a raise led to: the table does not know him without the grant
+src/steps/remove_target_selection_state.rs	start	remove_tracked_effects(	b	a tracked skill enhancement (a Frenzied Rush / Slashing Nails grant) whose player was in a table a raise led to: the table does not know him without the grant
+src/init_selecting.rs	deselect	!pos.players.ungrant()	b	a deselect of a player with a tracked grant in a table a raise led to: the table does not know him without the grant
+src/steps/end_furious_outburst.rs	start	pos.target.is_none()	b	the end of a Furious Outburst without a target selection state: not ported
+src/steps/init_feeding.rs	run	None => return Flow::Unported,	b	a Blood Lust feed while the acting player, with tackle zones, has no square: not ported
+src/steps/init_passing.rs	execute_step	) { return Flow::Unported;	b	a pass step whose thrower's action is no pass, hand-off, bomb, dump-off or Hail Mary: not ported
+src/steps/prayers.rs	start	e.p[UNHELD] != 0	a	a capacity of the fast state: a team value that is no whole thousand or beyond i16 thousands, or a prayer count beyond i16
+src/steps/riotous_rookies.rs	start	_ => return Flow::Unported,	a	a capacity of the players' table: Riotous Rookies whose rookie table the start could not hold (rookies_held)
+src/steps/riotous_rookies.rs	start	Flow::Unported	a	a capacity of the players' table: more rookies than the team's slots or a table that cannot be remade
+src/steps/select_blitz_target_end.rs	start	e.p[BLOODLUST_ACTION] != 0	b	a selected blitz target while Blood Lust changed the action: not ported
+src/steps/spectators.rs	start	fan_home > i8::MAX	a	a capacity of the fast state: fan factors beyond i8
+src/machine.rs	publish_walk	if let Recv::Unknown = Self::deliver::<R>(ctx, top, p)	a	no refusal of its own: it hands on the Recv::Unknown of a step's set_param, and each of those is a site classified where it is
+src/init_selecting.rs	execute_step	if !at.is_on_pitch() { return Flow::Unported;	d	a pass, hand-off or bomb at a receiver without a square: the legal list offers receivers on the pitch only
+src/init_selecting.rs	execute_step	dispatch_word(PlayerAction::ThrowTeamMate) { return Flow::Unported;	b	a throw dispatch of an action that is no pass, hand-off, bomb, Hail Mary or team-mate throw / kick: not ported
+src/init_selecting.rs	execute_step	if target == NO_PLAYER { return Flow::Unported;	b	a foul dispatched without the player to foul (the engine waits at InitFouling for a command that is not mapped)
+src/init_selecting.rs	execute_step	dispatch_word(PlayerAction::Move) { return Flow::Unported;	b	a dispatch of an action the step does not hand on: not ported
+src/steps/end_turn.rs	rest	refresh_players_for_turn_start(	b	a player whose table (not the overlay) holds hasToMissTurn at the turn start: the removal of that enhancement is not held
+src/steps/special_effect.rs	zap_player	pos.players.remade(	b	a zap while the players' table holds a grant or a raised player (Players::remade makes no table then)

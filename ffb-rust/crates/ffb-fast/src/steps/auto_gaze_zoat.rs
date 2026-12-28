@@ -106,7 +106,11 @@ fn execute(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     let skill = match only_skill_with(pos, acting, prop::CAN_GAZE_AUTOMATICALLY_THREE_SQUARES_AWAY) {
         Some(Some(s)) => s,
         Some(None) => return Flow::Next,
-        None => return Flow::Unported,
+        None => {
+            // (a) `only_skill_with` is always `Some` since m37.
+            debug_assert!(false, "only_skill_with undecided");
+            return Flow::Unported;
+        }
     };
     if pos.used[acting as usize].has(skill) {
         return Flow::Next;
@@ -197,7 +201,11 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
                 e.p[OLD] = w;
                 e.phase |= PH_OLD;
             }
-            None => return Recv::Unknown,
+            None => {
+                // (a) The fast core publishes held states only.
+                debug_assert!(false, "an OLD_PLAYER_STATE that has no word");
+                return Recv::Unknown;
+            }
         },
         _ => {}
     }

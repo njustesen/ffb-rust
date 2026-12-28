@@ -63,6 +63,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let slot = ctx.pos.acting.slot;
     if slot == NO_SLOT {
+        // (a) The action GAZE is the acting player's.
+        debug_assert!(false, "a gaze without an acting player");
         return Flow::Unported;
     }
     let gaze = match reroll::answered(&mut ctx.pos, &mut ctx.dice, e.p[RR], 0, action::HYPNOTIC_GAZE) {

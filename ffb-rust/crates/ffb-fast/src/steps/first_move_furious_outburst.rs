@@ -89,7 +89,11 @@ fn execute(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[COORD] == 0 {
         if t != NO_SLOT {
             pos.g.defender = t;
-            let Some(state) = pos.board.state(t) else { return Flow::Unported };
+            let Some(state) = pos.board.state(t) else {
+                // (a) The selected target is a fielded player: he has a state.
+                debug_assert!(false, "a selected target without a state");
+                return Flow::Unported;
+            };
             pos.board.set_state(t, state.change_selected_stab_target(true));
             let mut squares = [Coord::NONE; 8];
             if let Some(n) = eligible(pos, &mut squares) {
@@ -111,7 +115,11 @@ fn execute(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     teleport(pos, to, ball);
     if t != NO_SLOT {
-        let Some(state) = pos.board.state(t) else { return Flow::Unported };
+        let Some(state) = pos.board.state(t) else {
+            // (a) The selected target is a fielded player: he has a state.
+            debug_assert!(false, "a selected target without a state");
+            return Flow::Unported;
+        };
         pos.board.set_state(t, state.change_selected_stab_target(true).change_selected_blitz_target(false));
     }
     pos.commit_target();

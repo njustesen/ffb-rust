@@ -39,6 +39,13 @@ pub fn class_c(pos: &Position) -> Option<&'static str> {
     if pos.g.end_unheld {
         return Some("a conceded or admin-mode game");
     }
+    // (m37 round 5) The option is on by default (`game_option_factory`); off, an Animal Savagery
+    // lash out that does not end the turn continues the action (`fallback_action`), not held.
+    if pos.g.options & crate::state::opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION == 0
+        && (0..SLOTS).any(|s| pos.players[s].has_skill(SkillId::AnimalSavagery))
+    {
+        return Some("Animal Savagery with the option animalSavageryLashOutEndsActivation off");
+    }
     if pos.g.chainsaw_turnover == crate::state::chainsaw_turnover::OTHER {
         return Some("a CHAINSAW_TURNOVER option value the steps do not name");
     }
@@ -71,6 +78,13 @@ fn player_gate(p: &PlayerData) -> Option<&'static str> {
     }
     if p.has_skill(SkillId::TwoForOne) || p.has_prop(prop::REDUCES_LONER_ROLL_IF_PARTNER_IS_HURT) {
         return Some("Two for One");
+    }
+    // (m37 round 5) A Ball and Chain player who can be thrown: his drop in the mode
+    // THROWN_PLAYER (`handle_ball_and_chain`) has the fumbled kick's kind code.
+    if p.has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL)
+        && (p.has_prop(prop::CAN_BE_THROWN) || p.has_prop(prop::CAN_BE_THROWN_IF_STRENGTH_IS3OR_LESS))
+    {
+        return Some("Ball and Chain on a player who can be thrown");
     }
     if p.has_skill(SkillId::GhostlyFlames) {
         return Some("Ghostly Flames");
@@ -116,6 +130,7 @@ pub fn strip_unfielded(pos: &mut Position) {
     if pos.g.chainsaw_turnover == crate::state::chainsaw_turnover::OTHER {
         pos.g.chainsaw_turnover = crate::state::chainsaw_turnover::KICKBACK;
     }
+    pos.g.options |= crate::state::opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION;
     let mut s = 0;
     while s < SLOTS {
         if player_gate(&pos.players[s]).is_some() {

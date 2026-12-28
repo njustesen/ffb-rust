@@ -47,6 +47,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let fouler = ctx.pos.acting.slot;
     if fouler == NO_SLOT {
+        // (a) The Foul sequence runs for the acting player only.
+        debug_assert!(false, "a foul without a fouler");
         return Flow::Unported;
     }
     let Some((injury, doubles, alternate)) = handle_foul_modified(ctx, fouler, defender, e.p[USING_CHAINSAW] != 0) else {
@@ -56,6 +58,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // The referee's doubles go with the result StepHandleDropPlayerContext plays.
         Some((alt, alt_doubles)) => {
             if ctx.pos.g.modified[0] != 0 {
+                // (a) StepHandleDropPlayerContext of the foul before took its alternate.
+                debug_assert!(false, "a foul alternate still pending");
                 return Flow::Unported;
             }
             ctx.pos.g.modified[0] = pack_foul_alternate(alt, alt_doubles, doubles);

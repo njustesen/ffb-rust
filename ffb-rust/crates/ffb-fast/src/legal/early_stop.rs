@@ -14,6 +14,7 @@ pub const fn early_stop(step: StepId) -> bool {
     matches!(
         step,
         StepId::AlwaysHungry
+        | StepId::AssignTouchdowns
         | StepId::Bombardier
         | StepId::BoneHead
         | StepId::CoinChoice
@@ -26,6 +27,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::GotoLabel
         | StepId::Horns
         | StepId::InitActivation
+        | StepId::InitEndGame
         | StepId::InitFuriousOutburst
         | StepId::InitInducement
         | StepId::InitLookIntoMyEyes
@@ -47,6 +49,8 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::ResetToMove
         | StepId::RightStuff
         | StepId::SetDefender
+        | StepId::StallingPlayer
+        | StepId::ThrowARock
         | StepId::ThrowTeamMate
         | StepId::Touchback
         | StepId::UnchannelledFury
