@@ -59,6 +59,23 @@ impl Slots {
                 }
             }
         }
+        // (m37 r14) `SlotMap::of`: and the hire candidates' (the roster's positions with a hire
+        // kind), so a star whose custom keyword no player carries is hireable.
+        for t in [home, away] {
+            if let Some(r) = t.roster_row() {
+                for k in r.first..r.first + r.positions {
+                    let row = team::position(k);
+                    if row.hire_kind == 0 {
+                        continue;
+                    }
+                    for kw in row.hire.keywords {
+                        if let Kw::Custom(c) = kw {
+                            customs.push(c.to_string());
+                        }
+                    }
+                }
+            }
+        }
         customs.sort();
         customs.dedup();
         let raise = [home, away].map(|t| match t.roster_row() {

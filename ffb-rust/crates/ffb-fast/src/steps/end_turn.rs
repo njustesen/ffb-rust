@@ -1299,22 +1299,6 @@ fn unzap_is_held_in(players: &crate::players::Players, zapped: [u32; 2]) -> bool
     // after his second unzap); an entry may belong to a player who is no longer zapped (his own
     // player back after the first of two entries).
     let entries = players.raise().zap_bits();
-    // (m37 r13) A drive end that puts a frog back for good (a frog zapped again, his second
-    // entry's original the frog, entered from an engine game with both entries) is not played
-    // while the conversion reads a frog without an entry in a player's jump order
-    // (`special_effect::REFUSE_FROG_ZAPPED_AGAIN`).
-    if super::special_effect::REFUSE_FROG_ZAPPED_AGAIN {
-        let r = players.raise();
-        let mut seen = [false; SLOTS];
-        for (i, &s) in r.zap_slot.iter().enumerate() {
-            if (s as usize) < SLOTS && !seen[s as usize] {
-                seen[s as usize] = true;
-                if is_frog(&r.zap_orig[i]) {
-                    return false;
-                }
-            }
-        }
-    }
     for t in 0..2 {
         let mut b = zapped[t] & !entries[t];
         while b != 0 {
@@ -2272,12 +2256,13 @@ mod tests {
         }
     }
 
-    /// (m37 r13) A frog zapped again, entered with both entries: the first drive end gives his
-    /// own player back (held), the second would put the frog back for good, refused while
-    /// `special_effect::REFUSE_FROG_ZAPPED_AGAIN`.
+    /// (m37 r13, r14) A frog zapped again, entered with both entries: the first drive end gives
+    /// his own player back, the second puts the frog back for good, zapped, with the frog's jump
+    /// order (`Raise::zap_jump`).
     #[test]
-    fn a_drive_end_that_makes_a_frog_for_good_is_refused() {
-        use crate::steps::special_effect::{zapped, REFUSE_FROG_ZAPPED_AGAIN};
+    fn a_drive_end_that_makes_a_frog_for_good_is_held() {
+        use crate::players::jump;
+        use crate::steps::special_effect::zapped;
         let frog = 3usize;
         let mut c = ctx();
         touchdown(&mut c);
@@ -2296,7 +2281,12 @@ mod tests {
         unzap_players(&mut c.pos);
         assert_eq!((c.pos.players[frog], c.pos.g.zapped), (orig, [0; 2]));
         assert_eq!(c.pos.players.raise().zap_slot[0], frog as Slot);
-        assert_eq!(unzap_is_held(&c.pos), !REFUSE_FROG_ZAPPED_AGAIN);
+        assert_eq!(c.pos.players.raise().jump[frog], 0);
+        assert!(unzap_is_held(&c.pos));
+        unzap_players(&mut c.pos);
+        assert_eq!((c.pos.players[frog], c.pos.g.zapped), (toad, [1 << frog, 0]));
+        assert_eq!(c.pos.players.raise().jump[frog], jump::FROG);
+        assert_eq!(c.pos.players.skill_before(frog as Slot, SkillId::VeryLongLegs, SkillId::Leap), Some(true));
     }
 
     /// What a frog gains while zapped (item 1 of the start lane's fifth hand-back): the engine's

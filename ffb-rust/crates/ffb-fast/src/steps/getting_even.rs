@@ -28,7 +28,7 @@
 
 use crate::board::{is_home_slot, Slot, SLOTS, TEAM_SLOTS};
 use crate::dice::{Dice, RollKind};
-use crate::enums::{ParamKey, SkillId, StepId};
+use crate::enums::{ParamKey, StepId};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
 use crate::reroll::{self, action, has_unused_skill_with, source, team_offer_any, Offer};
@@ -95,15 +95,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     }
     let roll = ctx.dice.d6(RollKind::Other);
     if roll >= MINIMUM_ROLL {
-        // (m37 round 10) A hatred gained next to a temporary Hatred (Intensive Training's, or
-        // one whose temporaries are not known): `remove_enhancements` would take one temporary
-        // Hatred away for the gained one and the position does not tell which (the conversion
-        // refuses it too).
-        let r = pos.players.raise();
-        let trained = !r.temps_known(slot) || crate::players::temp::trained(r.temps[slot as usize]) == Some(SkillId::Hatred);
-        if trained && pos.players[slot as usize].has_skill(SkillId::Hatred) {
-            return Flow::Unported;
-        }
+        // (m37 r14) A hatred gained next to a temporary Hatred (Intensive Training's) is held:
+        // the overlay holds the gained one apart, and the conversion strips the enhancement by
+        // its source (`convert::split_overlay`), so the table keeps the other.
         if !pos.g.overlay.add(slot, ov::HATRED, kw as u8) {
             return Flow::Unported;
         }

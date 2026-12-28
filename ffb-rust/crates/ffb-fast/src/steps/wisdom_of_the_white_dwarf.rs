@@ -155,13 +155,6 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         debug_assert!(false, "a second Wisdom grant in one activation");
         return Flow::Unported;
     }
-    // (m37 r13) A grant to a frog is not played until the conversion holds a frog with a Wisdom
-    // grant (as `special_effect::zap_player` for the zap of the grant's holder).
-    let ts = target as usize;
-    let frog = pos.g.zapped[ts / crate::board::TEAM_SLOTS] >> (ts % crate::board::TEAM_SLOTS) & 1 != 0 || pos.players.raise().zap_slot.contains(&target);
-    if super::special_effect::REFUSE_WISDOM_FROG && frog {
-        return Flow::Unported;
-    }
     let mut players = pos.players;
     if !players.grant_wisdom(target, k) {
         return Flow::Unported;

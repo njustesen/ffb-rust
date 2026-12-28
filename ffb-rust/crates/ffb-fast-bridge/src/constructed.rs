@@ -61,6 +61,10 @@
 //!     (ROOT_B); goal the second target's push about the player now on his square.
 //!   The searched scenes decline Grab (its pushes leave the wall) and pick the pushes that keep
 //!   the chain.
+//! - (m37 lane T r14) `bncrush`: the fall from a rush (a Ball and Chain player's failed rush
+//!   into a block, `StepDropFallingPlayers`' `fell_from_rush`); the harness has him move on (a
+//!   square next to him) once per square where the agent would stop. `trapdoors`: a push onto a
+//!   trap door while a player stands on the other one. See [`bnc_rush`] and [`trap_doors`].
 //!
 //! Interface (for a new scene): a [`Scene`] is a function of the engine's game at the home
 //! team's activation prompt that changes the game and returns the activation the home coach then
@@ -95,6 +99,10 @@ pub mod scene {
     pub const EVEN2: u32 = 64;
     pub const GUFFLE: u32 = 128;
     pub const ROOT: u32 = 256;
+    /// (m37 lane T r14) `bncrush` (not on the sideline: its pushes are the agents').
+    pub const BNC_RUSH: u32 = 1 << 16;
+    /// (m37 lane T r14) `trapdoors` (not on the sideline).
+    pub const TRAP_DOORS: u32 = 1 << 17;
 }
 
 /// The scenes of a job (0: none). Panics on a name it does not know or on another version.
@@ -119,6 +127,8 @@ pub fn scenes(spec: &GameSpec) -> u32 {
                 "even2" => scene::EVEN2,
                 "guffle" => scene::GUFFLE,
                 "root" => scene::ROOT,
+                "bncrush" => scene::BNC_RUSH,
+                "trapdoors" => scene::TRAP_DOORS,
                 other => panic!("{KEY}: unknown scene {other:?}"),
             };
         }
@@ -141,6 +151,12 @@ fn scene_list(f: u32) -> Vec<Scene> {
     }
     if f & scene::CROWD_REGEN != 0 {
         v.push(crowd_regen);
+    }
+    if f & scene::BNC_RUSH != 0 {
+        v.push(bnc_rush);
+    }
+    if f & scene::TRAP_DOORS != 0 {
+        v.push(trap_doors);
     }
     v
 }
@@ -226,14 +242,35 @@ pub fn diff_game_scene(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mu
 /// game and for its replays (`search`).
 fn make_tweak<'a>(f: u32, flags: u32, planned: &'a RefCell<Option<EngineAction>>) -> impl Fn(&GameState, usize, EngineAction) -> EngineAction + 'a {
     let straight = flags & scene::CHAIN != 0;
-    let sideline = flags & !scene::CHAIN != 0;
+    let sideline = flags & !(scene::CHAIN | scene::BNC_RUSH | scene::TRAP_DOORS) != 0;
     let searched = !goal_list(flags).is_empty();
     let root = flags & scene::ROOT != 0;
     let guffle = flags & scene::GUFFLE != 0;
+    let rush = flags & scene::BNC_RUSH != 0;
+    let moved_on: RefCell<Option<(String, i32, i32)>> = RefCell::new(None);
     move |g: &GameState, _: usize, a: EngineAction| {
         if matches!(g.current_prompt(), Some(AgentPrompt::ActivatePlayer { .. })) {
             if let Some(p) = planned.borrow_mut().take() {
                 return p;
+            }
+        }
+        // (m37 lane T r14) `bncrush`: a Ball and Chain player asked for his move moves on (a
+        // square next to him the prompt offers) where the agent would stop, so his rushes come.
+        if rush {
+            if let Some(AgentPrompt::Move { player_id, squares }) = g.current_prompt() {
+                let bnc = g.game.player(player_id).is_some_and(|p| p.has_skill(SkillId::BallAndChain));
+                // Once per square moved (the engine may keep asking without taking a move: the
+                // agent's answer then stands).
+                let key = (player_id.clone(), g.game.acting_player.current_move, g.game.turn_data_home.turn_nr);
+                let fresh = moved_on.borrow().as_ref() != Some(&key);
+                if bnc && fresh && !matches!(a, EngineAction::Move { .. }) {
+                    *moved_on.borrow_mut() = Some(key);
+                    if let Some(at) = g.game.field_model.player_coordinate(player_id) {
+                        if let Some(c) = squares.iter().find(|c| (c.x - at.x).abs() <= 1 && (c.y - at.y).abs() <= 1 && **c != at) {
+                            return EngineAction::Move { path: vec![*c] };
+                        }
+                    }
+                }
             }
         }
         // (v3) `guffle`: the home setup fields the Plague Ridden player (the setups field eleven
@@ -822,6 +859,96 @@ fn crowd_by(gs: &mut GameState, regen: bool, plague: bool, wall: bool, stunty: b
         return Some(EngineAction::ActivatePlayer { player_id: attacker, player_action: PlayerActionChoice::Block, block_defender_id: Some(target) });
     }
     Some(EngineAction::ActivatePlayer { player_id: attacker, player_action: PlayerActionChoice::MultipleBlock, block_defender_id: None })
+}
+
+/// `bncrush` (m37 lane T r14): a home Ball and Chain player offered a move gets MA 1 and stands
+/// at (12, 7); the opposing players fill the squares a knight's move from him ((±2, ±1),
+/// (±1, ±2)), then his four orthogonal neighbours. His first random square is a block (an
+/// orthogonal neighbour) or a free diagonal square, from which half of the next ones, rushes
+/// past MA 1, move into an opponent: a block after a rush, whose failed rush (`StepGoForIt` with
+/// BALL_AND_CHAIN_GFI in the block sequence) is the fall from a rush (`StepDropFallingPlayers`'
+/// `fell_from_rush`). He declares MOVE. (A prone Ball and Chain player leaves the engine without
+/// a prompt: not a scene.)
+fn bnc_rush(gs: &mut GameState) -> Option<EngineAction> {
+    let mover = offered(gs, PlayerAction::Move).into_iter().find(|id| gs.game.player(id).is_some_and(|p| p.has_skill(SkillId::BallAndChain)))?;
+    let g = &mut gs.game;
+    let (home, away) = on_pitch(g);
+    if away.len() < 6 {
+        return None;
+    }
+    let sq = |x, y| FieldCoordinate::new(x, y);
+    let (cx, cy) = (12, 7);
+    let mut spots = Vec::new();
+    for (dx, dy) in [(2, 1), (2, -1), (-2, 1), (-2, -1), (1, 2), (1, -2), (-1, 2), (-1, -2), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+        spots.push(sq(cx + dx, cy + dy));
+    }
+    let mut at = vec![(mover.clone(), sq(cx, cy))];
+    for (id, c) in away.iter().zip(spots.iter()) {
+        at.push((id.clone(), *c));
+    }
+    let others: Vec<String> = home.iter().filter(|id| **id != mover).chain(away.iter().skip(spots.len())).cloned().collect();
+    let mut used: Vec<FieldCoordinate> = spots.clone();
+    for dx in -3..=3 {
+        for dy in -3..=3 {
+            used.push(sq(cx + dx, cy + dy));
+        }
+    }
+    let rest = apart(others.len(), &used);
+    if rest.len() != others.len() {
+        return None;
+    }
+    for (id, c) in others.iter().zip(rest.iter()) {
+        at.push((id.clone(), *c));
+    }
+    place(g, &at, sq(3, 7));
+    if let Some(p) = g.player_mut(&mover) {
+        p.movement = 1;
+    }
+    Some(EngineAction::ActivatePlayer { player_id: mover, player_action: PlayerActionChoice::Move, block_defender_id: None })
+}
+
+/// `trapdoors` (m37 lane T r14): the two trap doors of Treacherous Trapdoor ((6, 1) and
+/// (19, 13)) are on the field; the home player offered a block stands at (19, 11), the opposing
+/// player he blocks at (19, 12), two more opposing players at (18, 13) and (20, 13), so a push
+/// goes onto the trap door at (19, 13) (`StepTrapDoor` with an entering player), and a home
+/// player stands on the other trap door at (6, 1) (on a trap door, not entering). He declares
+/// the block.
+fn trap_doors(gs: &mut GameState) -> Option<EngineAction> {
+    let attacker = offered(gs, PlayerAction::Block).into_iter().next()?;
+    let g = &mut gs.game;
+    let (home, away) = on_pitch(g);
+    let others_home: Vec<String> = home.iter().filter(|id| **id != attacker).cloned().collect();
+    if away.len() < 3 || others_home.is_empty() {
+        return None;
+    }
+    let sq = |x, y| FieldCoordinate::new(x, y);
+    let mut at = vec![
+        (attacker.clone(), sq(19, 11)),
+        (away[0].clone(), sq(19, 12)),
+        (away[1].clone(), sq(18, 13)),
+        (away[2].clone(), sq(20, 13)),
+        (others_home[0].clone(), sq(6, 1)),
+    ];
+    let others: Vec<String> = others_home.iter().skip(1).chain(away.iter().skip(3)).cloned().collect();
+    let mut used = vec![sq(19, 11), sq(19, 12), sq(18, 13), sq(20, 13), sq(6, 1), sq(19, 13)];
+    for dx in -2..=2 {
+        for dy in -2..=2 {
+            used.push(sq(19 + dx, 12 + dy));
+            used.push(sq(6 + dx, 1 + dy));
+        }
+    }
+    let rest = apart(others.len(), &used);
+    if rest.len() != others.len() {
+        return None;
+    }
+    for (id, c) in others.iter().zip(rest.iter()) {
+        at.push((id.clone(), *c));
+    }
+    place(g, &at, sq(12, 7));
+    g.field_model.add_trap_door(sq(6, 1));
+    g.field_model.add_trap_door(sq(19, 13));
+    let defender = away[0].clone();
+    Some(EngineAction::ActivatePlayer { player_id: attacker, player_action: PlayerActionChoice::Block, block_defender_id: Some(defender) })
 }
 
 fn crowd(gs: &mut GameState) -> Option<EngineAction> {
