@@ -43,7 +43,11 @@ fn run(home: &str, away: &str, seed: u64, every: usize) -> u64 {
         if let Ok(pos) = position_of(g.game(), &map) {
             compared += check(g.game(), &pos, &map, &format!("{home} seed {seed} decision {d}"));
             if d % every == 0 {
-                let ids: Vec<String> = g.game().field_model.player_states.keys().cloned().collect();
+                // (m37 r13) Sorted: the map's own order changes from run to run (a HashMap), and
+            // with it what each player is given below, so the met counts did (18 and 34 Two
+            // Heads / Titchy dodgers in two runs of one build).
+            let mut ids: Vec<String> = g.game().field_model.player_states.keys().cloned().collect();
+            ids.sort();
                 for (n, id) in ids.iter().enumerate() {
                     let mut game = g.game().clone();
                     util_server_steps::change_acting_player(&mut game, id, PlayerAction::Move, false);
@@ -111,7 +115,11 @@ fn run_squares(home: &str, away: &str, seed: u64, every: usize, met: &mut Met) {
     while !g.is_finished() && g.current_prompt().is_some() {
         if d % every == 0 {
             let map = SlotMap::of(g.game()).unwrap();
-            let ids: Vec<String> = g.game().field_model.player_states.keys().cloned().collect();
+            // (m37 r13) Sorted: the map's own order changes from run to run (a HashMap), and
+            // with it what each player is given below, so the met counts did (18 and 34 Two
+            // Heads / Titchy dodgers in two runs of one build).
+            let mut ids: Vec<String> = g.game().field_model.player_states.keys().cloned().collect();
+            ids.sort();
             for (n, id) in ids.iter().enumerate() {
                 let k = n + d;
                 let mut game = g.game().clone();
@@ -127,7 +135,9 @@ fn run_squares(home: &str, away: &str, seed: u64, every: usize, met: &mut Met) {
                     if acting {
                         // k % 4 == 2 declares a Block, which has no move squares.
                         grant(k % 4 == 0, E::BreakTackle);
-                        grant(k % 8 == 1, E::TwoHeads);
+                        // (m37 r13) Every fourth (was every eighth: 18 such dodgers in the
+                        // sorted order, under the test's 20).
+                        grant(k % 4 == 1, E::TwoHeads);
                         grant(k % 10 == 3, E::BallAndChain);
                         grant(k % 3 == 0, E::Drunkard);
                     } else {

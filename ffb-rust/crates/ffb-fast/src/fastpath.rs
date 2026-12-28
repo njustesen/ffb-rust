@@ -76,6 +76,12 @@ struct Waits {
     /// The block roll of a declared BLOCK and of the block of a blitz ([`Prompt`]).
     block: Prompt,
     blitz: Prompt,
+    /// (m37 r13) The InitBlocking of a BLOCK declared without its defender, waiting for the
+    /// block command (the Block sequence without SET_DEFENDER under it), and the block roll that
+    /// command reaches ([`plain_declared_block`]).
+    init_block_cur: Entry,
+    init_block_rest: Stack,
+    declared: Prompt,
     /// The re-roll prompt of a failed dodge ([`DodgePrompt`]), for a square given to
     /// InitMoving and for one given to InitSelecting (the step publishes its parameters only
     /// when it takes the command itself, and EndMoving keeps which ones arrived).
@@ -171,8 +177,40 @@ fn deliveries(stack: &Stack, key: ParamKey, canonical: i32, out: &mut [u8; DELIV
 /// attacker next to a standing defender, nothing else on the pitch): for the declared BLOCK
 /// (`act::ACTIVATE_BLOCK`), or for the block of a blitz (`act::BLOCK` on the second pass).
 fn canonical_block(select_cur: Entry, select_rest: &Stack, blitz: bool) -> Prompt {
-    const ATTACKER: Slot = 0;
-    const DEFENDER: Slot = TEAM_SLOTS as Slot;
+    let (pos, a) = canonical_block_position(blitz);
+    let m: Machine<Action> = Machine::at_decision(*select_rest, select_cur);
+    canonical_prompt(m, pos, a)
+}
+
+const CANONICAL_ATTACKER: Slot = 0;
+const CANONICAL_DEFENDER: Slot = TEAM_SLOTS as Slot;
+
+/// (m37 r13) The InitBlocking a BLOCK declared without its defender waits at (the canonical
+/// pair's ACTIVATE of BLOCK from the Select wait), and the block roll the block command reaches
+/// from there. `None` when the declaration does not wait at InitBlocking.
+fn canonical_declared_block(select_cur: Entry, select_rest: &Stack) -> Option<(Entry, Stack, Prompt)> {
+    let (mut pos, _) = canonical_block_position(false);
+    let mut m: Machine<Action> = Machine::at_decision(*select_rest, select_cur);
+    let mut fx = Fx::new();
+    let declare = Action::new(act::ACTIVATE_BLOCK, CANONICAL_ATTACKER as i16, crate::steps::NO_PLAYER);
+    let mut ctx = Ctx { pos, dice: SeededDice::new(0), path: Path::EMPTY };
+    let halt = m.apply_generic::<crate::rules::Bb25<SeededDice>>(&mut ctx, declare, &mut fx);
+    let cur = *m.current()?;
+    if halt != Halt::Decision || !m.is_waiting() || m.forwarded().is_some() || cur.step != StepId::InitBlocking || ctx.dice.main_calls() != 0 {
+        return None;
+    }
+    let mut rest = m.stack;
+    rest.set_mark(0);
+    pos = ctx.pos;
+    let prompt = canonical_prompt(Machine::at_decision(rest, cur), pos, Action::new(act::BLOCK, CANONICAL_DEFENDER as i16, 0));
+    Some((cur, rest, prompt))
+}
+
+/// The canonical pair (a standing attacker next to a standing defender, nothing else on the
+/// pitch) and the command: the declared BLOCK with its defender, or the block of a blitz.
+fn canonical_block_position(blitz: bool) -> (Position, Action) {
+    const ATTACKER: Slot = CANONICAL_ATTACKER;
+    const DEFENDER: Slot = CANONICAL_DEFENDER;
     let mut pos = Position::blank();
     pos.g.home_playing = true;
     let old = PState(STANDING | BIT_ACTIVE);
@@ -198,7 +236,15 @@ fn canonical_block(select_cur: Entry, select_rest: &Stack, blitz: bool) -> Promp
         pos.board.set_state(ATTACKER, old);
         Action::new(act::ACTIVATE_BLOCK, ATTACKER as i16, DEFENDER as i16)
     };
-    let mut m: Machine<Action> = Machine::at_decision(*select_rest, select_cur);
+    (pos, a)
+}
+
+/// The block roll the machine `m` reaches with the command `a` on the canonical pair's
+/// position `pos`, with the entries the defender's state and square are delivered to.
+fn canonical_prompt(mut m: Machine<Action>, pos: Position, a: Action) -> Prompt {
+    let old = PState(STANDING | BIT_ACTIVE);
+    let square = Coord::new(6, 5);
+    debug_assert!(pos.board.coord(CANONICAL_DEFENDER) == square && pos.board.state(CANONICAL_DEFENDER) == Some(old));
     let mut ctx = Ctx { pos, dice: SeededDice::new(0), path: Path::EMPTY };
     let mut fx = Fx::new();
     let halt = m.apply_generic::<crate::rules::Bb25<SeededDice>>(&mut ctx, a, &mut fx);
@@ -440,6 +486,11 @@ fn waits() -> &'static Waits {
         let turn_start_is_select = turn_cur == select_cur && turn_rest.entries() == select_rest.entries();
         let block = canonical_block(select_cur, &select_rest, false);
         let blitz = canonical_block(select_cur, &select_rest, true);
+        let (init_block_cur, init_block_rest, declared) = canonical_declared_block(select_cur, &select_rest).unwrap_or((
+            Entry::new(StepId::NoOp),
+            Stack::new(),
+            canonical_prompt(Machine::new(), canonical_block_position(false).0, Action::new(act::END_TURN, 0, 0)),
+        ));
         let dodge = [canonical_dodge(move_cur, &move_rest, false), canonical_dodge(select_cur, &select_rest, true)];
         select_rest.set_mark(MARK_SELECT);
         move_rest.set_mark(MARK_MOVE);
@@ -478,7 +529,7 @@ fn waits() -> &'static Waits {
             move_rest,
             blitz_move_cur,
             blitz_move_rest,
-            turn_start_is_select, block, blitz, dodge, pick_me_up, turn_tail, end_cur, ends }
+            turn_start_is_select, block, blitz, init_block_cur, init_block_rest, declared, dodge, pick_me_up, turn_tail, end_cur, ends }
     })
 }
 
@@ -596,10 +647,13 @@ pub enum Miss {
     Dice,
     /// `act::BLOCK` outside the second pass of a blitz.
     NotBlitzWait,
+    /// (m37 r13) `act::BLOCK` given to a waiting InitBlocking whose acting player's action is
+    /// not BLOCK.
+    NotBlockWait,
 }
 
 impl Miss {
-    pub const COUNT: usize = Miss::NotBlitzWait as usize + 1;
+    pub const COUNT: usize = Miss::NotBlockWait as usize + 1;
 }
 
 /// The dodge of a plain square, when the fast path makes it: what the roll needs (`StepMoveDodge`
@@ -1609,6 +1663,14 @@ fn turn_end<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, w: &Waits, check
 /// stand up. `Ok`: the defender's state.
 #[inline]
 fn plain_pair(pos: &Position, slot: Slot, defender: Slot) -> Result<PState, Miss> {
+    plain_pair_with(pos, slot, defender, false)
+}
+
+/// [`plain_pair`]; `any_defender` (m37 r13, the block command at a declared block): a defender
+/// of either team anywhere on the pitch (the machine runs the same steps up to the block roll
+/// for him; the dual run and the tests hold the result to it).
+#[inline]
+fn plain_pair_with(pos: &Position, slot: Slot, defender: Slot, any_defender: bool) -> Result<PState, Miss> {
     if pos.g.turn_mode != TurnMode::Regular {
         return Err(Miss::TurnMode);
     }
@@ -1618,11 +1680,11 @@ fn plain_pair(pos: &Position, slot: Slot, defender: Slot) -> Result<PState, Miss
     if pos.g.timeout_enforced {
         return Err(Miss::TimeoutEnforced);
     }
-    if crate::board::is_home_slot(defender) == crate::board::is_home_slot(slot) {
+    if !any_defender && crate::board::is_home_slot(defender) == crate::board::is_home_slot(slot) {
         return Err(Miss::Defender);
     }
     let (at, to) = (pos.board.coord(slot), pos.board.coord(defender));
-    if !at.is_on_pitch() || !to.is_on_pitch() || !at.is_adjacent(to) {
+    if !at.is_on_pitch() || !to.is_on_pitch() || !(any_defender || at.is_adjacent(to)) {
         return Err(Miss::Square);
     }
     let Some(old) = pos.board.state(defender) else { return Err(Miss::NoState) };
@@ -1944,6 +2006,75 @@ fn plain_blitz_block<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Act
     block_roll_prompt(m, ctx, c)
 }
 
+/// (m37 r13) The block command (`act::BLOCK`) given to the InitBlocking of a BLOCK declared
+/// without its defender (the step waits for it: a player to block is next to the attacker), up
+/// to the block roll's wait. The machine runs the rest of the Block sequence up to BlockRoll,
+/// of which these change the position:
+///
+/// - InitBlocking: the defender, the acting strength, the defender BLOCKED;
+/// - InitActivation: the attacker's tackle zones back, no eye gouge;
+/// - BlockStatistics and BlockRoll ([`block_roll_prompt`]).
+///
+/// The defender may be any other player on the pitch, of either team and not next to the
+/// attacker: the step takes any, and the run up to the block roll is the same steps
+/// ([`plain_pair_with`]). Left to the machine, besides [`plain_pair`]'s other tests: an acting
+/// player whose action is not BLOCK, a
+/// target selection, any acting-player flag outside [`PLAIN_FLAGS`] (a stand-up, a block thrown
+/// already), a prone attacker, a block that names the acting player (the step turns it away),
+/// a BLOCKED or MOVING defender, dice that cannot be taken back.
+#[inline]
+fn plain_declared_block<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w: &Waits) -> Result<Halt, Miss> {
+    let c = &w.declared;
+    if !c.ok {
+        return Err(Miss::BlockPrompt);
+    }
+    let pos = &ctx.pos;
+    let slot = pos.acting.slot;
+    if slot == NO_SLOT {
+        return Err(Miss::NoActingPlayer);
+    }
+    if pos.acting.action != Some(PlayerAction::Block) {
+        return Err(Miss::NotBlockWait);
+    }
+    if pos.target.is_some() {
+        return Err(Miss::TargetSelection);
+    }
+    if pos.acting.flags & !PLAIN_FLAGS != 0 {
+        return Err(Miss::ActingFlags);
+    }
+    if a.a < 0 || a.a >= SLOTS as i16 || a.a == slot as i16 {
+        return Err(Miss::Defender);
+    }
+    let defender = a.a as Slot;
+    let old = plain_pair_with(pos, slot, defender, true)?;
+    if pos.board.state(slot).is_some_and(|ps| ps.base() == PRONE) {
+        return Err(Miss::StandUpRoll);
+    }
+    if matches!(old.base(), BLOCKED | MOVING) {
+        return Err(Miss::Defender);
+    }
+    if ctx.dice.snapshot().is_none() {
+        return Err(Miss::Dice);
+    }
+    let saved = m.stack;
+    m.stack.copy_from(&c.rest);
+    if !deliver(&mut m.stack, c, old, pos.board.coord(defender)) {
+        m.stack.copy_from(&saved);
+        return Err(Miss::BlockPrompt);
+    }
+    // From here on nothing is left to the machine.
+    let pos = &mut ctx.pos;
+    // InitBlocking.
+    pos.g.defender = defender;
+    pos.acting.strength = pos.players[slot as usize].stats[stat::ST] as i16;
+    pos.board.set_state(defender, old.change_base(BLOCKED));
+    // InitActivation.
+    if let Some(state) = pos.board.state(slot) {
+        pos.board.set_state(slot, state.recover_tacklezones().change_eye_gouged(false));
+    }
+    block_roll_prompt(m, ctx, c)
+}
+
 /// The fast paths alone: `Ok(halt)` with machine and context as the machine would leave them,
 /// or the reason with nothing changed.
 #[inline]
@@ -2003,6 +2134,14 @@ pub fn fast_or_why<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Actio
         } else {
             plain_activation(m, ctx, a, cur)
         }
+    } else if cur == w.init_block_cur && cur.step == StepId::InitBlocking {
+        if a.kind != act::BLOCK {
+            return Err(Miss::Command);
+        }
+        if m.stack.entries() != w.init_block_rest.entries() {
+            return Err(Miss::Stack);
+        }
+        plain_declared_block(m, ctx, a, w)
     } else {
         Err(Miss::WaitingStep)
     }
@@ -4245,6 +4384,122 @@ mod tests {
             (1, Miss::Rush),
         ] {
             assert!(misses[k][why as usize] > 5, "path {k} {why:?}: {}", misses[k][why as usize]);
+        }
+    }
+
+    /// (m37 r13) The block command given to the InitBlocking of a BLOCK declared without its
+    /// defender ([`plain_declared_block`]): wherever the fast path answers, the machine leaves
+    /// the same halt, position, dice, path and machine; wherever it does not, nothing changed.
+    #[test]
+    fn the_block_command_at_a_declared_block_equals_the_machine_on_random_positions() {
+        let w = waits();
+        assert!(w.init_block_cur.step == StepId::InitBlocking && w.declared.ok, "the canonical declared block: {:?} {}", w.init_block_cur, w.declared.ok);
+        println!(
+            "FASTPATH declared block: {} entries under InitBlocking, {} under BlockRoll ({} take the defender's state, {} his square)",
+            w.init_block_rest.len(),
+            w.declared.rest.len(),
+            w.declared.n_old_state,
+            w.declared.n_position
+        );
+        let mut r = Rng(0xDEC1_A8ED_B10C_0001);
+        let mut fx = Box::new(Fx::new());
+        let (mut n, mut hits) = (0u32, 0u32);
+        let mut misses = [0u32; Miss::COUNT];
+        let mut dice = [0u32; 7];
+        for i in 0..80_000u32 {
+            let (mut pos, a0) = block_position(&mut r, false);
+            let attacker = a0.a;
+            if (0..SLOTS as i16).contains(&attacker) && r.below(20) != 0 {
+                pos.acting.slot = attacker as Slot;
+            }
+            pos.acting.action = Some(match r.below(20) {
+                0 => PlayerAction::Blitz,
+                1 => PlayerAction::Move,
+                _ => PlayerAction::Block,
+            });
+            pos.acting.flags = match r.below(8) {
+                0 => r.below(1 << 25) as u32,
+                1 => ap::HAS_MOVED,
+                _ => 0,
+            };
+            let mut defender = a0.b;
+            // Often any player: a team-mate, an opponent away from the attacker.
+            if r.below(2) == 0 {
+                defender = r.below(SLOTS as u64) as i16;
+            }
+            if r.below(30) == 0 {
+                defender = attacker;
+            }
+            let a = Action::new(act::BLOCK, defender, 0);
+            let mut m0: Machine<Action> = Machine::at_decision(w.init_block_rest, w.init_block_cur);
+            match r.below(16) {
+                0 => assert!(m0.stack.insert(0, Entry::new(StepId::EndTurn))),
+                1 => {
+                    let at = r.below(m0.stack.len() as u64) as usize;
+                    m0.stack.entries_mut()[at].p[5] ^= 1;
+                }
+                2 => {
+                    let mut e = w.init_block_cur;
+                    e.p[crate::steps::init_blocking::FLAGS] ^= crate::steps::init_blocking::F_ASK_FOR_BLOCK_KIND;
+                    m0 = Machine::at_decision(w.init_block_rest, e);
+                }
+                _ => {}
+            }
+            let ctx0 = Ctx { pos, dice: SeededDice::new(i as u64), path: Path::EMPTY };
+            let mut m = m0;
+            let mut c = Ctx { pos: ctx0.pos, dice: ctx0.dice, path: ctx0.path };
+            n += 1;
+            match fast_or_why(&mut m, &mut c, &a) {
+                Err(why) => {
+                    misses[why as usize] += 1;
+                    assert!(same_machine(&m, &m0) && same_position(&c.pos, &ctx0.pos) && c.path == ctx0.path, "case {i}: changed and gave up ({why:?})");
+                    assert!(c.dice == ctx0.dice, "case {i}: rolled and gave up");
+                }
+                Ok(h) => {
+                    hits += 1;
+                    let mut gm = m0;
+                    let mut gc = Ctx { pos: ctx0.pos, dice: ctx0.dice, path: ctx0.path };
+                    let want = gm.apply_generic::<R>(&mut gc, a, &mut fx);
+                    assert_eq!(h, want, "case {i}: halt");
+                    assert!(
+                        same_machine(&m, &gm),
+                        "case {i}: machine\n fast {:?}\n want {:?}\n fast {:?}\n want {:?}",
+                        m.current(),
+                        gm.current(),
+                        m.stack.entries(),
+                        gm.stack.entries()
+                    );
+                    assert!(
+                        same_position(&c.pos, &gc.pos),
+                        "case {i}: position\n fast {:?} {:?} {:?}\n want {:?} {:?} {:?}",
+                        c.pos.acting,
+                        c.pos.g,
+                        c.pos.turn,
+                        gc.pos.acting,
+                        gc.pos.g,
+                        gc.pos.turn
+                    );
+                    assert!(c.path == gc.path && c.dice == gc.dice, "case {i}: path or dice");
+                    assert_eq!(h, Halt::Decision, "case {i}");
+                    let e = *m.current().unwrap();
+                    assert_eq!(e.step, StepId::BlockRoll, "case {i}");
+                    let nr = e.p[block_roll::NR_OF_DICE] as i32;
+                    dice[(nr + 3).clamp(0, 6) as usize] += 1;
+                }
+            }
+        }
+        let ranked: Vec<(u32, usize)> = {
+            let mut v: Vec<(u32, usize)> = misses.iter().copied().zip(0..).filter(|m| m.0 > 0).collect();
+            v.sort_by(|a, b| b.cmp(a));
+            v
+        };
+        println!("FASTPATH declared block positions={n} fast={hits} dice [-3, -2, -, -, 1, 2, 3] {dice:?} misses by first failed test {ranked:?}");
+        assert!(hits > 8_000, "{hits}");
+        for at in [0, 1, 4, 5, 6] {
+            assert!(dice[at] > 100, "{dice:?}");
+        }
+        for why in [Miss::WaitingStep, Miss::Stack, Miss::NotBlockWait, Miss::ActingFlags, Miss::Defender, Miss::Square, Miss::BlockSkill] {
+            assert!(misses[why as usize] > 5, "{why:?}: {}", misses[why as usize]);
         }
     }
 

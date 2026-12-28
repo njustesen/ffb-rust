@@ -93,8 +93,9 @@ pub mod force {
     pub const FO_END_TURN: u32 = 8192;
     pub const SWIFT: u32 = 16384;
     pub const MULTI_BLOCK: u32 = 32768;
-    pub const LASH_OUT: u32 = 65536;
-    pub const ZAP_WISDOM: u32 = 131072;
+    pub const REGEN_REROLL: u32 = 65536;
+    pub const LASH_OUT: u32 = 131072;
+    pub const ZAP_WISDOM: u32 = 262144;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -133,6 +134,7 @@ pub fn forces(spec: &GameSpec) -> u32 {
                 "foendturn" => force::FO_END_TURN,
                 "swift" => force::SWIFT,
                 "multiblock" => force::MULTI_BLOCK,
+                "regenreroll" => force::REGEN_REROLL,
                 "lashout" => force::LASH_OUT,
                 "zapwisdom" => force::ZAP_WISDOM,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
@@ -220,6 +222,15 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
         {
             if let Some(t) = &d.knockout_reserve_inducement {
                 return EngineAction::UseInducement { inducement_type: Some(t.clone()), card_id: None, player_ids: vec![player_id.clone()] };
+            }
+        }
+    }
+    // (m37 r13) A failed Regeneration's inducement dialog (the agents decline the multiple
+    // block's): the first player asked about is re-rolled.
+    if f & force::REGEN_REROLL != 0 {
+        if let Some(AgentPrompt::RegenerationReRolls { inducement_type, player_ids, .. }) = gs.current_prompt() {
+            if let Some(first) = player_ids.first() {
+                return EngineAction::UseInducement { inducement_type: inducement_type.clone(), card_id: None, player_ids: vec![first.clone()] };
             }
         }
     }
@@ -353,8 +364,15 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
                     - hired(mercs, &mercenary_position_ids)
                     - mercenary_skills.iter().filter(|s| s.is_some()).count() as i32 * skill_cost
                     - hired(staff, &staff_position_ids);
-                for (bit, id, want) in [(force::BUGMAN, "josefBugman", 1), (force::PASTRIES, "bretonnianPastries", 1), (force::ROOKIES2, "riotousRookies", 2)] {
-                    if f & bit == 0 {
+                // (m37 r13) `regenreroll`: the home team only buys a Mortuary Assistant (the away
+                // team's failed Regenerations are offered the team re-roll).
+                for (bit, id, want) in [
+                    (force::BUGMAN, "josefBugman", 1),
+                    (force::PASTRIES, "bretonnianPastries", 1),
+                    (force::ROOKIES2, "riotousRookies", 2),
+                    (force::REGEN_REROLL, "mortuaryAssistant", 1),
+                ] {
+                    if f & bit == 0 || (bit == force::REGEN_REROLL && !home) {
                         continue;
                     }
                     let Some(c) = cost(id) else { continue };

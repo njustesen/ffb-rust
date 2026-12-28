@@ -950,6 +950,149 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
   - special_effect 183/195/197.
   - select_blitz_target 200 (Zoat, players.rs).
 
+### Lane S, round 13 (the mid-loop Regeneration, pushback bounds, the declared block's fast path)
+
+- **ApothecaryMultiple: the failed Regeneration re-roll** (`step_apothecary_multiple.rs`
+  `ask_for_regeneration_re_rolls`, ported in `multi_block.rs`):
+  - A failed Regeneration roll keeps its result marked "pre-regeneration" when the player has a
+    re-roll for it (a Mortuary Assistant / Plague Doctor use left, or the team re-roll / skill
+    `find_re_roll_options` finds). The mark is bit 15 of the result's high word (results 1 and
+    2) and `Entry::phase` bit 64 (result 0): the payload does not grow.
+  - The three questions, after the regeneration rolls: one fail with an inducement
+    (DialogUseInducement), one fail without (`askForReRollIfAvailable`: the team re-roll or a
+    single-die skill, else the result passes), several fails (DialogReRollRegenerationMultiple).
+  - The answers: USE_INDUCEMENT with the type and the player re-rolls him (a use spent, the
+    Plague Doctor's apothecary use too; no type spends a team re-roll), no player or one not
+    held passes every result; USE_RE_ROLL / USE_SKILL / DECLINE_RE_ROLL answer the offer. A 4+
+    regenerates the player and removes his result; with no result left the step ends at once
+    (the engine's empty working list).
+  - The legal list (legal.rs ApothecaryMultiple arm): the offer's re-rolls, or USE_INDUCEMENT
+    per failed player, the bare decline and ACKNOWLEDGE.
+  - The bridge loads the mark (`runner.rs`: the `preRegeneration` refusal removed; a
+    pre-regeneration result that is REGENERATED already is still refused).
+  - Tests: `several_failed_regenerations_are_asked_together`,
+    `a_chosen_regeneration_is_re_rolled_with_the_inducement`,
+    `one_failed_regeneration_is_offered_the_inducement`,
+    `one_failed_regeneration_of_the_playing_team_is_offered_the_team_re_roll`.
+  - New forced option `regenreroll` (forced.rs bit 65536: the home team buys a Mortuary
+    Assistant, and the coach answers the regeneration question with the first player), new set
+    `m37s_r13_regen` (undead / khemri / nippon, 4 lines, seeds 79161-79320,
+    `harnessForce=multiblock+pastries+regenreroll@3`).
+  - Probe counts (debug build, removed after): m37s_r13_regen 320 games, the inducement
+    question once, answered with the player, the re-roll rolled and failed; m37s_r12_multi 320
+    games, the inducement question 3 times, declined (the random agent's bare answer). The
+    several-fails question and the team-re-roll offer were reached by unit tests only.
+  - m37s_r12_multi: 6 OUTs → 0 (the 3 step refusals and the 3 loader refusals).
+  - The refusal left at the regeneration is `injury::regenerate`'s partner case (Two for
+    One), refused at entry: class c, asserted.
+  - A skill answer with no offer open, or naming a skill that does not re-roll one die: class
+    d (no dialog offers it).
+- **The single Apothecary step's shared result** stays b: the Getting Even wait drops the
+  status the step needs to go on, and the bridge would have to load statuses of a step that has
+  not started. Not reached in 640 games of the two sets.
+- **Raise candidates the table does not hold** stay b. What the 26 games of round 12 needed:
+  they came from the withdrawn gate's test (`ALLOWS_RAISING_LINEMAN` anywhere in the match), wider
+  than a raise. The only team that raises past the table is renegades with the star Guffle
+  Pusmaw (Plague Ridden; eligible for chaos, chaos_ogre, chaos_pact, chaos_troll, nurgle,
+  renegades): 5 Lineman positions against `RAISE_CANDIDATES` 3 (orc 4). Holding 5 costs two more
+  `PlayerData` per team in `Raise::cands` and two in `TableX::next` (table memory, not the
+  Position), and a wider `raise.n` in codec.rs (cache keys): both files are outside this lane.
+  The apothecary `Tail::Unheld` is the same table and stays b with it.
+- **Pushback's hook refusals** (bounded from the engine):
+  - A hook's skill without its property, or the property without the skill (Grab, Eye Gouge,
+    Stand Firm, Side Step): class a. Each property belongs to its skill only, and the engine's
+    temporary property grants are Prevent Armour Modifications, Ignore Tackle Zones When Moving
+    and Has To Miss Turn only (`the_hooks_skills_and_their_properties_go_together`).
+  - A chain that does not fit: a push chain can turn (each push chooses among three squares),
+    so on a 26x15 pitch it is bounded only by the players, up to 21 pushes. The CHAIN word holds
+    4; relative 2-bit directions in CHAIN plus GRAB's 14 free bits would hold about 12. Stays b.
+  - A third player in an answer map: up to CHAIN_MAX + 1 Stand Firm / Side Step players against
+    2 per map; GRAB's free bits could hold 2 more for one map. Stays b.
+  - Two players on one square: a multiple block whose first chain moves the second target
+    after his starting square was published. Stays b.
+- **The dump-off single-die skill** (the other lane's hunk, 96e738f3b): in after the round-12
+  merge (`rerolls()` covers the thrower's skills, `legal/prompt.rs` gives the thrower's coach
+  the question). New test `a_failed_dump_off_lists_the_throwers_single_die_skill`.
+- **Four multi_block decision sites classed d** (hook_command ×2, keyword_answer ×2: a command
+  no open question offers).
+- **Speed: the pre-die cuts** (no fixed target: as fast as we can). Profile `fast-bench
+  --selfplay --kinds` (one thread), `legal_hot` ns a decision by waiting step. All timings were
+  taken on a machine shared with a BC training run: only the relative shares carry over.
+
+  | step | lineman 1-20: share of legal_hot | legal_hot ns | trials | rolled | k1_scope share |
+  |---|---|---|---|---|---|
+  | InitMoving | 24.4 % | 17,588 | 3.5 | 3.5 | 8.3 % |
+  | BlockRoll | 18.3 % | 2,240 | 8.8 | 1.1 | 8.4 % |
+  | InitSelecting (declared) | 17.7 % | 50,426 | 74.9 | 9.5 | 5.3 % |
+  | InitSelecting (select) | 12.6 % | 2,479 | 0 | 0 | 11.3 % |
+  | InitBlocking | 11.1 % | 25,988 | 23.0 | 20.0 | 8.8 % |
+  | Setup | 5.7 % | 1,245 | 1 | 0 | 3.6 % |
+  | InitThrowTeamMate | - | - | - | - | 47.2 % (55 trials, 53 rolled) |
+  | TOTAL | 4,394 ns | | 5.9 | 1.2 | 8,351 ns |
+
+  The ordered list, with an estimate each (lineman, ns a decision of `legal()`):
+  1. **InitBlocking: the block command's 34 steps before the die** (done this round). Its 21
+     BLOCK trials (one per player on the pitch: the step takes any defender, and each runs the
+     Block sequence to BlockRoll and rolls) now take a fast path, `fastpath::plain_declared_block`:
+     the stack of the block roll is a copy of a canonical run's, with the defender's state and
+     square delivered to the entries that took them, and InitBlocking's, InitActivation's and
+     BlockRoll's writes made directly. Any defender on the pitch (team-mate or not, next to the
+     attacker or not; `plain_pair_with`). Test
+     `the_block_command_at_a_declared_block_equals_the_machine_on_random_positions` (80,000
+     positions, 16,652 answered, each held to the machine); debug builds hold every answer to the
+     machine (`shortcut`). Measured: InitBlocking 25,988 → 17,678 ns (ns per trial 1,133 → 770),
+     TOTAL 4,394 → 4,065 ns (−7.5 %); k1_scope InitBlocking's share 8.8 % → 6.2 %. What a trial
+     still pays: the machine and position copies, the fast path and its stack copy.
+  2. **The select list's block targets by masks** (done, `activations_direct`): the ACTIVATE_BLOCK
+     loop reads `near1 & blockable_idle` in place of `block_target` per opponent (debug builds
+     check each bit). Small: under 0.05 µs.
+  3. **Trials shared between targets, InitBlocking** (next): with item 1 a BLOCK trial is one
+     fast-path answer; the 21 differ only in the defender's state, square and the dice count.
+     Listing them without a trial needs the verdict known (Accepted unless a step after the die
+     refuses): that is early stop's rule (every entry under BlockRoll's wait in the early-stop
+     set), so it waits for the table. Estimate: the rest of InitBlocking, about 0.3 µs.
+  4. **Route search share**: the search is 3.1 µs of InitMoving's 17.6 µs and 4.2 µs of the
+     declared InitSelecting's 50 µs; per decision about 0.25 µs. A search reused across the
+     consecutive squares of one mover (the table after one step is the old table less the square
+     left) would save most of it; it needs a proof that no other position change (a ball, a
+     player knocked down) slips between; not done.
+  5. **The select list itself** (12.6 %, 2.5 µs at 22 % of decisions, no trials): the per-player
+     reads (`limits::allows`, the dump-off test, the declarations) are already one pass with
+     masks; what is left is the code writing. Estimate: under 0.1 µs a decision.
+  6. **After the table reaches 0 (early stop)**: InitMoving's and the declared InitSelecting's
+     rolled move trials (the square is read after the die), BlockRoll's re-roll trials, and on
+     k1_scope the team-mate throw's 53 rolled trials a list (47 % of k1_scope; the band snapshot
+     already shares the run up to the throw). Round 6's estimate stands: about 0.9-1.0 µs of
+     lineman's `legal()` and most of InitThrowTeamMate.
+- **Merge of origin/fast-core-legal b9fa7b4f7**: conflicts only in the two generated files
+  (regenerated). Table 742 sites, early stop 127 kinds.
+- Gates (debug `m37s_r13md.exe`, fast `m37s_r13mf.exe`, after the merge):
+  - m37s_r12_multi 320: 0 differences, 0 STOPs, 0 OUTs (6 before).
+  - m37s_r13_regen 320: clean; under `--legal-oracle`: 222,915 checks all equal, 0 missing,
+    0 extra (ApothecaryMultiple 6 of 6).
+  - m37s_blockgate 240: 0 differences, 0 OUTs, 1 Juggernaut STOP (as before).
+  - m37s_r5 160: clean.
+  - forced2 380: 0 differences, 0 OUTs, 15 STOPs (13 Saboteur, 2 Juggernaut; as before).
+  - skill_dir `--legal-oracle` from cache2: 655,160 checks all equal, 0 missing, 0 extra; 0
+    differences, 0 OUTs (the 38 known agent-loop STOPs).
+  - Engine self-play f1 720 and k1 200: 0 differences, 0 STOPs.
+  - Fast self-play f1: 719 over, plus the 1 JD-002 Referee empty list (as before).
+  - Debug self-play k1_scope 200: 200 over, no assertion (every fast path held to the machine).
+  - `--verify-fastpath` 1-20: 0 mismatches, position 3,496 bytes (unchanged).
+  - forced2 `--legal-oracle` (live; cache2 has no recording under the current key): 371,141
+    checks all equal, 0 missing, 0 extra; 0 differences, 0 OUTs.
+  - ffb-fast lib tests 1,599 pass; ffb-fast-bridge 110 pass + 7 ignored, and the move-squares
+    test fixed: it walked the engine's player map in its HashMap order, so what it granted, and
+    its met counts, changed from run to run (Two Heads / Titchy dodgers 18 and 34 on one build,
+    against its 20). The ids are sorted now and Two Heads is granted every fourth player (32).
+- Blocking table after the merge: 32 post-die sites.
+  - prayer 5, multi_block 4, drop_falling_players 3, special_effect 3.
+  - block_chainsaw 2, pass_steps 2.
+  - 1 each: init_selecting, apothecary, end_turn, fall_down, getting_even, kickoff, punt_steps,
+    pushback, select_blitz_target, stab, swoop, trap_door, wisdom_of_the_white_dwarf.
+  - multi_block's 4 are all b: the fourth result (×2, payload), the shared result, the raise
+    candidates not held. pushback's 1 is the hooks' payload limits (b).
+
 ## 12-27 The certification build (m36)
 
 The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit

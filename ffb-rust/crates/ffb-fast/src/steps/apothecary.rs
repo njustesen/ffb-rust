@@ -608,7 +608,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 /// `regeneration_inducement_type`: of the team's inducements with usage REGENERATION and a use
 /// left, the first by priority (the Mortuary Assistant 1, the Plague Doctor 2): one of
 /// `init_inducement::ty`, 0 for none.
-fn regeneration_inducement(pos: &Position, home: bool) -> i16 {
+pub(crate) fn regeneration_inducement(pos: &Position, home: bool) -> i16 {
     use crate::steps::init_inducement::ty;
     let t = &pos.turn[!home as usize];
     if t.mortuary_left > 0 {
@@ -747,7 +747,7 @@ pub(crate) fn failed_regeneration_passes(pos: &Position, defender: Slot) -> bool
 /// Team Mascot (`reroll::team_offer_any` is `Asked`) or by the player's one unused single-die
 /// re-roll skill (Thinking Man's Troll; REGENERATION_RE_ROLL_SOURCES keeps it on the dialog):
 /// no Regeneration inducement (it is offered first), not two such skills (Pro is never listed).
-fn failed_regeneration_asks(pos: &Position, defender: Slot) -> bool {
+pub(crate) fn failed_regeneration_asks(pos: &Position, defender: Slot) -> bool {
     let Ok(skill) = crate::reroll::unused_single_die_skill(pos, defender) else { return false };
     pos.turn[!is_home_slot(defender) as usize].inducements & ind::REGENERATION == 0
         && match team_offer_any(pos, defender) {

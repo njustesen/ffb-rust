@@ -2250,6 +2250,7 @@ mod tests {
     const OPP: Slot = 40;
 
     /// The dice a test names, in order.
+    #[derive(Clone)]
     struct Fixed(&'static [i32], usize);
     impl Dice for Fixed {
         fn die(&mut self, _sides: u32, _kind: RollKind) -> i32 {
@@ -3973,6 +3974,38 @@ mod tests {
                 assert_ne!(c.pos.g.pass_result, crate::state::pass_result::ACCURATE);
             }
         }
+    }
+
+    /// (m37 r13) The legal list at that offer: the thrower's coach decides, and the accept
+    /// naming his single-die skill is listed (and accepted), as are the bare accept and the
+    /// decline.
+    #[test]
+    fn a_failed_dump_off_lists_the_throwers_single_die_skill() {
+        use crate::legal::{decode, legal, prompt, trial, LegalBuf, Scratch, Status, Trial};
+        let mut c = fixed(PlayerAction::Block, &[2, 6]);
+        c.pos.board.set_coord(OPP, Coord::new(14, 7));
+        c.pos.board.set_state(OPP, PState(STANDING));
+        c.pos.players[OPP as usize].stats[stat::PA] = 3;
+        c.pos.players[OPP as usize].set_skills(skills(&[SkillId::HalflingLuck]));
+        c.pos.players[OPP as usize].star = true;
+        c.pos.g.home_playing = true;
+        c.pos.g.thrower = OPP;
+        c.pos.g.thrower_action = Some(PlayerAction::DumpOff);
+        c.pos.g.turn_mode = TurnMode::DumpOff;
+        c.pos.g.pass_coordinate = Coord::new(16, 7);
+        let mut e = pass_step();
+        assert_eq!(pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        let m = crate::machine::Machine::at_decision(crate::stack::Stack::new(), e);
+        assert!(!prompt::decider(&m, &c.pos), "the thrower's coach (away) decides");
+        let mut buf = Box::new(LegalBuf::new());
+        let mut s = Box::new(Scratch::new());
+        assert_eq!(legal(&m, &c, &mut buf, &mut s), Status::Listed);
+        let list: Vec<Action> = buf.as_slice().iter().map(|&k| decode(k, &buf)).collect();
+        let named = Action::new(act::USE_RE_ROLL, reroll::named::skill(SkillId::HalflingLuck) as i16, 0);
+        for a in [named, Action::new(act::USE_RE_ROLL, 0, 0), Action::new(act::DECLINE_RE_ROLL, 0, 0)] {
+            assert!(list.contains(&a), "{a:?} in {list:?}");
+        }
+        assert_eq!(trial(&m, &c, named, &mut Scratch::new()), Trial::Accepted);
     }
 
     /// m37 round 10: the dump-off thrower's unused single-die skill (a star's Halfling Luck) is

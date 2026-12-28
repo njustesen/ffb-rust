@@ -1315,10 +1315,231 @@ pub mod apothecary_multiple {
         e.p[RESULTS + 2 * i + 1] = (e.p[RESULTS + 2 * i + 1] & ACTING) | high | st << ST_SHIFT;
     }
 
-    /// Clears result `i`.
+    /// Clears result `i` (its regeneration mark too).
     fn clear(e: &mut Entry, i: usize) {
         e.p[RESULTS + 2 * i] = 0;
-        e.p[RESULTS + 2 * i + 1] &= ACTING;
+        if i == 0 {
+            e.p[RESULTS + 1] &= ACTING;
+            e.phase &= !PH_PRE0;
+        } else {
+            e.p[RESULTS + 2 * i + 1] = 0;
+        }
+    }
+
+    /// `Entry::phase` (m37 r13): result 0 is still before regeneration (the engine's
+    /// `InjuryResult::pre_regeneration`, after the pass: a failed Regeneration that a re-roll
+    /// could still be offered for). Results 1 and 2 keep theirs in bit 15 of their high word
+    /// ([`PRE_BIT`]; result 0's bit 15 is [`ACTING`]).
+    pub const PH_PRE0: u8 = 64;
+    /// Bit 15 of words 3 and 5: results 1 and 2 are before regeneration.
+    pub const PRE_BIT: i16 = i16::MIN;
+
+    /// Whether result `i` is still before regeneration (the pass has run; the mark is unset
+    /// before it).
+    pub fn pre(e: &Entry, i: usize) -> bool {
+        if i == 0 {
+            e.phase & PH_PRE0 != 0
+        } else {
+            e.p[RESULTS + 2 * i + 1] & PRE_BIT != 0
+        }
+    }
+
+    /// Sets the regeneration mark of result `i` (`passed_regeneration` clears it).
+    pub fn set_pre(e: &mut Entry, i: usize, on: bool) {
+        if i == 0 {
+            e.phase = if on { e.phase | PH_PRE0 } else { e.phase & !PH_PRE0 };
+        } else {
+            let w = &mut e.p[RESULTS + 2 * i + 1];
+            *w = if on { *w | PRE_BIT } else { *w & !PRE_BIT };
+        }
+    }
+
+    /// `injuryResults.remove(i)`: the results after it move up with their status and mark.
+    fn remove(e: &mut Entry, i: usize) {
+        for j in i..MAX - 1 {
+            match result(e, j + 1) {
+                Some(r) => {
+                    let (st, p) = (status_of(e, j + 1), pre(e, j + 1));
+                    clear(e, j);
+                    put(e, j, r, st);
+                    set_pre(e, j, p);
+                }
+                None => clear(e, j),
+            }
+        }
+        clear(e, MAX - 1);
+    }
+
+    /// `regenerationReRollsAvailable(player)`: a Regeneration inducement with a use left
+    /// (`apothecary::regeneration_inducement`), or a re-roll `find_re_roll_options(..,
+    /// REGENERATION)` can actually use (the single step's terms: not
+    /// `apothecary::failed_regeneration_passes`).
+    fn re_rolls_available(pos: &Position, home: bool, player: Slot) -> bool {
+        crate::steps::apothecary::regeneration_inducement(pos, home) != 0 || !crate::steps::apothecary::failed_regeneration_passes(pos, player)
+    }
+
+    /// The question a failed Regeneration puts to the coach (`ask_for_regeneration_re_rolls`).
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum RegenAsk {
+        /// One player, with the team's Regeneration inducement (DialogUseInducement): the type
+        /// (`init_inducement::ty`) and the result.
+        Inducement(i16, usize),
+        /// One player without one: the re-roll offer (`askForReRollIfAvailable(player,
+        /// REGENERATION, 4)`), result `usize`.
+        Offer(usize),
+        /// Several (DialogReRollRegenerationMultiple): the inducement type, `ty::NONE` for none;
+        /// the results asked about as bits.
+        Several(i16, u8),
+    }
+
+    /// The results before regeneration whose player can still re-roll, as bits.
+    fn regen_fails(pos: &Position, e: &Entry) -> u8 {
+        if e.phase & PH_REGEN_DONE == 0 {
+            return 0;
+        }
+        let home = team_home(pos, e);
+        let mut bits = 0u8;
+        for i in 0..MAX {
+            if pre(e, i) && result(e, i).is_some_and(|r| re_rolls_available(pos, home, r.defender)) {
+                bits |= 1 << i;
+            }
+        }
+        bits
+    }
+
+    /// The open regeneration question, if the step waits in one (the regeneration pass has run
+    /// and a failed Regeneration can still be re-rolled). Also read by the legal list.
+    pub fn regen_question(pos: &Position, e: &Entry) -> Option<RegenAsk> {
+        let bits = regen_fails(pos, e);
+        let home = team_home(pos, e);
+        let ty = crate::steps::apothecary::regeneration_inducement(pos, home);
+        match bits.count_ones() {
+            0 => None,
+            1 => {
+                let i = bits.trailing_zeros() as usize;
+                if ty != 0 {
+                    return Some(RegenAsk::Inducement(ty, i));
+                }
+                let player = result(e, i)?.defender;
+                crate::steps::apothecary::failed_regeneration_asks(pos, player).then_some(RegenAsk::Offer(i))
+            }
+            _ => Some(RegenAsk::Several(ty, bits)),
+        }
+    }
+
+    /// `re_roll_regeneration(player, do_roll)`: the player's first result; rolled again (one
+    /// **D6** when it is a casualty of a player who can roll to save from an injury, 4 or more:
+    /// a RESERVE in his box, and the result leaves the list), else it has passed regeneration.
+    fn re_roll<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, player: Slot, do_roll: bool) -> Result<(), ()> {
+        let Some(i) = (0..MAX).find(|&i| status_of(e, i) != status::REGENERATED && result(e, i).is_some_and(|r| r.defender == player)) else {
+            return Ok(());
+        };
+        let casualty = result(e, i).is_some_and(|r| r.is_casualty());
+        if do_roll
+            && casualty
+            && ctx.pos.players[player as usize].has_prop(prop::CAN_ROLL_TO_SAVE_FROM_INJURY)
+            && ctx.dice.d6(RollKind::Other) >= 4
+        {
+            if crate::injury::regenerate(&mut ctx.pos, player).is_err() {
+                return Err(());
+            }
+            remove(e, i);
+            return Ok(());
+        }
+        set_pre(e, i, false);
+        Ok(())
+    }
+
+    /// Every result has passed regeneration (the decline).
+    fn pass_all(e: &mut Entry) {
+        for i in 0..MAX {
+            set_pre(e, i, false);
+        }
+    }
+
+    /// `use_one_of(t)` for a Regeneration inducement of the team (index `t`): a use spent when
+    /// one is left (a Plague Doctor also spends a PLAGUE apothecary, `use_apothecary`); the
+    /// REGENERATION bit goes with the last. Whether it was spent.
+    fn use_regeneration_inducement(pos: &mut Position, t: usize, named: i16) -> bool {
+        use crate::steps::init_inducement::ty;
+        let td = &mut pos.turn[t];
+        let left = if named == ty::MORTUARY_ASSISTANT { &mut td.mortuary_left } else { &mut td.plague_regen_left };
+        if *left <= 0 {
+            return false;
+        }
+        *left -= 1;
+        if named == ty::PLAGUE_DOCTOR && td.plague_doctors > 0 {
+            td.plague_doctors -= 1;
+        }
+        if td.mortuary_left <= 0 && td.plague_regen_left <= 0 {
+            td.inducements &= !crate::state::ind::REGENERATION;
+        }
+        true
+    }
+
+    /// (m37 r13) CLIENT_USE_INDUCEMENT with no type or a REGENERATION type (the answer to the
+    /// regeneration questions, :1195-1229): `a.b` = the player's slot + 1 re-rolls his
+    /// Regeneration with the inducement (no type: the team re-roll, `use_reroll(TRR)`); no
+    /// player, or one without a result here, declines every open re-roll. Then `execute_step`.
+    /// Another type is not handled (the lists do not offer it).
+    fn regen_inducement_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+        use crate::steps::init_inducement::ty;
+        if !matches!(a.a, ty::NONE | ty::MORTUARY_ASSISTANT | ty::PLAGUE_DOCTOR) {
+            return Flow::Unported;
+        }
+        let player = if a.b >= 1 && (a.b as usize) <= SLOTS { (a.b - 1) as Slot } else { NO_SLOT };
+        let held = player != NO_SLOT && (0..MAX).any(|i| status_of(e, i) != status::REGENERATED && result(e, i).is_some_and(|r| r.defender == player));
+        if !held {
+            pass_all(e);
+            return execute(ctx, e, fx);
+        }
+        let do_roll = if a.a == ty::NONE {
+            crate::reroll::use_team_held(&mut ctx.pos, &mut ctx.dice, player)
+        } else {
+            use_regeneration_inducement(&mut ctx.pos, !is_home_slot(player) as usize, a.a)
+        };
+        if re_roll(ctx, e, player, do_roll).is_err() {
+            debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
+            return Flow::Unported;
+        }
+        execute(ctx, e, fx)
+    }
+
+    /// (m37 r13) The answers to the re-roll offer of one failed Regeneration
+    /// (`regen_reroll_pending`, :1118-1170): CLIENT_USE_RE_ROLL accepted (the source the command
+    /// names, else the team re-roll) or declined, CLIENT_USE_SKILL with a single-die re-roll
+    /// skill (used: that skill is the source). With no offer open the re-roll answer changes
+    /// nothing; the skill answer is not handled. Then `execute_step`.
+    fn regen_offer_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+        let pending = match regen_question(&ctx.pos, e) {
+            Some(RegenAsk::Offer(i)) => result(e, i).map(|r| r.defender),
+            _ => None,
+        };
+        let use_it = match a.kind {
+            act::USE_RE_ROLL => true,
+            act::DECLINE_RE_ROLL => false,
+            _ => {
+                let single = a.b >= 0
+                    && (a.b as usize) < crate::enums::SkillId::COUNT
+                    && crate::props::skill_props(crate::enums::SkillId::from_u8(a.b as u8)).has(prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD);
+                if pending.is_none() || !single {
+                    return Flow::Unported;
+                }
+                if a.a != 0 {
+                    ctx.pos.g.named_re_roll = crate::reroll::named::skill(crate::enums::SkillId::from_u8(a.b as u8));
+                }
+                a.a != 0
+            }
+        };
+        if let Some(player) = pending {
+            let do_roll = use_it && crate::reroll::use_team_held(&mut ctx.pos, &mut ctx.dice, player);
+            ctx.pos.g.named_re_roll = crate::reroll::named::NONE;
+            if re_roll(ctx, e, player, do_roll).is_err() {
+                debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
+                return Flow::Unported;
+            }
+        }
+        execute(ctx, e, fx)
     }
 
     /// What of a step's results the engine reads: all of them once the step has started; before,
@@ -1356,11 +1577,14 @@ pub mod apothecary_multiple {
     /// casualty of a player who can roll to save from an injury rolls Regeneration (one **D6**, 4
     /// or more: a RESERVE in his box), and the results are put in the engine's order: those that
     /// pass regeneration untouched, then those of the players who can roll, then the regenerated
-    /// ones. Unported: a failed roll that a re-roll or an inducement could be offered for.
+    /// ones. (m37 r13) A failed roll that a re-roll or an inducement could be offered for
+    /// (`regenerationReRollsAvailable`) stays before regeneration ([`pre`]): the question
+    /// comes next ([`regen_question`]).
     fn regeneration<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry) -> bool {
         let home = team_home(&ctx.pos, e);
         let mut keep = [(Injury::FALL, 0i16); MAX];
         let mut groups = [[(Injury::FALL, 0i16); MAX]; 2];
+        let mut pre_of = [[false; MAX]; 2];
         let mut counts = [0usize; 3];
         for i in 0..MAX {
             let Some(mut r) = result(e, i) else { continue };
@@ -1371,6 +1595,7 @@ pub mod apothecary_multiple {
             let can_regen = pos.players[r.defender as usize].has_prop(prop::CAN_ROLL_TO_SAVE_FROM_INJURY)
                 && r.kind != kind::EAT_PLAYER
                 && r.kind != kind::SABOTEUR;
+            let g = can_regen as usize;
             if can_regen && r.is_casualty() {
                 if ctx.dice.d6(RollKind::Other) >= 4 {
                     if crate::injury::regenerate(&mut ctx.pos, r.defender).is_err() {
@@ -1382,11 +1607,8 @@ pub mod apothecary_multiple {
                     counts[2] += 1;
                     continue;
                 }
-                if !crate::steps::apothecary::failed_regeneration_passes(&ctx.pos, r.defender) {
-                    return false;
-                }
+                pre_of[g][counts[g]] = re_rolls_available(&ctx.pos, home, r.defender);
             }
-            let g = can_regen as usize;
             groups[g][counts[g]] = (r, status_of(e, i));
             counts[g] += 1;
         }
@@ -1394,9 +1616,10 @@ pub mod apothecary_multiple {
             clear(e, i);
         }
         let mut at = 0;
-        for list in [&groups[0][..counts[0]], &groups[1][..counts[1]], &keep[..counts[2]]] {
-            for &(r, st) in list {
+        for (g, list) in [&groups[0][..counts[0]], &groups[1][..counts[1]], &keep[..counts[2]]].into_iter().enumerate() {
+            for (k, &(r, st)) in list.iter().enumerate() {
                 put(e, at, r, st);
+                set_pre(e, at, g < 2 && pre_of[g.min(1)][k]);
                 at += 1;
             }
         }
@@ -1598,6 +1821,9 @@ pub mod apothecary_multiple {
             act::USE_INDUCEMENT if a.a == crate::steps::init_inducement::ty::BRETONNIAN_PASTRIES => {
                 return pastries_answer(ctx, e, a, fx);
             }
+            // (m37 r13) The regeneration questions' answers.
+            act::USE_INDUCEMENT => return regen_inducement_answer(ctx, e, a, fx),
+            act::USE_RE_ROLL | act::DECLINE_RE_ROLL | act::USE_SKILL => return regen_offer_answer(ctx, e, a, fx),
             _ => return Flow::Unported,
         }
         execute(ctx, e, fx)
@@ -1612,7 +1838,17 @@ pub mod apothecary_multiple {
 
     /// `execute_step`.
     fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+        // (m37 r13) Run again after the pass, the step goes on at once when its working list is
+        // empty (`injury_results.is_empty()` comes first; the regenerated results are kept
+        // apart and are then not applied): a re-rolled Regeneration took the last one out.
+        if e.phase & PH_REGEN_DONE != 0
+            && !(0..MAX).any(|i| result(e, i).is_some() && status_of(e, i) != status::REGENERATED)
+        {
+            return Flow::Next;
+        }
         if e.phase & PH_REGEN_DONE == 0 && !regeneration(ctx, e) {
+            // (m37 r13, class c) Only `injury::regenerate`'s partner refusal is left.
+            debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
             return Flow::Unported;
         }
         let home = team_home(&ctx.pos, e);
@@ -1626,6 +1862,24 @@ pub mod apothecary_multiple {
         // `Injury`, so `result` reads it back. Debug-asserted at each read below.
         if (0..n).any(|i| result(e, i).is_none()) {
             return gap();
+        }
+        // (m37 r13) `regenerationHandled()`: a failed Regeneration that can still be re-rolled
+        // is put to the coach first. One player without an inducement whose re-roll offer is
+        // not raised has passed regeneration (each of his results).
+        let fails = regen_fails(&ctx.pos, e);
+        if fails.count_ones() == 1 && crate::steps::apothecary::regeneration_inducement(&ctx.pos, home) == 0 {
+            let i = fails.trailing_zeros() as usize;
+            let Some(player) = result(e, i).map(|r| r.defender) else { return gap() };
+            if !crate::steps::apothecary::failed_regeneration_asks(&ctx.pos, player) {
+                for k in 0..n {
+                    if result(e, k).is_some_and(|r| r.defender == player) {
+                        set_pre(e, k, false);
+                    }
+                }
+            }
+        }
+        if regen_question(&ctx.pos, e).is_some() {
+            return Flow::Continue;
         }
         // (m37 r12) The Bretonnian Pastries (BRETONNIAN_PASTRIES, step_apothecary_multiple.rs
         // :470-528): the groups leave out the players the pastries put in the reserves; a
@@ -2634,6 +2888,115 @@ mod tests {
         c.pos.players[D1 as usize].set_skills(skills);
         assert_eq!(apothecary_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
         assert_eq!(c.dice.main_calls(), 0);
+    }
+
+    /// D1 and D2 (the away team, the step's) with Regeneration; the away team with `mortuary`
+    /// Mortuary Assistant uses.
+    fn regenerating_pair<D: Dice>(c: &mut Ctx<D>, mortuary: i8) {
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Regeneration);
+        for s in [D1, D2] {
+            c.pos.players[s as usize].set_skills(skills);
+        }
+        c.pos.turn[1].mortuary_left = mortuary;
+        if mortuary > 0 {
+            c.pos.turn[1].inducements |= crate::state::ind::REGENERATION;
+        }
+    }
+
+    fn regen_answer(t: i16, s: Option<Slot>) -> Action {
+        Action::new(act::USE_INDUCEMENT, t, s.map_or(0, |s| s as i16 + 1))
+    }
+
+    /// step_apothecary_multiple.rs `several_failed_regenerations_are_asked_together`: two failed
+    /// Regenerations a Regeneration inducement could re-roll are asked about in one dialog (the
+    /// results stay before regeneration); declined (no player), both stand and nothing is rolled.
+    #[test]
+    fn several_failed_regenerations_are_asked_together() {
+        use crate::pstate::SERIOUS_INJURY;
+        use crate::steps::init_inducement::ty;
+        use apothecary_multiple::{pre, regen_question, RegenAsk};
+        let (mut c, mut e) = casualties(&[3, 3], &[(D1, SERIOUS_INJURY, false), (D2, SERIOUS_INJURY, false)], 0);
+        regenerating_pair(&mut c, 1);
+        assert_eq!(apothecary_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(regen_question(&c.pos, &e), Some(RegenAsk::Several(ty::MORTUARY_ASSISTANT, 0b11)));
+        assert!(pre(&e, 0) && pre(&e, 1));
+        assert_eq!(apothecary_multiple::command(&mut c, &mut e, &regen_answer(ty::MORTUARY_ASSISTANT, None), &mut Fx::new()), Flow::Next);
+        assert_eq!((c.dice.main_calls(), c.pos.turn[1].mortuary_left), (2, 1));
+        assert_eq!(c.pos.board.state(D1).map(|s| s.base()), Some(SERIOUS_INJURY));
+        assert_eq!(c.pos.board.state(D2).map(|s| s.base()), Some(SERIOUS_INJURY));
+    }
+
+    /// step_apothecary_multiple.rs `a_chosen_regeneration_is_re_rolled_with_the_inducement`: the
+    /// chosen player's Regeneration is rolled again with the inducement (a use spent); a success
+    /// takes his result out of the list; the other failure, with no re-roll left, stands.
+    #[test]
+    fn a_chosen_regeneration_is_re_rolled_with_the_inducement() {
+        use crate::pstate::{RESERVE, SERIOUS_INJURY};
+        use crate::steps::init_inducement::ty;
+        use apothecary_multiple::{pre, result};
+        let (mut c, mut e) = casualties(&[3, 3, 5], &[(D1, SERIOUS_INJURY, false), (D2, SERIOUS_INJURY, false)], 0);
+        regenerating_pair(&mut c, 1);
+        assert_eq!(apothecary_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(apothecary_multiple::command(&mut c, &mut e, &regen_answer(ty::MORTUARY_ASSISTANT, Some(D1)), &mut Fx::new()), Flow::Next);
+        assert_eq!((c.dice.main_calls(), c.pos.turn[1].mortuary_left), (3, 0));
+        assert_eq!(c.pos.turn[1].inducements & crate::state::ind::REGENERATION, 0);
+        assert_eq!(c.pos.board.state(D1).map(|s| s.base()), Some(RESERVE));
+        assert_eq!(c.pos.board.state(D2).map(|s| s.base()), Some(SERIOUS_INJURY));
+        assert_eq!((result(&e, 0).map(|r| r.defender), result(&e, 1)), (Some(D2), None));
+        // D2 has no re-roll left: it stayed before regeneration (no question).
+        assert!(pre(&e, 0));
+    }
+
+    /// One failed Regeneration with the inducement (DialogUseInducement): the result after the
+    /// one without the skill keeps its mark in its high word; a failed re-roll leaves the
+    /// casualty, passed.
+    #[test]
+    fn one_failed_regeneration_is_offered_the_inducement() {
+        use crate::pstate::{KNOCKED_OUT, SERIOUS_INJURY};
+        use crate::steps::init_inducement::ty;
+        use apothecary_multiple::{pre, regen_question, RegenAsk};
+        // D2's knock-out rolls nothing and comes first (both players have the skill).
+        let (mut c, mut e) = casualties(&[3, 2], &[(D2, KNOCKED_OUT, false), (D1, SERIOUS_INJURY, false)], 0);
+        regenerating_pair(&mut c, 2);
+        assert_eq!(apothecary_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(regen_question(&c.pos, &e), Some(RegenAsk::Inducement(ty::MORTUARY_ASSISTANT, 1)));
+        assert!(!pre(&e, 0) && pre(&e, 1));
+        // A player without a result here declines.
+        let mut declined = (Ctx { pos: c.pos.clone(), dice: Rolls(c.dice.0, c.dice.1), path: c.path }, e);
+        assert_eq!(apothecary_multiple::command(&mut declined.0, &mut declined.1, &regen_answer(ty::MORTUARY_ASSISTANT, Some(MATE)), &mut Fx::new()), Flow::Next);
+        assert_eq!(declined.0.pos.turn[1].mortuary_left, 2);
+        assert_eq!(apothecary_multiple::command(&mut c, &mut e, &regen_answer(ty::MORTUARY_ASSISTANT, Some(D1)), &mut Fx::new()), Flow::Next);
+        assert_eq!((c.dice.main_calls(), c.pos.turn[1].mortuary_left), (2, 1));
+        assert_eq!(c.pos.board.state(D1).map(|s| s.base()), Some(SERIOUS_INJURY));
+    }
+
+    /// One failed Regeneration of the playing team without an inducement: the team re-roll is
+    /// offered (`regen_reroll_pending`); declined, the casualty stands; used, the re-roll is
+    /// spent and a fresh die of 4 takes the only result out: the step goes on at once.
+    #[test]
+    fn one_failed_regeneration_of_the_playing_team_is_offered_the_team_re_roll() {
+        use crate::pstate::{RESERVE, SERIOUS_INJURY};
+        use apothecary_multiple::{regen_question, result, RegenAsk};
+        for (rolls, answer, base) in [
+            (&[3][..], act::DECLINE_RE_ROLL, SERIOUS_INJURY),
+            (&[3, 4][..], act::USE_RE_ROLL, RESERVE),
+        ] {
+            let rolls: &'static [i32] = if rolls.len() == 1 { &[3] } else { &[3, 4] };
+            let (mut c, mut e) = casualties(rolls, &[(D1, SERIOUS_INJURY, false)], 0);
+            regenerating_pair(&mut c, 0);
+            // The away team plays: the step is the acting team's.
+            c.pos.g.home_playing = false;
+            apothecary_multiple::set_param(&mut e, &Param { key: ParamKey::ActingTeam, v: 1 });
+            c.pos.turn[1].rerolls = 1;
+            assert_eq!(apothecary_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue, "{answer}");
+            assert_eq!(regen_question(&c.pos, &e), Some(RegenAsk::Offer(0)));
+            assert_eq!(apothecary_multiple::command(&mut c, &mut e, &Action::new(answer, 0, 0), &mut Fx::new()), Flow::Next);
+            assert_eq!(c.pos.board.state(D1).map(|s| s.base()), Some(base));
+            if answer == act::USE_RE_ROLL {
+                assert_eq!((c.pos.turn[1].rerolls, result(&e, 0)), (0, None));
+            }
+        }
     }
 
     /// The away team (the step's) with `n` Bretonnian Pastries.

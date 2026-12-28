@@ -455,21 +455,21 @@ pub fn hooks(pos: &Position, e: &mut Entry) -> Outcome {
         (false, false) => {}
     }
     // Grab is found by the skill and cancels Side Step by its two properties; Eye Gouge is
-    // found by its property. An attacker with one and not the other is not held.
+    // found by its property; Stand Firm asks for the skill, Side Step for the property. (m37
+    // r13, class a) In bb2025 each of these properties belongs to its skill only and the skill
+    // has it, and no temporary grant carries one
+    // (`the_hooks_skills_and_their_properties_go_together`): one without the other never
+    // happens.
     let grab = a.has_skill(SkillId::Grab);
+    let stand_firm = d.has_skill(SkillId::StandFirm);
+    let side_step = d.has_prop(prop::CAN_CHOOSE_OWN_PUSHED_BACK_SQUARE);
     if grab != a.has_prop(prop::CAN_PUSH_BACK_TO_ANY_SQUARE)
         || grab != a.has_prop(prop::CANCELS_CAN_CHOOSE_OWN_PUSHED_BACK_SQUARE)
         || a.has_skill(SkillId::EyeGouge) != a.has_prop(prop::CAN_REMOVE_OPPONENT_ASSISTS)
-    {
-        return Outcome::Unported;
-    }
-    // Stand Firm asks for the skill, Side Step for the property; a player with one and not
-    // the other is not held.
-    let stand_firm = d.has_skill(SkillId::StandFirm);
-    let side_step = d.has_prop(prop::CAN_CHOOSE_OWN_PUSHED_BACK_SQUARE);
-    if stand_firm != d.has_prop(prop::CAN_REFUSE_TO_BE_PUSHED)
+        || stand_firm != d.has_prop(prop::CAN_REFUSE_TO_BE_PUSHED)
         || side_step != (d.has_skill(SkillId::Sidestep) || d.has_skill(SkillId::SideStep))
     {
+        debug_assert!(false, "Pushback: a hook's skill without its property, or the property without the skill");
         return Outcome::Unported;
     }
     let mut firm = answer_of(e.p[STAND_FIRM], defender);
@@ -884,6 +884,26 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// (m37 r13) The hooks' skills and their properties go together in bb2025: each property
+    /// the hooks ask for belongs to its skill only, and the skill has it. (No bb2025 temporary
+    /// grant carries any of them: the engine's `add_temporary_properties` grants Prevent
+    /// Armour Modifications, Ignore Tackle Zones When Moving and Has To Miss Turn.) So the
+    /// mismatch the hooks refuse is impossible.
+    #[test]
+    fn the_hooks_skills_and_their_properties_go_together() {
+        use crate::props::skill_props;
+        let only = |p: crate::props::Prop, skills: &[SkillId]| {
+            for s in SkillId::ALL {
+                assert_eq!(skill_props(s).has(p), skills.contains(&s), "{s:?} {p:?}");
+            }
+        };
+        only(prop::CAN_PUSH_BACK_TO_ANY_SQUARE, &[SkillId::Grab]);
+        only(prop::CANCELS_CAN_CHOOSE_OWN_PUSHED_BACK_SQUARE, &[SkillId::Grab]);
+        only(prop::CAN_REMOVE_OPPONENT_ASSISTS, &[SkillId::EyeGouge]);
+        only(prop::CAN_REFUSE_TO_BE_PUSHED, &[SkillId::StandFirm]);
+        only(prop::CAN_CHOOSE_OWN_PUSHED_BACK_SQUARE, &[SkillId::Sidestep, SkillId::SideStep]);
+    }
     use crate::dice::SeededDice;
     use crate::enums::{PlayerAction, StepId};
     use crate::geom::Path;
@@ -1463,13 +1483,8 @@ mod tests {
         assert_eq!(wait(&mut c, &mut step()), Flow::Unported);
         assert_eq!(push(&mut c, &mut step(), Coord::new(7, 5)).0, Flow::Unported);
         // The hooks. (A rooted and chomped defender is ported since m37 r11:
-        // `a_rooted_or_chomped_defender_is_not_pushed`.)
-        // The property of Grab or Eye Gouge without the skill.
-        for p in [prop::CAN_PUSH_BACK_TO_ANY_SQUARE, prop::CAN_REMOVE_OPPONENT_ASSISTS] {
-            let mut c = game();
-            crate::steps::catch_scatter_throw_in::tests::grant(&mut c.pos, ATT, p);
-            assert_eq!(wait(&mut c, &mut step()), Flow::Unported);
-        }
+        // `a_rooted_or_chomped_defender_is_not_pushed`. A hook's property without its skill is
+        // class a since m37 r13: `the_hooks_skills_and_their_properties_go_together`.)
         // A skill answer with no question open; a push after a side step this machine did
         // not make itself.
         let mut c = game();
