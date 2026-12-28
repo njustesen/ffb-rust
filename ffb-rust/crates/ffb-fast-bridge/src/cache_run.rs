@@ -203,13 +203,15 @@ impl Cache {
     }
 
     /// The identity of a job: a plain job's is [`Cache::identity`]'s; another adds its spec
-    /// (`GameSpec::extra`).
+    /// (`GameSpec::extra`). (m37 r19) Both end in the digest of the two team files the game
+    /// reads (`jobs::team_files_digest`): the team directories are not in the key.
     fn spec_identity(&self, seed: u64, spec: &GameSpec, agent: AgentKind) -> String {
         let base = self.identity(seed, &spec.home.name, &spec.away.name, agent);
+        let teams = crate::jobs::team_files_digest(spec);
         if spec.is_plain() {
-            base
+            format!("{base}|teams {teams}")
         } else {
-            format!("{base}|{}", spec.extra())
+            format!("{base}|{}|teams {teams}", spec.extra())
         }
     }
 
@@ -413,9 +415,13 @@ impl Cache {
     /// (another key, a job with a spec, a re-run that left the recording or found a difference).
     #[cfg(test)]
     pub(crate) fn replay_of(&self, rec: GameRec) -> Result<(u64, Replay), String> {
-        // `key|home|away|agent|seed` (`Cache::identity`); a sixth field is a spec.
+        // `key|home|away|agent|seed|teams DIGEST` (`Cache::spec_identity`); more fields are a
+        // spec.
         let parts: Vec<&str> = rec.identity.split('|').collect();
-        let [key, home, away, tag, seed] = parts[..] else { return Err(format!("not a plain job: {}", rec.identity)) };
+        let [key, home, away, tag, seed, teams] = parts[..] else { return Err(format!("not a plain job: {}", rec.identity)) };
+        if !teams.starts_with("teams ") {
+            return Err(format!("not a plain job: {}", rec.identity));
+        }
         if key != self.key {
             return Err("a recording of another key".into());
         }
@@ -602,12 +608,14 @@ mod tests {
         let agent = AgentKind::Random;
         let plain = GameSpec::plain("orc", "human");
         assert_eq!(cache.spec_path(12, &plain, agent), cache.path(12, "orc", "human", agent));
-        assert_eq!(cache.spec_identity(12, &plain, agent), cache.identity(12, "orc", "human", agent));
+        // (m37 r19) The identity ends in the team files' digest.
+        let teams = format!("|teams {}", crate::jobs::team_files_digest(&plain));
+        assert_eq!(cache.spec_identity(12, &plain, agent), format!("{}{teams}", cache.identity(12, "orc", "human", agent)));
         let star = GameSpec { home: crate::jobs::Side::parse("orc+star.morg_n_thorg").unwrap(), ..plain.clone() };
         let opts = GameSpec { opts: vec![("foulBonus".into(), "true".into())], ..plain.clone() };
         for s in [&star, &opts] {
             assert_ne!(cache.spec_path(12, s, agent), cache.path(12, "orc", "human", agent));
-            assert!(cache.spec_identity(12, s, agent).ends_with(&s.extra()));
+            assert!(cache.spec_identity(12, s, agent).ends_with(&format!("{}|teams {}", s.extra(), crate::jobs::team_files_digest(s))));
         }
         assert_ne!(cache.spec_path(12, &star, agent), cache.spec_path(12, &opts, agent));
     }

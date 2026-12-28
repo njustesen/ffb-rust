@@ -27,6 +27,16 @@ pub(crate) fn new_oracle_game_locked(seed: u64, home: &str, away: &str) -> GameS
     GameState::new_full_pregame(home, away, Rules::Bb2025, seed, ffb_parity::harness_api::BASELINE_SETUP_OPTIONS)
 }
 
+/// (m37 r19) The version of the engine agents' answers and the games this file builds, in the
+/// differential cache's key (`cache::cache_key`) in place of this file's text (`build.rs`
+/// `SLOW_FILES`). Bump it when an edit here can change the engine's side of a recorded game (an
+/// agent's answer, a team, a setup); an edit that cannot (diff or fast-side code) keeps it. The
+/// test `cache.rs` `the_unkeyed_slow_files_match_their_versions` holds this value with the hash
+/// of this file and fails on any edit until both are looked at.
+///
+/// 1 (m37 r19): the round 18 setup confirm (a setup with fewer than 11 players on the pitch).
+pub const AGENT_VERSION: u32 = 1;
+
 /// Which agent plays both coaches.
 #[derive(Clone, Copy, Debug)]
 pub enum AgentKind {

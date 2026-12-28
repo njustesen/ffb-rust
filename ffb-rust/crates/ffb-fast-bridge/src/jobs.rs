@@ -190,6 +190,35 @@ impl GameSpec {
     }
 }
 
+/// (m37 r19) The digest of the two team files a game reads (SHA-256, 16 hex digits), for the
+/// cache identity: the team directories (`data/teams*`, any `@dir`) are not in the build key
+/// (`build.rs`). A side's file is `DIR/bb2025/team_NAME.json` with `DIR` its own directory
+/// ([`Side::team_dir`]) or `FFB_TEAMS_DIR` (what `harness_api::make_team` reads); its bytes
+/// with CRLF read as LF, or "absent" (the parity harness then builds the team from the roster,
+/// which is compiled in and in the key). Stars come from `data/star_players`, in the key.
+pub fn team_files_digest(spec: &GameSpec) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    for side in [&spec.home, &spec.away] {
+        let dir = side.team_dir().or_else(|| std::env::var_os("FFB_TEAMS_DIR").map(std::path::PathBuf::from));
+        let bytes = dir
+            .map(|d| d.join("bb2025").join(format!("team_{}.json", side.name)))
+            .and_then(|p| std::fs::read(p).ok())
+            .map(|b| match String::from_utf8(b) {
+                Ok(t) => t.replace("\r\n", "\n").into_bytes(),
+                Err(e) => e.into_bytes(),
+            });
+        match bytes {
+            Some(b) => {
+                h.update((b.len() as u64).to_le_bytes());
+                h.update(&b);
+            }
+            None => h.update(b"absent"),
+        }
+    }
+    h.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
 /// `FFB_INDUCEMENT_CASH`, when set and not empty.
 pub fn inducement_cash() -> Option<String> {
     std::env::var("FFB_INDUCEMENT_CASH").ok().filter(|s| !s.is_empty())

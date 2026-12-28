@@ -23,6 +23,16 @@ lto = "fat"
 codegen-units = 1
 panic = "unwind"
 
+# (m37 r19) The debug gates of the fast core at an affordable speed: optimised code with the
+# debug assertions and overflow checks on (`--profile debugopt`; the class-a asserts fire as in
+# the dev profile).
+[profile.debugopt]
+inherits = "release"
+opt-level = 1
+debug-assertions = true
+overflow-checks = true
+incremental = true
+
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
