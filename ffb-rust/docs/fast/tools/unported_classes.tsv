@@ -42,6 +42,7 @@ src/steps/apothecary.rs	execute	held == status::WAIT_FOR_APOTHECARY_USE	a	the sa
 src/steps/apothecary.rs	execute	if ty == 0	a	command sets the apothecary type with USE_APOTHECARY (debug assert)
 src/steps/apothecary.rs	execute	regenerate(&mut ctx.pos	c	the partner refusal of injury::regenerate (Two for One, a bb2020 star skill): refuse at entry
 src/steps/apothecary.rs	execute	apply(&mut ctx.pos, injury)	c	the partner refusal of injury::apply (Two for One): refuse at entry
+src/steps/apothecary.rs	execute	Apothecary: a poisoned flag in bb2025	a	m37 r7, debug assert (not in unit tests): bb2025 never sets the poisoned flags (the engine's bb2025 StepDropFallingPlayers keeps defender_poisoned false: it comes from Piling On's Weeping Dagger roll, no bb2025 skill; nothing else publishes them; no fast-core step publishes them)
 src/steps/apothecary.rs	execute	failed_regeneration_asks	b	the failed Regeneration re-roll offer with two single-die skills, or one the reroll helpers do not decide
 src/steps/apothecary.rs	execute	Tail::Unheld	b	Getting Even with a keyword the keyword table does not hold, or a raise whose candidates the raise table does not hold (the tables' representation)
 src/steps/apothecary.rs	execute	raise_player(&mut ctx.pos, t, 0)	b	a raise whose slot is not free (the players table's representation)
@@ -67,9 +68,10 @@ src/steps/drop_falling_players.rs	start	{ return Flow::Unported;	b	a Ball and Ch
 src/steps/drop_falling_players.rs	set_param	None => return Recv::Unknown,	a	OLD_DEFENDER_STATE is published by the fast core only, a held state
 # m37 lane S round 3 (12-27): the move family.
 src/steps/jump.rs	leap	if to == Coord::NONE	a	the jumper stands on the pitch (start: JUMPING and can_still_jump)
-src/steps/jump.rs	leap	free_optional(pos, e) else	b	helper: move_dodge::stalling_roll_at_end_of_turn undecided
+src/steps/jump.rs	leap	free_optional(pos, e) else	a	m37 r7, debug assert: move_dodge::stalling_roll_at_end_of_turn is total (its only refusal is a Squig Rage carrier, refused at entry; the kick-off return branch needs a KickoffReturn turn, the helper answers false outside a regular turn)
 src/steps/jump.rs	leap	e.p[SELECTED] != 0 || e.p[DECLINED] != 0 || pending(e).is_some()	a	a selected, declined or pending free skill only exists while the free modifiers are optional and no Bounding Leap is in use (set only on that path)
-src/steps/jump.rs	leap	None => return Flow::Unported,	b	free_skills undecided: several skills with Pogo's property, or a tracked free skill (and selected_bits None, which cannot happen: the selected skill comes from the pending candidate)
+src/steps/jump.rs	leap	Jump: free_skills undecided	a	m37 r7, debug assert: free_skills is total (only_skill_with always answers; Pogo, Very Long Legs, Leap are of REGULAR usage: the_free_jump_skills_are_of_regular_usage), and the selected skill is the pending candidate, one of free_skills
+src/steps/jump.rs	leap	Jump: the selected skill is not a free skill	a	m37 r7, debug assert: the selected skill is the pending candidate (command), one of free_skills, which do not change during the step
 src/steps/jump.rs	leap	jump_tackle_pending	b	a Diving Tackle an opponent could declare on the jump (the opposing coach's player choice)
 src/steps/jump.rs	leap	_ => return Flow::Unported,	b	the rescue option of the after-roll modifier-ignoring skill (Swift as the Breeze), or several such skills
 src/steps/jump.rs	leap	Err(()) => return Flow::Unported,	b	two free modifier skills to ask about (their order in the player's list is not held)
@@ -110,6 +112,7 @@ src/steps/end_blocking.rs	rest	change_player_action	b	helper: select::change_pla
 src/steps/end_blocking.rs	rest	pos.g.defender = before.1	b	helper: select::change_player_action refusals of the Blood Lust action (select.rs lane)
 src/steps/block_roll.rs	roll_pass	skill_of_source	a	the four single-die skill sources each name a skill
 src/steps/block_roll.rs	roll_pass	None => return Flow::Unported,	b	helper: reroll::use_skill / use_pro / add_block_die_skill undecided (reroll.rs lane)
+src/steps/block_roll.rs	run	BlockRoll: wait_half undecided	a	m37 r7, debug assert: wait_half is total (skill_half always answers: only_skill_with always answers since m37)
 src/steps/block_roll.rs	run	None => return Flow::Unported,	b	a block dice prompt whose half the step cannot hold (wait_half)
 src/steps/followup.rs	set_param	None => return Recv::Unknown,	a	OLD_DEFENDER_STATE is published by the fast core only, a held state
 src/steps/followup.rs	execute	attacker == NO_SLOT	a	a block always has an acting player
@@ -127,7 +130,8 @@ src/steps/block_chainsaw.rs	start	handle_chainsaw_modified	b	helper: injury::han
 src/steps/block_chainsaw.rs	kickback	handle_chainsaw_modified	b	helper: injury::handle_chainsaw_modified undecided (injury.rs lane)
 # m37 r5 closed (a), debug assert in the source: block_chainsaw.rs start, labels other than DEFENDER_DROPPED / ATTACKER_DROPPED (the Block and BlitzBlock sequences give those)
 src/steps/pushback.rs	execute	Outcome::Unported	b	a push the step does not hold (push_outcome refusals)
-src/steps/pushback.rs	execute	Flow::Unported	b	a crowd push whose chain or square the step cannot hold
+src/steps/pushback.rs	execute	Pushback: pop_pushes refused	a	m37 r7, debug assert: update_move_squares refuses nothing (moves.rs), so neither does pop_pushes
+src/steps/pushback.rs	execute	Flow::Unported	b	m37 r7: a crowd injury handle_crowd_push does not hold (injury.rs lane); the waiting player and the chain squares are debug-asserted (hooks came to Crowd through waiting_player)
 src/steps/pushback.rs	execute	pop_pushes	b	a chain of pushes the step cannot pop
 src/steps/pushback.rs	set_param	None => return Recv::Unknown,	a	OLD_DEFENDER_STATE is published by the fast core only, a held state
 src/steps/pushback.rs	set_param	p.v > i16::MAX as i32	a	STARTING_PUSHBACK_SQUARE is published by the fast core only, a packed square
@@ -151,7 +155,7 @@ src/steps/pick_up.rs	rescue_other	Choice::Unknown	a	m37 r6, debug assert: reroll
 src/steps/move_dodge.rs	start	slot == NO_SLOT	a	DODGING is set only for an acting player (init_moving)
 src/steps/move_dodge.rs	start	reroll::action_of(e.p[RE_ROLL_USED], RR_SHIFT) != action::NONE	a	a step that waits for its offer is answered by command, never started again
 src/steps/move_dodge.rs	dodge	reroll::use_skill	b	helper: reroll::use_skill undecided (reroll.rs lane)
-src/steps/move_dodge.rs	dodge	None => return Flow::Unported,	b	helper: stalling_roll_at_end_of_turn undecided (select.rs lane)
+src/steps/move_dodge.rs	dodge	stalling_roll_at_end_of_turn undecided	a	m37 r7, debug assert: stalling_roll_at_end_of_turn is total (its only refusal is a Squig Rage carrier, refused at entry; the kick-off return branch of is_considered_stalling needs a KickoffReturn turn and the helper answers false outside a regular turn)
 # m37 r4 closed (a), debug assert in the source: move_dodge.rs set_param USING_BREAK_TACKLE / USING_MODIFYING_SKILL / SELECTED_DODGE_MODIFIER_SKILLS true (only after the modifier-skill answer, no agent action; the DivingTackle re-check is off under OPTIONAL_DODGE_MODIFIERS)
 src/steps/go_for_it.rs	start	if !known	a	the fast core builds every GoForIt entry from a sequence (BUILT); only a loaded stack lacks it
 src/steps/go_for_it.rs	start	None => return Flow::Unported,	b	helper: reroll::use_source undecided (reroll.rs lane)

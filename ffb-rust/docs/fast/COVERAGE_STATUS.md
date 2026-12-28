@@ -406,6 +406,83 @@ Plan for the rest of m37:
   debug self-play k1_scope 200 and f1_matchups18 720, 0 differences; debug live m37s_r5 160 and
   m37s_blockgate 240, 0 differences, 0 OUTs, 0 panics (the one known Juggernaut agent-loop STOP).
 
+### Lane S, round 7 (the Hail Mary listing, the oracle on every set, EARLY_STOP_ALL)
+
+- **The forced2 oracle finding** (64 InitSelecting decisions, 608 listed codes the oracle found
+  unported): all were ACTIVATE_WITH_TARGET HailMaryPass composites of a ball carrier without the
+  Hail Mary Pass skill (forced2 player 44: Pass, Sure Hands, Strong Passing Game ...). The direct
+  list put the Hail Mary composites for any carrier; the trial halts at `hail_mary_pass::run`'s
+  Strong Passing Game refusal. The client never offers the action there
+  (`LogicModule.isHailMaryPassActionAvailable`: `canPassToAnySquare` and no blizzard), so the
+  list now refuses it at the root (`legal.rs` `hail_mary_offered`, in the direct list, the
+  activation trials and `client_never_sends`), and a thrower with the skill and Strong Passing
+  Game gets his composites by trial (the Strong Passing Game dialog is not ported). Test
+  `the_hail_mary_pass_is_listed_for_a_carrier_with_the_skill_only`. The probe's soundness sample
+  now names the halt (`legal_probe.rs`, `CHANGES`).
+- **The dump-off pass lists no end** (found by the debug self-play gate, f1_matchups18
+  black_orc v dark_elf seed 61549: the list offered END_TURN at StepInitPassing in the DumpOff
+  turn mode, the engine took it, ended the blocker's turn and left his block without an acting
+  player, where BlockRoll / EndBlocking assert one): the defending coach answers the dump-off
+  with a square only (the engine's mixed StepInitPassing surfaces the DumpOffTarget prompt, never
+  the attacker's END_TURN), so `legal.rs` `dump_off_wait` drops both ends there. Test
+  `the_dump_off_pass_lists_no_end`.
+- **The oracle on every cached set** (`--diff --legal-oracle --cache D:/ffb_fast/cache2
+  --cache-only --agent both`, each set with its manifest flags), checks / equal / missing /
+  extra (refused, unported, accepted), 0 differences and 0 OUTs on every set:
+
+  | set | games | oracle checks | equal | missing | extra |
+  |---|---|---|---|---|---|
+  | forced2 | 760 | 532,631 | 532,631 | 0 | 0 / 0 / 0 (was 608 extra unported) |
+  | forced3 | 460 | 327,768 | 327,768 | 0 | 0 / 0 / 0 |
+  | options2 | 280 | 227,591 | 227,591 | 0 | 0 / 0 / 0 |
+  | inducement | 200 | 148,700 | 148,700 | 0 | 0 / 0 / 0 |
+  | inducement_same | 20 | 14,137 | 14,137 | 0 | 0 / 0 / 0 |
+  | bias | 492 | 339,896 | 339,896 | 0 | 0 / 0 / 0 |
+  | forced | 720 | 496,163 | 496,163 | 0 | 0 / 0 / 0 |
+  | options | 1000 | 762,278 | 762,278 | 0 | 0 / 0 / 0 |
+  | skill_dir | 862 | 655,160 | 655,160 | 0 | 0 / 0 / 0 |
+  | star | 6560 | not finished: every game reconverted, about 1 h 40 (stopped at 1,565 games, 0 differences, 0 panics in games.tsv) |
+  | full | 13612 | not finished: about two hours with every game reconverted (stopped at 246 games) |
+
+  Every set but forced2 / forced3 / skill_dir had recordings of an older conversion: the run
+  reconverted them (`reconverted` = games, `recorded=0`) and wrote the reconverted recordings
+  back into cache2 (the cache's own keep-on-reconvert rule; about 190 MB over the sets above).
+- **Own (b) sites to class a, with proof** (debug assertions):
+  `move_dodge::stalling_roll_at_end_of_turn` is total (its only refusal is a Squig Rage carrier,
+  refused at entry; the kick-off return branch of `is_considered_stalling` needs a KickoffReturn
+  turn and the helper answers false outside a regular turn), which closes MoveDodge's stalling
+  arm, Jump's `free_optional` and CatchScatterThrowIn's `may_use_skill_re_roll_automatically`;
+  Jump's `free_skills` (test `the_free_jump_skills_are_of_regular_usage`) and `selected_bits`;
+  BlockRoll's `wait_half` (`skill_half` always answers); Pushback's crowd branch (the waiting
+  player and the chain squares come with `hooks`' Crowd; `pop_pushes` refuses nothing, as
+  `update_move_squares` does not); the Apothecary's poisoned flags (bb2025 never sets them: the
+  engine's bb2025 StepDropFallingPlayers keeps `defender_poisoned` false, it comes from Piling
+  On's Weeping Dagger, no bb2025 skill). Family counts (blocking sites): move 18 (was 23),
+  block 18 (was 21).
+- **Left (b), not ported this round**: Jump's Diving Tackle on a leap (the opposing coach's
+  player choice, `check_diving_tackle_1121`), Swift as the Breeze's rescue option, two free
+  modifier skills, the single-die skill's jump re-roll offer; the failed Regeneration offer with
+  two single-die skills and the Getting Even / raise tails; the diving catch; Pushback's
+  `hooks` refusals; PickUp's Secure the Ball rescue for a picker who is not the acting player
+  (reachable after a Zoat's Trickster trigger), PickUp 173 and the drop_falling_players 253 / 296
+  injuries (injury.rs and reroll.rs lanes); EndBlocking's third knocked-down player in team slot
+  20 or up (the payload).
+- **Early stop: `EARLY_STOP_ALL`** (generated into `legal/early_stop.rs` with
+  `BLOCKING_POST_DIE_SITES`): a trial stops at its first die when the whole table holds no
+  blocking post-die site; `Scratch::early` stays off, the debug / oracle full-trial assertion
+  stays. Test `a_trial_stops_at_its_first_die_only_when_the_table_is_settled` (the settled case
+  forced in the test). Blocking post-die sites left: 305 (312 before this round's proofs), per
+  file in `UNPORTED_SITES.md` "Blocking post-die sites" and `unported_sites.py --blocking`: the
+  most are multi_block 46, pass_steps 33, prayer 12, init_selecting 10, special_effect 10,
+  punt_steps 9, kickoff 8, end_turn 7, bomb_steps 6, raiding_party 6, jump 5.
+- Speed: lineman self-play legal_hot_ns TOTAL 7,836 / 7,768 against the round-6 build's 7,879 /
+  7,757 (alternating pairs, shared machine): no cost.
+- Gate: lib 1549 green; the four fast crates green (bridge 110 + 7 ignored); oracle runs above
+  (cache-only skill_dir / forced2 / forced3 0 differences, 100 % hits); verify-fastpath 0
+  mismatches; debug self-play k1_scope 200 and f1_matchups18 720, 0 differences (f1 had the
+  dump-off panic before its fix); debug live m37s_r5 160 and m37s_blockgate 240, 0 differences,
+  0 OUTs, 0 panics (the one known Juggernaut agent-loop STOP).
+
 ## 12-27 The certification build (m36)
 
 The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit

@@ -133,12 +133,11 @@ pub struct Scratch {
     /// With `time_trials`, `trial_ticks` sums the time stamp counter over the trials.
     pub time_trials: bool,
     pub trial_ticks: u64,
-    /// (m37 r6) [`trial`] stops a run early ([`Early`]): once a die is drawn and every step
-    /// left to run is of the early-stop set ([`early_stop::early_stop`]), the verdict is
+    /// (m37 r6, r7) [`trial`] stops a run early ([`Early`]): once a die is drawn and the table
+    /// holds no blocking post-die site ([`early_stop::EARLY_STOP_ALL`]), the verdict is
     /// accepted. Debug builds and the oracle also run each stopped trial to its end and assert
-    /// the same verdict. Off by default: on the measured sets no trial reaches a stack made of
-    /// the set alone (docs/fast/COVERAGE_STATUS.md, lane S round 6), and the check per step
-    /// costs the move trials about a third.
+    /// the same verdict. Off by default (and `EARLY_STOP_ALL` is false while any blocking
+    /// post-die site is left; docs/fast/COVERAGE_STATUS.md, lane S rounds 6 and 7).
     pub early: bool,
     /// Trials stopped early since the caller last set it to 0.
     pub early_stops: u64,
@@ -599,11 +598,29 @@ fn early_probe_record(m: &Machine<Action>, e: &crate::stack::Entry) {
     EARLY_PROBE.with(|p| p.set(2));
 }
 
-/// [`Bb25`] with an early stop (m37 r6): before a step starts, when a die has been drawn since
-/// the decision ([`EARLY_FROM`]) and that step and every entry on the stack are of the
-/// early-stop set, the run halts as at a decision (the step left about to start, not waiting).
-/// Nothing the run can still reach turns the command away (`docs/fast/UNPORTED_SITES.md`), and
-/// a trial that drew a die is accepted.
+/// (m37 r7) Whether a trial's verdict is settled at its first die: no blocking post-die site is
+/// left in the whole table ([`early_stop::EARLY_STOP_ALL`], generated). The whole-stack rule of
+/// round 6 could never hold: the turn-structure base, outside the set, is under every stack.
+#[inline(always)]
+fn settled_at_first_die() -> bool {
+    #[cfg(test)]
+    if EARLY_FORCE_SETTLED.with(|f| f.get()) {
+        return true;
+    }
+    early_stop::EARLY_STOP_ALL
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// Tests: [`settled_at_first_die`] as if the table had no blocking post-die site.
+    static EARLY_FORCE_SETTLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`Bb25`] with an early stop (m37 r6, r7): before a step starts, when a die has been drawn
+/// since the decision ([`EARLY_FROM`]) and the verdict is settled at the first die
+/// ([`settled_at_first_die`]), the run halts as at a decision (the step left about to start,
+/// not waiting). Nothing the run can still reach turns the command away
+/// (`docs/fast/UNPORTED_SITES.md`), and a trial that drew a die is accepted.
 struct Early<D>(core::marker::PhantomData<D>);
 
 impl<D: Dice> crate::machine::Steps for Early<D> {
@@ -640,7 +657,7 @@ impl<D: Dice> crate::machine::Steps for Early<D> {
             if EARLY_PROBE.with(|p| p.get()) == 1 {
                 early_probe_record(m, e);
             }
-            if early_stop::early_stop(e.step) && m.stack.entries().iter().all(|x| early_stop::early_stop(x.step)) {
+            if settled_at_first_die() {
                 m.resume_at(*e);
                 return crate::machine::Tail::Decision;
             }
@@ -1690,6 +1707,11 @@ impl<D: Dice + Clone> Lister<'_, D> {
             while left != 0 {
                 let a = DECLARABLE[left.trailing_zeros() as usize];
                 left &= left - 1;
+                // (m37 r7) The Hail Mary pass is offered to a player who can pass to any square,
+                // not in a blizzard ([`hail_mary_offered`]).
+                if a == PlayerAction::HailMaryPass && !hail_mary_offered(pos, slot) {
+                    continue;
+                }
                 // Re-declaring a declared MOVE changes nothing (but a declared jump, which it
                 // takes back).
                 if a == PlayerAction::Move
@@ -1738,7 +1760,12 @@ impl<D: Dice + Clone> Lister<'_, D> {
                         {
                             // The Flashing Blade (12-26 merge, once a game), Kick 'Em Block and
                             // Vicious Vines (round 5): tried.
-                            if matches!(a, PlayerAction::TheFlashingBlade | PlayerAction::KickEmBlock | PlayerAction::ViciousVines) {
+                            // (m37 r7) A Hail Mary thrower with a skill that adds strength to the
+                            // pass: StepHailMaryPass refuses him (its dialog is not ported), so
+                            // tried.
+                            if matches!(a, PlayerAction::TheFlashingBlade | PlayerAction::KickEmBlock | PlayerAction::ViciousVines)
+                                || a == PlayerAction::HailMaryPass && pos.players[slot as usize].has_prop(prop::CAN_ADD_STRENGTH_TO_PASS)
+                            {
                                 self.try_kind(act::ACTIVATE_WITH_TARGET, slot as i16, a as i16 | (t as i16) << 8);
                             } else {
                                 self.put_slot(act::ACTIVATE_WITH_TARGET, slot, t as u32, a as u32, slot as i16, a as i16 | (t as i16) << 8);
@@ -2084,6 +2111,9 @@ impl<D: Dice + Clone> Lister<'_, D> {
                 if skill_action_skill(a).is_some_and(|s| !has_action_skill(&pos.players[slot as usize], a, s)) {
                     continue;
                 }
+                if a == PlayerAction::HailMaryPass && !hail_mary_offered(&pos, slot) {
+                    continue;
+                }
                 self.try_kind(act::ACTIVATE, slot as i16, a as i16);
                 // The composite form with its target player: one code per target.
                 if let Some(team_mates) = composite_side(&pos, slot, a) {
@@ -2152,10 +2182,22 @@ pub fn client_never_sends(pos: &Position, a: &Action) -> bool {
                 && pos.acting.action == Some(PlayerAction::HandOverMove)
                 && (a.a < 0 || a.a as usize >= SLOTS || !hand_off_target(pos, acting, a.a as Slot))
         }
-        act::ACTIVATE | act::ACTIVATE_WITH_TARGET => move_only_turn(pos) && (a.b & 0xff) != PlayerAction::Move as i16,
+        act::ACTIVATE | act::ACTIVATE_WITH_TARGET => {
+            move_only_turn(pos) && (a.b & 0xff) != PlayerAction::Move as i16
+                || (a.b & 0xff) == PlayerAction::HailMaryPass as i16
+                    && (a.a < 0 || a.a as usize >= SLOTS || !hail_mary_offered(pos, a.a as Slot))
+        }
         act::ACTIVATE_BLOCK => move_only_turn(pos),
         _ => false,
     }
+}
+
+/// The dialog rule (m37 r7): the client offers HAIL_MARY_PASS to a player who can pass to any
+/// square (`canPassToAnySquare`) when the weather is not a blizzard
+/// (`LogicModule.isHailMaryPassActionAvailable`). The engine takes the declaration from anyone.
+#[inline]
+fn hail_mary_offered(pos: &Position, slot: Slot) -> bool {
+    pos.players[slot as usize].has_prop(prop::CAN_PASS_TO_ANY_SQUARE) && pos.g.weather != crate::enums::Weather::Blizzard
 }
 
 /// The dialog rule (12-27): in a bomb turn (a caught bomb that must be thrown on) the client's
@@ -2168,6 +2210,16 @@ pub fn client_never_sends(pos: &Position, a: &Action) -> bool {
 fn bomb_turn(pos: &Position) -> bool {
     use crate::enums::TurnMode as T;
     matches!(pos.g.turn_mode, T::BombHome | T::BombAway | T::BombHomeBlitz | T::BombAwayBlitz)
+}
+
+/// (m37 r7) StepInitPassing waiting for the dump-off's pass (DumpOff turn mode, the block's
+/// defender throwing): the defending coach answers with CLIENT_PASS only (the engine's mixed
+/// StepInitPassing surfaces the DumpOffTarget prompt; an END_TURN there would end the blocker's
+/// turn and leave his block without an acting player, f1_matchups18 black_orc v dark_elf seed
+/// 61549 decision 64), so neither end is listed.
+#[inline]
+fn dump_off_wait(pos: &Position) -> bool {
+    pos.g.turn_mode == crate::enums::TurnMode::DumpOff && pos.g.defender_action == Some(PlayerAction::DumpOff)
 }
 
 /// The declarations [`legal`] tries for a player (ACTIVATE): those the agents' commands name.
@@ -3029,7 +3081,7 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             // catcher there takes the bomb sequence's end without StepEndBomb (Java
             // StepEndPassing), and the turn mode stays BOMB_* for the rest of the turn.
             use crate::steps::init_passing::{FLAGS, F_END_PLAYER_ACTION, F_END_TURN, TARGET};
-            if bomb_turn(pos) {
+            if bomb_turn(pos) || dump_off_wait(pos) {
             } else if e.p[TARGET] != 0 {
                 l.ends();
             } else {
@@ -3054,7 +3106,7 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         }
         StepId::InitPassing => {
             l.squares(act::PASS);
-            if !bomb_turn(&ctx.pos) {
+            if !bomb_turn(&ctx.pos) && !dump_off_wait(&ctx.pos) {
                 l.ends();
             }
         }
@@ -4264,6 +4316,43 @@ mod tests {
         assert!(!list.contains(&Action::new(act::ACTIVATE, 0, PlayerAction::ThrowKeg as i16)));
     }
 
+    /// The dialog rule (m37 r7, forced2 oracle: 64 decisions, a carrier with Strong Passing Game
+    /// and no Hail Mary Pass): the Hail Mary pass, bare or with its receiver, is listed for a
+    /// carrier who can pass to any square, not in a blizzard; a carrier whose skill adds strength
+    /// to the pass is tried (StepHailMaryPass refuses him) and not listed.
+    #[test]
+    fn the_hail_mary_pass_is_listed_for_a_carrier_with_the_skill_only() {
+        use crate::props::PropSet;
+        use crate::pstate::{PState, BIT_ACTIVE, STANDING};
+        let hmp = |c: &Action| matches!(c.kind, act::ACTIVATE | act::ACTIVATE_WITH_TARGET) && (c.b & 0xff) == PlayerAction::HailMaryPass as i16;
+        let with = |extra: &[SkillId], weather: crate::enums::Weather| {
+            let mut pos = two_players();
+            pos.board.set_coord(1, Coord::new(8, 3));
+            pos.board.set_state(1, PState(STANDING | BIT_ACTIVE));
+            pos.players[1] = crate::state::PlayerData::new([6, 3, 3, 4, 9], SkillSet([0; 4]), PropSet::EMPTY);
+            let mut skills = SkillSet([0; 4]);
+            for &s in extra {
+                skills.insert(s);
+            }
+            pos.players[0] = crate::state::PlayerData::new([6, 3, 3, 3, 9], skills, PropSet::EMPTY);
+            pos.g.ball = Coord::new(10, 7);
+            pos.g.ball_in_play = true;
+            pos.g.weather = weather;
+            let (m, ctx) = at(StepId::InitSelecting, pos);
+            (listed(&m, &ctx).iter().filter(|c| hmp(c)).count(), client_never_sends(&ctx.pos, &Action::new(act::ACTIVATE_WITH_TARGET, 0, PlayerAction::HailMaryPass as i16 | 1 << 8)))
+        };
+        use crate::enums::Weather;
+        let (n, off) = with(&[], Weather::Nice);
+        assert_eq!((n, off), (0, true));
+        let (n, off) = with(&[SkillId::HailMaryPass], Weather::Nice);
+        assert!(n >= 1 && !off, "{n} {off}");
+        assert_eq!(with(&[SkillId::HailMaryPass], Weather::Blizzard), (0, true));
+        // With Strong Passing Game the receiver form is tried: on a bare stack the trial
+        // decides, and StepHailMaryPass is never reached without a pass square.
+        let (n_spg, _) = with(&[SkillId::HailMaryPass, SkillId::StrongPassingGame], Weather::Nice);
+        assert!(n_spg <= n, "{n_spg} {n}");
+    }
+
     /// StepMoveDodge, the dialog rule: a failed dodge away from two opposing Arm Bar players.
     /// With a team re-roll open the wait is the re-roll dialog (or, after a decline, the Arm
     /// Bar choice the payload cannot tell from it): the re-roll answers, the two Arm Bar
@@ -5170,15 +5259,60 @@ mod tests {
         assert!(list.iter().all(|a| a.kind == act::KICK_BALL));
     }
 
-    /// (m37 r6) The early stop: the coin choice (its command draws the coin) over a stack of
-    /// early-stop kinds only (Weather) stops at the first step after the die, accepted, as the
-    /// whole run is (a debug build runs it to its end and asserts so); over a kind outside the
-    /// set (ReceiveChoice, which waits) it runs to the decision, and the probe names that kind.
-    /// The lists are the same either way.
+    /// (m37 r7) The early stop: while the table holds a blocking post-die site
+    /// (`EARLY_STOP_ALL` false) no trial stops, and the probe names the nearest kind outside the
+    /// early-stop set; with the verdict settled at the first die (forced here) the coin choice
+    /// (its command draws the coin) stops at the first step after the die, accepted, as the
+    /// whole run is (a debug build runs it to its end and asserts so), whatever lies below. The
+    /// lists are the same either way.
     #[test]
-    fn a_trial_stops_early_over_early_stop_kinds_only() {
-        assert!(early_stop::early_stop(StepId::Weather) && early_stop::early_stop(StepId::CoinChoice));
+    fn a_trial_stops_at_its_first_die_only_when_the_table_is_settled() {
+        assert_eq!(early_stop::EARLY_STOP_ALL, early_stop::BLOCKING_POST_DIE_SITES == 0);
+        assert!(!early_stop::EARLY_STOP_ALL, "the table is settled: turn the early stop on (Scratch::early)");
         assert!(!early_stop::early_stop(StepId::ReceiveChoice));
+        let a = Action::new(act::COIN_CHOICE, 1, 0);
+        for forced in [false, true] {
+            EARLY_FORCE_SETTLED.with(|f| f.set(forced));
+            let ctx = Ctx { pos: two_players(), dice: SeededDice::new(7), path: crate::geom::Path::EMPTY };
+            let mut s = Box::new(Scratch::new());
+            let mut buf = Box::new(LegalBuf::new());
+            let mut on = Box::new(LegalBuf::new());
+            for below in [None, Some(StepId::ReceiveChoice)] {
+                let mut stack = Stack::new();
+                if let Some(k) = below {
+                    assert!(stack.push(Entry::new(k)));
+                }
+                assert!(stack.push(Entry::new(StepId::Weather)));
+                let m = Machine::at_decision(stack, Entry::new(StepId::CoinChoice));
+                s.early = false;
+                s.early_stops = 0;
+                assert_eq!(trial(&m, &ctx, a, &mut s), Trial::Accepted, "{below:?}");
+                assert_eq!(s.early_stops, 0);
+                assert_eq!(legal(&m, &ctx, &mut buf, &mut s), Status::Listed);
+                s.early = true;
+                s.early_probe = true;
+                s.early_nearest = [0; 256];
+                assert_eq!(trial(&m, &ctx, a, &mut s), Trial::Accepted, "{below:?}");
+                if forced {
+                    assert_eq!(s.early_stops, 1, "{below:?}");
+                } else {
+                    assert_eq!(s.early_stops, 0);
+                    if let Some(k) = below {
+                        assert_eq!(s.early_nearest[k as usize], 1);
+                    }
+                }
+                assert_eq!(legal(&m, &ctx, &mut on, &mut s), Status::Listed);
+                assert_eq!(on.as_slice(), buf.as_slice(), "{below:?}");
+                s.early_probe = false;
+            }
+        }
+        EARLY_FORCE_SETTLED.with(|f| f.set(false));
+    }
+
+    /// The round-6 form of the test above, kept for the probe's counts.
+    #[test]
+    fn the_early_probe_names_the_nearest_kind_outside_the_set() {
+        assert!(early_stop::early_stop(StepId::Weather) && early_stop::early_stop(StepId::CoinChoice));
         let a = Action::new(act::COIN_CHOICE, 1, 0);
         let ctx = Ctx { pos: two_players(), dice: SeededDice::new(7), path: crate::geom::Path::EMPTY };
         let mut s = Box::new(Scratch::new());
@@ -5202,7 +5336,7 @@ mod tests {
             s.early_no_step = 0;
             assert_eq!(trial(&m, &ctx, a, &mut s), Trial::Accepted, "{below:?}");
             match below {
-                None => assert_eq!((s.early_stops, s.early_nearest.iter().sum::<u32>()), (1, 0)),
+                None => assert_eq!((s.early_stops, s.early_nearest.iter().sum::<u32>()), (0, 0)),
                 Some(k) => {
                     assert_eq!(s.early_stops, 0);
                     assert_eq!(s.early_nearest[k as usize], 1);
@@ -5547,6 +5681,32 @@ mod tests {
         assert_eq!(list.iter().filter(|a| a.kind == act::PASS).count(), in_range);
         assert!(in_range > 100);
         assert!(list.contains(&Action::new(act::END_TURN, 0, 0)));
+    }
+
+    /// (m37 r7, f1_matchups18 black_orc v dark_elf seed 61549) StepInitPassing waiting for the
+    /// dump-off's pass: the defending coach answers with a square only, neither end is listed.
+    #[test]
+    fn the_dump_off_pass_lists_no_end() {
+        let mut pos = two_players();
+        pos.acting.slot = 0;
+        pos.acting.action = Some(PlayerAction::Block);
+        pos.g.defender = 32;
+        pos.board.set_coord(32, Coord::new(11, 7));
+        pos.g.defender_action = Some(PlayerAction::DumpOff);
+        pos.g.turn_mode = crate::enums::TurnMode::DumpOff;
+        pos.g.ball = Coord::new(11, 7);
+        pos.g.ball_in_play = true;
+        let (m, ctx) = at(StepId::InitPassing, pos);
+        let list = listed(&m, &ctx);
+        assert!(list.iter().any(|a| a.kind == act::PASS));
+        assert!(!list.iter().any(|a| matches!(a.kind, act::END_TURN | act::END_PLAYER_ACTION)), "{list:?}");
+        let mut pos = ctx.pos;
+        pos.g.turn_mode = crate::enums::TurnMode::Regular;
+        pos.g.defender_action = None;
+        pos.acting.action = Some(PlayerAction::Pass);
+        pos.g.ball = Coord::new(10, 7);
+        let (m, ctx) = at(StepId::InitPassing, pos);
+        assert!(listed(&m, &ctx).contains(&Action::new(act::END_TURN, 0, 0)));
     }
 
     /// StepInitPassing without a thrower: an end whose flag the payload holds already changes

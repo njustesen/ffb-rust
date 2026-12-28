@@ -694,14 +694,27 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 }
                 Flow::Unported
             };
-            let Some((x, square)) = pushed_now else { return restore(ctx, e) };
-            let Some((pushes, k)) = chain_pushes(&ctx.pos, e.p[CHAIN]) else { return restore(ctx, e) };
+            // (m37 r7, class a) `hooks` came to Crowd through `waiting_player` (Some), whose
+            // chain squares all hold a player (each was chosen among three occupied squares and
+            // nobody moved since): both are debug-asserted. A crowd injury `handle_crowd_push`
+            // does not hold stays (injury.rs lane).
+            let Some((x, square)) = pushed_now else {
+                debug_assert!(false, "Pushback: Crowd without a waiting player");
+                return restore(ctx, e);
+            };
+            let Some((pushes, k)) = chain_pushes(&ctx.pos, e.p[CHAIN]) else {
+                debug_assert!(false, "Pushback: a chain square holds nobody");
+                return restore(ctx, e);
+            };
             if !crowd_push(ctx, e, fx, x, square) {
                 return restore(ctx, e);
             }
             e.p[CHAIN] = 0;
             e.phase &= !PH_OPEN;
+            // (m37 r7, class a) `update_move_squares` refuses nothing, so neither does
+            // `pop_pushes`.
             if !pop_pushes(&mut ctx.pos, fx, &pushes, k, None) {
+                debug_assert!(false, "Pushback: pop_pushes refused");
                 return Flow::Unported;
             }
             Flow::Next

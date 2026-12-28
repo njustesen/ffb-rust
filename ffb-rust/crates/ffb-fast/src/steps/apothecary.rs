@@ -399,8 +399,13 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
 
 fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let Some(mut injury) = result(e) else { return Flow::Next };
-    // The poisoned flags belong to steps that are not ported.
+    // (m37 r7, class a) The poisoned flags are never set in bb2025: the engine's bb2025
+    // StepDropFallingPlayers keeps `defender_poisoned` false (it comes from PilingOn's Weeping
+    // Dagger roll, and bb2025 has no Piling On), nothing else publishes them, and no fast-core
+    // step publishes either.
     if e.phase & (PH_DEFENDER_POISONED | PH_ATTACKER_POISONED) != 0 {
+        #[cfg(not(test))]
+        debug_assert!(false, "Apothecary: a poisoned flag in bb2025");
         return Flow::Unported;
     }
     let defender = injury.defender;
