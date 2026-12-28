@@ -65,6 +65,10 @@ use crate::players::{temp, TRAINABLE_UNKNOWN};
 use crate::state::{ind, pg, stat, PlayerData, Position, TRAINABLE_SURE};
 use crate::steps::{Field, FieldKind, NO_PLAYER};
 
+/// (m37 r13) An Intensive Training Leap for a player with Very Long Legs is refused (the
+/// conversion holds only the order Pogo, Leap, Very Long Legs).
+pub const REFUSE_LEAP_AFTER_VLL: bool = true;
+
 pub const ROLL: usize = 0;
 /// 0: no team; 1: the away team; 2: the home team.
 pub const TEAM: usize = 1;
@@ -262,10 +266,13 @@ fn second_run(pos: &mut Position, e: &mut Entry) -> Flow {
             let raise = pos.players.raise().with_temp(player as Slot, (skill as u16 + 1) << temp::TRAINED_SHIFT);
             // (m37 round 11) The jump order of a Leap learned next to Very Long Legs is read
             // from the recorded trained skill; a player whose temporaries are not known keeps
-            // the step unported.
+            // the step unported. (m37 r13) Refused in every case for now: the conversion takes
+            // only the order Pogo, Leap, Very Long Legs (`jump_order_held`), and the engine
+            // appends the learned Leap after Very Long Legs, so the next decision's conversion
+            // fails while the fast core is in (2 differences on m37t_mercvll).
             let order_unknown = skill == SkillId::Leap
                 && t[player as usize].has_skill(SkillId::VeryLongLegs)
-                && !raise.temps_known(player as Slot);
+                && (REFUSE_LEAP_AFTER_VLL || !raise.temps_known(player as Slot));
             if order_unknown || !learn(&mut t[player as usize], skill) || !remake(pos, &t, &raise) {
                 return Flow::Unported;
             }
@@ -839,7 +846,11 @@ mod tests {
             c.pos.players.set_raise(r);
             let held = e;
             let flow = command(&mut c, &mut e, &Action::new(act::SELECT_SKILL, SkillId::Leap as i16, 0), &mut Fx::new());
-            if known {
+            if REFUSE_LEAP_AFTER_VLL {
+                // (m37 r13) Refused until the conversion holds the order.
+                assert_eq!(flow, Flow::Unported);
+                assert_eq!(e, held);
+            } else if known {
                 assert_eq!(flow, Flow::Next);
                 assert!(c.pos.players[s].has_skill(SkillId::Leap));
                 assert_eq!(c.pos.players.skill_before(s as Slot, SkillId::VeryLongLegs, SkillId::Leap), Some(true));

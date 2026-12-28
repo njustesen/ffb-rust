@@ -301,9 +301,32 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         if !triggered {
             fx.publish(ParamKey::EndTurn, 1);
         }
-        // A fall from a rush (Ball and Chain) is a DropGFI with an attacker.
+        // (m37 r13) A fall from a rush (a Ball and Chain player's failed rush into a block,
+        // `StepGoForIt::fail_gfi`): `InjuryTypeDropGFI` with the block's defender as the injury's
+        // attacker, whatever the Saboteur did (the engine's :188-190); the Saboteur's own drop
+        // goes out as it is, else the context is already dropped with no deferred command
+        // (DWARFEN_GRIT: `deferredCommands` is empty after a fall from rush, :191-194).
         if ctx.pos.acting.flag(ap::FELL_FROM_RUSH) {
-            return Flow::Unported;
+            let Some(fallen) = crate::injury::handle_fall(ctx, attacker, ApothecaryMode::Attacker, crate::injury::kind::GFI) else {
+                debug_assert!(false, "DropFallingPlayers: Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)");
+                return Flow::Unported;
+            };
+            let injury = crate::injury::Injury { attacker: defender, ..fallen };
+            let context = DropCtx {
+                injury,
+                end_turn: false,
+                eligible_for_safe_pair_of_hands: false,
+                requires_armour_break: false,
+                already_dropped: !triggered_attacker,
+                end_turn_without_knockdown: false,
+            };
+            if triggered_attacker {
+                fx.publish(ParamKey::DropPlayerContext, context.pack());
+                fx.publish(ParamKey::InjuryResult, injury.pack());
+            } else {
+                fx.publish(ParamKey::SteadyFootingContext, Sfc::Drop(context).pack());
+            }
+            return Flow::Next;
         }
         let injury = if triggered_attacker {
             Some(saboteur(defender, attacker, ApothecaryMode::Attacker))
@@ -550,6 +573,33 @@ mod tests {
         assert_eq!(fx.published(0), Some(Param { key: ParamKey::SteadyFootingContext, v: defender.pack() }));
         assert_eq!(fx.published(1), Some(Param { key: ParamKey::EndTurn, v: 1 }));
         assert_eq!(fx.published(2), Some(Param { key: ParamKey::SteadyFootingContext, v: want.pack() }));
+    }
+
+    /// (m37 r13) A fall from a rush (`fell_from_rush`, the engine's :188-190 and :191-194): END_TURN,
+    /// then `InjuryTypeDropGFI` with the block's defender as its attacker, already dropped, no
+    /// deferred drop (`Sfc::Drop`). A Ball and Chain player rolls no armour, and his stun is a
+    /// knock-out (`convertStunToKO`).
+    #[test]
+    fn a_fall_from_a_rush_is_a_gfi_drop_with_the_defender_as_attacker() {
+        for (bnc, rolls, base, broken, calls) in [(false, &[1, 2][..], PRONE, false, 2), (true, &[1, 2][..], crate::pstate::KNOCKED_OUT, true, 2)] {
+            let rolls: &'static [i32] = Box::leak(rolls.to_vec().into_boxed_slice());
+            let mut c = Ctx { pos: game(FALLING, STANDING).pos, dice: Fixed(rolls, 0), path: Path::EMPTY };
+            c.pos.players[ATT as usize].stats[crate::state::stat::AV] = 9;
+            if bnc {
+                let mut s = *c.pos.players[ATT as usize].skills();
+                s.insert(SkillId::BallAndChain);
+                c.pos.players[ATT as usize].set_skills(s);
+            }
+            c.pos.acting.set_flag(ap::FELL_FROM_RUSH, true);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut Entry::new(StepId::DropFallingPlayers), &mut fx), Flow::Next);
+            assert_eq!(c.dice.main_calls(), calls);
+            assert_eq!(fx.published(0), Some(Param { key: ParamKey::EndTurn, v: 1 }));
+            let Some(Param { key: ParamKey::SteadyFootingContext, v }) = fx.published(1) else { panic!("no context") };
+            let Some(Sfc::Drop(d)) = Sfc::unpack(v) else { panic!("not a drop context") };
+            assert_eq!((d.injury.defender, d.injury.attacker, d.injury.kind, d.injury.mode), (ATT, DEF, crate::injury::kind::GFI, ApothecaryMode::Attacker));
+            assert_eq!((d.injury.base, d.injury.armor_broken, d.already_dropped, d.eligible_for_safe_pair_of_hands), (base, broken, true, false));
+        }
     }
 
     /// A casualty rolls the casualty dice after the injury. A defender with Saboteur outside a

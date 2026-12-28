@@ -162,6 +162,16 @@ pub fn zapped(p: &PlayerData) -> PlayerData {
 /// `temp::apply`). Unported: a player whose temporaries are not known, a gained Hatred (`ov::HATRED`), a
 /// table that cannot be remade (a grant held, a raised player). (m37 round 9: a frog zapped
 /// again is held; more zaps than `players::ZAP_HELD` are refused at entry.)
+/// (m37 r13) A frog holding a Wisdom grant is not played (the zap of the grant's holder here,
+/// a grant to a frog in `wisdom_of_the_white_dwarf`) while the conversion cannot hold him.
+pub const REFUSE_WISDOM_FROG: bool = true;
+
+/// (m37 r13) A frog zapped again is not played while the conversion cannot hold the frog for
+/// good his second entry leaves after the next two drive ends (`convert::jump_order_held` reads
+/// a frog's Very Long Legs before Leap only for a player with a zap entry; 9 of the zapwisdom
+/// set's differences, and an Apothecary step after them).
+pub const REFUSE_FROG_ZAPPED_AGAIN: bool = true;
+
 fn zap_player<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, is_standing: bool, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
     let s = slot as usize;
@@ -188,6 +198,17 @@ fn zap_player<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, is_standing: bool, fx: &mut
     // (`Players::keep_wisdom`; none of the four Wisdom skills is a frog's). The original kept for
     // the unzap is the one without it (the turn start takes it from the frog before the unzap).
     let mut from = pos.players;
+    // (m37 r13) Until the conversion holds a frog with a Wisdom grant (`convert::zap_entries`
+    // refuses every zap entry then, and the frog's free jump skills are read in a player's
+    // order), the zap of the grant's holder is not played; nor any other zap while a grant is
+    // held (the turn start's `unwisdom` takes the table the grant was made on, which has no
+    // frog: the drive end's unzap then finds no zap entry and keeps the zapped bits).
+    if REFUSE_WISDOM_FROG && from.wisdom().is_some() {
+        return Flow::Unported;
+    }
+    if REFUSE_FROG_ZAPPED_AGAIN && (pos.g.zapped[s / crate::board::TEAM_SLOTS] >> (s % crate::board::TEAM_SLOTS) & 1 != 0 || from.raise().zap_slot.contains(&slot)) {
+        return Flow::Unported;
+    }
     let regrant = match from.wisdom() {
         Some(w) if w.slot == slot => {
             let removed = from.unwisdom();
@@ -677,6 +698,11 @@ mod tests {
         assert!(!before.has_skill(SkillId::SureFeet));
         assert!(c.pos.players.grant_wisdom(MATE, 3));
         assert!(c.pos.players[MATE as usize].has_skill(SkillId::SureFeet));
+        // (m37 r13) Refused until the conversion holds a frog with a Wisdom grant.
+        if REFUSE_WISDOM_FROG {
+            assert_eq!(start(&mut c, &mut zap(MATE, false), &mut Box::new(Fx::new())), Flow::Unported);
+            return;
+        }
         assert_eq!(start(&mut c, &mut zap(MATE, false), &mut Box::new(Fx::new())), Flow::Next);
         let p = c.pos.players[MATE as usize];
         assert!(p.has_skill(SkillId::SureFeet) && p.has_skill(SkillId::NoBall));
@@ -704,6 +730,12 @@ mod tests {
         assert_eq!(frog, zapped(&orig));
         // Zapped again (any roll that succeeds on ST 1): a second entry, the frog its original.
         let mut fx = Box::new(Fx::new());
+        if REFUSE_FROG_ZAPPED_AGAIN {
+            let mut d = game(0);
+            d.pos = c.pos;
+            assert_eq!(start(&mut d, &mut zap(MATE, false), &mut fx), Flow::Unported);
+            return;
+        }
         let mut done = false;
         for seed in 0..20 {
             let mut d = game(seed);
@@ -719,15 +751,17 @@ mod tests {
         assert_eq!((&r.zap_slot[..2], &r.zap_orig[..2]), (&[MATE, MATE][..], &[orig, frog][..]));
         assert!(r.zap_slot[2..].iter().all(|s| *s == crate::board::NO_SLOT));
         assert_eq!(c.pos.players[MATE as usize], frog);
-        // The first drive end: his own player back, still zapped (the frog's entry kept).
+        // The first drive end: his own player back, not zapped (`restore_original` puts back the
+        // first entry's player, whose zapped flag is his own); the frog's entry is kept.
+        // (m37 r13: the zapwisdom set's drive ends; round 9 had the bits the other way round.)
         crate::steps::end_turn::unzap_players(&mut c.pos);
         assert_eq!(c.pos.players[MATE as usize], orig);
-        assert!(crate::injury::is_zapped(&c.pos, MATE));
+        assert!(!crate::injury::is_zapped(&c.pos, MATE));
         assert_eq!(c.pos.players.raise().zap_slot[..2], [MATE, crate::board::NO_SLOT]);
-        // The second: the frog for good, nobody zapped.
+        // The second: the frog for good (the entry's player is the frog, zapped), no entry left.
         crate::steps::end_turn::unzap_players(&mut c.pos);
         assert_eq!(c.pos.players[MATE as usize], frog);
-        assert!(!crate::injury::is_zapped(&c.pos, MATE));
+        assert!(crate::injury::is_zapped(&c.pos, MATE));
         assert_eq!(c.pos.players.raise().zap_slot, [crate::board::NO_SLOT; crate::players::ZAP_HELD]);
     }
 

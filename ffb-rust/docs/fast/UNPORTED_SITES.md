@@ -23,18 +23,18 @@ end and hold it to the same verdict.
 
 ## Totals
 
-742 sites; 93 class-c sites asserted at entry.
+745 sites; 93 class-c sites asserted at entry.
 
 | phase | a | b | c | d | unclassified | total |
 |---|---|---|---|---|---|---|
-| post-die | 305 | 17 | 86 | 8 | 0 | 416 |
+| post-die | 305 | 20 | 86 | 8 | 0 | 419 |
 | decision | 47 | 4 | 7 | 227 | 40 | 325 |
 | other | 1 | 0 | 0 | 0 | 0 | 1 |
-| all | 353 | 21 | 93 | 235 | 40 | 742 |
+| all | 353 | 24 | 93 | 235 | 40 | 745 |
 
 | kind | count |
 |---|---|
-| flow | 638 |
+| flow | 641 |
 | recv | 87 |
 | err | 17 |
 
@@ -43,7 +43,7 @@ goes when the helper's own sites go; `own`: the step's own condition):
 
 | phase | own | helper |
 |---|---|---|
-| post-die | 271 | 145 |
+| post-die | 273 | 146 |
 | decision | 279 | 46 |
 | other | 1 | 0 |
 
@@ -51,69 +51,69 @@ goes when the helper's own sites go; `own`: the step's own condition):
 
 (m37 r7) The post-die sites a release run of an entered game can reach (every class but a, d and
 c asserted). While any is left, `legal/early_stop.rs` `EARLY_STOP_ALL` is false: a trial's
-verdict is not settled at its first die. Left: 17.
+verdict is not settled at its first die. Left: 20.
 
 | file | blocking post-die sites |
 |---|---|
+| src/steps/special_effect.rs | 5 |
 | src/steps/multi_block.rs | 4 |
 | src/steps/prayer.rs | 3 |
-| src/steps/special_effect.rs | 3 |
+| src/steps/end_turn.rs | 2 |
 | src/steps/apothecary.rs | 1 |
-| src/steps/drop_falling_players.rs | 1 |
-| src/steps/end_turn.rs | 1 |
 | src/steps/getting_even.rs | 1 |
 | src/steps/pushback.rs | 1 |
 | src/steps/select_blitz_target.rs | 1 |
 | src/steps/trap_door.rs | 1 |
+| src/steps/wisdom_of_the_white_dwarf.rs | 1 |
 
 ## Step kinds
 
 Clean start closure (no blocking site reachable from `start` / `set_param`): 168 of 178 kinds.
 Early-stop set (clean, and every kind they push is in the set): 136 kinds.
 
-Early-stop set: AllYouCanEat, AlwaysHungry, AnimalSavagery, Animosity, ApplyKickoffResult, AssignTouchdowns, AutoGazeZoat, BalefulHex, BlackInk, BlockBallAndChain, BlockChainsaw, BlockChoice, BlockDodge, BlockRoll, BlockStatistics, BloodLust, Bombardier, BoneHead, BothDown, BreatheFire, Bribes, CatchOfTheDay, CatchScatterThrowIn, Chomp, CoinChoice, ConsumeParameter, Dauntless, DauntlessMultiple, DedicatedFans, DispatchPassing, DivingTackle, DoubleStrength, DropActingPlayer, DropDivingTackler, DwarfenWisdom, EatTeamMate, EjectPlayer, EndGame, FallDown, FirstMoveFuriousOutburst, Followup, ForgoneStalling, Foul, FoulAppearance, FoulAppearanceMultiple, FoulChainsaw, GoForIt, GotoLabel, HailMaryPass, HandOver, HandleDropPlayerContext, HitAndRun, Horns, HypnoticGaze, InitActivation, InitBlocking, InitBomb, InitEndGame, InitFeeding, InitFouling, InitFuriousOutburst, InitInducement, InitLookIntoMyEyes, InitMoving, InitPassing, InitPunt, InitScatterPlayer, InitSelecting, InitStartGame, InitThrowTeamMate, Intercept, Juggernaut, Jump, JumpUp, KickoffAnimation, KickoffResultRoll, KickoffScatterRoll, KickoffScatterRollAskAfter, MasterChef, MissedPass, Move, MoveBallAndChain, MoveDodge, Mvp, NextStep, NextStepAndRepeat, Pass, PenaltyShootout, PettyCash, PickMeUp, PickUp, PileDriver, PlaceBall, PlaceCarriedPlayer, PlayerLoss, Prayers, Pro, ProjectileVomit, PuntDirection, PuntDistance, QuickBite, RaidingParty, ReallyStupid, ReceiveChoice, RecheckExplodeSkill, Referee, RemoveTargetSelectionState, ResetFumblerooskie, ResolvePass, RightStuff, RiotousRookies, SecondMoveFuriousOutburst, SetDefender, Shadowing, Spectators, Stab, StallingPlayer, StandUp, SteadyFooting, Swarming, Swoop, TakeRoot, Tentacles, ThenIStartedBlastin, ThrowARock, ThrowKeg, ThrowTeamMate, Touchback, Treacherous, Trickster, UnchannelledFury, Weather, WeatherMage, Winnings, WisdomOfTheWhiteDwarf, Wrestle.
+Early-stop set: AllYouCanEat, AlwaysHungry, AnimalSavagery, Animosity, ApplyKickoffResult, AssignTouchdowns, AutoGazeZoat, BalefulHex, BlackInk, BlockBallAndChain, BlockChainsaw, BlockChoice, BlockDodge, BlockRoll, BlockStatistics, BloodLust, Bombardier, BoneHead, BothDown, BreatheFire, Bribes, CatchOfTheDay, CatchScatterThrowIn, Chomp, CoinChoice, ConsumeParameter, Dauntless, DauntlessMultiple, DedicatedFans, DispatchPassing, DivingTackle, DoubleStrength, DropActingPlayer, DropDivingTackler, DropFallingPlayers, DwarfenWisdom, EatTeamMate, EjectPlayer, EndGame, FallDown, FirstMoveFuriousOutburst, Followup, ForgoneStalling, Foul, FoulAppearance, FoulAppearanceMultiple, FoulChainsaw, GoForIt, GotoLabel, HailMaryPass, HandOver, HandleDropPlayerContext, HitAndRun, Horns, HypnoticGaze, InitActivation, InitBlocking, InitBomb, InitEndGame, InitFeeding, InitFouling, InitFuriousOutburst, InitInducement, InitLookIntoMyEyes, InitMoving, InitPassing, InitPunt, InitScatterPlayer, InitSelecting, InitStartGame, InitThrowTeamMate, Intercept, Juggernaut, Jump, JumpUp, KickoffAnimation, KickoffResultRoll, KickoffScatterRoll, KickoffScatterRollAskAfter, MasterChef, MissedPass, Move, MoveBallAndChain, MoveDodge, Mvp, NextStep, NextStepAndRepeat, Pass, PenaltyShootout, PettyCash, PickMeUp, PickUp, PileDriver, PlaceBall, PlaceCarriedPlayer, PlayerLoss, Prayers, Pro, ProjectileVomit, PuntDirection, PuntDistance, QuickBite, RaidingParty, ReallyStupid, ReceiveChoice, RecheckExplodeSkill, Referee, RemoveTargetSelectionState, ResetFumblerooskie, ResolvePass, RightStuff, RiotousRookies, SecondMoveFuriousOutburst, SetDefender, Shadowing, Spectators, Stab, StallingPlayer, StandUp, SteadyFooting, Swarming, Swoop, TakeRoot, Tentacles, ThenIStartedBlastin, ThrowARock, ThrowKeg, ThrowTeamMate, Touchback, Treacherous, Trickster, UnchannelledFury, Weather, WeatherMage, Winnings, Wrestle.
 
 Unported step kinds a ported kind's start closure can push (each would halt the machine with
 `Halt::Unported(kind)`): none.
 
 | step kind | sites in its start closure | functions | pushes kinds outside the early-stop set |
 |---|---|---|---|
+| SpecialEffect | 5 | 196 |  |
 | ApothecaryMultiple | 4 | 168 |  |
 | Prayer | 3 | 86 |  |
-| SpecialEffect | 3 | 196 |  |
+| EndTurn | 2 | 202 | Apothecary, BlitzTurn, EndKickoff, InitKickoff, Kickoff, KickoffReturn, Setup |
 | Apothecary | 1 | 154 |  |
-| DropFallingPlayers | 1 | 129 |  |
-| EndTurn | 1 | 201 | Apothecary, BlitzTurn, EndKickoff, InitKickoff, Kickoff, KickoffReturn, Setup |
 | GettingEven | 1 | 113 |  |
-| Pushback | 1 | 199 |  |
+| Pushback | 1 | 200 |  |
 | SelectBlitzTarget | 1 | 112 | Apothecary, EndFeeding |
-| TrapDoor | 1 | 116 |  |
+| TrapDoor | 1 | 117 |  |
+| WisdomOfTheWhiteDwarf | 1 | 67 |  |
 | AllYouCanEat | 0 | 91 |  |
 | AlwaysHungry | 0 | 95 |  |
-| AnimalSavagery | 0 | 238 |  |
+| AnimalSavagery | 0 | 239 |  |
 | Animosity | 0 | 87 |  |
-| ApplyKickoffResult | 0 | 193 |  |
+| ApplyKickoffResult | 0 | 194 |  |
 | AssignTouchdowns | 0 | 2 |  |
 | AutoGazeZoat | 0 | 167 |  |
 | BalefulHex | 0 | 194 |  |
 | BlackInk | 0 | 168 |  |
 | BlitzTurn | 0 | 113 | Apothecary, EndSelecting |
 | BlockBallAndChain | 0 | 53 |  |
-| BlockChainsaw | 0 | 134 |  |
+| BlockChainsaw | 0 | 135 |  |
 | BlockChoice | 0 | 55 |  |
 | BlockDodge | 0 | 62 |  |
 | BlockRoll | 0 | 110 |  |
-| BlockRollMultiple | 0 | 142 | DropFallingPlayers, Pushback |
+| BlockRollMultiple | 0 | 142 | Pushback |
 | BlockStatistics | 0 | 9 |  |
 | BloodLust | 0 | 92 |  |
 | Bombardier | 0 | 11 |  |
 | BoneHead | 0 | 100 |  |
 | BothDown | 0 | 36 |  |
-| BreatheFire | 0 | 223 |  |
+| BreatheFire | 0 | 224 |  |
 | Bribes | 0 | 30 |  |
 | BuyInducements | 0 | 73 | Apothecary, BlitzTurn, EndKickoff, InitKickoff, Kickoff, KickoffReturn, Setup |
 | CatchOfTheDay | 0 | 99 |  |
-| CatchScatterThrowIn | 0 | 253 |  |
+| CatchScatterThrowIn | 0 | 254 |  |
 | Chomp | 0 | 93 |  |
 | CoinChoice | 0 | 5 |  |
 | ConsumeParameter | 0 | 2 |  |
@@ -125,13 +125,14 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | DispatchScatterPlayer | 0 | 94 | Apothecary, EndScatterPlayer, TrapDoor |
 | DivingTackle | 0 | 45 |  |
 | DoubleStrength | 0 | 16 |  |
-| DropActingPlayer | 0 | 159 |  |
-| DropDivingTackler | 0 | 168 |  |
+| DropActingPlayer | 0 | 160 |  |
+| DropDivingTackler | 0 | 169 |  |
+| DropFallingPlayers | 0 | 132 |  |
 | DumpOff | 0 | 85 | Apothecary, EndPassing, PassBlock, ResetToMove |
 | DwarfenWisdom | 0 | 72 |  |
 | EatTeamMate | 0 | 12 |  |
 | EjectPlayer | 0 | 71 |  |
-| EndBlocking | 0 | 239 | Apothecary, DropFallingPlayers, DumpOff, EndBlocking, EndFeeding, EndFouling, EndMoving, Pushback ... |
+| EndBlocking | 0 | 239 | Apothecary, DumpOff, EndBlocking, EndFeeding, EndFouling, EndMoving, Pushback, TrapDoor |
 | EndBomb | 0 | 211 | Apothecary, DumpOff, EndFeeding, EndMoving, EndPassing, PassBlock, ResetToMove, TrapDoor |
 | EndFeeding | 0 | 134 | Apothecary, EndPassing, EndSelecting, EndTurn, PassBlock, ResetToMove |
 | EndFouling | 0 | 202 | Apothecary, DumpOff, EndFeeding, EndMoving, EndSelecting, TrapDoor |
@@ -139,27 +140,27 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | EndGame | 0 | 2 |  |
 | EndInducement | 0 | 92 | Apothecary, EndSelecting, EndTurn |
 | EndKickoff | 0 | 66 | Apothecary, EndTurn |
-| EndMoving | 0 | 240 | Apothecary, DispatchScatterPlayer, DropFallingPlayers, DumpOff, EndBlocking, EndFeeding, EndFouling, EndMoving ... |
+| EndMoving | 0 | 240 | Apothecary, DispatchScatterPlayer, DumpOff, EndBlocking, EndFeeding, EndFouling, EndMoving, EndPassing ... |
 | EndPassing | 0 | 211 | Apothecary, DumpOff, EndBomb, EndFeeding, EndMoving, EndPassing, PassBlock, ResetToMove ... |
 | EndPunt | 0 | 76 | Apothecary, EndFeeding |
 | EndScatterPlayer | 0 | 81 | Apothecary, EndScatterPlayer, TrapDoor |
-| EndSelecting | 0 | 263 | Apothecary, ApothecaryMultiple, DispatchDumpOff, DispatchScatterPlayer, DropFallingPlayers, DumpOff, EndBlocking, EndFeeding ... |
+| EndSelecting | 0 | 263 | Apothecary, ApothecaryMultiple, DispatchDumpOff, DispatchScatterPlayer, DumpOff, EndBlocking, EndFeeding, EndFouling ... |
 | EndThenIStartedBlastin | 0 | 149 | Apothecary, EndFeeding |
 | EndThrowKeg | 0 | 63 | Apothecary, EndFeeding |
 | EndThrowTeamMate | 0 | 109 | Apothecary, EndFeeding |
-| FallDown | 0 | 74 |  |
+| FallDown | 0 | 75 |  |
 | FirstMoveFuriousOutburst | 0 | 73 |  |
 | Followup | 0 | 151 |  |
-| ForgoneStalling | 0 | 72 |  |
-| Foul | 0 | 98 |  |
+| ForgoneStalling | 0 | 73 |  |
+| Foul | 0 | 99 |  |
 | FoulAppearance | 0 | 96 |  |
 | FoulAppearanceMultiple | 0 | 74 |  |
-| FoulChainsaw | 0 | 126 |  |
+| FoulChainsaw | 0 | 127 |  |
 | GoForIt | 0 | 125 |  |
 | GotoLabel | 0 | 3 |  |
 | HailMaryPass | 0 | 111 |  |
 | HandOver | 0 | 22 |  |
-| HandleDropPlayerContext | 0 | 173 |  |
+| HandleDropPlayerContext | 0 | 174 |  |
 | HitAndRun | 0 | 163 |  |
 | Horns | 0 | 11 |  |
 | HypnoticGaze | 0 | 90 |  |
@@ -167,7 +168,7 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | InitBlocking | 0 | 183 |  |
 | InitBomb | 0 | 42 |  |
 | InitEndGame | 0 | 4 |  |
-| InitFeeding | 0 | 169 |  |
+| InitFeeding | 0 | 170 |  |
 | InitFouling | 0 | 19 |  |
 | InitFuriousOutburst | 0 | 39 |  |
 | InitInducement | 0 | 20 |  |
@@ -176,7 +177,7 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | InitMoving | 0 | 139 |  |
 | InitPassing | 0 | 29 |  |
 | InitPunt | 0 | 59 |  |
-| InitScatterPlayer | 0 | 189 |  |
+| InitScatterPlayer | 0 | 190 |  |
 | InitSelecting | 0 | 88 |  |
 | InitStartGame | 0 | 2 |  |
 | InitThrowTeamMate | 0 | 177 |  |
@@ -211,10 +212,10 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | PlayerLoss | 0 | 2 |  |
 | Prayers | 0 | 17 |  |
 | Pro | 0 | 76 |  |
-| ProjectileVomit | 0 | 122 |  |
+| ProjectileVomit | 0 | 123 |  |
 | PuntDirection | 0 | 110 |  |
 | PuntDistance | 0 | 100 |  |
-| QuickBite | 0 | 73 |  |
+| QuickBite | 0 | 74 |  |
 | RaidingParty | 0 | 173 |  |
 | ReallyStupid | 0 | 113 |  |
 | ReceiveChoice | 0 | 3 |  |
@@ -225,7 +226,7 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | ResetToMove | 0 | 194 | Apothecary, DumpOff, EndMoving, TrapDoor |
 | ResolveBomb | 0 | 72 | Apothecary, SpecialEffect |
 | ResolvePass | 0 | 21 |  |
-| RightStuff | 0 | 149 |  |
+| RightStuff | 0 | 150 |  |
 | RiotousRookies | 0 | 94 |  |
 | SecondMoveFuriousOutburst | 0 | 74 |  |
 | SelectBlitzTargetEnd | 0 | 211 | Apothecary, DumpOff, EndFeeding, EndMoving, EndSelecting, TrapDoor |
@@ -233,28 +234,27 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | Setup | 0 | 109 | Apothecary |
 | Shadowing | 0 | 45 |  |
 | Spectators | 0 | 2 |  |
-| Stab | 0 | 70 |  |
-| StallingPlayer | 0 | 56 |  |
+| Stab | 0 | 71 |  |
+| StallingPlayer | 0 | 57 |  |
 | StandUp | 0 | 122 |  |
-| SteadyFooting | 0 | 218 |  |
+| SteadyFooting | 0 | 219 |  |
 | Swarming | 0 | 67 |  |
 | Swoop | 0 | 138 |  |
 | TakeRoot | 0 | 190 |  |
 | Tentacles | 0 | 39 |  |
-| ThenIStartedBlastin | 0 | 83 |  |
-| ThrowARock | 0 | 53 |  |
-| ThrowKeg | 0 | 118 |  |
+| ThenIStartedBlastin | 0 | 84 |  |
+| ThrowARock | 0 | 54 |  |
+| ThrowKeg | 0 | 119 |  |
 | ThrowTeamMate | 0 | 119 |  |
 | Touchback | 0 | 25 |  |
-| Treacherous | 0 | 93 |  |
+| Treacherous | 0 | 94 |  |
 | Trickster | 0 | 170 |  |
 | UnchannelledFury | 0 | 102 |  |
 | Weather | 0 | 3 |  |
 | WeatherMage | 0 | 6 |  |
 | Winnings | 0 | 2 |  |
-| WisdomOfTheWhiteDwarf | 0 | 66 |  |
 | Wizard | 0 | 76 | Apothecary, SpecialEffect |
-| Wrestle | 0 | 164 |  |
+| Wrestle | 0 | 165 |  |
 
 ## Undecided helpers
 
@@ -297,7 +297,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 |---|---|---|---|
 | OldDefenderState | 11 | 12 | `crate::steps::block_ball_and_chain::word_state(e.p[OLD_STATE`; `if e.phase & PH_OLD != 0 { crate::steps::block_ball_and_chai`; `old.0 as i32`; `old_state.0 as i32`; `s.0 as i32`; `state.0 as i32` (+3) |
 | CatcherId | 10 | 14 | `(catcher - 1) as i32`; `NO_PLAYER as i32`; `a.a as i32`; `catcher as i32`; `if catcher == NO_SLOT { NO_PLAYER as i32 } else { catcher as`; `params.catcher as i32` (+2) |
-| InjuryResult | 8 | 11 | `eaten(thrown).pack()`; `injury.pack()`; `result.pack()` |
+| InjuryResult | 8 | 12 | `eaten(thrown).pack()`; `injury.pack()`; `result.pack()` |
 | BlockTargets | 6 | 7 | `0`; `a.a as i32`; `t` |
 | BloodLustAction | 4 | 3 | `a as i32`; `e.p[ACTION] as i32 - 1`; `if e.p[ACTION] == 0 { NONE as i32 } else { e.p[ACTION] as i3` |
 | (none found) | 3 | 0 |  |
@@ -315,7 +315,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | Direction | 1 | 2 | `dir as i32` |
 | DispatchPlayerAction | 1 | 18 | `PlayerAction::Blitz as i32`; `PlayerAction::BlitzMove as i32`; `PlayerAction::BlitzSelect as i32`; `PlayerAction::Block as i32`; `PlayerAction::Foul as i32`; `PlayerAction::Gaze as i32` (+8) |
 | DoubleTargetStrengthForPlayer | 1 | 1 | `target as i32` |
-| DropPlayerContext | 1 | 16 | `context.pack()`; `d.pack()`; `v` |
+| DropPlayerContext | 1 | 17 | `context.pack()`; `d.pack()`; `v` |
 | FoulDefenderId | 1 | 2 | `params.defender as i32`; `target as i32` |
 | GotoLabelOnEnd | 1 | 36 | `Label::END_BOMB as i32`; `Label::END_GAME as i32`; `Label::END_KICKOFF as i32`; `Label::INTERCEPT as i32`; `Label::SCATTER_BALL as i32`; `Label::SKIP_PILE_DRIVER as i32` (+4) |
 | Increment | 1 | 1 | `pair_len(targets) as i32` |
@@ -330,7 +330,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | PrayerRoll | 1 | 0 |  |
 | SpecialEffectKey | 1 | 1 | `key` |
 | StartingPushbackSquare | 1 | 6 | `0`; `word as i32` |
-| SteadyFootingContext | 1 | 13 | `Sfc::Drop(context).pack()`; `Sfc::Drop(d).pack()`; `Sfc::DropDeferred(context).pack()`; `Sfc::DropFromBomb { injury, was_active, causes_turnover }.pa`; `Sfc::Type(fall::GFI).pack()`; `Sfc::Type(fall::drop_jump(tackler)).pack()` (+3) |
+| SteadyFootingContext | 1 | 14 | `Sfc::Drop(context).pack()`; `Sfc::Drop(d).pack()`; `Sfc::DropDeferred(context).pack()`; `Sfc::DropFromBomb { injury, was_active, causes_turnover }.pa`; `Sfc::Type(fall::GFI).pack()`; `Sfc::Type(fall::drop_jump(tackler)).pack()` (+3) |
 | TargetCoordinate | 1 | 4 | `at.pack() as i32`; `params.target_coordinate.pack() as i32`; `self.target_coordinate.pack() as i32`; `target.pack() as i32` |
 | TargetPlayerId | 1 | 3 | `t as i32`; `target as i32` |
 | ThrowInCoordinate | 1 | 5 | `end.pack() as i32`; `square.pack() as i32`; `target.pack() as i32`; `throw_in_square(ctx.pos.g.ball)` |
@@ -346,17 +346,17 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/kickoff.rs | 33 | 0 | 0 | 33 | 13 | 20 | 0 | 9 | 0 | 6 | 18 | 0 |
 | src/steps/apothecary.rs | 23 | 2 | 0 | 25 | 11 | 14 | 0 | 8 | 1 | 3 | 13 | 0 |
 | src/steps/pushback.rs | 17 | 2 | 0 | 19 | 5 | 14 | 0 | 3 | 1 | 1 | 14 | 0 |
-| src/steps/end_turn.rs | 14 | 0 | 4 | 18 | 8 | 10 | 0 | 8 | 1 | 3 | 6 | 0 |
+| src/steps/end_turn.rs | 14 | 0 | 4 | 18 | 8 | 10 | 0 | 8 | 2 | 2 | 6 | 0 |
 | src/steps/prayer.rs | 16 | 2 | 0 | 18 | 13 | 5 | 0 | 8 | 3 | 0 | 7 | 0 |
 | src/steps/catch_scatter_throw_in.rs | 16 | 1 | 0 | 17 | 8 | 9 | 0 | 8 | 0 | 3 | 6 | 0 |
 | src/steps/jump.rs | 17 | 0 | 0 | 17 | 11 | 6 | 0 | 10 | 0 | 1 | 6 | 0 |
+| src/steps/special_effect.rs | 12 | 2 | 0 | 14 | 14 | 0 | 0 | 6 | 5 | 3 | 0 | 0 |
 | src/steps/handle_drop_player_context.rs | 12 | 1 | 0 | 13 | 9 | 4 | 0 | 9 | 0 | 0 | 4 | 0 |
 | src/steps/move_dodge.rs | 13 | 0 | 0 | 13 | 5 | 8 | 0 | 6 | 0 | 0 | 6 | 1 |
 | src/steps/end_game.rs | 11 | 1 | 0 | 12 | 11 | 1 | 0 | 2 | 0 | 9 | 1 | 0 |
 | src/steps/init_moving.rs | 11 | 1 | 0 | 12 | 2 | 10 | 0 | 6 | 0 | 0 | 3 | 3 |
-| src/steps/special_effect.rs | 10 | 2 | 0 | 12 | 12 | 0 | 0 | 6 | 3 | 3 | 0 | 0 |
 | src/steps/punt_steps.rs | 8 | 3 | 0 | 11 | 9 | 2 | 0 | 8 | 0 | 0 | 3 | 0 |
-| src/steps/drop_falling_players.rs | 9 | 1 | 0 | 10 | 9 | 1 | 0 | 4 | 1 | 4 | 1 | 0 |
+| src/steps/drop_falling_players.rs | 9 | 1 | 0 | 10 | 9 | 1 | 0 | 4 | 0 | 5 | 1 | 0 |
 | src/steps/pick_up.rs | 9 | 1 | 0 | 10 | 6 | 4 | 0 | 4 | 0 | 2 | 4 | 0 |
 | src/steps/end_blocking.rs | 6 | 3 | 0 | 9 | 7 | 2 | 0 | 8 | 0 | 0 | 1 | 0 |
 | src/steps/select_blitz_target.rs | 9 | 0 | 0 | 9 | 5 | 4 | 0 | 3 | 1 | 3 | 2 | 0 |
@@ -366,13 +366,13 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/raiding_party.rs | 8 | 0 | 0 | 8 | 6 | 2 | 0 | 7 | 0 | 0 | 1 | 0 |
 | src/steps/animal_savagery.rs | 7 | 0 | 0 | 7 | 5 | 2 | 0 | 5 | 0 | 1 | 1 | 0 |
 | src/steps/swoop.rs | 7 | 0 | 0 | 7 | 1 | 6 | 0 | 3 | 1 | 0 | 3 | 0 |
+| src/steps/wisdom_of_the_white_dwarf.rs | 7 | 0 | 0 | 7 | 5 | 2 | 0 | 5 | 1 | 0 | 1 | 0 |
 | src/steps/bribes.rs | 6 | 0 | 0 | 6 | 4 | 2 | 0 | 4 | 0 | 0 | 2 | 0 |
 | src/steps/followup.rs | 5 | 1 | 0 | 6 | 5 | 1 | 0 | 4 | 0 | 1 | 1 | 0 |
 | src/steps/getting_even.rs | 6 | 0 | 0 | 6 | 5 | 1 | 0 | 3 | 1 | 1 | 1 | 0 |
 | src/steps/steady_footing.rs | 4 | 2 | 0 | 6 | 5 | 1 | 0 | 5 | 0 | 0 | 1 | 0 |
 | src/steps/then_i_started_blastin.rs | 6 | 0 | 0 | 6 | 3 | 3 | 0 | 3 | 0 | 1 | 2 | 0 |
 | src/steps/trickster.rs | 5 | 1 | 0 | 6 | 4 | 2 | 0 | 4 | 0 | 0 | 2 | 0 |
-| src/steps/wisdom_of_the_white_dwarf.rs | 6 | 0 | 0 | 6 | 4 | 2 | 0 | 5 | 0 | 0 | 1 | 0 |
 | src/injury.rs | 0 | 0 | 5 | 5 | 5 | 0 | 0 | 2 | 0 | 3 | 0 | 0 |
 | src/steps/auto_gaze_zoat.rs | 4 | 1 | 0 | 5 | 4 | 1 | 0 | 5 | 0 | 0 | 0 | 0 |
 | src/steps/end_feeding.rs | 3 | 0 | 2 | 5 | 5 | 0 | 0 | 2 | 0 | 3 | 0 | 0 |
@@ -473,7 +473,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | b | a rule of the engine not ported (said so at the site) | 0 |
 | b | a skill's rule not ported (the skill or property the condition names) | 2 |
 | b | a re-roll offer or choice the fast core does not decide (`reroll.rs` `Offer::Unknown` / `Choice::Unknown`) | 0 |
-| (any) | by hand (`docs/fast/tools/unported_classes.tsv`) | 215 |
+| (any) | by hand (`docs/fast/tools/unported_classes.tsv`) | 218 |
 | unclassified | (none matched) | 40 |
 
 ## Sites
@@ -544,11 +544,11 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/init_selecting.rs | execute_step | 1277 | flow | post-die | own | a | `if target == NO_PLAYER { debug_assert!(false, "a keg dispatched without its target"); return Flow::Unported;` |  |
 | src/init_selecting.rs | execute_step | 1289 | flow | post-die | own | a | `if target == NO_PLAYER { debug_assert!(false, "a gaze dispatched without its victim"); return Flow::Unported;` |  |
 | src/init_selecting.rs | execute_step | 1337 | flow | post-die | own | a | `Err(Unported(_)) => { debug_assert!(false, "no_step refused"); return Flow::Unported;` |  |
-| src/injury.rs | drop_player | 3441 | err | post-die | helper | a | `let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else { debug_assert!(false, "drop_player: a Ball and Chain player off the slots"); return Err(Unported("ball and chain placed prone"));` | m37 r7, debug assert: handle_ball_and_chain is total on the slots in every mode (THROWN_PLAYER ported: a Fanatic named as the thrown player, StepInitThrowTeamMate takes any id), and the dropped player has a state, so a slot |
-| src/injury.rs | stun_player | 3504 | err | post-die | helper | a | `let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else { debug_assert!(false, "stun_player: a Ball and Chain player off the slots"); return Err(Unported("ball and chain stunned"));` | m37 r7, debug assert: the same |
-| src/injury.rs | update_state_dependent_properties | 3573 | err | post-die | own | c (asserted) | `if !crate::steps::kickoff::update_player_state_dependent_properties(pos) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a knock-out or casualty"));` | m37: the partner of Two for One (reducesLonerRollIfPartnerIsHurt, a bb2020 star skill) when a player goes to a box: refused at entry |
-| src/injury.rs | apply | 3617 | err | post-die | own | c (asserted) | `if boxed && !state_dependent_properties_held(pos) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a knock-out or casualty"));` | m37: the same (Two for One), refused at entry |
-| src/injury.rs | regenerate | 3642 | err | post-die | own | c (asserted) | `if !state_dependent_properties_held(pos) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a regeneration"));` | m37: the same (Two for One) at a regeneration, refused at entry |
+| src/injury.rs | drop_player | 3450 | err | post-die | helper | a | `let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else { debug_assert!(false, "drop_player: a Ball and Chain player off the slots"); return Err(Unported("ball and chain placed prone"));` | m37 r7, debug assert: handle_ball_and_chain is total on the slots in every mode (THROWN_PLAYER ported: a Fanatic named as the thrown player, StepInitThrowTeamMate takes any id), and the dropped player has a state, so a slot |
+| src/injury.rs | stun_player | 3513 | err | post-die | helper | a | `let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else { debug_assert!(false, "stun_player: a Ball and Chain player off the slots"); return Err(Unported("ball and chain stunned"));` | m37 r7, debug assert: the same |
+| src/injury.rs | update_state_dependent_properties | 3582 | err | post-die | own | c (asserted) | `if !crate::steps::kickoff::update_player_state_dependent_properties(pos) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a knock-out or casualty"));` | m37: the partner of Two for One (reducesLonerRollIfPartnerIsHurt, a bb2020 star skill) when a player goes to a box: refused at entry |
+| src/injury.rs | apply | 3626 | err | post-die | own | c (asserted) | `if boxed && !state_dependent_properties_held(pos) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a knock-out or casualty"));` | m37: the same (Two for One), refused at entry |
+| src/injury.rs | regenerate | 3651 | err | post-die | own | c (asserted) | `if !state_dependent_properties_held(pos) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a regeneration"));` | m37: the same (Two for One) at a regeneration, refused at entry |
 | src/machine.rs | publish_walk | 684 | recv | other | own | a | `if let Recv::Unknown = Self::deliver::<R>(ctx, top, p) {` | no refusal of its own: it hands on the Recv::Unknown of a step's set_param, and each of those is a site classified where it is |
 | src/select.rs | is_considered_stalling | 107 | err | post-die | own | c (asserted) | `if p.has_prop(prop::REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION) { debug_assert!(false, "Squig Rage is refused at entry (entry::class_c)"); return Err(Unported("squig rage carrier stalling"));` | Squig Rage: no bb2025 position or star has it (ffb-fast-start data25.rs), so the entry refuses a team with it |
 | src/select.rs | is_considered_stalling | 118 | err | post-die | own | a | `if pos.g.turn_mode == TurnMode::KickoffReturn { debug_assert!(false, "a ball carrier in the Kick-Off Return window"); return Err(Unported("stalling route search in a kick-off return"));` | m37 r11, debug assert: the Kick-Off Return window opens between the kick-off scatter (ball_in_play false, ball_moving true) and the kick-off animation; nothing in it holds the ball, so has_ball answered first. Was:the stalling test's route search in a kick-off return (home half as the field) |
@@ -680,11 +680,11 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/drop_falling_players.rs | start | 247 | flow | post-die | helper | c (asserted) | `let Some(injury) = handle_sabotaged(ctx, attacker, defender, ApothecaryMode::Defender) else { debug_assert!(false, "DropFallingPlayers: Dwarfen Grit at a sabotage is refused at entry (entry::class_c)"); return Flow::Unpo` | m37 r8: handle_sabotaged refuses only an unused Dwarfen Grit or a bb2016 card property (entry::class_c), debug-asserted |
 | src/steps/drop_falling_players.rs | start | 266 | flow | post-die | own | a | `if !keep_alternate(ctx, 0, alternate) { return Flow::Unported;` | an alternate of a mode is taken by the HandleDropPlayerContext (or dropped by the Steady Footing success) of its own sequence before the next block makes one |
 | src/steps/drop_falling_players.rs | start | 278 | flow | post-die | helper | c (asserted) | `let Some(injury) = injury else { debug_assert!(false, "DropFallingPlayers: Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)"); return Flow::Unported;` | m37 r11, debug assert: handle_block_modified / handle_block_prone are None only for the defender's unused Dwarfen Grit (category 9, never gained in play; entry::player_gate) or a bb2016 card property (injury::unfielded_props); the modification cases are asserted in the helpers (Ball and Chain's Old Pro / Savage Mauling refused at entry); handle_sabotaged is asserted c above it (m37 r8). Proof (m37 r12): Dwarfen Grit is a Trait (category 9) held by no bb2025 roster or star row (data25.rs) and no category a player learns from; test drop_falling_players::a_fall_on_dwarfen_grit_is_refused_at_entry (assert_refused_at_entry, entry::class_c names it) |
-| src/steps/drop_falling_players.rs | start | 306 | flow | post-die | own | b | `if ctx.pos.acting.flag(ap::FELL_FROM_RUSH) { return Flow::Unported;` | a Ball and Chain fall from a rush into the block: InjuryTypeDropGFI with the block defender as its attacker (modification-aware: his injury modifiers and modification skills), no injury.rs helper yet. m37 r12 analysis: bb2025 StepGoForIt::fail_gfi sets fellFromRush for a Ball and Chain rush only; StepDropFallingPlayers then rolls InjuryTypeDropGFI with the block defender as attacker (it wins over the Saboteur types: a triggered Saboteur attacker still gets DropGFI, with its DPC and INJURY_RESULT published directly) and, under DWARFEN_GRIT, publishes SteadyFootingContext(DropPlayerContext(injury, attacker, ATTACKER, already dropped)) with NO deferred DropPlayerCommand (:191-194; without DWARFEN_GRIT from_injury_result alone). The port: kind::GFI with an attacker in injury.rs (a handle_fall variant taking the attacker; DropGFI applies no block modifier, so the dice are the plain GFI fall's) and Sfc::Drop of that context in place of Sfc::DropDeferred. Not done this round: the packing of a GFI result with an attacker in mode ATTACKER is not proven to round-trip (Sfc::pack), and no probe reached the site (0 on skill_dir, forced2, the r12 sets) |
-| src/steps/drop_falling_players.rs | start | 314 | flow | post-die | helper | c (asserted) | `let Some(injury) = handle_sabotaged(ctx, defender, attacker, ApothecaryMode::Attacker) else { debug_assert!(false, "DropFallingPlayers: Dwarfen Grit at a sabotage is refused at entry (entry::class_c)"); return Flow::Unpo` | m37 r8: handle_sabotaged refuses only an unused Dwarfen Grit or a bb2016 card property (entry::class_c), debug-asserted |
-| src/steps/drop_falling_players.rs | start | 321 | flow | post-die | own | a | `if !keep_alternate(ctx, 1, alternate) { return Flow::Unported;` | an alternate of a mode is taken by the HandleDropPlayerContext (or dropped by the Steady Footing success) of its own sequence before the next block makes one |
-| src/steps/drop_falling_players.rs | start | 331 | flow | post-die | helper | c (asserted) | `let Some(injury) = injury else { debug_assert!(false, "DropFallingPlayers: Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)"); return Flow::Unported;` | m37 r11, debug assert: handle_block_modified / handle_block_prone are None only for the defender's unused Dwarfen Grit (category 9, never gained in play; entry::player_gate) or a bb2016 card property (injury::unfielded_props); the modification cases are asserted in the helpers (Ball and Chain's Old Pro / Savage Mauling refused at entry); handle_sabotaged is asserted c above it (m37 r8). Proof (m37 r12): Dwarfen Grit is a Trait (category 9) held by no bb2025 roster or star row (data25.rs) and no category a player learns from; test drop_falling_players::a_fall_on_dwarfen_grit_is_refused_at_entry (assert_refused_at_entry, entry::class_c names it) |
-| src/steps/drop_falling_players.rs | set_param | 378 | recv | post-die | helper | a | `None => return Recv::Unknown,` | OLD_DEFENDER_STATE is published by the fast core only, a held state |
+| src/steps/drop_falling_players.rs | start | 312 | flow | post-die | helper | c (asserted) | `let Some(fallen) = crate::injury::handle_fall(ctx, attacker, ApothecaryMode::Attacker, crate::injury::kind::GFI) else { debug_assert!(false, "DropFallingPlayers: Dwarfen Grit and the bb2016 properties are refused at entr` | m37 r13, debug assert: the fall from a rush (FELL_FROM_RUSH, ported this round: InjuryTypeDropGFI with the block defender as attacker, Sfc::Drop already dropped, or the triggered Saboteur's DPC and INJURY_RESULT) refuses only where handle_fall is None: the attacker's unused Dwarfen Grit (category 9, held by no bb2025 row, data25.rs; entry::player_gate) or a bb2016 card property (injury::unfielded_props), as fall_down's row; test drop_falling_players::a_fall_from_a_rush_is_a_gfi_drop_with_the_defender_as_attacker. Reach: 0 probes on skill_dir, forced2, forced3, bnc, bnc2, mercvi, mercvll, lashball (the engine sets fell_from_rush only for a failed Ball and Chain rush that then blocks) |
+| src/steps/drop_falling_players.rs | start | 337 | flow | post-die | helper | c (asserted) | `let Some(injury) = handle_sabotaged(ctx, defender, attacker, ApothecaryMode::Attacker) else { debug_assert!(false, "DropFallingPlayers: Dwarfen Grit at a sabotage is refused at entry (entry::class_c)"); return Flow::Unpo` | m37 r8: handle_sabotaged refuses only an unused Dwarfen Grit or a bb2016 card property (entry::class_c), debug-asserted |
+| src/steps/drop_falling_players.rs | start | 344 | flow | post-die | own | a | `if !keep_alternate(ctx, 1, alternate) { return Flow::Unported;` | an alternate of a mode is taken by the HandleDropPlayerContext (or dropped by the Steady Footing success) of its own sequence before the next block makes one |
+| src/steps/drop_falling_players.rs | start | 354 | flow | post-die | helper | c (asserted) | `let Some(injury) = injury else { debug_assert!(false, "DropFallingPlayers: Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)"); return Flow::Unported;` | m37 r11, debug assert: handle_block_modified / handle_block_prone are None only for the defender's unused Dwarfen Grit (category 9, never gained in play; entry::player_gate) or a bb2016 card property (injury::unfielded_props); the modification cases are asserted in the helpers (Ball and Chain's Old Pro / Savage Mauling refused at entry); handle_sabotaged is asserted c above it (m37 r8). Proof (m37 r12): Dwarfen Grit is a Trait (category 9) held by no bb2025 roster or star row (data25.rs) and no category a player learns from; test drop_falling_players::a_fall_on_dwarfen_grit_is_refused_at_entry (assert_refused_at_entry, entry::class_c names it) |
+| src/steps/drop_falling_players.rs | set_param | 401 | recv | post-die | helper | a | `None => return Recv::Unknown,` | OLD_DEFENDER_STATE is published by the fast core only, a held state |
 | src/steps/dump_off.rs | command | 124 | flow | decision | own | d | `if a.kind != act::USE_SKILL { return Flow::Unported;` |  |
 | src/steps/eject_player.rs | start | 64 | flow | post-die | own | c (asserted) | `if !super::kickoff::update_player_state_dependent_properties(pos) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
 | src/steps/end_blocking.rs | run | 327 | flow | post-die | own | a | `_ => { #[cfg(not(test))] debug_assert!(false, "EndBlocking: the Watch Out! skill undecided"); return Flow::Unported;` | m37 r5, debug assert: has_unused_prop found the one skill unused (bb2025 grants the property for no time; two such skills are only_skill_with's assertion) |
@@ -730,7 +730,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/end_turn.rs | refresh_players_for_turn_start | 545 | err | post-die | own | a | `if pos.players[slot as usize].has_prop(prop::HAS_TO_MISS_TURN) { debug_assert!(false, "a table player with hasToMissTurn"); return Err(Unported("baleful hex removal"));` | m37 round 9: a table player with hasToMissTurn: no skill carries the property, StepBalefulHex's enhancement is the overlay entry ov::HEX (a frog keeps it), and the bridge refuses a table player holding it otherwise (convert::split_overlay) |
 | src/steps/end_turn.rs | star_answer | 600 | flow | decision | own | a | `if scorer == NO_SLOT \|\| !pos.has_unused_prop(scorer, prop::CAN_GRANT_RE_ROLL_AFTER_TOUCHDOWN) { return Flow::Unported;` |  |
 | src/steps/end_turn.rs | rest | 651 | flow | post-die | own | c (asserted) | `if drive_end && !drive_end_is_fielded(pos, new_half) { debug_assert!(false, "a conceded or admin-mode game, Two for One and the fallback once-per-half skills are refused at entry (entry::class_c)"); return Flow::Unported` | m37: the end of a conceded / admin-mode game, a Two for One partner (bb2020 star skill), a used Ghostly Flames / Then I Started Blastin' / I'll Carry You (bb2020 skills, no bb2025 table row): refuse at entry (game conceded or admin mode; skills Two for One, Ghostly Flames, Then I Started Blastin', I'll Carry You) |
-| src/steps/end_turn.rs | rest | 655 | flow | post-die | own | c (asserted) | `if drive_end && !drive_end_unzap_is_held(pos) { return Flow::Unported;` | m37 round 11: a frog's Wisdom grant is taken away by refresh_players_for_turn_start before the unzap (engine order: :1060 before getFaintingCount), so the unzap is asked of the table without it; a frog never holds a tracked enhancement (debug assert: fixed frog skills, no prayer gives a star's special rule); every grant's table knows its base (derive / build_granted / build_wisdom). Left: Scalars::drive_end_unheld, set only by the conversion (more zaps than ZAP_HELD: the wizard option gate, entry::zaps_possible; or a converted live frog whose temporaries the table does not hold, convert.rs zap_entries, frozen) |
+| src/steps/end_turn.rs | rest | 655 | flow | post-die | own | b | `if drive_end && !drive_end_unzap_is_held(pos) { return Flow::Unported;` | m37 r13: b, as unzap_is_held_in now also refuses a drive end that puts a frog back for good (an entry whose original is a frog: a frog zapped again, entered from an engine game with both entries; REFUSE_FROG_ZAPPED_AGAIN) until convert reads a zapped player without an entry in the frog's jump order. m37 round 11:a frog's Wisdom grant is taken away by refresh_players_for_turn_start before the unzap (engine order: :1060 before getFaintingCount), so the unzap is asked of the table without it; a frog never holds a tracked enhancement (debug assert: fixed frog skills, no prayer gives a star's special rule); every grant's table knows its base (derive / build_granted / build_wisdom). Left: Scalars::drive_end_unheld, set only by the conversion (more zaps than ZAP_HELD: the wizard option gate, entry::zaps_possible; or a converted live frog whose temporaries the table does not hold, convert.rs zap_entries, frozen) |
 | src/steps/end_turn.rs | rest | 710 | flow | post-die | helper | a | `if refresh_players_for_turn_start(pos).is_err() { return Flow::Unported;` | m37 round 9: refresh_players_for_turn_start fails only at its class-a site (a table player with hasToMissTurn) |
 | src/steps/end_turn.rs | command | 789 | flow | decision | own | d | `{ return Flow::Unported;` |  |
 | src/steps/end_turn.rs | command | 801 | flow | decision | own | d | `} else { return Flow::Unported;` |  |
@@ -1042,24 +1042,24 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/place_ball.rs | start | 167 | flow | post-die | own | a | `_ => Flow::Unported,` | PLACE runs from the command only |
 | src/steps/place_ball.rs | command | 239 | flow | decision | own | d | `let flow = if e.p[PHASE] == ASK { e.phase &= !(PH_OWN \| PH_TURNED); start(ctx, e, fx) } else if e.phase & PH_OWN == 0 { Flow::Unported } else { start(ctx, e, fx) };` |  |
 | src/steps/place_ball.rs | command | 246 | flow | decision | own | d | `if e.phase & PH_OWN == 0 \|\| e.p[PLAYER] == 0 \|\| e.p[MODE] != mode::SCATTER_BALL { return Flow::Unported;` |  |
-| src/steps/prayer.rs | start | 128 | flow | post-die | own | a | `if e.p[TEAM] == 0 { debug_assert!(false, "a prayer step without its team"); return Flow::Unported;` |  |
-| src/steps/prayer.rs | start | 149 | flow | post-die | own | a | `if !enhance_all(&mut ctx.pos, &picked[..k], e.p[ROLL]) { debug_assert!(false, "a drawn prayer the fast core cannot apply"); return Flow::Unported;` |  |
-| src/steps/prayer.rs | start | 156 | flow | post-die | own | a | `if !enhance_all(&mut ctx.pos, &picked[..k], e.p[ROLL]) { debug_assert!(false, "a drawn prayer the fast core cannot apply"); return Flow::Unported;` |  |
-| src/steps/prayer.rs | start | 190 | flow | post-die | own | b | `if n == TRAINABLE_UNKNOWN { return Flow::Unported;` | m37 r10: Intensive Training drawing a player whose trainable count is not known and whose live count cannot be made (Hires::categories_slots unknown, no count maker, a temporary property or an overlay entry of his); a mercenary hired with an extra skill has his live count where the categories are known |
-| src/steps/prayer.rs | start | 202 | flow | post-die | own | b | `if n != 0 { return Flow::Unported;` | m37 r10: Intensive Training drawing a player with something temporary, fewer than TRAINABLE_SURE skills to learn, and no live count (as the row above) |
-| src/steps/prayer.rs | command | 219 | flow | decision | own | d | `if e.p[TEAM] == 0 \|\| e.p[FIRST_RUN] != 0 { return Flow::Unported;` |  |
-| src/steps/prayer.rs | command | 228 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
-| src/steps/prayer.rs | command | 231 | flow | decision | own | d | `if a.b != want { return Flow::Unported;` |  |
-| src/steps/prayer.rs | command | 238 | flow | decision | own | d | `} else { return Flow::Unported;` |  |
-| src/steps/prayer.rs | command | 242 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
-| src/steps/prayer.rs | second_run | 270 | flow | post-die | own | b | `if order_unknown \|\| !learn(&mut t[player as usize], skill) \|\| !remake(pos, &t, &raise) { return Flow::Unported;` | m37 round 11 (Leap next to Very Long Legs is learned now: Players::skill_before ranks the trained skill of Raise::temps last, as the engine lists temporary skills; the only fielded way there is a mercenary hired with Very Long Legs, the Slann rows and the frog have Leap, and Intensive Training comes once a team): left, that Leap for a player whose temporaries are not known (the order cannot be read), a second Loner, and a SELECT_SKILL command naming a skill the player has (d: the lists offer what he can learn) |
-| src/steps/prayer.rs | second_run | 275 | flow | post-die | own | a | `} else if e.p[ROLL] == roll::INTENSIVE_TRAINING && player >= 0 { debug_assert!(false, "an Intensive Training player off his team"); return Flow::Unported;` |  |
-| src/steps/prayer.rs | second_run | 282 | flow | post-die | own | d | `if !enhance_all(pos, &[player as Slot], e.p[ROLL]) { return Flow::Unported;` | reached only by a PRAYER_CHOICE command naming a player the dialog does not offer (one with Mighty Blow for Knuckle Dusters); the lists offer the dialog's eligible players; proof: the oracle (--legal-oracle counts every engine command the lists do not offer, 0 on skill_dir) |
-| src/steps/prayer.rs | second_run | 285 | flow | post-die | own | d | `} else if player >= 0 { return Flow::Unported;` | reached only by a PRAYER_CHOICE command naming a slot off the team's players; the lists offer the dialog's eligible players; proof: the oracle (--legal-oracle counts every engine command the lists do not offer, 0 on skill_dir) |
-| src/steps/prayer.rs | flag_prayer | 469 | flow | post-die | own | a | `if td.rocks == i8::MAX { return Flow::Unported;` | a capacity of the fast state: the rock count is an i8 |
-| src/steps/prayer.rs | flag_prayer | 478 | flow | post-die | own | a | `roll::STILETTO..=roll::BLESSED_STATUE_OF_NUFFLE \| roll::INTENSIVE_TRAINING => { debug_assert!(false, "a player prayer that start does not handle"); return Flow::Unported;` |  |
-| src/steps/prayer.rs | set_param | 496 | recv | post-die | helper | a | `Err(_) => Recv::Unknown,` |  |
-| src/steps/prayer.rs | set_param | 501 | recv | post-die | own | a | `ParamKey::TeamId => { debug_assert!(false, "a TEAM_ID parameter"); Recv::Unknown` |  |
+| src/steps/prayer.rs | start | 132 | flow | post-die | own | a | `if e.p[TEAM] == 0 { debug_assert!(false, "a prayer step without its team"); return Flow::Unported;` |  |
+| src/steps/prayer.rs | start | 153 | flow | post-die | own | a | `if !enhance_all(&mut ctx.pos, &picked[..k], e.p[ROLL]) { debug_assert!(false, "a drawn prayer the fast core cannot apply"); return Flow::Unported;` |  |
+| src/steps/prayer.rs | start | 160 | flow | post-die | own | a | `if !enhance_all(&mut ctx.pos, &picked[..k], e.p[ROLL]) { debug_assert!(false, "a drawn prayer the fast core cannot apply"); return Flow::Unported;` |  |
+| src/steps/prayer.rs | start | 194 | flow | post-die | own | b | `if n == TRAINABLE_UNKNOWN { return Flow::Unported;` | m37 r10: Intensive Training drawing a player whose trainable count is not known and whose live count cannot be made (Hires::categories_slots unknown, no count maker, a temporary property or an overlay entry of his); a mercenary hired with an extra skill has his live count where the categories are known |
+| src/steps/prayer.rs | start | 206 | flow | post-die | own | b | `if n != 0 { return Flow::Unported;` | m37 r10: Intensive Training drawing a player with something temporary, fewer than TRAINABLE_SURE skills to learn, and no live count (as the row above) |
+| src/steps/prayer.rs | command | 223 | flow | decision | own | d | `if e.p[TEAM] == 0 \|\| e.p[FIRST_RUN] != 0 { return Flow::Unported;` |  |
+| src/steps/prayer.rs | command | 232 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
+| src/steps/prayer.rs | command | 235 | flow | decision | own | d | `if a.b != want { return Flow::Unported;` |  |
+| src/steps/prayer.rs | command | 242 | flow | decision | own | d | `} else { return Flow::Unported;` |  |
+| src/steps/prayer.rs | command | 246 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
+| src/steps/prayer.rs | second_run | 277 | flow | post-die | own | b | `if order_unknown \|\| !learn(&mut t[player as usize], skill) \|\| !remake(pos, &t, &raise) { return Flow::Unported;` | m37 round 11 (Leap next to Very Long Legs is learned now: Players::skill_before ranks the trained skill of Raise::temps last, as the engine lists temporary skills; the only fielded way there is a mercenary hired with Very Long Legs, the Slann rows and the frog have Leap, and Intensive Training comes once a team): left, that Leap for a player whose temporaries are not known (the order cannot be read), a second Loner, and a SELECT_SKILL command naming a skill the player has (d: the lists offer what he can learn) |
+| src/steps/prayer.rs | second_run | 282 | flow | post-die | own | a | `} else if e.p[ROLL] == roll::INTENSIVE_TRAINING && player >= 0 { debug_assert!(false, "an Intensive Training player off his team"); return Flow::Unported;` |  |
+| src/steps/prayer.rs | second_run | 289 | flow | post-die | own | d | `if !enhance_all(pos, &[player as Slot], e.p[ROLL]) { return Flow::Unported;` | reached only by a PRAYER_CHOICE command naming a player the dialog does not offer (one with Mighty Blow for Knuckle Dusters); the lists offer the dialog's eligible players; proof: the oracle (--legal-oracle counts every engine command the lists do not offer, 0 on skill_dir) |
+| src/steps/prayer.rs | second_run | 292 | flow | post-die | own | d | `} else if player >= 0 { return Flow::Unported;` | reached only by a PRAYER_CHOICE command naming a slot off the team's players; the lists offer the dialog's eligible players; proof: the oracle (--legal-oracle counts every engine command the lists do not offer, 0 on skill_dir) |
+| src/steps/prayer.rs | flag_prayer | 476 | flow | post-die | own | a | `if td.rocks == i8::MAX { return Flow::Unported;` | a capacity of the fast state: the rock count is an i8 |
+| src/steps/prayer.rs | flag_prayer | 485 | flow | post-die | own | a | `roll::STILETTO..=roll::BLESSED_STATUE_OF_NUFFLE \| roll::INTENSIVE_TRAINING => { debug_assert!(false, "a player prayer that start does not handle"); return Flow::Unported;` |  |
+| src/steps/prayer.rs | set_param | 503 | recv | post-die | helper | a | `Err(_) => Recv::Unknown,` |  |
+| src/steps/prayer.rs | set_param | 508 | recv | post-die | own | a | `ParamKey::TeamId => { debug_assert!(false, "a TEAM_ID parameter"); Recv::Unknown` |  |
 | src/steps/prayers.rs | start | 45 | flow | post-die | own | a | `if e.p[UNHELD] != 0 { return Flow::Unported;` | a capacity of the fast state: a team value that is no whole thousand or beyond i16 thousands, or a prayer count beyond i16 |
 | src/steps/pro.rs | start | 64 | flow | post-die | helper | a | `let Some(state) = pos.board.state(slot) else { debug_assert!(false, "a Pro step for a player without a state"); return Flow::Unported;` |  |
 | src/steps/pro.rs | start | 74 | flow | post-die | own | a | `if src != source::TEAM { debug_assert!(false, "a Pro re-roll from another source"); return Flow::Unported;` |  |
@@ -1149,14 +1149,16 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/special_effect.rs | start | 103 | flow | post-die | helper | c (asserted) | `let Some(injury) = handle_fireball(ctx, slot) else { debug_assert!(false, "Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)"); return Flow::Unported;` |  |
 | src/steps/special_effect.rs | start | 118 | flow | post-die | own | a | `_ => { debug_assert!(false, "a special effect the fast core never pushes"); return Flow::Unported;` |  |
 | src/steps/special_effect.rs | start | 132 | flow | post-die | helper | c (asserted) | `let Some(injury) = handle_bomb(ctx, slot, if for_spp { bomber } else { NO_SLOT }) else { debug_assert!(false, "Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)"); return Flow::Unported;` |  |
-| src/steps/special_effect.rs | zap_player | 183 | flow | post-die | own | b | `{ return Flow::Unported;` | a zap on a player whose temporaries are not known, or who gained Hatred |
-| src/steps/special_effect.rs | zap_player | 196 | flow | post-die | own | a | `if !removed { return Flow::Unported;` | m37 r11, debug assert: a table with the Wisdom grant always knows the table without it (players::derive Change::Wisdom, TableX::build_wisdom, every maker sets base; as acting::cleanup_granted_skills_on_deselect) |
-| src/steps/special_effect.rs | zap_player | 208 | flow | post-die | helper | c (asserted) | `let Some(raise) = from.raise().with_zapped(slot, t[s]) else { debug_assert!(false, "more zaps than players::ZAP_HELD are refused at entry (entry::class_c)"); return Flow::Unported;` | m37 round 10, an option gate: more zaps than players::ZAP_HELD (8: only the wizard zaps, a use is never given back, a zap per wizard; inducementWizardsMax has no maximum, default 1); a frog zapped again is held (a second entry; the drive end puts back the first entry per player); refused at entry (entry::zaps_possible: wizard uses left and entries held above 8) and at a purchase that would go above 8 |
-| src/steps/special_effect.rs | zap_player | 212 | flow | post-die | helper | b | `let Some(frog) = crate::players::temp::apply(&zapped(&t[s]), code) else { return Flow::Unported };` | a zap on a player whose temporaries the frog cannot take (temp::apply: a trained skill or a skill he gains twice) |
-| src/steps/special_effect.rs | zap_player | 214 | flow | post-die | helper | b | `let Some(mut players) = from.remade(&t, &raise) else { return Flow::Unported };` | m37 round 11 (the Wisdom grant's holder is zapped now: the frog keeps it, Players::keep_wisdom; a zapped granter leaves the grant, Change::WisdomKept): a zap of the player who holds a tracked skill enhancement (a star's special rule used: Frenzied Rush, Slashing Nails, Shot to Nothing, Incorporeal; the engine's frog keeps it as a temporary, the table cannot hold a frog with it) |
-| src/steps/special_effect.rs | zap_player | 218 | flow | post-die | own | a | `if !players.keep_wisdom(w) { debug_assert!(false, "a frog who cannot keep the Wisdom grant"); return Flow::Unported;` |  |
-| src/steps/special_effect.rs | set_param | 288 | recv | post-die | own | a | `} else { debug_assert!(false, "a PLAYER_ID that is no slot"); return Recv::Unknown;` |  |
-| src/steps/special_effect.rs | set_param | 297 | recv | post-die | own | a | `if p.v < 0 \|\| p.v >= special_effect_key::NAMES.len() as i32 { debug_assert!(false, "a SPECIAL_EFFECT_KEY off the table"); return Recv::Unknown;` |  |
+| src/steps/special_effect.rs | zap_player | 193 | flow | post-die | own | b | `{ return Flow::Unported;` | a zap on a player whose temporaries are not known, or who gained Hatred |
+| src/steps/special_effect.rs | zap_player | 207 | flow | post-die | own | b | `if REFUSE_WISDOM_FROG && from.wisdom().is_some() { return Flow::Unported;` | m37 r13: a zap while a Wisdom grant is held (of its holder: the frog keeps it; of anyone else: the turn start's unwisdom takes the table the grant was made on, without the frog, and the drive end keeps the zapped bits) is refused until the conversion holds a frog with a Wisdom grant (convert::zap_entries returns None for every entry then, the frog's free jump skills read in a player's order: zapwisdom's 14 differences); the port is the frog's temporaries code in the conversion |
+| src/steps/special_effect.rs | zap_player | 210 | flow | post-die | own | b | `if REFUSE_FROG_ZAPPED_AGAIN && (pos.g.zapped[s / crate::board::TEAM_SLOTS] >> (s % crate::board::TEAM_SLOTS) & 1 != 0 \|\| from.raise().zap_slot.contains(&slot)) { return Flow::Unported;` | m37 r13: a frog zapped again (his second entry, Raise::zap_slot) is refused: after the second drive end he is a frog for good with no entry, and convert::jump_order_held then reads his Very Long Legs before Leap as an order the fast core does not compute (9 of the zapwisdom set's 10 differences after the unzap-bit fix, the 10th an Apothecary step in the same games). The fix is convert's (a zapped player without an entry is a frog: the frog order), in the one convert.rs commit |
+| src/steps/special_effect.rs | zap_player | 217 | flow | post-die | own | a | `if !removed { return Flow::Unported;` | m37 r11, debug assert: a table with the Wisdom grant always knows the table without it (players::derive Change::Wisdom, TableX::build_wisdom, every maker sets base; as acting::cleanup_granted_skills_on_deselect) |
+| src/steps/special_effect.rs | zap_player | 229 | flow | post-die | helper | c (asserted) | `let Some(raise) = from.raise().with_zapped(slot, t[s]) else { debug_assert!(false, "more zaps than players::ZAP_HELD are refused at entry (entry::class_c)"); return Flow::Unported;` | m37 round 10, an option gate: more zaps than players::ZAP_HELD (8: only the wizard zaps, a use is never given back, a zap per wizard; inducementWizardsMax has no maximum, default 1); a frog zapped again is held (a second entry; the drive end puts back the first entry per player); refused at entry (entry::zaps_possible: wizard uses left and entries held above 8) and at a purchase that would go above 8 |
+| src/steps/special_effect.rs | zap_player | 233 | flow | post-die | helper | b | `let Some(frog) = crate::players::temp::apply(&zapped(&t[s]), code) else { return Flow::Unported };` | a zap on a player whose temporaries the frog cannot take (temp::apply: a trained skill or a skill he gains twice) |
+| src/steps/special_effect.rs | zap_player | 235 | flow | post-die | helper | b | `let Some(mut players) = from.remade(&t, &raise) else { return Flow::Unported };` | m37 round 11 (the Wisdom grant's holder is zapped now: the frog keeps it, Players::keep_wisdom; a zapped granter leaves the grant, Change::WisdomKept): a zap of the player who holds a tracked skill enhancement (a star's special rule used: Frenzied Rush, Slashing Nails, Shot to Nothing, Incorporeal; the engine's frog keeps it as a temporary, the table cannot hold a frog with it) |
+| src/steps/special_effect.rs | zap_player | 239 | flow | post-die | own | a | `if !players.keep_wisdom(w) { debug_assert!(false, "a frog who cannot keep the Wisdom grant"); return Flow::Unported;` |  |
+| src/steps/special_effect.rs | set_param | 309 | recv | post-die | own | a | `} else { debug_assert!(false, "a PLAYER_ID that is no slot"); return Recv::Unknown;` |  |
+| src/steps/special_effect.rs | set_param | 318 | recv | post-die | own | a | `if p.v < 0 \|\| p.v >= special_effect_key::NAMES.len() as i32 { debug_assert!(false, "a SPECIAL_EFFECT_KEY off the table"); return Recv::Unknown;` |  |
 | src/steps/spectators.rs | start | 32 | flow | post-die | own | a | `if fan_home > i8::MAX as i32 \|\| fan_away > i8::MAX as i32 \|\| fan_home < 0 \|\| fan_away < 0 { return Flow::Unported;` | a capacity of the fast state: fan factors beyond i8 |
 | src/steps/stab.rs | start | 72 | flow | post-die | own | c (asserted) | `if furious_unfielded { debug_assert!(false, "a Furious Outburst stab for SPP or with an alternate result is refused at entry (entry::class_c)"); return Flow::Unported;` | m37: a Furious Outburst stab by a player with grantsSppFromSpecialActionsCas, Toxin Connoisseur or Master Assassin; Swiftvine Glimmershard, the one bb2025 player with Furious Outburst, has none (refuse at entry: Furious Outburst with one of them) |
 | src/steps/stab.rs | start | 79 | flow | post-die | helper | c (asserted) | `let Some((mut injury, alternate)) = handle_stab_modified(ctx, slot, defender) else { debug_assert!(false, "handle_stab_modified: Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)"); return Flow` | m37 r11, debug assert: handle_stab_modified is None only for the defender's unused Dwarfen Grit (category 9, never gained in play; entry::player_gate) or a bb2016 card property (injury::unfielded_props); the modification pairs (Old Pro, Savage Mauling, A Sneaky Pair with one) are asserted in the helper. Proof (m37 r12): Dwarfen Grit is held by no bb2025 row (data25.rs); test stab::a_stab_on_dwarfen_grit_is_refused_at_entry |
@@ -1215,9 +1217,10 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/wisdom_of_the_white_dwarf.rs | start | 137 | flow | post-die | helper | d | `let Some(k) = WISDOM_SKILLS.iter().position(\|s\| *s == skill).filter(\|k\| gainable >> k & 1 != 0) else { return Flow::Unported;` | a skill choice the legal list does not offer (choice_skills lists the gain-able skills only); proof: the oracle (--legal-oracle counts every engine command the lists do not offer, 0 on skill_dir) |
 | src/steps/wisdom_of_the_white_dwarf.rs | start | 145 | flow | post-die | own | a | `} else if pos.players[acting as usize].has_prop(prop::CAN_GRANT_SKILLS_TO_TEAM_MATES) { debug_assert!(false, "another canGrantSkillsToTeamMates skill"); return Flow::Unported;` |  |
 | src/steps/wisdom_of_the_white_dwarf.rs | start | 156 | flow | post-die | own | a | `if granting && pos.acting.wisdom_target != NO_SLOT { debug_assert!(false, "a second Wisdom grant in one activation"); return Flow::Unported;` | m37 round 9: a second grant in one activation: the step is pushed only for the WISDOM_OF_THE_WHITE_DWARF action, offered while the skill is unused, and a grant marks it used (the engine's CLIENT_USE_TEAM_MATES_WISDOM, which pushes it again at the blitz target selection, is no fast-core command) |
-| src/steps/wisdom_of_the_white_dwarf.rs | start | 160 | flow | post-die | own | a | `if !players.grant_wisdom(target, k) { return Flow::Unported;` | a capacity of the players' table: a Wisdom grant it cannot hold |
-| src/steps/wisdom_of_the_white_dwarf.rs | command | 176 | flow | decision | own | a | `if a.a < 0 \|\| a.a as usize >= crate::board::SLOTS { return Flow::Unported;` |  |
-| src/steps/wisdom_of_the_white_dwarf.rs | command | 182 | flow | decision | own | a | `if a.a < 0 \|\| a.a as usize >= SkillId::COUNT { return Flow::Unported;` |  |
+| src/steps/wisdom_of_the_white_dwarf.rs | start | 163 | flow | post-die | own | b | `if super::special_effect::REFUSE_WISDOM_FROG && frog { return Flow::Unported;` | m37 r13: a Wisdom grant to a frog, refused as special_effect's zap of the grant's holder until the conversion holds a frog with a Wisdom grant |
+| src/steps/wisdom_of_the_white_dwarf.rs | start | 167 | flow | post-die | own | a | `if !players.grant_wisdom(target, k) { return Flow::Unported;` | a capacity of the players' table: a Wisdom grant it cannot hold |
+| src/steps/wisdom_of_the_white_dwarf.rs | command | 183 | flow | decision | own | a | `if a.a < 0 \|\| a.a as usize >= crate::board::SLOTS { return Flow::Unported;` |  |
+| src/steps/wisdom_of_the_white_dwarf.rs | command | 189 | flow | decision | own | a | `if a.a < 0 \|\| a.a as usize >= SkillId::COUNT { return Flow::Unported;` |  |
 | src/steps/wizard.rs | execute | 72 | flow | post-die | own | a | `if pos.g.turn_mode_null { debug_assert!(false, "a game without a turn mode"); return Flow::Unported;` |  |
 | src/steps/wizard.rs | command | 139 | flow | decision | own | d | `if !(special_effect_key::LIGHTNING..=special_effect_key::ZAP).contains(&(a.a as i32)) { return Flow::Unported;` |  |
 | src/steps/wrestle.rs | command | 110 | flow | decision | own | d | `if a.kind != act::USE_SKILL { return Flow::Unported;` |  |
