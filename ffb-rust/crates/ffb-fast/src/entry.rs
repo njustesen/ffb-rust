@@ -36,6 +36,8 @@
 //!   modification with Animal Savagery; a single-die re-roll skill (Halfling Luck, Thinking
 //!   Man's Troll) on a non-star; Quick Bite on a non-star or with Dirty Player, Lethal Flight or
 //!   A Sneaky Pair (no bb2025 star or roster has any of these combinations);
+//! - (m37 round 9) more wizard uses left and zap entries held than `players::ZAP_HELD`
+//!   ([`zaps_possible`]; a team buys one wizard at most, `buy_inducements::add_to_set`);
 //! - `grantsSppFromSpecialActionsCas` as a temporary property (no bb2025 source grants it).
 //!   (m37 round 8: the gate on a CHAINSAW_TURNOVER value the steps do not name is gone; such a
 //!   value is none of the three the steps compare with.)
@@ -49,6 +51,15 @@ use crate::state::{PlayerData, Position};
 /// the coordinate byte.
 pub const SWOOP_DISTANCE_HELD: u8 = 100;
 
+/// The zaps a game at `pos` can hold at once at most: the zap entries held now and one per
+/// wizard use left (`TurnData::wizards`, -1 without a wizard). A use is never given back in
+/// bb2025 (`StateMechanic::reset_inducements` resets the CONDITIONAL_REROLL inducement only)
+/// and only the wizard zaps, so no game from `pos` holds more entries than this.
+pub fn zaps_possible(pos: &Position) -> usize {
+    let held = pos.players.raise().zap_slot.iter().filter(|s| **s != crate::board::NO_SLOT).count();
+    held + pos.turn[0].wizards.max(0) as usize + pos.turn[1].wizards.max(0) as usize
+}
+
 /// The first class-c gate `pos` holds, named; `None` when the fast core holds every rule the
 /// game can reach.
 pub fn class_c(pos: &Position) -> Option<&'static str> {
@@ -59,6 +70,11 @@ pub fn class_c(pos: &Position) -> Option<&'static str> {
     }
     if pos.g.end_unheld {
         return Some("a conceded or admin-mode game");
+    }
+    // (m37 round 9) The zap entries (`players::ZAP_HELD`, the bound proved there): the wizard
+    // uses left of both teams and the zap entries held must fit them.
+    if zaps_possible(pos) > crate::players::ZAP_HELD {
+        return Some("more wizard uses and zapped players than players::ZAP_HELD");
     }
     // (m37 round 5) The option is on by default (`game_option_factory`); off, an Animal Savagery
     // lash out that does not end the turn continues the action (`fallback_action`), not held.

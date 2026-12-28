@@ -512,11 +512,15 @@ pub(crate) fn refresh_players_for_turn_start(pos: &mut Position) -> Result<(), U
                 pos.board.set_state(slot, n);
             }
         }
-        // The Baleful Hex enhancement is removed here: the overlay entry. (A table that holds
-        // the property is not held: only the enhancement grants it, and the bridge loads that
-        // as the entry.)
+        // The Baleful Hex enhancement is removed here: the overlay entry. (m37 round 9, class a:
+        // a table never holds the property. No skill of the skill table carries hasToMissTurn,
+        // only `StepBalefulHex`'s enhancement grants it, which the fast core keeps as the
+        // overlay entry `ov::HEX` (a frog keeps the entry, `special_effect::zap_player`), and the
+        // bridge loads it as that entry and refuses a table player holding the property
+        // otherwise (`convert::split_overlay`).)
         if !set_active {
             if pos.players[slot as usize].has_prop(prop::HAS_TO_MISS_TURN) {
+                debug_assert!(false, "a table player with hasToMissTurn");
                 return Err(Unported("baleful hex removal"));
             }
             pos.g.overlay.remove(slot, crate::state::ov::HEX);
@@ -1243,7 +1247,8 @@ pub fn unzap_players(pos: &mut Position) {
     if pos.g.zapped != [0; 2] {
         if let Some(players) = pos.players.unzapped() {
             pos.players = players;
-            pos.g.zapped = [0; 2];
+            // A frog zapped again stays zapped (`Raise::unzap`: his second entry is kept).
+            pos.g.zapped = pos.players.raise().zap_bits();
         }
     }
 }
@@ -2262,13 +2267,14 @@ mod tests {
         assert_eq!(run(&mut c).0, Flow::Next);
         assert_eq!(c.pos.players.wisdom(), None);
         assert!(!c.pos.players[6].has_skill(crate::enums::SkillId::SureFeet) && !c.pos.players[6].wisdom_granted);
-        // A player that has to miss the turn (Baleful Hex): home while away starts.
+        // A table player with hasToMissTurn (m37 round 9, class a: no skill carries it, the hex
+        // is the overlay entry): impossible.
         let mut hexed = PropSet::EMPTY;
         hexed.0[(prop::HAS_TO_MISS_TURN.0 >> 6) as usize] |= 1 << (prop::HAS_TO_MISS_TURN.0 & 63);
         let mut c = ctx();
         c.pos.players[6] = PlayerData::new([0; 5], SkillSet::EMPTY, hexed);
         place(&mut c.pos, 6, 5, 5, STANDING | BIT_ACTIVE);
-        assert_eq!(run(&mut c).0, Flow::Unported);
+        crate::entry::assert_impossible(Flow::Unported, || run(&mut c).0);
         // The hex as StepBalefulHex gives it (`ov::HEX`): the player stays inactive and loses it
         // (engine: step_baleful_hex.rs::successful_hex_grants_has_to_miss_turn_property,
         // home_victim_hexed_on_away_final_turn_starts_next_half_active: a home player while the

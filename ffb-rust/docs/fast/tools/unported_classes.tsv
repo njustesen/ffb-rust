@@ -42,7 +42,7 @@
 # acting::change_acting_player and select::change_player_action refuse nothing: their sites in
 # acting.rs, end_turn.rs refresh_players_for_turn_start, swoop take_off, init_throw_team_mate and
 # the callers of select::change_player_action_held are debug asserts (a).
-src/steps/end_turn.rs	refresh_players_for_turn_start	baleful hex removal	b	Baleful Hex: a player who has to miss a turn is not made active again (removal not ported)
+src/steps/end_turn.rs	refresh_players_for_turn_start	baleful hex removal	a	m37 round 9: a table player with hasToMissTurn: no skill carries the property, StepBalefulHex's enhancement is the overlay entry ov::HEX (a frog keeps it), and the bridge refuses a table player holding it otherwise (convert::split_overlay)
 src/injury.rs	update_state_dependent_properties	partner at a knock-out or casualty	c	m37: the partner of Two for One (reducesLonerRollIfPartnerIsHurt, a bb2020 star skill) when a player goes to a box: refused at entry
 src/injury.rs	apply	partner at a knock-out or casualty	c	m37: the same (Two for One), refused at entry
 src/injury.rs	regenerate	partner at a regeneration	c	m37: the same (Two for One) at a regeneration, refused at entry
@@ -280,7 +280,7 @@ src/steps/baleful_hex.rs	execute	overlay.add(	a	a capacity of the fast state: th
 src/steps/kickoff.rs	apply_kickoff_result::execute	if !held {	a	a capacity of the fast state: the player overlay holds 8 entries (Position size may not grow)
 # m37 round 5 (lane T)
 src/steps/special_effect.rs	zap_player	!pos.players.raise().temps_known(slot)	b	a wizard's zap on a player whose temporaries are not known (a prayer gave him something the code does not record), or who gained a Hatred: the frog's temporaries are not worked out
-src/steps/special_effect.rs	zap_player	with_zapped(	b	a zap on a frog zapped already, or more zapped players at once than players::ZAP_HELD: the unzap at the drive end is not held for him
+src/steps/special_effect.rs	zap_player	with_zapped(	c	m37 round 9: more zaps than players::ZAP_HELD (2: only the wizard zaps, a use is never given back, one wizard a team by default); a frog zapped again is held (a second entry; the drive end puts back the first entry per player); refuse at entry (entry::zaps_possible: wizard uses left and entries held above ZAP_HELD) and at the purchase of a second wizard
 src/steps/special_effect.rs	zap_player	temp::apply(	b	a zap on a player whose temporaries the frog cannot take (temp::apply: a trained skill or a skill he gains twice)
 src/steps/raiding_party.rs	execute	!prepare_client_data(	a	a capacity of the fast state: more Raiding Party squares than MoveSquares::CAP
 src/steps/animal_savagery.rs	lash_out	handle_savagery(	c	m37 r6, debug assert: the block modifications (Old Pro, Savage Mauling, Crushing Blow, Ram, Brutal Block, Slayer, Krump and Smash, the Scourges) are bb2025 star rules; Glotl Stop (the only Animal Savagery star) has none: a block modification with Animal Savagery, or one on a non-star, is refused at entry
@@ -320,7 +320,7 @@ src/init_selecting.rs	execute_step	if !at.is_on_pitch() { return Flow::Unported;
 src/init_selecting.rs	execute_step	dispatch_word(PlayerAction::ThrowTeamMate) { return Flow::Unported;	b	a throw dispatch of an action that is no pass, hand-off, bomb, Hail Mary or team-mate throw / kick: not ported
 src/init_selecting.rs	execute_step	if target == NO_PLAYER { return Flow::Unported;	b	a foul dispatched without the player to foul (the engine waits at InitFouling for a command that is not mapped)
 src/init_selecting.rs	execute_step	dispatch_word(PlayerAction::Move) { return Flow::Unported;	b	a dispatch of an action the step does not hand on: not ported
-src/steps/end_turn.rs	rest	refresh_players_for_turn_start(	b	a player whose table (not the overlay) holds hasToMissTurn at the turn start: the removal of that enhancement is not held
+src/steps/end_turn.rs	rest	refresh_players_for_turn_start(	a	m37 round 9: refresh_players_for_turn_start fails only at its class-a site (a table player with hasToMissTurn)
 src/steps/special_effect.rs	zap_player	pos.players.remade(	b	a zap while the players' table holds a grant or a raised player (Players::remade makes no table then)
 # m37 lane S round 8 (12-28): the multiple block. The parameter receivers, the helper arms and the result reads are debug-asserted class a in the source; StepDoubleStrength's one-player Indomitable dialog is ported.
 src/steps/multi_block.rs	run_hook	set_minimum(	b	a Dauntless minimum roll below 1 (the target's strength with modifiers 2 or more above his base strength: the minimum reads the base, the roll test the modified one); the hook's 3-bit minimum holds 1 to 7

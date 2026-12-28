@@ -186,9 +186,15 @@ pub mod temp {
     }
 }
 
-/// The most zapped players a table holds at once. Only the wizard zaps (`StepWizard`, one spell
-/// a wizard, `inducementWizardsMax` wizards a team: one by default), and the unzap comes at
-/// every drive end, so two is one zap per team in a drive; a further zap is unported.
+/// The most zap entries a table holds at once (m37 round 9, the bound proved): only the wizard
+/// zaps (`StepWizard`'s ZAP; no bb2025 skill, star or prayer zaps), each cast spends one use of
+/// the team's "wizard" (`use_one_of`), a use is never given back (`StateMechanic::
+/// reset_inducements` resets the CONDITIONAL_REROLL inducement only), and a team has at most
+/// `inducementWizardsMax` wizards, 1 by default. So a game holds at most two zaps in all, one
+/// per team, whatever the drives; a zap on a player zapped already (the other team's wizard on
+/// a frog) is a second entry for his slot, as the engine's list keeps it. A team with more
+/// wizards (a non-default option) is refused: at the purchase (`buy_inducements::add_to_set`)
+/// and at entry (`entry::zaps_possible`).
 pub const ZAP_HELD: usize = 2;
 
 /// The most hire candidates (star, staff and mercenary positions) a team's roster may have for
@@ -366,12 +372,12 @@ impl Raise {
         r
     }
 
-    /// `self` with `orig` held as the player of `slot` before his zap. `None`: every entry is
-    /// taken, or the slot is held already.
+    /// `self` with `orig` held as the player of `slot` before his zap, in the next free entry
+    /// (`Game::add_zapped_player` pushes to the list). A slot held already (a frog zapped again)
+    /// takes a second entry with the frog as its original: the unzap puts the entries back in
+    /// order, so the frog's comes last and stays (`Game::unzap_all_players`). `None`: every entry
+    /// is taken (refused at entry, [`ZAP_HELD`]).
     pub fn with_zapped(&self, slot: Slot, orig: PlayerData) -> Option<Raise> {
-        if self.zap_slot.contains(&slot) {
-            return None;
-        }
         let i = self.zap_slot.iter().position(|s| *s == NO_SLOT)?;
         let mut r = *self;
         r.zap_slot[i] = slot;
@@ -383,20 +389,36 @@ impl Raise {
     /// the slots put back marked [`Raise::zap_plain`] again when they hold nothing temporary
     /// (the original's temporaries are the frog's, [`Raise::temps`], unchanged since the zap:
     /// a table with a grant is never unzapped).
+    ///
+    /// (m37 round 9) Per slot only its first entry is put back: the engine's drive end calls
+    /// `Game::unzap_player` once per player, which takes the first list entry of his id; a frog
+    /// zapped again keeps his second entry (the frog as original) and stays zapped, with his own
+    /// player back, until the next drive end puts the frog back. The entries kept move to the
+    /// front in their order.
     pub fn unzap(&self, t: &Table) -> (Table, Raise) {
         let mut t = *t;
         let mut r = *self;
+        let mut kept = 0;
+        let mut done = 0u64;
         let mut i = 0;
         while i < ZAP_HELD {
-            let s = r.zap_slot[i];
-            if (s as usize) < SLOTS {
-                t[s as usize] = r.zap_orig[i];
-                if r.temps[s as usize] == 0 {
-                    r.zap_plain |= 1u64 << s;
-                }
-            }
+            let s = self.zap_slot[i];
+            let o = self.zap_orig[i];
             r.zap_slot[i] = NO_SLOT;
             r.zap_orig[i] = PlayerData::EMPTY;
+            if (s as usize) < SLOTS {
+                if done >> s & 1 == 0 {
+                    done |= 1u64 << s;
+                    t[s as usize] = o;
+                    if r.temps[s as usize] == 0 {
+                        r.zap_plain |= 1u64 << s;
+                    }
+                } else {
+                    r.zap_slot[kept] = s;
+                    r.zap_orig[kept] = o;
+                    kept += 1;
+                }
+            }
             i += 1;
         }
         (t, r)
