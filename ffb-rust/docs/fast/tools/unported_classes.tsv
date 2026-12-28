@@ -3,6 +3,40 @@
 # A row applies to every site of that file and function whose condition holds the substring.
 # Classes: a impossible by construction, b engine rule that can occur in bb2025 (to port),
 # c not bb2025 / not fielded (refuse at entry), d command refused at the decision.
+# m37 r7 AUDIT of entry::class_c (data: data/rosters/bb2025 positions with their skill categories,
+# data/star_players/bb2025.json skills and eligible teams, the bb2025 skill categories of
+# ffb-model/src/skill/{bb2025,mixed,common}; learnable = General, Agility, Passing, Strength,
+# Mutation, Devious on a position with that category; Traits and Extraordinary never learnt; stars
+# never advance and prayers / Intensive Training pick no star (prayer::eligible); no mercenary has a
+# star rule). One line a gate: verdict, proof.
+#  Squig Rage: holds, no bb2025 roster, star or skill class has it.
+#  Dwarfen Grit: holds, the same (dropped from every bb2025 star).
+#  two injury modifications on one player: holds, every modification but Lone Fouler is one star's Trait (Helmut, Chaney, Zug, Rumbelow, Ivan, Skitter, Grim, Rashnak, Varag), none has a second; Lone Fouler (Devious) is learnt only by non-stars.
+#  Bombardier with Hail Mary Pass: FAILED (goblin.bombardier and snotling.fungus_flinga have Passing, Hail Mary Pass is Passing): gate removed r7; HAIL_MARY_BOMB is declared only by the GUI (class a).
+#  Blood Lust with Throw / Kick Team-Mate: holds, Bloodlust (Extraordinary) only on vampire positions and Karina, TTM / KTM (Traits) only on chaospact troll / ogre, Deeproot, Morg, Ripper, Grak.
+#  Ball and Chain on a player who can be thrown: holds on the data (no B&C holder has Right Stuff) but the claim behind it was wrong (a Fanatic is dropped in THROWN_PLAYER when named as the thrown player): gate removed r7, the mode ported.
+#  Strong Passing Game with Hail Mary Pass (new r7): holds, SPG (Trait) only on Skrull Halfheight, who has no HMP and never advances.
+#  Two for One, Ghostly Flames, Then I Started Blastin', I'll Carry You, Consummate Professional: hold, no bb2025 skill class.
+#  an injury modification but Lone Fouler's on a non-star: holds, each is a star's Trait (see above).
+#  Old Pro / Savage Mauling with Stab, Treacherous, a vomit or Ball and Chain: holds, Helmut and Chaney hold none of these and stars never gain skills.
+#  Projectile Vomit with Putrid Regurgitation: holds, PR only on Bilerot, who has no PV.
+#  Treacherous on a non-star / with Violent Innovator / a stab modification: holds, Treacherous only on Hakflem (Dodge, Extra Arms, Loner, Prehensile Tail, Two Heads).
+#  Treacherous with a chainsaw team-mate who can hold the ball: holds, every Chainsaw holder (goblin.looney, Helmut, Max, Nobbla) has No Ball; both Traits, never learnt or lost (Hakflem's teams goblin, skaven, snotling, underworld can hire Nobbla or field a Looney: both No Ball).
+#  A Sneaky Pair with a foul modification / Toxin Connoisseur / Master Assassin: holds, ASP only on Drull and Dribl.
+#  a block modification with Animal Savagery: holds, AS on skaven.ratogre, renegade / underworld positions and Glotl Stop, none with a modification.
+#  a single-die re-roll skill on a non-star: holds, Halfling Luck only on Puggy, Thinking Man's Troll only on Ripper.
+#  Quick Bite on a non-star / with Dirty Player, Lethal Flight, ASP: holds, Quick Bite only on Guffle, who has none of them.
+#  Furious Outburst with Violent Innovator / Toxin Connoisseur / Master Assassin: holds, FO only on Swiftvine.
+#  the bb2016 card properties: holds, no bb2025 skill carries them (props::SKILL_PROPS) and bb2025 has no cards.
+#  a keyword that is not held: holds, no bb2025 roster or star has a custom keyword.
+#  grantsSppFromSpecialActionsCas as a temporary property: holds, the only temporary property granted in play is Incorporeal's.
+#  a negative swoopDistance option, Animal Savagery with animalSavageryLashOutEndsActivation off, a CHAINSAW_TURNOVER of kickbackAvBreak / kickbackOnly / always, mvpNominations > 0: NOT PROVEN, these are game options a league may set (docs/fast/options.md); chainsaw_turnover::OTHER and the option bits live in state.rs (frozen this round), so they stay as they are and are reported.
+#  a conceded or admin-mode game: holds for the fast core's own games (no concede command); only an engine position can bring it.
+# m37 r7 reachability of the r6 ports that no comparison reached:
+#  FoulChainsaw kickback with the fouler's Old Pro: no agent sequence; USING_CHAINSAW is true at FoulChainsaw only after the GUI's FoulWithChainsaw (no legal code) or a Pile Driver chainsaw, and the one Old Pro player (Helmut) has no Pile Driver and never advances. The plain kickback IS reachable: a goblin Looney (Chainsaw, Devious primary) that learnt Pile Driver.
+#  Treacherous can_try: the plain path (not acted) is reached in every Hakflem game; the used-negative-trait and Jump-Up-for-a-block branches are not: Hakflem has no negative trait and no Jump Up and never gains a skill.
+#  InitPassing's tail (a thrower action of no throw): no agent sequence found (0 in 1,200 probe games); the Pass sequence is pushed for the throw actions only.
+#  EndFuriousOutburst without a target (JD-006): not reached in 400 Swiftvine games; whether an agent can end the FO action before the target is chosen is not settled.
 # m37 lane T: the Wisdom of the White Dwarf grant's removal is held (a table with the grant always
 # knows the table without it: players::derive, TableX::build_wisdom, the bridge's tables), so
 # acting::change_acting_player and select::change_player_action refuse nothing: their sites in
@@ -12,8 +46,8 @@ src/steps/end_turn.rs	refresh_players_for_turn_start	baleful hex removal	b	Balef
 src/injury.rs	update_state_dependent_properties	partner at a knock-out or casualty	c	m37: the partner of Two for One (reducesLonerRollIfPartnerIsHurt, a bb2020 star skill) when a player goes to a box: refused at entry
 src/injury.rs	apply	partner at a knock-out or casualty	c	m37: the same (Two for One), refused at entry
 src/injury.rs	regenerate	partner at a regeneration	c	m37: the same (Two for One) at a regeneration, refused at entry
-src/injury.rs	drop_player	ball and chain placed prone	c	m37 round 5: handle_ball_and_chain refuses only the mode THROWN_PLAYER, a thrown Ball and Chain player: refused at entry (entry::player_gate, Ball and Chain on a player who can be thrown)
-src/injury.rs	stun_player	ball and chain stunned	c	m37 round 5: the same (a thrown Ball and Chain player), refused at entry
+src/injury.rs	drop_player	ball and chain placed prone	a	m37 r7, debug assert: handle_ball_and_chain is total on the slots in every mode (THROWN_PLAYER ported: a Fanatic named as the thrown player, StepInitThrowTeamMate takes any id), and the dropped player has a state, so a slot
+src/injury.rs	stun_player	ball and chain stunned	a	m37 r7, debug assert: the same
 src/select.rs	is_considered_stalling	stalling route search in a kick-off return	b	the stalling test's route search in a kick-off return (home half as the field)
 src/select.rs	staller_check	pick-up partners	c	m37: the stalling test of a player who can carry a partner (I'll Carry You / canCarryPartner, dropped from Grak in bb2025): refused at entry
 src/select.rs	is_considered_stalling	squig rage carrier stalling	c	Squig Rage: no bb2025 position or star has it (ffb-fast-start data25.rs), so the entry refuses a team with it
@@ -27,7 +61,9 @@ src/steps/end_turn.rs	rest	drive_end && !drive_end_unzap_is_held	b	m37: a zapped
 src/steps/end_turn.rs	finish	Ok(true) => return if store(e, s)	c	m37 (12-27): an argued or failed-bribe player in team slot 17 or up; the two sets are 17-bit masks a team (any number of players), and a bb2025 team holds at most 16 players (refuse at entry: a team of more than 17 players)
 src/steps/end_turn.rs	finish	update_player_state_dependent_properties	c	m37: refused only for a Two for One partner (reducesLonerRollIfPartnerIsHurt, a bb2020 star skill): refuse at entry (skill Two for One)
 src/steps/end_feeding.rs	change_player_action_to_none	squig rage retire	c	m37: Squig Rage is in no bb2025 roster or star (refuse at entry: skill Squig Rage)
-src/steps/end_selecting.rs	dispatch_player_action	PlayerAction::HailMaryBomb	c	m37: a player with Bombardier and Hail Mary Pass; no bb2025 roster or star has both (refuse at entry)
+src/steps/end_selecting.rs	dispatch_player_action	PlayerAction::HailMaryBomb	a	m37 r7, debug assert: the gate is gone (a goblin Bombardier / snotling Fungus Flinga, Passing primary, learns Hail Mary Pass); HAIL_MARY_BOMB is declared only by the GUI's HailMaryBombDeclare: the engine's legal_actions never offer it, no agent sends it, legal::DECLARABLE has no code for it
+src/steps/pass_steps.rs	hail_mary_pass::run	declared only by the GUI	a	m37 r7, debug assert: the same (StepDispatchPassing sends HAIL_MARY_PASS and HAIL_MARY_BOMB here only)
+src/steps/pass_steps.rs	hail_mary_pass::run	CAN_ADD_STRENGTH_TO_PASS	c	m37 r7, debug assert: the Hail Mary thrower has Hail Mary Pass; Strong Passing Game is Skrull Halfheight's Trait only, he has no Hail Mary Pass and never advances (entry gate)
 src/steps/end_selecting.rs	dispatch_player_action	PlayerAction::SquigRage	c	m37: Squig Rage is in no bb2025 roster or star (refuse at entry: skill Squig Rage)
 src/steps/stab.rs	start	furious_unfielded	c	m37: a Furious Outburst stab by a player with grantsSppFromSpecialActionsCas, Toxin Connoisseur or Master Assassin; Swiftvine Glimmershard, the one bb2025 player with Furious Outburst, has none (refuse at entry: Furious Outburst with one of them)
 src/steps/followup.rs	execute	REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION	c	m37: Squig Rage is in no bb2025 roster or star (refuse at entry: skill Squig Rage)

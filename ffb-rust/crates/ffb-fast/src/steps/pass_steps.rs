@@ -1224,12 +1224,17 @@ pub mod hail_mary_pass {
             return Flow::Unported;
         }
         if pos.g.thrower_action != Some(PlayerAction::HailMaryPass) {
-            // StepDispatchPassing sends HAIL_MARY_PASS and HAIL_MARY_BOMB here only.
-            debug_assert!(false, "a Hail Mary bomb (Bombardier with Hail Mary Pass) is refused at entry (entry::class_c)");
+            // (m37 round 7, class a) StepDispatchPassing sends HAIL_MARY_PASS and HAIL_MARY_BOMB
+            // here only, and a HAIL_MARY_BOMB is declared only by the GUI (end_selecting).
+            debug_assert!(false, "a HAIL_MARY_BOMB is declared only by the GUI (no legal code)");
             return Flow::Unported;
         }
-        // The modifying skill (Strong Passing Game): its report, its dialogs, its roll.
+        // The modifying skill (Strong Passing Game): its report, its dialogs, its roll. (m37 round
+        // 7, class c) The Hail Mary thrower has Hail Mary Pass (canPassToAnySquare, the
+        // declaration's skill); Strong Passing Game is Skrull Halfheight's Trait and he has no Hail
+        // Mary Pass and never advances: refused at entry.
         if pos.players[thrower as usize].has_prop(prop::CAN_ADD_STRENGTH_TO_PASS) {
+            debug_assert!(false, "Strong Passing Game with Hail Mary Pass is refused at entry (entry::class_c)");
             return Flow::Unported;
         }
         pos.g.ball_moving = true;
@@ -3305,11 +3310,11 @@ mod tests {
         assert_eq!(hail_mary_pass::set_param(&mut e, &Param { key: ParamKey::PassResultParam, v: 1 }), Recv::Pass);
         assert_eq!(e.p[hail_mary_pass::RESULT], 2);
         let mut c = hmp(&[SkillId::StrongPassingGame], &[4]);
-        assert_eq!(hail_mary_pass::start(&mut c, &mut hmp_step(), &mut Fx::new()), Flow::Unported);
-        // A Hail Mary bomb (Bombardier with Hail Mary Pass) is refused at entry.
+        crate::entry::assert_refused_at_entry(Flow::Unported, || hail_mary_pass::start(&mut c, &mut hmp_step(), &mut Fx::new()));
+        // A Hail Mary bomb: declared only by the GUI (class a, m37 round 7).
         let mut c = hmp(&[], &[4]);
         c.pos.g.thrower_action = Some(PlayerAction::HailMaryBomb);
-        crate::entry::assert_refused_at_entry(Flow::Unported, || hail_mary_pass::start(&mut c, &mut hmp_step(), &mut Fx::new()));
+        crate::entry::assert_impossible(Flow::Unported, || hail_mary_pass::start(&mut c, &mut hmp_step(), &mut Fx::new()));
         assert_eq!(c.dice.1, 0);
     }
 

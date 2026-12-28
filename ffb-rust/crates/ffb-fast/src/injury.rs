@@ -248,9 +248,12 @@ pub mod kind {
     pub const CHAINSAW_FOUL_KICKBACK: u8 = 19;
     /// `InjuryTypeBallAndChain` ("ballAndChain", `drop_player_rng` of a player with
     /// `placedProneCausesInjuryRoll`): never an attacker, the armour broken; in the apothecary
-    /// mode of the drop, any but THROWN_PLAYER. It packs as the code of [`BLOCK`] without an
-    /// attacker (every block injury has its other player as the attacker; in THROWN_PLAYER that
-    /// code is [`KTM_FUMBLE`], whose kicker may be none, so the mode is not made).
+    /// mode of the drop. It packs as the code of [`BLOCK`] without an attacker (every block
+    /// injury has its other player as the attacker); in THROWN_PLAYER, where that code is
+    /// [`KTM_FUMBLE`] (whose kicker may be none), as the third-bit code of [`STAB`] without an
+    /// attacker (no stab has that mode). (m37 round 7) The mode THROWN_PLAYER: a Ball and Chain
+    /// player named as the thrown player of a team-mate throw (the engine's
+    /// `StepInitThrowTeamMate` takes any player id, `canBeThrown` is the client's test).
     pub const BALL_AND_CHAIN: u8 = 20;
     /// `InjuryTypeThrowARockStalling` ("throwARock", the rock thrown at a staller,
     /// `StallingExtension::handle_staller`): no attacker; only with the apothecary mode
@@ -480,6 +483,9 @@ impl Injury {
             (self.kind - kind::EXT) as i32 | 8
         } else if self.kind == kind::BOMB || self.kind == kind::DROP_JUMP {
             kind::SPECIAL_CODE
+        } else if self.kind == kind::BALL_AND_CHAIN && matches!(self.mode, ApothecaryMode::ThrownPlayer) {
+            // STAB's third-bit code (no stab has the mode THROWN_PLAYER), without an attacker.
+            (kind::STAB - kind::HIGH) as i32 | 4
         } else if self.kind == kind::KTM_FUMBLE || self.kind == kind::BALL_AND_CHAIN {
             kind::BLOCK as i32
         } else if self.kind == kind::EAT_PLAYER {
@@ -583,6 +589,7 @@ impl Injury {
                 (kind::STAB, ApothecaryMode::Attacker) => kind::CHAINSAW_KICKBACK,
                 (kind::STAB_FOR_SPP, ApothecaryMode::Attacker) => kind::CHAINSAW_FOUL_KICKBACK,
                 (kind::STAB, ApothecaryMode::Defender) if attacker == 0 => kind::BLASTIN,
+                (kind::STAB, ApothecaryMode::ThrownPlayer) if attacker == 0 => kind::BALL_AND_CHAIN,
                 (kind::PROJECTILE_VOMIT, ApothecaryMode::Attacker) if attacker == 0 => kind::CROWD_PUSH,
                 (k, _) => k,
             }
@@ -3374,10 +3381,12 @@ pub fn handle_foul_modified<D: Dice>(
 /// modification-aware one, so no Dwarfen Grit; it can use the apothecary (`evaluated`; the
 /// knock-out that bars a Ball and Chain player from it does not happen).
 ///
-/// `None`, no die drawn: the mode THROWN_PLAYER (its kind code is the fumbled kick's). (A
-/// niggling injury: as [`handle_crowd_push`]; it counts on the casualty roll.)
+/// Every apothecary mode, THROWN_PLAYER among them (m37 round 7: a Ball and Chain player named
+/// as the thrown player of a team-mate throw; the engine rolls the same type in that mode).
+/// `None` only off the slots or as [`casualty_roll`]. (A niggling injury: as
+/// [`handle_crowd_push`]; it counts on the casualty roll.)
 pub fn handle_ball_and_chain<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, mode: ApothecaryMode) -> Option<Injury> {
-    if defender as usize >= SLOTS || matches!(mode, ApothecaryMode::ThrownPlayer) {
+    if defender as usize >= SLOTS {
         return None;
     }
     let base = casualty_roll(ctx, defender)?;
@@ -3415,8 +3424,8 @@ pub fn drop_player<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, slot: Slot, eligible_
     }
     if ctx.pos.players[slot as usize].has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL) {
         let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else {
-            // Only the mode THROWN_PLAYER: a thrown Ball and Chain player.
-            debug_assert!(false, "Ball and Chain on a player who can be thrown is refused at entry (entry::class_c)");
+            // (m37 round 7, class a) handle_ball_and_chain is total on the slots (every mode).
+            debug_assert!(false, "drop_player: a Ball and Chain player off the slots");
             return Err(Unported("ball and chain placed prone"));
         };
         fx.publish(ParamKey::InjuryResult, injury.pack());
@@ -3478,8 +3487,8 @@ pub fn stun_player<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, slot: Slot, mode: Apo
     let ball_and_chain = ctx.pos.players[slot as usize].has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL);
     if ball_and_chain {
         let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else {
-            // Only the mode THROWN_PLAYER: a thrown Ball and Chain player.
-            debug_assert!(false, "Ball and Chain on a player who can be thrown is refused at entry (entry::class_c)");
+            // (m37 round 7, class a) handle_ball_and_chain is total on the slots (every mode).
+            debug_assert!(false, "stun_player: a Ball and Chain player off the slots");
             return Err(Unported("ball and chain stunned"));
         };
         fx.then_publish(ParamKey::InjuryResult, injury.pack());
@@ -5829,23 +5838,27 @@ mod tests {
         drop_player(&mut *c, &mut fx, P, true, ApothecaryMode::Defender).unwrap();
         let rip = Injury { base: RIP, ..want };
         assert_eq!(fx.published(0), Some(crate::machine::Param { key: ParamKey::InjuryResult, v: rip.pack() }));
-        // Not held, no die: the mode THROWN_PLAYER.
-        let mut c = chained(&[]);
-        crate::entry::assert_refused_at_entry(true, || {
-            drop_player(&mut *c, &mut Box::new(Fx::new()), P, true, ApothecaryMode::ThrownPlayer).is_err()
-        });
-        assert_eq!(c.dice.main_calls(), 0);
-        // The kind packs in every mode but THROWN_PLAYER; a block injury keeps its attacker.
+        // (m37 round 7) The mode THROWN_PLAYER (a Ball and Chain player named as the thrown
+        // player of a team-mate throw: `drop_player_with_base_rng` rolls InjuryTypeBallAndChain
+        // in the drop's mode): the same casualty dice, the result in that mode.
+        let mut c = chained(&[9, 2]);
+        let mut fx = Box::new(Fx::new());
+        drop_player(&mut *c, &mut fx, P, true, ApothecaryMode::ThrownPlayer).unwrap();
+        let thrown = Injury { mode: ApothecaryMode::ThrownPlayer, base: SERIOUS_INJURY, ..want };
+        assert_eq!(fx.published(0), Some(crate::machine::Param { key: ParamKey::InjuryResult, v: thrown.pack() }));
+        assert_eq!(c.dice.main_calls(), 2);
+        let mut c = chained(&[2, 2]);
+        let mut fx = Box::new(Fx::new());
+        stun_player(&mut *c, &mut fx, P, ApothecaryMode::ThrownPlayer).unwrap();
+        assert_eq!(Injury::unpack(fx.published(0).unwrap().v), Some(Injury { base: BADLY_HURT, ..thrown }));
+        // The kind packs in every mode; a block injury keeps its attacker.
         for m in 0..ApothecaryMode::COUNT as u8 {
             let mode = ApothecaryMode::from_u8(m);
             for base in [BADLY_HURT, SERIOUS_INJURY, RIP, RESERVE] {
                 let i = Injury { mode, base, ..want };
-                let back = if matches!(mode, ApothecaryMode::ThrownPlayer) { kind::KTM_FUMBLE } else { kind::BALL_AND_CHAIN };
-                assert_eq!(Injury::unpack(i.pack()), Some(Injury { kind: back, ..i }));
+                assert_eq!(Injury::unpack(i.pack()), Some(i));
                 let d = DropCtx { injury: i, end_turn: false, eligible_for_safe_pair_of_hands: true, requires_armour_break: false, already_dropped: false, end_turn_without_knockdown: false };
-                if back == kind::BALL_AND_CHAIN {
-                    assert_eq!(DropCtx::unpack(d.pack()), Some(d));
-                }
+                assert_eq!(DropCtx::unpack(d.pack()), Some(d));
             }
             let block = Injury { mode, kind: kind::BLOCK, attacker: 7, ..want };
             if !matches!(mode, ApothecaryMode::ThrownPlayer) {

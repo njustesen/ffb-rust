@@ -8,8 +8,13 @@
 //! - Squig Rage (the skill, or `requiresRageRollBeforeDeclaringAction`);
 //! - Dwarfen Grit (dropped from every bb2025 star);
 //! - two skills with an injury modification on one player (`injury::modification_skills`);
-//! - Bombardier with Hail Mary Pass on one player (the Hail Mary bomb);
+//! - (m37 round 7: the gate "Bombardier with Hail Mary Pass" is gone: a goblin Bombardier can
+//!   learn Hail Mary Pass; the Hail Mary bomb is declared only by the GUI, class a);
 //! - Blood Lust with Throw Team-Mate or Kick Team-Mate on one player;
+//! - (m37 round 7) Strong Passing Game with Hail Mary Pass on one player (Skrull Halfheight's
+//!   Trait; he has no Hail Mary Pass and never advances);
+//! - (m37 round 7: the gate "Ball and Chain on a player who can be thrown" is gone; the drop of a
+//!   Ball and Chain player in the mode THROWN_PLAYER is ported);
 //! - a negative `swoopDistance` option;
 //! - Two for One (`reducesLonerRollIfPartnerIsHurt`), Ghostly Flames, Then I Started Blastin',
 //!   I'll Carry You (`canCarryPartner`), Consummate Professional (bb2020 skills, or dropped from
@@ -90,21 +95,16 @@ fn player_gate(p: &PlayerData) -> Option<&'static str> {
     if crate::injury::modification_skills(p) > 1 {
         return Some("two injury modification skills on one player");
     }
-    if p.has_skill(SkillId::Bombardier) && p.has_skill(SkillId::HailMaryPass) {
-        return Some("Bombardier with Hail Mary Pass");
-    }
     if p.has_skill(SkillId::BloodLust) && (p.has_skill(SkillId::ThrowTeamMate) || p.has_skill(SkillId::KickTeamMate)) {
         return Some("Blood Lust with Throw / Kick Team-Mate");
     }
+    // (m37 round 7) Strong Passing Game (Skrull Halfheight's Trait; no Hail Mary Pass, never
+    // advances) with Hail Mary Pass: the Hail Mary pass's modifying skill is not made.
+    if p.has_prop(prop::CAN_ADD_STRENGTH_TO_PASS) && p.has_prop(prop::CAN_PASS_TO_ANY_SQUARE) {
+        return Some("Strong Passing Game with Hail Mary Pass");
+    }
     if p.has_skill(SkillId::TwoForOne) || p.has_prop(prop::REDUCES_LONER_ROLL_IF_PARTNER_IS_HURT) {
         return Some("Two for One");
-    }
-    // (m37 round 5) A Ball and Chain player who can be thrown: his drop in the mode
-    // THROWN_PLAYER (`handle_ball_and_chain`) has the fumbled kick's kind code.
-    if p.has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL)
-        && (p.has_prop(prop::CAN_BE_THROWN) || p.has_prop(prop::CAN_BE_THROWN_IF_STRENGTH_IS3OR_LESS))
-    {
-        return Some("Ball and Chain on a player who can be thrown");
     }
     if p.has_skill(SkillId::GhostlyFlames) {
         return Some("Ghostly Flames");
@@ -297,9 +297,9 @@ mod tests {
         for gate in [
             &[SkillId::SquigRage][..],
             &[SkillId::DwarfenGrit],
-            &[SkillId::Bombardier, SkillId::HailMaryPass],
             &[SkillId::BloodLust, SkillId::ThrowTeamMate],
             &[SkillId::BloodLust, SkillId::KickTeamMate],
+            &[SkillId::StrongPassingGame, SkillId::HailMaryPass],
             &[SkillId::TwoForOne],
             &[SkillId::GhostlyFlames],
             &[SkillId::ThenIStartedBlastin],
@@ -315,7 +315,9 @@ mod tests {
         ] {
             assert!(one(gate).is_some(), "{gate:?}");
         }
-        for fine in [&[SkillId::Bombardier][..], &[SkillId::BloodLust], &[SkillId::ThrowTeamMate], &[SkillId::FuriousOutburst], &[SkillId::LoneFouler], &[SkillId::ASneakyPair, SkillId::Stab]] {
+        // (m37 round 7) Bombardier with Hail Mary Pass (a goblin Bombardier's advance) and Ball and
+        // Chain with Right Stuff are fielded.
+        for fine in [&[SkillId::Bombardier, SkillId::HailMaryPass][..], &[SkillId::BallAndChain, SkillId::RightStuff], &[SkillId::Bombardier][..], &[SkillId::BloodLust], &[SkillId::ThrowTeamMate], &[SkillId::FuriousOutburst], &[SkillId::LoneFouler], &[SkillId::ASneakyPair, SkillId::Stab]] {
             assert_eq!(one(fine), None, "{fine:?}");
         }
         // (m37 round 6) Old Pro and Savage Mauling on a star: fielded (Helmut Wulf, Wilhelm
