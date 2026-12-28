@@ -471,8 +471,9 @@ pub(crate) fn add_player(
 }
 
 /// The position's players become `table` with `raise` (`Players::remade`), the raise
-/// candidates' slot first moved to each team's first slot after its players (`raise_of`; none
-/// for a full team). `None`: no table (nothing changed).
+/// candidates' slot first moved to each team's first slot after its players (`raise_of`).
+/// `None`: no table, or (m37 r15) a team that can raise filled to 32 players (the position's
+/// players are not changed; the caller is unported).
 pub(crate) fn remake_with(pos: &mut Position, table: &crate::players::Table, mut raise: crate::players::Raise) -> Option<()> {
     use crate::board::{Slot, TEAM_SLOTS};
     for u in 0..2 {
@@ -481,12 +482,12 @@ pub(crate) fn remake_with(pos: &mut Position, table: &crate::players::Table, mut
             continue;
         }
         if k >= TEAM_SLOTS {
-            raise.held[u] = false;
-            raise.n[u] = 0;
-            raise.slot[u] = crate::board::NO_SLOT;
-        } else {
-            raise.slot[u] = (u * TEAM_SLOTS + k) as Slot;
+            // (m37 r15, a stated limit: a raising team is held up to 31 players, the board holds
+            // 32 a team) A hire or rookies that fill a team that can still raise: its raise would
+            // be the 33rd player. Refused (class c, as `entry::raise_unheld` at entry).
+            return None;
         }
+        raise.slot[u] = (u * TEAM_SLOTS + k) as Slot;
     }
     pos.players = pos.players.remade(table, &raise)?;
     Some(())
@@ -1533,5 +1534,32 @@ mod tests {
         c.pos.g.team_players[0] = TEAM_SLOTS as u8;
         let mut e = waiting(HOME, Some(300), Some(0));
         assert_eq!(command(&mut c, &mut e, &hire_cmd(true, &[(hcode::STAR, None, "griff")]), &mut Fx::new()), Flow::Unported);
+    }
+
+    /// (m37 r15, a stated limit) A hire that would make a team that can raise 32 players strong
+    /// is refused (its raise would be the 33rd player); the 31st is hired, the raise slot moving
+    /// to slot 31; a team that cannot raise is filled to 32.
+    #[test]
+    fn a_hire_that_fills_a_raising_team_is_refused() {
+        let griff_cmd = hire_cmd(true, &[(hcode::STAR, None, "griff")]);
+        for (players, raising, played) in [(31u8, true, false), (30, true, true), (31, false, true)] {
+            let mut c = hire_ctx();
+            let mut r = *c.pos.players.raise();
+            r.held[0] = raising;
+            if raising {
+                r.slot[0] = players as Slot;
+            }
+            c.pos.players.set_raise(r);
+            c.pos.g.team_players[0] = players;
+            let mut e = waiting(HOME, Some(300), Some(0));
+            let flow = command(&mut c, &mut e, &griff_cmd, &mut Fx::new());
+            assert_eq!(flow != Flow::Unported, played, "{players} {raising}");
+            if played {
+                assert_eq!(c.pos.g.team_players[0], players + 1);
+                if raising {
+                    assert_eq!(c.pos.players.raise().slot[0], players as Slot + 1);
+                }
+            }
+        }
     }
 }

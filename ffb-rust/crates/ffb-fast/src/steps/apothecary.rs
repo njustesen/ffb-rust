@@ -565,12 +565,10 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     match tail_kind {
         Tail::Unheld => {
-            // (m37 r17, class c) A Getting Even keyword that is not held is refused at entry
-            // (entry.rs, `keyword::UNHELD` in get_even), and so is a team that can raise without
-            // held candidates (RAISE_CANDIDATES 5 holds every roster's positions, the slot map
-            // the raise positions' custom keywords since lane T r14; a full team of 32 is a
-            // stated limit refused at entry and at purchase, as multi_block.rs).
-            debug_assert!(false, "Apothecary: a Getting Even keyword or a raise that is not held is refused at entry (entry::class_c)");
+            // (m37 r15, class c) Both causes are refused at entry (entry::class_c): a team of 32
+            // that can raise (`entry::raise_unheld`, a stated limit) and a keyword that is not
+            // held (`keyword::UNHELD` in Getting Even's keywords, `player_gate`).
+            debug_assert!(false, "a team of 32 that can raise and an unheld keyword are refused at entry (entry::class_c)");
             return Flow::Unported;
         }
         Tail::Nothing => {}
@@ -864,6 +862,10 @@ fn tail(pos: &Position, injury: Injury) -> Tail {
         if can_raise_dead(pos, t, injury.defender) || can_raise_infected(pos, t, attacker, injury.defender) {
             let r = pos.players.raise();
             if !r.held[t] {
+                // (m37 r15, class c: a stated limit) A team that can raise without held
+                // candidates (since m37 r14 only a full team of 32, whose raise would be its 33rd
+                // player) is refused at entry (`entry::raise_unheld`), and a hire that would fill
+                // a raising team is refused (`buy_inducements::remake_with`).
                 return Tail::Unheld;
             }
             // A roster without a raise position raises nobody.
@@ -1413,6 +1415,12 @@ mod tests {
         let mut c = regenerating(&[]);
         c.pos.turn[0].apothecaries = 0;
         assert_eq!(started(&mut c, result_of(KNOCKED_OUT)).1, Flow::Next);
+        // Getting Even with a keyword that is not held: refused at entry (m37 r15, asserted).
+        let mut c = fallen(&[]);
+        c.pos.g.options |= opt::ENABLE_GETTING_EVEN;
+        c.pos.players[A as usize].get_even = keyword::UNHELD | 1 << 17;
+        assert!(crate::entry::class_c(&c.pos).is_some());
+        crate::entry::assert_refused_at_entry(Flow::Unported, || started(&mut c, block(SERIOUS_INJURY)).1);
         // A dead player and Masters of Undeath on the other team.
         let mut c = fallen(&[]);
         c.pos.g.masters_of_undeath = [true, false];
@@ -1420,20 +1428,11 @@ mod tests {
         let mut c = fallen(&[]);
         c.pos.g.masters_of_undeath = [false, true];
         assert_eq!(started(&mut c, block(SERIOUS_INJURY)).1, Flow::Next);
-    }
-
-    /// (m37 r17, class c) Getting Even with a keyword that is not held and a raise the raise
-    /// table does not hold (Masters of Undeath with `Raise::NONE`): both refused at entry.
-    #[test]
-    fn an_unheld_keyword_or_raise_is_impossible() {
-        let block = |base| Injury { attacker: A, kind: kind::BLOCK, mode: ApothecaryMode::Defender, ..result_of(base) };
-        let mut c = fallen(&[]);
-        c.pos.g.options |= opt::ENABLE_GETTING_EVEN;
-        c.pos.players[A as usize].get_even = keyword::UNHELD | 1 << 17;
-        crate::entry::assert_impossible(Flow::Unported, || started(&mut c, block(SERIOUS_INJURY)).1);
+        // Its candidates not held (`fallen` holds none): refused at entry (m37 r15, asserted).
         let mut c = fallen(&[]);
         c.pos.g.masters_of_undeath = [false, true];
-        crate::entry::assert_impossible(Flow::Unported, || started(&mut c, block(RIP)).1);
+        assert!(crate::entry::raise_unheld(&c.pos).is_some());
+        crate::entry::assert_refused_at_entry(Flow::Unported, || started(&mut c, block(RIP)).1);
     }
 
     /// bb2025 `handle_pump_up_block_casualty_grants_reroll`, `_non_block_injury_type_returns_false`,
@@ -1883,13 +1882,14 @@ mod tests {
         let mut c = infected();
         c.pos.players[P as usize].set_temp_props(prop_set(prop::CANCELS_ALLOWS_RAISING_LINEMAN));
         no_raise(&mut c);
-        // Not held (m37 r17: refused at entry, class c) and the slot taken (impossible for held
-        // candidates, class a): both debug-asserted.
+        // Not held: refused at entry (m37 r15, entry::raise_unheld); the slot taken (impossible
+        // for held candidates): class a.
         let mut c = raising(1, false);
         let mut r = *c.pos.players.raise();
         r.held = [false; 2];
         c.pos.players.set_raise(r);
-        crate::entry::assert_impossible(Flow::Unported, || dead(&mut c).1);
+        assert!(crate::entry::raise_unheld(&c.pos).is_some());
+        crate::entry::assert_refused_at_entry(Flow::Unported, || dead(&mut c).1);
         let mut c = raising(1, false);
         c.pos.g.team_players = [11, 10];
         crate::entry::assert_impossible(Flow::Unported, || dead(&mut c).1);

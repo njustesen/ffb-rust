@@ -336,7 +336,22 @@ the entries held above 8) and at the purchase that would go above 8; a converted
 more than 8 zapped players is marked `drive_end_unheld` and refused at the drive end. This is
 an option gate, not a rule the fast core plays differently: within 8 zaps (every game with at
 most 8 wizards) the zap, a frog zapped again, the frog's Wisdom grant and the drive-end unzap
-are played as the engine plays them.
+are played as the engine plays them. (m37 r15) A converted position marked `drive_end_unheld`
+(more than 8 zapped players, or a zapped player whose temporaries the conversion does not read)
+is now refused at entry (`entry::class_c`).
+
+**Stated limit: a raising team is held up to 31 players; the board holds 32 per team** (m37
+r15). The engine has no cap on a team's size (`inducementMercenariesMax` defaults to no
+maximum; stars, riotous rookies and journeymen add more), but the fast state has 32 slots a team
+(the position may not grow), and a raise from the dead (Masters of Undeath, a player who raises
+infected players) puts the raised player in the slot after the team's players. So a team that
+can still raise is held with at most 31 players: a game where such a team has 32 is refused at
+entry (`entry::raise_unheld`), and a hire or riotous rookies that would bring it to 32 is
+refused (`buy_inducements::remake_with`). A team above 32 players is not held at all: the
+conversion refuses it (`SlotMap::of`, "above 32 slots"), so does the start
+(`game_start::Slots::of`), and a hire past the 32nd slot is refused (`add_player`). Every game
+whose raising teams stay at 31 players or fewer, and whose other teams stay at 32 or fewer, is
+inside it.
 
 **Determinism**: a game is a function of its start (teams, options, seed) and the sequence of
 (action, seed) pairs applied (`apply_seeded`; `apply_code` = decode + `apply_seeded`). The same
