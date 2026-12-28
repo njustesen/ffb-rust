@@ -591,9 +591,11 @@ fn shared_table_of_bytes(b: &[u8]) -> Result<&'static TableX, String> {
         return Ok(t);
     }
     let (t, r, g, w) = crate::codec::table_of_bytes(b)?;
-    let t = match w {
-        Some(w) => crate::convert::keep_wisdom_table(&t, &r, w)?,
-        None => crate::convert::keep_table(&t, &r, g)?,
+    let t = match (g, w) {
+        // (m37 r18) Both entries of the grant list, as `convert::shared_table` makes them.
+        (Some(g), Some(w)) => crate::convert::keep_both_table(&t, &r, g, w)?,
+        (_, Some(w)) => crate::convert::keep_wisdom_table(&t, &r, w)?,
+        (g, None) => crate::convert::keep_table(&t, &r, g)?,
     };
     tables.insert(b.to_vec(), t);
     Ok(t)
@@ -1484,6 +1486,45 @@ mod tests {
             diff_game_on(seed, &mut replay, &mut ledger).unwrap();
             assert_eq!(ledger, live);
         }
+    }
+
+    /// (m37 r18) A game whose position holds both entries of the grant list (a tracked grant
+    /// made while a Wisdom grant is held: `harnessForce=wisdomgrant` with Grombrindal and the
+    /// tracked skills of `data/teams_grants`) is kept (the table comes back from its bytes) and
+    /// replays to the live ledger.
+    #[test]
+    fn a_game_with_both_grant_entries_is_kept_and_replays_equal() {
+        let spec = GameSpec {
+            home: crate::jobs::Side::parse("human+star.grombrindal@data/teams_grants").unwrap(),
+            away: crate::jobs::Side::parse("orc_sk").unwrap(),
+            opts: vec![(crate::forced::KEY.into(), format!("wisdomgrant+skillecho@{}", crate::forced::VERSION))],
+        };
+        let forces = crate::forced::forces(&spec);
+        let tweak = move |g: &GameState, _: usize, a: EngineAction| crate::forced::apply(forces, g, a);
+        let both = |rec: &GameRec| {
+            rec.tables.iter().filter(|b| crate::codec::table_of_bytes(b).is_ok_and(|(_, _, g, w)| g.is_some() && w.is_some())).count()
+        };
+        let mut found = None;
+        // (The heuristic agent puts Grombrindal next to his team-mates; the random one did not
+        // declare Wisdom in ten games.)
+        for seed in 1..=10u64 {
+            let mut rec = Recorder::start(seed, &spec, AgentKind::Heuristic { temp_scale: 1.0 }, &tweak, "test".into());
+            let mut live = Ledger::default();
+            diff_game_on(seed, &mut rec, &mut live).unwrap();
+            assert_eq!(rec.broken, None, "seed {seed}");
+            let rec = std::mem::take(&mut rec.rec);
+            if both(&rec) > 0 {
+                found = Some((seed, rec, live));
+                break;
+            }
+        }
+        let (seed, rec, live) = found.expect("a game with both grant entries in seeds 1..=10");
+        println!("BOTH ENTRIES seed {seed}: {} tables with both", both(&rec));
+        let rec = decode(&encode(&rec)).unwrap();
+        let mut replay = Replay::new(rec).unwrap();
+        let mut ledger = Ledger::default();
+        diff_game_on(seed, &mut replay, &mut ledger).unwrap();
+        assert_eq!(ledger, live);
     }
 
     /// A string with every JSON list sorted (text that is not JSON: its characters sorted).

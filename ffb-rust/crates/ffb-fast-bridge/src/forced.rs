@@ -157,6 +157,8 @@ pub mod force {
     pub const LASH_ANY: u32 = 1 << 26;
     /// (m37 lane T r15) `zap2`.
     pub const ZAP2: u32 = 1 << 27;
+    /// (m37 r18) `wisdomgrant`.
+    pub const WISDOM_GRANT: u32 = 1 << 28;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -207,6 +209,7 @@ pub fn forces(spec: &GameSpec) -> u32 {
                 "skillecho" => force::SKILL_ECHO,
                 "lashany" => force::LASH_ANY,
                 "zap2" => force::ZAP2,
+                "wisdomgrant" => force::WISDOM_GRANT,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
             };
         }
@@ -296,6 +299,11 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
             if let Some(forced) = lash_out_give(gs, player_id) {
                 return forced;
             }
+        }
+    }
+    if f & force::WISDOM_GRANT != 0 {
+        if let Some(forced) = wisdom_grant(gs, &a) {
+            return forced;
         }
     }
     if f & force::ZAP_WISDOM != 0 {
@@ -848,6 +856,57 @@ fn forced_mercenary(gs: &GameState, home: bool, rows: &[(String, i32)], f: u32) 
         }
     }
     None
+}
+
+/// (m37 r18) `wisdomgrant`: a Wisdom grant and a tracked grant held together. At the activation
+/// prompt the Wisdom of the White Dwarf declaration first (when offered); with a Wisdom grant on
+/// the pitch, a Blitz by a player holding a tracked skill (Frenzied Rush, Slashing Nails, the
+/// Zoat's), so his grant is made while the Wisdom grant is held.
+fn wisdom_grant(gs: &GameState, a: &EngineAction) -> Option<EngineAction> {
+    use ffb_model::enums::SkillId;
+    let g = &gs.game;
+    // The Zoat's skill at the blitz target selection (the agents offer only the Frenzy and Claws
+    // gains, `unused_blitz_gain_skill`): used before the target is picked.
+    // Once per selection: the step keeps the skill as its usedSkill (not yet in used_skills) and
+    // asks for the target again, so the second ask is the agent's. The mark goes at any other
+    // prompt (this runs at every decision of a played game, a search's replays included, in
+    // order), so it is a function of the game's actions.
+    thread_local! {
+        static ZOAT_ASKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    let Some(AgentPrompt::BlitzTarget { attacker_id, .. }) = gs.current_prompt() else {
+        ZOAT_ASKED.with(|z| z.set(false));
+        return wisdom_activation(gs, a);
+    };
+    let zoat = SkillId::ExcuseMeAreYouAZoat;
+    let unused = g.player(attacker_id).is_some_and(|p| p.has_skill(zoat) && !p.used_skills.contains(&zoat));
+    if !unused || matches!(a, EngineAction::UseSkill { .. }) || ZOAT_ASKED.with(|z| z.replace(true)) {
+        return None;
+    }
+    Some(EngineAction::UseSkill { skill_id: zoat, use_skill: true })
+}
+
+/// The activation part of [`wisdom_grant`].
+fn wisdom_activation(gs: &GameState, a: &EngineAction) -> Option<EngineAction> {
+    use ffb_model::enums::{PlayerAction as PA, SkillId};
+    const SOURCE: &str = "Granted by Wisdom of the White Dwarf";
+    let g = &gs.game;
+    let (Some(AgentPrompt::ActivatePlayer { eligible_players }), EngineAction::ActivatePlayer { .. }) = (gs.current_prompt(), a) else {
+        return None;
+    };
+    if let Some((id, _)) = eligible_players.iter().find(|(_, acts)| acts.contains(&PA::WisdomOfTheWhiteDwarf)) {
+        return Some(EngineAction::ActivatePlayer { player_id: id.clone(), player_action: PlayerActionChoice::WisdomOfTheWhiteDwarf, block_defender_id: None });
+    }
+    let on_pitch = |id: &str| g.field_model.player_coordinate(id).is_some_and(|c| c.is_on_pitch());
+    let held = g.team_home.players.iter().chain(g.team_away.players.iter()).any(|p| p.has_active_enhancement(SOURCE) && on_pitch(&p.id));
+    if !held {
+        return None;
+    }
+    let tracked = [SkillId::FrenziedRush, SkillId::SlashingNails, SkillId::ExcuseMeAreYouAZoat];
+    let (id, _) = eligible_players.iter().find(|(id, acts)| {
+        (acts.contains(&PA::Blitz) || acts.contains(&PA::BlitzMove)) && g.player(id).is_some_and(|p| tracked.iter().any(|s| p.has_skill(*s)))
+    })?;
+    Some(EngineAction::ActivatePlayer { player_id: id.clone(), player_action: PlayerActionChoice::Blitz, block_defender_id: None })
 }
 
 /// `zapwisdom`: the Wisdom declaration, the wizard's use and the Zap (see the module doc).
