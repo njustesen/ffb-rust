@@ -146,7 +146,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 return Flow::Next;
             }
             let state = ctx.pos.board.state(defender);
-            let Some((injury, alternate)) = handle_chainsaw_modified(ctx, slot, defender, kind::CHAINSAW) else { return Flow::Unported };
+            // (m37 round 11, class c) `None` only for the defender's unused Dwarfen Grit (a
+            // special rule, category 9, never gained in play; entry::player_gate) or a bb2016
+            // card property (injury::unfielded_props); the rest is asserted in the helper.
+            let Some((injury, alternate)) = handle_chainsaw_modified(ctx, slot, defender, kind::CHAINSAW) else {
+                debug_assert!(false, "handle_chainsaw_modified: Dwarfen Grit or a card property (entry::class_c)");
+                return Flow::Unported;
+            };
             hold_alternate(&mut ctx.pos, alternate);
             let context = DropCtx {
                 injury,
@@ -190,7 +196,11 @@ pub const fn kickback_ends_turn(has_ball: bool, turnover: u8, armor_broken: bool
 /// `backfire`: the chainsaw kicks back on the attacker.
 fn kickback<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, slot: Slot, turnover: u8) -> Flow {
     let ball = has_ball(&ctx.pos, slot);
-    let Some((injury, alternate)) = handle_chainsaw_modified(ctx, slot, slot, kind::CHAINSAW_KICKBACK) else { return Flow::Unported };
+    // (m37 round 11, class c) As the chainsaw's: Dwarfen Grit or a card property only.
+    let Some((injury, alternate)) = handle_chainsaw_modified(ctx, slot, slot, kind::CHAINSAW_KICKBACK) else {
+        debug_assert!(false, "handle_chainsaw_modified: Dwarfen Grit or a card property (entry::class_c)");
+        return Flow::Unported;
+    };
     hold_alternate(&mut ctx.pos, alternate);
     let context = DropCtx {
         injury,

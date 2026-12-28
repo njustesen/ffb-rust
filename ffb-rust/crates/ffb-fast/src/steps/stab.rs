@@ -71,7 +71,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         debug_assert!(false, "a Furious Outburst stab for SPP or with an alternate result is refused at entry (entry::class_c)");
         return Flow::Unported;
     }
-    let Some((mut injury, alternate)) = handle_stab_modified(ctx, slot, defender) else { return Flow::Unported };
+    // (m37 round 11, class c) `None` only for the defender's unused Dwarfen Grit (category 9,
+    // never gained in play; entry::player_gate) or a bb2016 card property; the modification
+    // pairs are asserted in the helper.
+    let Some((mut injury, alternate)) = handle_stab_modified(ctx, slot, defender) else {
+        debug_assert!(false, "handle_stab_modified: Dwarfen Grit or a card property (entry::class_c)");
+        return Flow::Unported;
+    };
     if furious {
         // (Class a, m37) Only Toxin Connoisseur and Master Assassin make an alternate result,
         // and a furious stab by such an attacker was refused above.

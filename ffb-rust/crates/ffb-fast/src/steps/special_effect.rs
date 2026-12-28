@@ -182,11 +182,28 @@ fn zap_player<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, is_standing: bool, fx: &mut
     {
         return Flow::Unported;
     }
-    let mut t: crate::players::Table = *pos.players;
+    // (m37 round 11) The player who holds the Wisdom grant: the frog keeps it (the engine's
+    // ZappedPlayer keeps the original's temporary skills, the Wisdom enhancement among them), so
+    // the zap is made in the table without it and the grant taken again on the frog
+    // (`Players::keep_wisdom`; none of the four Wisdom skills is a frog's). The original kept for
+    // the unzap is the one without it (the turn start takes it from the frog before the unzap).
+    let mut from = pos.players;
+    let regrant = match from.wisdom() {
+        Some(w) if w.slot == slot => {
+            let removed = from.unwisdom();
+            debug_assert!(removed, "a Wisdom table that does not know the table without the grant");
+            if !removed {
+                return Flow::Unported;
+            }
+            Some(w)
+        }
+        _ => None,
+    };
+    let mut t: crate::players::Table = *from;
     // The player before the zap, put back at the drive end with his temporaries
     // (`Raise::zap_slot`; a frog zapped again takes a second entry). Every entry taken is
     // refused at entry (m37 round 9: `players::ZAP_HELD` is the game's bound, `entry::zaps_possible`).
-    let Some(raise) = pos.players.raise().with_zapped(slot, t[s]) else {
+    let Some(raise) = from.raise().with_zapped(slot, t[s]) else {
         debug_assert!(false, "more zaps than players::ZAP_HELD are refused at entry (entry::class_c)");
         return Flow::Unported;
     };
@@ -194,7 +211,13 @@ fn zap_player<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, is_standing: bool, fx: &mut
     let code = if raise.zap_plain >> s & 1 != 0 { 0 } else { raise.temps[s] };
     let Some(frog) = crate::players::temp::apply(&zapped(&t[s]), code) else { return Flow::Unported };
     t[s] = frog;
-    let Some(players) = pos.players.remade(&t, &raise) else { return Flow::Unported };
+    let Some(mut players) = from.remade(&t, &raise) else { return Flow::Unported };
+    if let Some(w) = regrant {
+        if !players.keep_wisdom(w) {
+            debug_assert!(false, "a frog who cannot keep the Wisdom grant");
+            return Flow::Unported;
+        }
+    }
     pos.players = players;
     pos.g.zapped[s / crate::board::TEAM_SLOTS] |= 1 << (s % crate::board::TEAM_SLOTS);
     let at = pos.board.coord(slot);
@@ -632,6 +655,37 @@ mod tests {
             let flow = start(&mut c, &mut zap(MATE, false), &mut Box::new(Fx::new()));
             (flow, c.pos.players[MATE as usize])
         });
+    }
+
+    /// m37 round 11: the zap of the player who holds the Wisdom grant (engine
+    /// `Game::add_zapped_player`: "the temporary skills stay", the Wisdom enhancement among
+    /// them): the frog keeps the granted skill, the original kept for the unzap is without it.
+    #[test]
+    fn the_frog_keeps_the_wisdom_grant() {
+        let mut c = game(1);
+        c.pos.g.turn_mode = TurnMode::Regular;
+        plain(&mut c);
+        // A team-mate who can grant.
+        let mut g = c.pos.players[MATE as usize + 1];
+        g.set_temp_props(crate::props::PropSet::EMPTY);
+        let mut s = *g.skills();
+        s.insert(SkillId::WisdomOfTheWhiteDwarf);
+        g.set_skills(s);
+        c.pos.players[MATE as usize + 1] = g;
+        c.pos.players = c.pos.players.with_own_grants();
+        let before = c.pos.players[MATE as usize];
+        assert!(!before.has_skill(SkillId::SureFeet));
+        assert!(c.pos.players.grant_wisdom(MATE, 3));
+        assert!(c.pos.players[MATE as usize].has_skill(SkillId::SureFeet));
+        assert_eq!(start(&mut c, &mut zap(MATE, false), &mut Box::new(Fx::new())), Flow::Next);
+        let p = c.pos.players[MATE as usize];
+        assert!(p.has_skill(SkillId::SureFeet) && p.has_skill(SkillId::NoBall));
+        assert_eq!(c.pos.players.wisdom().map(|w| (w.slot, w.skill)), Some((MATE, SkillId::SureFeet)));
+        assert_eq!(c.pos.players.raise().zap_orig[0], before);
+        // The turn start takes the grant from the frog; he stays a frog.
+        assert!(c.pos.players.unwisdom());
+        assert!(!c.pos.players[MATE as usize].has_skill(SkillId::SureFeet));
+        assert!(c.pos.players[MATE as usize].has_skill(SkillId::NoBall));
     }
 
     /// m37 round 9: a frog zapped again (engine `Game::add_zapped_player` pushes a second list

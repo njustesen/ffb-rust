@@ -7,8 +7,8 @@
 //! `animalSavageryLashOutEndsActivation` off.
 //!
 //! The engine step writes no JSON: its action has no key. It is kept in `Entry::phase`
-//! (discriminant + 1, 0 = none), and the bridge does not enter a position with this step on
-//! the stack.
+//! (discriminant + 1, 0 = none); the bridge works it out when it enters a position with this
+//! step on the stack (m37 round 11, `runner::lash_out_reset_action`).
 
 use crate::dice::Dice;
 use crate::enums::{ParamKey, PlayerAction};

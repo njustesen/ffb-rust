@@ -140,6 +140,13 @@ up to the stop.
      one, and the stack then runs empty with no prompt. Fast core:
      `crates/ffb-fast/src/steps/init_scatter_player.rs` `bullseye_command`. A real client
      sends only the offered skill; the engine's random agent does not.
+- **Stated limit: at most 8 zaps a game** (m37 round 11, an option gate). The fast state holds
+  `players::ZAP_HELD` = 8 zapped players (the position may not grow). Only the wizard zaps, at
+  most once per wizard bought; `inducementWizardsMax` has no maximum in the engine (default 1).
+  A game that could zap a ninth time is refused at its start (`entry::zaps_possible`) and at the
+  purchase that would go above 8; a converted position with more than 8 zapped players is
+  refused at the drive end (`drive_end_unheld`). Every game with at most 8 wizards is inside it.
+  `SEARCH_API.md` Guarantees states the same.
 - **Hash-order sites**: `docs/fast/nondeterminism.md` lists the engine's iterations over hash
   maps that may reach dice or prompts; none showed in any run (the runs are repeatable), but
   they are not proved order-free.

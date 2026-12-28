@@ -922,6 +922,10 @@ def main(argv):
             per[s.path] = per.get(s.path, 0) + 1
         for p in sorted(per, key=lambda p: (-per[p], p)):
             print(f"{per[p]:6d} {p}")
+        if "--list" in argv:
+            # --blocking --list: every blocking site, one line each.
+            for s in sorted(bl, key=lambda s: (s.path, s.line)):
+                print(f"{s.path}:{s.line} {s.fn_name} [{s.kind} {s.form} {s.cls}] {s.cond[:120]}")
         return 0
     if "--check" in argv:
         stale = []

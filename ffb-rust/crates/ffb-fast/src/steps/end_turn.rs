@@ -1224,8 +1224,28 @@ fn draw_with_overtime(pos: &Position) -> bool {
 
 /// Whether the unzap of this drive end is held: not, and so unported, for a zapped player whose
 /// unzap the table does not hold (`unzap_is_held`, `Scalars::drive_end_unheld`).
+///
+/// (m37 round 11) The unzap ([`finish`]) runs after `refresh_players_for_turn_start` (below in
+/// [`rest`]), which takes the Wisdom grant away: a frog who holds it is unzapped without it, as
+/// the engine's is (its refresh removes the enhancement from the frog before `getFaintingCount`
+/// puts the original back). So the unzap is asked of the table without the Wisdom grant. A
+/// tracked skill enhancement is never a frog's (class a): the frog's skills are fixed
+/// (`special_effect::zapped`) and no prayer gives a tracked skill (a star's special rule).
 fn drive_end_unzap_is_held(pos: &Position) -> bool {
-    !pos.g.drive_end_unheld && unzap_is_held(pos)
+    if pos.g.drive_end_unheld {
+        return false;
+    }
+    if pos.players.wisdom().is_some() {
+        let mut players = pos.players;
+        if players.unwisdom() {
+            return unzap_is_held_in(&players, pos.g.zapped);
+        }
+    }
+    debug_assert!(
+        pos.players.grant().is_none_or(|g| !pos.players.raise().zap_slot.contains(&g.slot)),
+        "a frog with a tracked skill enhancement"
+    );
+    unzap_is_held(pos)
 }
 
 /// Whether this drive end is one a bb2025 comparison fields (m37, class c): `false` for an end
@@ -1265,7 +1285,12 @@ fn drive_end_is_fielded(pos: &Position, new_half: bool) -> bool {
 /// player's original held by the table (`Raise::zap_slot`) and the table without the zaps
 /// makeable (`Players::unzapped`).
 fn unzap_is_held(pos: &Position) -> bool {
-    pos.g.zapped == [0; 2] || (pos.players.raise().zap_bits() == pos.g.zapped && pos.players.unzapped().is_some())
+    unzap_is_held_in(&pos.players, pos.g.zapped)
+}
+
+/// [`unzap_is_held`] of the players `players` with the zapped bits `zapped`.
+fn unzap_is_held_in(players: &crate::players::Players, zapped: [u32; 2]) -> bool {
+    zapped == [0; 2] || (players.raise().zap_bits() == zapped && players.unzapped().is_some())
 }
 
 /// `getFaintingCount`'s unzap (bb2025 :592-599) at a drive end: every zapped player gets his
@@ -2187,9 +2212,10 @@ mod tests {
     /// What a frog gains while zapped (item 1 of the start lane's fifth hand-back): the engine's
     /// unzap keeps the live player's temporaries (`Game::restore_original`; engine test
     /// `a_zapped_player_keeps_the_temporary_skills_of_the_original`). A Wisdom grant is the
-    /// table's (`Players::grant_wisdom`, from the zapped table): while it is held the unzap is
-    /// not (unported, never the original without it); the turn start takes it away first
-    /// (`refresh_players_for_turn_start`), the unzap then gives the original back. A Baleful Hex
+    /// table's (`Players::grant_wisdom`, from the zapped table): while it is held the table
+    /// cannot unzap; the turn start takes it away first (`refresh_players_for_turn_start`, which
+    /// the drive end runs before its unzap: m37 round 11), the unzap then gives the original
+    /// back. A Baleful Hex
     /// is the overlay's (`ov::HEX`): the original keeps it after the unzap, as the engine's does.
     #[test]
     fn what_a_frog_gains_while_zapped_is_never_lost_at_the_unzap() {
@@ -2223,7 +2249,12 @@ mod tests {
         assert!(c.pos.players[frog].has_skill(SkillId::BreakTackle));
         assert_eq!(c.pos.players.raise().zap_slot[0], frog as Slot);
         assert!(!unzap_is_held(&c.pos));
-        assert_eq!(run(&mut c).0, Flow::Unported);
+        // (m37 round 11) The drive end takes the grant away (`refresh_players_for_turn_start`)
+        // before the unzap: the drive end is held, and the original comes back without it.
+        assert!(drive_end_unzap_is_held(&c.pos));
+        assert_eq!(run(&mut c).0, Flow::Next);
+        assert_eq!((c.pos.players[frog], c.pos.g.zapped), (orig, [0; 2]));
+        assert!(c.pos.players.wisdom().is_none() && !c.pos.players[frog].has_skill(SkillId::BreakTackle));
         let (mut c, _) = make();
         c.pos.players[frog + 1] = g;
         c.pos.players = c.pos.players.with_own_grants();
