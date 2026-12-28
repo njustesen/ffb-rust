@@ -1013,6 +1013,85 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
 - **The dump-off single-die skill** (the other lane's hunk, 96e738f3b): in after the round-12
   merge (`rerolls()` covers the thrower's skills, `legal/prompt.rs` gives the thrower's coach
   the question). New test `a_failed_dump_off_lists_the_throwers_single_die_skill`.
+- **Four multi_block decision sites classed d** (hook_command ×2, keyword_answer ×2: a command
+  no open question offers).
+- **Speed: the pre-die cuts** (no fixed target: as fast as we can). Profile `fast-bench
+  --selfplay --kinds` (one thread), `legal_hot` ns a decision by waiting step. All timings were
+  taken on a machine shared with a BC training run: only the relative shares carry over.
+
+  | step | lineman 1-20: share of legal_hot | legal_hot ns | trials | rolled | k1_scope share |
+  |---|---|---|---|---|---|
+  | InitMoving | 24.4 % | 17,588 | 3.5 | 3.5 | 8.3 % |
+  | BlockRoll | 18.3 % | 2,240 | 8.8 | 1.1 | 8.4 % |
+  | InitSelecting (declared) | 17.7 % | 50,426 | 74.9 | 9.5 | 5.3 % |
+  | InitSelecting (select) | 12.6 % | 2,479 | 0 | 0 | 11.3 % |
+  | InitBlocking | 11.1 % | 25,988 | 23.0 | 20.0 | 8.8 % |
+  | Setup | 5.7 % | 1,245 | 1 | 0 | 3.6 % |
+  | InitThrowTeamMate | - | - | - | - | 47.2 % (55 trials, 53 rolled) |
+  | TOTAL | 4,394 ns | | 5.9 | 1.2 | 8,351 ns |
+
+  The ordered list, with an estimate each (lineman, ns a decision of `legal()`):
+  1. **InitBlocking: the block command's 34 steps before the die** (done this round). Its 21
+     BLOCK trials (one per player on the pitch: the step takes any defender, and each runs the
+     Block sequence to BlockRoll and rolls) now take a fast path, `fastpath::plain_declared_block`:
+     the stack of the block roll is a copy of a canonical run's, with the defender's state and
+     square delivered to the entries that took them, and InitBlocking's, InitActivation's and
+     BlockRoll's writes made directly. Any defender on the pitch (team-mate or not, next to the
+     attacker or not; `plain_pair_with`). Test
+     `the_block_command_at_a_declared_block_equals_the_machine_on_random_positions` (80,000
+     positions, 16,652 answered, each held to the machine); debug builds hold every answer to the
+     machine (`shortcut`). Measured: InitBlocking 25,988 → 17,678 ns (ns per trial 1,133 → 770),
+     TOTAL 4,394 → 4,065 ns (−7.5 %); k1_scope InitBlocking's share 8.8 % → 6.2 %. What a trial
+     still pays: the machine and position copies, the fast path and its stack copy.
+  2. **The select list's block targets by masks** (done, `activations_direct`): the ACTIVATE_BLOCK
+     loop reads `near1 & blockable_idle` in place of `block_target` per opponent (debug builds
+     check each bit). Small: under 0.05 µs.
+  3. **Trials shared between targets, InitBlocking** (next): with item 1 a BLOCK trial is one
+     fast-path answer; the 21 differ only in the defender's state, square and the dice count.
+     Listing them without a trial needs the verdict known (Accepted unless a step after the die
+     refuses): that is early stop's rule (every entry under BlockRoll's wait in the early-stop
+     set), so it waits for the table. Estimate: the rest of InitBlocking, about 0.3 µs.
+  4. **Route search share**: the search is 3.1 µs of InitMoving's 17.6 µs and 4.2 µs of the
+     declared InitSelecting's 50 µs; per decision about 0.25 µs. A search reused across the
+     consecutive squares of one mover (the table after one step is the old table less the square
+     left) would save most of it; it needs a proof that no other position change (a ball, a
+     player knocked down) slips between; not done.
+  5. **The select list itself** (12.6 %, 2.5 µs at 22 % of decisions, no trials): the per-player
+     reads (`limits::allows`, the dump-off test, the declarations) are already one pass with
+     masks; what is left is the code writing. Estimate: under 0.1 µs a decision.
+  6. **After the table reaches 0 (early stop)**: InitMoving's and the declared InitSelecting's
+     rolled move trials (the square is read after the die), BlockRoll's re-roll trials, and on
+     k1_scope the team-mate throw's 53 rolled trials a list (47 % of k1_scope; the band snapshot
+     already shares the run up to the throw). Round 6's estimate stands: about 0.9-1.0 µs of
+     lineman's `legal()` and most of InitThrowTeamMate.
+- **Merge of origin/fast-core-legal b9fa7b4f7**: conflicts only in the two generated files
+  (regenerated). Table 742 sites, early stop 127 kinds.
+- Gates (debug `m37s_r13md.exe`, fast `m37s_r13mf.exe`, after the merge):
+  - m37s_r12_multi 320: 0 differences, 0 STOPs, 0 OUTs (6 before).
+  - m37s_r13_regen 320: clean; under `--legal-oracle`: 222,915 checks all equal, 0 missing,
+    0 extra (ApothecaryMultiple 6 of 6).
+  - m37s_blockgate 240: 0 differences, 0 OUTs, 1 Juggernaut STOP (as before).
+  - m37s_r5 160: clean.
+  - forced2 380: 0 differences, 0 OUTs, 15 STOPs (13 Saboteur, 2 Juggernaut; as before).
+  - skill_dir `--legal-oracle` from cache2: 655,160 checks all equal, 0 missing, 0 extra; 0
+    differences, 0 OUTs (the 38 known agent-loop STOPs).
+  - Engine self-play f1 720 and k1 200: 0 differences, 0 STOPs.
+  - Fast self-play f1: 719 over, plus the 1 JD-002 Referee empty list (as before).
+  - Debug self-play k1_scope 200: 200 over, no assertion (every fast path held to the machine).
+  - `--verify-fastpath` 1-20: 0 mismatches, position 3,496 bytes (unchanged).
+  - forced2 `--legal-oracle` (live; cache2 has no recording under the current key): 371,141
+    checks all equal, 0 missing, 0 extra; 0 differences, 0 OUTs.
+  - ffb-fast lib tests 1,599 pass; ffb-fast-bridge 110 pass + 7 ignored, and the move-squares
+    test fixed: it walked the engine's player map in its HashMap order, so what it granted, and
+    its met counts, changed from run to run (Two Heads / Titchy dodgers 18 and 34 on one build,
+    against its 20). The ids are sorted now and Two Heads is granted every fourth player (32).
+- Blocking table after the merge: 32 post-die sites.
+  - prayer 5, multi_block 4, drop_falling_players 3, special_effect 3.
+  - block_chainsaw 2, pass_steps 2.
+  - 1 each: init_selecting, apothecary, end_turn, fall_down, getting_even, kickoff, punt_steps,
+    pushback, select_blitz_target, stab, swoop, trap_door, wisdom_of_the_white_dwarf.
+  - multi_block's 4 are all b: the fourth result (×2, payload), the shared result, the raise
+    candidates not held. pushback's 1 is the hooks' payload limits (b).
 
 ## 12-27 The certification build (m36)
 
