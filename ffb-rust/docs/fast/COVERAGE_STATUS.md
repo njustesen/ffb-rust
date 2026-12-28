@@ -1184,8 +1184,14 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
     - Probes on the raise in Apothecary and in ApothecaryMultiple: 0. A raise by Plague Ridden
       needs Guffle's own block to kill, a few in a thousand games, so the 5-candidate raise is
       reached by unit tests only.
-  - After the merge: m37s_r12_multi 320 (debug) 0 differences, 0 STOPs, 0 OUTs. Blocking table
-    16 post-die sites, all b.
+  - After the merge (debug `m37s_r14xp.exe`, fast `m37s_r14xf.exe`):
+    - m37s_r12_multi 320: 0 differences, 0 STOPs, 0 OUTs.
+    - m37s_blockgate 240: 0 differences, 1 Juggernaut STOP (as before).
+    - m37s_r14_chain 320 `--legal-oracle`: 222,637 checks all equal (as before the merge).
+    - Engine self-play f1 720: clean.
+    - `--verify-fastpath` 1-20: 0 mismatches, position 3,496 bytes.
+    - Tests: ffb-fast 1,608 pass, bridge 113 pass.
+    - Blocking table: 16 post-die sites, all b.
 - **Reach of the round 12-13 unit-only paths** (probes in the bridge at every compared
   ApothecaryMultiple decision; removed):
   - m37s_r12_multi 320: the one-fail inducement question 3 times.
