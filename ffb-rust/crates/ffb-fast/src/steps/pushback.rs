@@ -22,8 +22,8 @@
 //! finds it from the position when it enters inside a chain ([`chains`]).
 //!
 //! Unported:
-//! - `start` without a starting square and without [`PH_OPEN`] (the engine waits without a
-//!   question for a step whose stack this machine does not know);
+//! - (m37 r12: `start` without a starting square waits as the engine does, and a missing old
+//!   defender state counts as having tackle zones, as in the engine);
 //! - a player on the starting square who is not the game's defender (two players on one
 //!   square);
 //! - a push into the crowd with an injury that is not held (`injury::handle_crowd_push`);
@@ -396,6 +396,8 @@ pub(crate) fn is_blitzing(a: Option<PlayerAction>) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Outcome {
     Unported,
+    /// (m37 r12) No starting square: the step waits as it is (the engine's bare `cont()`).
+    Wait,
     /// The Stand Firm question is open.
     AskStandFirm,
     /// The Side Step question is open.
@@ -423,13 +425,19 @@ pub enum Outcome {
 pub fn hooks(pos: &Position, e: &mut Entry) -> Outcome {
     let word = e.p[STARTING_SQUARE];
     if word == 0 {
-        return Outcome::Unported;
+        // (m37 r12) No starting square: the engine runs no hook and, with nothing to push,
+        // returns `cont()` (step_pushback.rs :313, :587-589): it waits, nothing changed.
+        return Outcome::Wait;
     }
     let Some((defender, square)) = waiting_player(pos, e) else { return Outcome::Unported };
     let (_, dir) = square_of(word);
     let k = chain_len(e.p[CHAIN]);
     let attacker = pos.acting.slot;
     if attacker == NO_SLOT || defender == attacker {
+        // (m37 r12, class a) A push is made in a block action (the acting player is set),
+        // and the pushed player stands behind the defender, away from the attacker: the
+        // squares behind a player never hold the player who pushes him.
+        debug_assert!(false, "Pushback: no attacker, or the attacker on the starting square");
         return Outcome::Unported;
     }
     let d = &pos.players[defender as usize];
@@ -471,10 +479,10 @@ pub fn hooks(pos: &Position, e: &mut Entry) -> Outcome {
     // tackle zones" in the engine, and the word 0 cannot tell); in a chain the pushed player's
     // present state (none counts as "has").
     let tacklezones = if k == 0 {
-        if (stand_firm || side_step) && e.p[OLD_DEFENDER_STATE] == 0 {
-            return Outcome::Unported;
-        }
-        crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]).has_tacklezones()
+        // (m37 r12) The word 0 is "no old state": no step publishes the state 0 (an UNKNOWN
+        // base; `set_param` asserts it), and the engine counts a missing state as having
+        // tackle zones (`unwrap_or(true)`, stand_firm_behaviour.rs :88).
+        e.p[OLD_DEFENDER_STATE] == 0 || crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]).has_tacklezones()
     } else {
         state.map_or(true, |s| s.has_tacklezones())
     };
@@ -673,8 +681,8 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // and Grab) marks the game's defender, each time the hooks run for him.
     let defender = ctx.pos.g.defender;
     let old_state = if defender == NO_SLOT { None } else { ctx.pos.board.state(defender) };
-    let pushed_now = if outcome == Outcome::Unported { None } else { waiting_player(&ctx.pos, e) };
-    if !matches!(outcome, Outcome::Unported | Outcome::AskStandFirm | Outcome::StandsFirm | Outcome::Chomped)
+    let pushed_now = if matches!(outcome, Outcome::Unported | Outcome::Wait) { None } else { waiting_player(&ctx.pos, e) };
+    if !matches!(outcome, Outcome::Unported | Outcome::Wait | Outcome::AskStandFirm | Outcome::StandsFirm | Outcome::Chomped)
         && pushed_now.is_some_and(|(x, _)| x == defender)
         && ctx.pos.players[ctx.pos.acting.slot as usize].has_skill(SkillId::EyeGouge)
     {
@@ -687,7 +695,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             *e = before;
             Flow::Unported
         }
-        Outcome::AskStandFirm | Outcome::AskSideStep | Outcome::AskGrab | Outcome::Regular => Flow::Continue,
+        Outcome::AskStandFirm | Outcome::AskSideStep | Outcome::AskGrab | Outcome::Regular | Outcome::Wait => Flow::Continue,
         Outcome::Crowd => {
             // The pushed player goes into the crowd; then the pushes of the stack are made.
             let restore = |ctx: &mut Ctx<D>, e: &mut Entry| {
@@ -854,7 +862,12 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
 pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
         ParamKey::OldDefenderState => match state_word(p.v) {
-            Some(w) => e.p[OLD_DEFENDER_STATE] = w,
+            Some(w) => {
+                // (m37 r12, class a) The blocks publish the defender's state on the pitch, never
+                // the state 0, which the word keeps for "none" (`hooks`).
+                debug_assert!(w != 0, "Pushback: an old defender state 0");
+                e.p[OLD_DEFENDER_STATE] = w
+            }
             None => return Recv::Unknown,
         },
         ParamKey::StartingPushbackSquare => {
@@ -949,7 +962,7 @@ mod tests {
     }
 
     /// `starting_square_with_free_adjacent_stays_cont`, `no_starting_square_stays_cont` (that
-    /// wait is unported).
+    /// wait is ported since m37 r12: the step waits as it is).
     #[test]
     fn a_free_square_waits_for_the_coach() {
         let mut c = game();
@@ -957,7 +970,9 @@ mod tests {
         let before = e;
         assert_eq!(wait(&mut c, &mut e), Flow::Continue);
         assert_eq!(e, before);
-        assert_eq!(wait(&mut c, &mut Entry::new(StepId::Pushback)), Flow::Unported);
+        let mut e = Entry::new(StepId::Pushback);
+        assert_eq!(wait(&mut c, &mut e), Flow::Continue);
+        assert_eq!(e, Entry::new(StepId::Pushback));
     }
 
     /// `push_to_command_with_empty_target_square_publishes_defender_pushed`,
@@ -1464,12 +1479,26 @@ mod tests {
         e.p[STARTING_SQUARE] = 0;
         e.p[SIDE_STEP] = answer_word(DEF, true);
         assert_eq!(push(&mut c, &mut e, Coord::new(7, 5)).0, Flow::Unported);
-        // A defender with a skill question and no old state.
+    }
+
+    /// (m37 r12) stand_firm_behaviour.rs :88 / sidestep_behaviour.rs :95: without an old
+    /// defender state the defender counts as having tackle zones, so Stand Firm is asked.
+    /// step_pushback.rs :313, :587-589: without a starting square no hook runs and the step
+    /// waits as it is.
+    #[test]
+    fn no_old_state_has_tackle_zones_and_no_square_waits() {
         let mut c = game();
         with_skill(&mut c, DEF, SkillId::StandFirm);
         let mut e = step();
         e.p[OLD_DEFENDER_STATE] = 0;
-        assert_eq!(wait(&mut c, &mut e), Flow::Unported);
+        assert_eq!(wait(&mut c, &mut e), Flow::Continue);
+        assert_eq!(hooks(&c.pos, &mut e.clone()), Outcome::AskStandFirm);
+        let mut c = game();
+        let mut e = step();
+        e.p[STARTING_SQUARE] = 0;
+        let before = (c.pos.board.coord(DEF), c.pos.board.state(DEF), e);
+        assert_eq!(wait(&mut c, &mut e), Flow::Continue);
+        assert_eq!((c.pos.board.coord(DEF), c.pos.board.state(DEF), e), before);
     }
 
     fn with_skill(c: &mut Ctx<SeededDice>, slot: Slot, id: SkillId) {

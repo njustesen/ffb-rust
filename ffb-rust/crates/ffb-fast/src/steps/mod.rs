@@ -855,9 +855,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         return Flow::Unported;
     }
     // The inducement answers (12-25 inducement round): each only where its step was written
-    // for it.
+    // for it (m37 r12: ApothecaryMultiple, the pastries in its dialog).
     if a.kind == crate::rules::act::USE_INDUCEMENT
-        && !matches!(e.step, StepId::InitInducement | StepId::Apothecary | StepId::DwarfenWisdom)
+        && !matches!(e.step, StepId::InitInducement | StepId::Apothecary | StepId::DwarfenWisdom | StepId::ApothecaryMultiple)
         || a.kind == crate::rules::act::ACKNOWLEDGE
             && !matches!(
                 e.step,

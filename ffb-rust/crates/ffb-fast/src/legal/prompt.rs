@@ -222,6 +222,10 @@ pub fn decider(m: &Machine<Action>, pos: &Position) -> bool {
         StepId::Apothecary if e.phase & crate::steps::apothecary::PH_RAISE_ASKED != 0 => crate::steps::apothecary::result(e)
             .and_then(|i| owner(pos, i.defender))
             .map_or(home, |h| !h),
+        // (m37 r12) The RAISE_DEAD position question of the multiple block: the raising team.
+        StepId::ApothecaryMultiple if e.phase & crate::steps::multi_block::apothecary_multiple::PH_RAISE_ASKED != 0 => {
+            crate::steps::multi_block::apothecary_multiple::raising_team(pos, e) == 0
+        }
         // The keyword question of Getting Even in the multiple block: the named player's coach.
         StepId::ApothecaryMultiple if crate::steps::multi_block::apothecary_multiple::keyword_question(pos, e).is_some() => {
             crate::steps::multi_block::apothecary_multiple::keyword_question(pos, e)

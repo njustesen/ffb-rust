@@ -584,6 +584,10 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         Tail::Raise(t) => {
             if ctx.pos.players.raise().n[t] == 1 {
                 if !raise_player(&mut ctx.pos, t, 0) {
+                    // (m37 r12, class a) The candidates are held (`tail`), so the table has the
+                    // candidate and the slot after the team's players, which stays free: a team
+                    // raises once and gains no other player during the drive.
+                    debug_assert!(false, "Apothecary: a held raise whose slot is not free");
                     return Flow::Unported;
                 }
             } else {
@@ -1866,7 +1870,7 @@ mod tests {
         let mut c = infected();
         c.pos.players[P as usize].set_temp_props(prop_set(prop::CANCELS_ALLOWS_RAISING_LINEMAN));
         no_raise(&mut c);
-        // Not held, or the slot taken: unported.
+        // Not held: unported; the slot taken (impossible for held candidates): class a.
         let mut c = raising(1, false);
         let mut r = *c.pos.players.raise();
         r.held = [false; 2];
@@ -1874,6 +1878,6 @@ mod tests {
         assert_eq!(dead(&mut c).1, Flow::Unported);
         let mut c = raising(1, false);
         c.pos.g.team_players = [11, 10];
-        assert_eq!(dead(&mut c).1, Flow::Unported);
+        crate::entry::assert_impossible(Flow::Unported, || dead(&mut c).1);
     }
 }

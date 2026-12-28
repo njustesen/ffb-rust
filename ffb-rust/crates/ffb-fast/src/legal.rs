@@ -3202,9 +3202,16 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             // for a player of the step's results (the oracle tries every slot), and the
             // dialog's decline for all (ACKNOWLEDGE).
             use crate::steps::multi_block::apothecary_multiple as am;
-            // The keyword question of Getting Even (`am::keyword_question`): the dialog names
-            // one player and offers his keywords; nothing else is answered there.
-            if let Some((player, keywords)) = am::keyword_question(&ctx.pos, e) {
+            // (m37 r12) The RAISE_DEAD position question: a position of the raising team's
+            // candidates (as the single step's), nothing else.
+            if e.phase & am::PH_RAISE_ASKED != 0 {
+                let t = am::raising_team(&ctx.pos, e);
+                for a in 0..ctx.pos.players.raise().n[t] as i16 {
+                    l.try_kind(act::POSITION_SELECTION, a, (t == 0) as i16);
+                }
+            } else if let Some((player, keywords)) = am::keyword_question(&ctx.pos, e) {
+                // The keyword question of Getting Even (`am::keyword_question`): the dialog
+                // names one player and offers his keywords; nothing else is answered there.
                 for k in 0..crate::state::keyword::COUNT as i16 {
                     if keywords >> k & 1 != 0 {
                         l.try_kind(act::KEYWORD_SELECTION, player as i16, k);
@@ -3220,6 +3227,15 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                     l.try_kind(act::USE_APOTHECARY, slot, 1);
                 }
                 l.try_kind(act::ACKNOWLEDGE, 0, 0);
+                // (m37 r12) The Bretonnian Pastries the dialog offers (`am::PH_OFFER`): the
+                // answer names them and the player (slot + 1).
+                for i in 0..am::MAX {
+                    if e.phase & am::PH_OFFER << i != 0 {
+                        if let Some(r) = am::result(e, i) {
+                            l.try_kind(act::USE_INDUCEMENT, crate::steps::init_inducement::ty::BRETONNIAN_PASTRIES, r.defender as i16 + 1);
+                        }
+                    }
+                }
             }
         }
         StepId::Intercept => {
@@ -3919,6 +3935,11 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         // (m37 r8) StepDoubleStrength's Indomitable skill-use dialog (one Dauntless success):
         // either answer (the engine doubles on both: it does not read the flag).
         StepId::DoubleStrength => {
+            // (m37 r12) Two players: the INDOMITABLE player choice. The engine waits there
+            // without an agent prompt, so under the dialog rule nothing is listed.
+            if crate::steps::multi_block::pair_len(e.p[crate::steps::multi_block::double_strength::PLAYERS]) == 2 {
+                return Status::Listed;
+            }
             l.try_kind(act::USE_SKILL, 0, SkillId::Indomitable as i16);
             l.try_kind(act::USE_SKILL, 1, SkillId::Indomitable as i16);
         }
@@ -5154,6 +5175,46 @@ mod tests {
         assert_eq!(trial(&m, &c, use_them, &mut s), Trial::Accepted);
     }
 
+    /// (m37 r12) The multiple block's apothecaries dialog with the pastries offered for a
+    /// knock-out: USE_INDUCEMENT of the pastries naming that player is listed and accepted;
+    /// for the other player (not offered them) it is not listed.
+    #[test]
+    fn the_multi_block_dialog_lists_the_pastries_it_offers() {
+        use crate::enums::{ApothecaryMode, ParamKey};
+        use crate::injury::Injury;
+        use crate::machine::{Flow, Param};
+        use crate::pstate::{PState, BADLY_HURT, KNOCKED_OUT, PRONE};
+        use crate::steps::multi_block::apothecary_multiple as am;
+        // Away players (the step's team; the home team plays).
+        const P: Slot = 35;
+        const Q: Slot = 36;
+        let mut pos = Position::blank();
+        for (s, x) in [(P, 5), (Q, 7)] {
+            pos.board.set_coord(s, Coord::new(x, 5));
+            pos.board.set_state(s, PState(PRONE));
+        }
+        pos.g.home_playing = true;
+        pos.turn[1].inducements = crate::state::ind::KNOCKOUT_RESERVE;
+        pos.turn[1].pastries_left = 1;
+        pos.turn[1].apothecaries = 1;
+        let mut e = Entry::new(StepId::ApothecaryMultiple);
+        for (s, base) in [(P, KNOCKED_OUT), (Q, BADLY_HURT)] {
+            let r = Injury { defender: s, mode: ApothecaryMode::Defender, base, armor_broken: true, request: true, ..Injury::FALL };
+            am::set_param(&mut e, &Param { key: ParamKey::InjuryResult, v: r.pack() });
+        }
+        let mut c = Ctx { pos, dice: SeededDice::new(1), path: crate::geom::Path::EMPTY };
+        assert_eq!(am::start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        assert_eq!(e.phase & 7 * am::PH_OFFER, am::PH_OFFER);
+        let m = Machine::at_decision(Stack::new(), e);
+        let pastries = |s: Slot| Action::new(act::USE_INDUCEMENT, crate::steps::init_inducement::ty::BRETONNIAN_PASTRIES, s as i16 + 1);
+        let (mut c2, mut e2) = (Ctx { pos: c.pos.clone(), dice: c.dice.clone(), path: c.path }, e);
+        assert_eq!(am::command(&mut c2, &mut e2, &pastries(P), &mut Box::new(Fx::new())), Flow::Continue);
+        let mut s = Box::new(Scratch::new());
+        assert_eq!(trial(&m, &c, pastries(P), &mut s), Trial::Accepted);
+        let list = listed(&m, &c);
+        assert!(list.contains(&pastries(P)) && !list.contains(&pastries(Q)), "{:?}", list.iter().map(|a| (a.kind, a.a, a.b)).collect::<Vec<_>>());
+    }
+
     /// StepDwarfenWisdom's three waits (forced2 `--legal`: 480 misses, an empty list): the
     /// use-inducement dialog lists the type and the decline; the player choice every non-empty
     /// set of the eligible players up to the allowed number; DWARFEN_WISDOM mode the chosen
@@ -5599,6 +5660,27 @@ mod tests {
         // (m37 r10) The parked wait (the engine waits without a prompt): nothing listed.
         let mut e = e;
         e.phase |= mvp::PH_PARKED;
+        let m = Machine::at_decision(Stack::new(), e);
+        assert!(listed(&m, &ctx).is_empty());
+    }
+
+    /// (m37 r12) StepDoubleStrength with two Dauntless successes: the INDOMITABLE player
+    /// choice, where the engine waits without an agent prompt. Nothing is listed (the dialog
+    /// rule). With one success, both Indomitable answers.
+    #[test]
+    fn the_indomitable_player_choice_lists_nothing() {
+        use crate::steps::multi_block::{double_strength, pair_of};
+        let mut pos = two_players();
+        let mut skills = SkillSet([0; 4]);
+        skills.insert(SkillId::Indomitable);
+        pos.players[0].set_skills(skills);
+        pos.acting.slot = 0;
+        let ctx = Ctx { pos, dice: SeededDice::new(3), path: crate::geom::Path::EMPTY };
+        let mut e = Entry::new(StepId::DoubleStrength);
+        e.p[double_strength::PLAYERS] = pair_of(1, NO_SLOT);
+        let m = Machine::at_decision(Stack::new(), e);
+        assert_eq!(listed(&m, &ctx).len(), 2);
+        e.p[double_strength::PLAYERS] = pair_of(1, 2);
         let m = Machine::at_decision(Stack::new(), e);
         assert!(listed(&m, &ctx).is_empty());
     }

@@ -867,6 +867,53 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
   - By file: multi_block 10; prayer 5; drop_falling_players 4; pass_steps and special_effect 3; apothecary, block_chainsaw, end_turn and jump 2; 12 other files 1 each.
   - Removed this round: catch_scatter_throw_in 2 (class a), select_blitz_target_end 2 (ported), jump 2 (Swift as the Breeze ported), init_selecting 1188 (ported), end_blocking (class a).
 
+### Lane S, round 12 (the multiple block's apothecary step, pushback, the two Indomitable waits)
+
+- **Indomitable (StepDoubleStrength)**: the engine shows the dialog and waits with no agent
+  prompt, so no harness game leaves it (under "Suspected engine defects": an agent-prompt gap;
+  Java's server waits for the client's answer the same way).
+  - The fast step now waits the same way: `double_strength::start` gives Continue, and the old Unported site is gone.
+  - The legal list at the two-player INDOMITABLE choice lists nothing (`the_indomitable_player_choice_lists_nothing`), since the dialog rule gives no answers without a prompt. So the wait is class d in effect.
+  - The one-player skill-use dialog keeps its two USE_SKILL answers.
+- **ApothecaryMultiple (multi_block.rs)**, ported with unit tests from the engine's:
+  - A fourth injury result keeps the step's own team's results, in order (`keep_own`), as the engine's `retain` at the start does. Four results of one team, or a fourth with no block result of mode Attacker / Defender to tell the team, stay b.
+  - Getting Even with several results (the engine's maps keyed by player): one keyword pushes a GETTING_EVEN step per result; several put each matching result in the keyword question (`several_getting_even_results_push_or_ask_each`).
+  - The RAISE_DEAD position question with several candidates: asked before the keyword questions, and answered by the raising team (the step team's opponents). Covered by `a_dead_player_with_two_raise_positions_asks_the_raising_team`, the legal arm, the decider in `legal/prompt.rs`, and the bridge's loader of the open `selectPosition` dialog.
+  - The Bretonnian Pastries (`step_apothecary_multiple.rs` :470-617):
+    - The statuses widen to 4 bits, with WAIT_FOR_PASTRIES_USE, USE_PASTRIES and DO_NOT_USE_PASTRIES.
+    - Which results the open dialog offered the pastries for is kept in `Entry::phase` (`PH_OFFER << i`). The bridge loads it from the dialog's `inducementType`.
+    - The DO_REQUEST and NO_APOTHECARY offers, and the offers after the apothecary rolls.
+    - The answer (USE_INDUCEMENT with the pastries and the player): the other offers are reset, a use is spent and a D6 rolled, 2+ puts the player in the reserves. ACKNOWLEDGE declines.
+    - The double-attacker-down special and the applied final statuses.
+    - The legal list offers the pastries per offered player. `legal_dialog` adds USE_INDUCEMENT when a description names an inducement. The steps' command gate admits USE_INDUCEMENT at ApothecaryMultiple.
+    - Tests: `knock_outs_are_offered_the_pastries`, `used_pastries_put_one_player_in_the_reserves`, `pastries_for_a_player_not_offered_them_change_nothing`, `a_double_attacker_down_gets_the_pastries_once`, `the_multi_block_dialog_lists_the_pastries_it_offers`.
+  - Raise tails: the held candidate's slot taken is class a (debug-asserted). Candidates the table does not hold stay b. A class-c gate at entry (`raise_held`) was tried and withdrawn: it refused 26 of the 4,113 start-run games (Plague Ridden renegades and nurgle; `no_game_of_the_sets_is_refused_at_entry`).
+  - Left b: the mid-loop failed Regeneration offer (re-roll / inducement), and a single Apothecary step's shared result.
+  - New forced harness option `multiblock` (forced.rs, force bit 32768): an offered Multiple Block replaces a Block or Blitz activation. New set `m37s_r12_multi` (undead_sk, khemri_sk, nippon_sk; 320 games; `harnessForce=multiblock+pastries@3`, Getting Even on, 2 pastries).
+  - Probe counts on that set, before the port (320 games):
+    - apothecary-multiple starts with results: 116;
+    - pastries offers: 5;
+    - mid-loop regeneration offers: 3;
+    - a fourth result, a shared result, several Getting Even results and the position question: 0.
+  - After the port the set's OUTs went from 14 to 6. All 6 are the regeneration offer: 3 at the step and 3 loader refusals of a `preRegeneration` wait.
+- **Pushback** (the rest of 685):
+  - No starting square: the step waits, as the engine's bare `cont()`.
+  - No old defender state counts as having tackle zones (the engine's `unwrap_or(true)`).
+  - No attacker, or the attacker on the square: class a.
+  - The hooks' other refusals stay b: two players on one square, a chain that does not fit, a skill / property mismatch, a third player in an answer map.
+- **select_blitz_target 197**: Shot to Nothing's Hail Mary grant ported, and ungranted at the end. Zoat's Hypnotic Gaze stays b (players.rs).
+- **end_turn**: the argue-the-call refusal is class a.
+- **Apothecary (single)**: the raise slot taken is class a. `Tail::Unheld` stays b (the raise gate withdrawn, as above).
+- **drop_falling_players 301** stays b, owned by the helper lane. The Ball and Chain rush fall needs InjuryTypeDropGFI with the block defender as its attacker, and injury.rs has no such helper.
+- **init_selecting 1161** is truly d: the list offers receivers on the pitch only.
+- Gates (debug `m37s_r12d.exe`, fast `m37s_r12f.exe`, before the origin/fast-core-legal merge):
+  - m37s_r12_multi 320: 0 differences, 0 STOPs, 6 OUTs (all the regeneration offer).
+  - m37s_blockgate 240: 0 differences, 0 OUTs, 1 Juggernaut STOP (as before).
+  - m37s_r5 160: clean.
+  - forced2 380: 0 differences, 0 OUTs, 15 STOPs (13 Saboteur, 2 Juggernaut; as before).
+  - `--verify-fastpath` 1-20: 0 mismatches, position 3,496 bytes.
+  - ffb-fast lib tests 1,591 pass.
+
 ## 12-27 The certification build (m36)
 
 The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit
@@ -1581,6 +1628,25 @@ that never ends, below). The list costs no more than before (28,631 vs 30,832
 ns/decision on k1_scope self-play).
 
 ### Suspected engine defects
+
+- **StepDoubleStrength (Indomitable) waits with no agent prompt (m37 lane S, round 12): an
+  agent-prompt gap, not a rule defect.**
+  - The Rust engine (`step/mixed/multiblock/step_double_strength.rs` :34-82) shows the dialog and returns `StepOutcome::cont()` with no `with_prompt`:
+    - for one Dauntless success, `DialogSkillUseParameter(Indomitable)`;
+    - for two, `DialogPlayerChoiceParameter(INDOMITABLE)`.
+  - The driver's `current_prompt()` is then None. The runner stops such a game ("the engine has no prompt and the game is not finished"), so no harness game can leave the step.
+  - Java (`ffb-server step/mixed/multiblock/StepDoubleStrength.java` :101-121) shows the same dialogs and waits for the client's CLIENT_USE_SKILL or CLIENT_PLAYER_CHOICE (INDOMITABLE) (:65-99). So the step is faithful. What is missing is only the agent prompt the Rust harness would need to ask.
+  - The engine's answer to the choice, `Action::IndomitableChoice`, has no producer in the harness. It is read only by the step, the server's command handler and the client encoder.
+  - The fast core waits the same way and runs the engine's commands. USE_SKILL with Indomitable doubles the first player (`player_ids.first()`); any other command goes on without it. The engine's `IndomitableChoice` has no fast kind.
+  - At the two-player choice the list offers nothing, since the dialog rule gives no answers without a prompt (`the_indomitable_player_choice_lists_nothing`). The one-player skill-use dialog keeps the two USE_SKILL answers of round 8, which the same missing prompt also never lets an agent send.
+  - Class: the fast site is gone, since the step waits instead of refusing. The wait is class d in effect: nothing is listed there.
+- **StepPushback: Take Root and Monstrous Mouth run in HashMap order (m37 lane S, round 11):
+  a nondeterministic report order.**
+  - Both hooks have priority 1 (`skill_behaviour/bb2025/take_root_behaviour.rs` :44, `monstrous_mouth_behaviour.rs` :20).
+  - `dispatch::execute_step_hooks_with_registry` gathers the modifiers from `SkillRegistry::behaviours`, a `HashMap<SkillId, _>`, and sorts them by priority only, so the order between the two is the map's.
+  - For a defender who is both rooted and chomped, whichever runs first ends the push (stop processing). Both publish the same parameters with the same last values; Monstrous Mouth adds a cleared STARTING_PUSHBACK_SQUARE first. So the position is the same either way.
+  - What differs is the report: "Strip ball is prevented as the player is rooted." versus "... chomped." when he holds the ball. Java sorts by `StepModifier.Comparator`; whether its order between equal priorities is fixed there was not checked.
+  - The fast core takes chomped and keeps no reports. Not fixed: ffb-engine is read-only for this lane.
 
 - **StepTrickster (bb2025) on an ineligible square (m37 lane S, round 10): the Rust engine
   differs from Java.** In Java `StepTrickster.handleCommand` (ffb-server

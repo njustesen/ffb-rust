@@ -1581,6 +1581,12 @@ fn load_multi_block(e: &mut Entry, obj: &serde_json::Map<String, Value>, map: &S
                         // statuses show here on results of the running step's team, which
                         // this step drops when it starts. The fast copy keeps them fresh.
                         (_, _) if !regen_done => status::FRESH,
+                        // (m37 r12) The pastries statuses (the single step holds USE_PASTRIES
+                        // and DO_NOT_USE_PASTRIES as RESULT_CHOICE and DO_NOT_USE_APOTHECARY
+                        // with the request bit clear; the multiple step's own are set).
+                        (single::WAIT_FOR_PASTRIES_USE, false) if regen_done => status::WAIT_FOR_PASTRIES_USE,
+                        (single::USE_PASTRIES, false) if regen_done && !injury.request => status::USE_PASTRIES,
+                        (single::DO_NOT_USE_PASTRIES, false) if regen_done && !injury.request => status::DO_NOT_USE_PASTRIES,
                         (single::FRESH, true) if regen_done => status::WAIT_FOR_APOTHECARY_CHOICE,
                         (single::FRESH, false) if regenerated => status::REGENERATED,
                         (single::FRESH, false) => status::FRESH,
@@ -2786,6 +2792,29 @@ pub(crate) fn dialog_loads(
                     }
                 }
             }
+            // (m37 r12) The pastries the apothecaries dialog offers (`inducementType` of a
+            // description): the result each was offered for.
+            if id == Some("useApothecaries") {
+                use ffb_fast::steps::multi_block::apothecary_multiple::load_pastries_offer;
+                for desc in key("injuryDescriptions").and_then(Value::as_array).ok_or("ApothecaryMultiple: the dialog has no descriptions")? {
+                    if desc.get("inducementType").is_some_and(|t| !t.is_null()) {
+                        let player = desc.get("playerId").and_then(Value::as_str).and_then(|p| map.slot(p)).ok_or("ApothecaryMultiple: a description's player")?;
+                        if !load_pastries_offer(e, player) {
+                            return Err("ApothecaryMultiple: the dialog offers the pastries for no waiting knock-out".into());
+                        }
+                    }
+                }
+            }
+            // (m37 r12) The RAISE_DEAD position question of the raising team (the step team's
+            // opponents): the step's results are applied and its JSON shows none.
+            if id == Some("selectPosition") {
+                use ffb_fast::steps::multi_block::apothecary_multiple::load_raise_question;
+                let team = text("teamId").ok_or("ApothecaryMultiple: the position question has no team")?;
+                let home = map.home_team(team).ok_or("ApothecaryMultiple: the position question's team is not in the match")? != 0;
+                if !load_raise_question(pos, e, home) {
+                    return Err("ApothecaryMultiple: the position question does not load (results held, or not the raising team)".into());
+                }
+            }
             if id == Some("selectKeyword") {
                 let player = text("playerId").and_then(|p| map.slot(p)).ok_or("ApothecaryMultiple: the keyword question's player")?;
                 let mut keywords = 0u64;
@@ -2817,6 +2846,17 @@ pub(crate) fn getting_even_loads(
         return Ok(());
     }
     let list = getting_even.as_ref().map_err(Clone::clone)?;
+    // (m37 r12) Behind the position question: every getting-even player waits.
+    {
+        use ffb_fast::steps::multi_block::apothecary_multiple::{load_waiting_behind_raise, PH_RAISE_ASKED};
+        if e.phase & PH_RAISE_ASKED != 0 {
+            return if load_waiting_behind_raise(pos, e, list) {
+                Ok(())
+            } else {
+                Err("ApothecaryMultiple: the players waiting behind the position question do not load".into())
+            };
+        }
+    }
     if e.phase & PH_KEYWORD_ASKED == 0 {
         return if list.is_empty() { Ok(()) } else { Err("ApothecaryMultiple: getting-even players outside the keyword question".into()) };
     }
@@ -3146,8 +3186,8 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         StepId::UnchannelledFury => e.phase & ffb_fast::steps::unchannelled_fury::PH_FURY,
         StepId::AnimalSavagery => e.phase & ffb_fast::steps::animal_savagery::PH_PRIMAL,
         StepId::ApothecaryMultiple => {
-            use ffb_fast::steps::multi_block::apothecary_multiple::{PH_KEYWORD_ASKED, PH_REGEN_DONE};
-            e.phase & (PH_KEYWORD_ASKED | PH_REGEN_DONE)
+            use ffb_fast::steps::multi_block::apothecary_multiple::{PH_KEYWORD_ASKED, PH_OFFER, PH_RAISE_ASKED, PH_REGEN_DONE};
+            e.phase & (PH_KEYWORD_ASKED | PH_RAISE_ASKED | PH_REGEN_DONE | 7 * PH_OFFER)
         }
         _ => 0,
     };

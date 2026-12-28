@@ -47,6 +47,9 @@
 //! - `foendturn` (m37 round 9): Furious Outburst's target dialog is answered with END_TURN, so
 //!   EndFuriousOutburst runs without a target selection state (JD-006: the engine and the fast
 //!   core wait there without a prompt, Java throws).
+//! - `multiblock` (m37 r12): a player activated to block or blitz who is offered MULTIPLE_BLOCK
+//!   declares it instead (the agent then picks the two targets), so the multiple block's
+//!   apothecary step (ApothecaryMultiple) gets its injuries.
 //!
 //! This file is not part of the cache keys: the games it changes are named by their option,
 //! whose [`VERSION`] moves when a rewrite changes.
@@ -78,6 +81,7 @@ pub mod force {
     pub const DIVING_CATCH: u32 = 4096;
     pub const FO_END_TURN: u32 = 8192;
     pub const SWIFT: u32 = 16384;
+    pub const MULTI_BLOCK: u32 = 32768;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -115,6 +119,7 @@ pub fn forces(spec: &GameSpec) -> u32 {
                 "divingcatch" => force::DIVING_CATCH,
                 "foendturn" => force::FO_END_TURN,
                 "swift" => force::SWIFT,
+                "multiblock" => force::MULTI_BLOCK,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
             };
         }
@@ -229,6 +234,16 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
         if let (Some(AgentPrompt::Move { player_id, squares }), true) = (gs.current_prompt(), moving) {
             if let Some(forced) = leap_away_from_a_tackler(gs, player_id, squares) {
                 return forced;
+            }
+        }
+    }
+    if f & force::MULTI_BLOCK != 0 {
+        if let (Some(AgentPrompt::ActivatePlayer { eligible_players }), EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::Block | PlayerActionChoice::Blitz, .. }) =
+            (gs.current_prompt(), &a)
+        {
+            let offered = eligible_players.iter().find(|(id, _)| id == player_id).map(|(_, acts)| acts);
+            if offered.is_some_and(|acts| acts.contains(&ffb_model::enums::PlayerAction::MultipleBlock)) {
+                return EngineAction::ActivatePlayer { player_id: player_id.clone(), player_action: PlayerActionChoice::MultipleBlock, block_defender_id: None };
             }
         }
     }
