@@ -125,7 +125,7 @@ pub const FIELDS: &[Field] = &[
     Field::new("roll", ROLL, FieldKind::Int, 0).packed(0, 3),
     Field::new("pendingAgilityModifierSkill", ROLL, FieldKind::Skill, 0).plus_one().packed(PENDING_SHIFT, 8),
     reroll::action_field(RR, 0),
-    reroll::source_field(RR, 0),
+    reroll::source_field_named(RR, 0, SOURCE_NAMES),
     Field::new("status", RR, FieldKind::Names(STATUS_NAMES), 0).plus_one().packed(STATUS_SHIFT, 3),
     Field::new("freeModifiersOptional", RR, FieldKind::Bool, 0).plus_one().packed(FMO_SHIFT, 2),
     Field::flag("usingModifierIgnoringSkillBeforeRoll", RR).packed(IGNORE_SHIFT, 1),
@@ -136,6 +136,34 @@ pub const FIELDS: &[Field] = &[
     Field::new("selectedAgilityModifierSkills", SELECTED, FieldKind::SkillList, 0).plus_one(),
     Field::new("declinedAgilityModifierSkills", DECLINED, FieldKind::SkillList, 0).plus_one(),
 ];
+/// (m37 r10) The step's `reRollSource` names (index + 1, three bits): the step itself records
+/// only "TRR" ([`source::TEAM`]) or nothing; an accept that names its source is recorded as
+/// the command named it (`setReRollSource(command source)`), which it holds while it waits
+/// again (the Diving Tackle question after a re-rolled leap: m37s_r9_jump, heuristic 78577,
+/// "Drive Bonus ReRoll"). No skill re-rolls a jump, so the codes of the shared list's skills are
+/// free for the composed names a command gives.
+pub const SOURCE_NAMES: &[&str] = &["Team ReRoll", "Drive Bonus ReRoll", "Team Mascot", "Pro", "Mascot TRR", "Pro TRR", "Mascot Drive Bonus"];
+
+/// The [`SOURCE_NAMES`] value the engine step records for an accept whose command named `n`
+/// (`reroll::named`; NONE: the bare accept, "TRR"); `None` for a name the list does not hold
+/// (a skill's, the other compositions).
+pub fn recorded_source(n: u16) -> Option<i16> {
+    use reroll::named;
+    let names: [u16; 7] = [
+        named::TEAM_RE_ROLL,
+        named::DRIVE_BONUS,
+        named::TEAM_MASCOT,
+        named::PRO_ALONE,
+        named::TEAM_MASCOT | named::PART_TEAM,
+        named::PRO_ALONE | named::PART_TEAM,
+        named::TEAM_MASCOT | named::PART_DRIVE_BONUS,
+    ];
+    if n == named::NONE {
+        return Some(source::TEAM);
+    }
+    names.iter().position(|&v| v == n).map(|i| i as i16 + 1)
+}
+
 /// The keys of both JSON forms of the engine step (before and after its first run) that no
 /// ported path sets: the single-use re-roll's player and the after-roll modifier-ignoring skill
 /// in use (Swift as the Breeze, chosen with the re-roll modifier choice, which has no fast
@@ -231,6 +259,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let rerolled = reroll::action_of(e.p[RR], 0) == action::JUMP;
     if rerolled && using_dt(e).is_none() && !bit(e.p[ROLL], DT_ASKED_SHIFT) {
         let src = reroll::source_of(e.p[RR], 0);
+        // (m37 r10) A source here is the one just accepted ("TRR"): a recorded name
+        // ([`SOURCE_NAMES`] past the first) is set only after its use, while the step waits
+        // again, and the waits after a re-roll do not use one (the guard above).
+        debug_assert!(src <= source::TEAM, "a recorded name used again");
         let used = if src == source::NONE {
             false
         } else {
@@ -806,8 +838,22 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         reroll::set_action(&mut e.p[RR], 0, action::JUMP);
     }
     match a.kind {
-        // A bare accept is the offered team re-roll.
-        act::USE_RE_ROLL => reroll::set_source(&mut e.p[RR], 0, source::TEAM),
+        // A bare accept is the offered team re-roll. (m37 r10) An accept that names its source:
+        // the use spends the name (`reroll::use_*`, the command's source first), and the step
+        // records the name ([`recorded_source`]), which it holds if it waits again; a name the
+        // list does not hold is unported only then.
+        act::USE_RE_ROLL => {
+            reroll::set_source(&mut e.p[RR], 0, source::TEAM);
+            let recorded = recorded_source(ctx.pos.g.named_re_roll);
+            let flow = start(ctx, e, fx);
+            if flow == Flow::Continue && reroll::action_of(e.p[RR], 0) == action::JUMP {
+                match recorded {
+                    Some(s) => reroll::set_source(&mut e.p[RR], 0, s),
+                    None => return Flow::Unported,
+                }
+            }
+            return flow;
+        }
         act::DECLINE_RE_ROLL => reroll::set_source(&mut e.p[RR], 0, source::NONE),
         _ => return Flow::Continue,
     }
@@ -1170,6 +1216,45 @@ mod tests {
         assert!(waiting_for_diving_tackle(&e));
         assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls, e.p[ROLL] & ROLL_MASK), (2, 1, 6));
         assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_PLAYER, OPP as i16, 0), &mut fx), Flow::Next);
+    }
+
+    /// (m37 r10) step_jump.rs `handle_command_1121` (`setReRollSource(command source)`): an
+    /// accept naming "Drive Bonus ReRoll" spends the drive bonus re-roll, the leap succeeds and
+    /// the Diving Tackle question makes the step wait again holding the name (m37s_r9_jump,
+    /// heuristic 78577); the answer then uses no re-roll. A name the list does not hold (a
+    /// skill's) is unported only when the step waits again.
+    #[test]
+    fn a_named_source_is_held_while_the_jump_waits_again() {
+        let mut c = tackled(&[2, 6], 1);
+        c.pos.turn[0].rerolls_brilliant_coaching_one_drive = 1;
+        let mut e = entry();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(status(&e), WAITING_FOR_RE_ROLL);
+        c.pos.g.named_re_roll = reroll::named::DRIVE_BONUS;
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Continue);
+        c.pos.g.named_re_roll = reroll::named::NONE;
+        assert!(waiting_for_diving_tackle(&e));
+        assert_eq!(reroll::source_of(e.p[RR], 0), 2);
+        assert_eq!(SOURCE_NAMES[1], "Drive Bonus ReRoll");
+        assert_eq!((c.pos.turn[0].rerolls_brilliant_coaching_one_drive, c.dice.main_calls()), (0, 2));
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_NONE, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(c.dice.main_calls(), 2);
+        // The names: the bare accept is "TRR"; a skill's name is not held.
+        assert_eq!(recorded_source(reroll::named::NONE), Some(source::TEAM));
+        assert_eq!(recorded_source(reroll::named::TEAM_MASCOT), Some(3));
+        assert_eq!(recorded_source(reroll::named::skill(SkillId::HalflingLuck)), None);
+        let mut c = tackled(&[2, 6], 1);
+        c.pos.players[J as usize].set_skills({
+            let mut s = SkillSet::EMPTY;
+            s.insert(SkillId::Leap);
+            s.insert(SkillId::HalflingLuck);
+            s
+        });
+        let mut e = entry();
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        c.pos.g.named_re_roll = reroll::named::skill(SkillId::HalflingLuck);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Unported);
     }
 
     /// `make_game_with_bounding_leaper`: the jumper with Leap and Bounding Leap, one opposing

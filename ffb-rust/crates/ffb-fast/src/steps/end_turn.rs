@@ -1034,6 +1034,9 @@ fn use_secret_weapon_bribes<D: Dice>(ctx: &mut Ctx<D>, s: &mut State, home: bool
     let t = !home as usize;
     let n = named.len();
     let Some(left) = bribes_left(&ctx.pos, home) else {
+        // (a) As in `ask_for_secret_weapon_bribes`: in bb2025 only the "bribes" inducement has
+        // AVOID_BAN, so the converter never marks them unheld.
+        debug_assert!(false, "bribes that are not held as the one inducement");
         return Err(Unported("bribes that are not the one inducement"));
     };
     if n > 0 && left as usize >= n {

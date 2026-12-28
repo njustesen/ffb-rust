@@ -656,6 +656,86 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
   --verify-fastpath` lineman: 0 mismatches, position 3,496 bytes (unchanged). forced2 is not in
   the cache (760 misses), so it ran live.
 
+### Lane S, round 10 (self-play stops, the star oracle's agent misses, Drive Bonus at the jump)
+
+- **Self-play f1 on the merged tree** (origin/fast-core-legal 2e694fd4c merged). The
+  standalone fast self-play (`--selfplay`, f1_matchups18, 720 games) ended 5 games "stopped
+  Empty" (gnome v imperial_nobility seeds 61042, 61056, 61065, 61072, 61076) and 1 "empty list
+  Referee" (goblin v snotling 61089). The five were a **list fault**: at the Trickster's square
+  wait the list offered every square within 3 (`squares_near`), but the engine's dialog offers
+  the eligible squares only (`move_squares`). A square outside them re-ran the Trickster step,
+  which saved TRICKSTER as the last turn mode and flipped `home_playing` twice. The game then
+  ended its turn in Trickster mode with nothing listed. The list now offers `move_squares`
+  only (test `the_square_wait_lists_the_eligible_squares_only`). After the fix, 719 games were
+  over and 1 ended "empty list Referee" (61089): JD-002, the engine's own Referee wait after a
+  foul (payload FACTS 19: held, armour broken, no armour roll). The engine self-play
+  (`--legal-engine-selfplay`, 720 games, 0 differences, 0 STOPs) shows the same JD-002 wait on
+  61081 and 61095 ("engine without prompt").
+- **The star oracle's 27 agent misses** (each an action the engine's agent sent that the list
+  did not offer), by cause:
+  - Catch of the Day, 8 misses: the action was not declarable at the selection. It was missing
+    from `DECLARABLE` and from `skill_action_skill`.
+  - Unchannelled Fury, 8 misses: the Fury of the Blood God dialog. After an accepted re-roll
+    that failed again, the re-roll state still reads UNCHANNELLED_FURY with the team re-roll.
+    With an offer still open, the list took the dialog for the re-roll offer.
+  - Animal Savagery, 5 misses: the same fault at the Primal Savagery question.
+  - Intercept, 5 misses (4 Yoink!, 1 Thinking Man's Troll): the dialog's named skill
+    (`intercept::dialog_skill`, step_intercept.rs :700-712) was not listed as
+    INTERCEPT_WITH_SKILL. The interceptor is now the catcher slot of the re-roll sources.
+  - InitMoving, 1 miss: a Ball and Chain BlitzMove path (see below).
+
+  The two dialog faults are fixed with an `Entry::phase` bit in each step (`PH_FURY`,
+  `PH_PRIMAL`). The bit is set when the step asks its skill question and cleared when the
+  question is answered. The bridge loads it from the engine's prompt (a skillUse prompt,
+  `dialog_loads`) and compares it (`decided`). Tests
+  `the_fury_dialog_after_a_spent_re_roll_is_told_from_the_re_roll_offer` and the re-roll case
+  in `the_re_roll_of_a_failed_roll`.
+- **The 4 "no prompt" STOPs** (star seeds 587, 2311, 5643, 7296) are the engine's agent and
+  the engine, not the list. In each, after a Throw Team-Mate, the SkillUse Bullseye prompt
+  (StepSwoop / StepInitScatterPlayer) is answered by the engine's random agent with
+  `UseSkill { Block, true }`, and the engine then has no prompt. The fast core follows with 0
+  differences. This is the family of the Juggernaut / Safe Pass / Kaboom "no progress" STOPs:
+  the agent answers a skill prompt with another skill.
+- **Drive Bonus at the jump.** A named team-re-roll source used to be refused at a step that
+  records the command's source and waits again. The jump now has its own source table
+  (`reroll::source_field_named`, `jump::SOURCE_NAMES`: the seven names an agent sends there)
+  and holds the recorded name while it waits again (test
+  `a_named_source_is_held_while_the_jump_waits_again`). Jump is out of the "records" list.
+  `m37s_r9_jump` (160 games): 0 OUTs (was 2), 0 differences. The engine's agents name Drive
+  Bonus only at a ReRollProperties / ReRollModifierChoice dialog
+  (`agent::offered_team_source`), never at the block dialog. The other steps that record the
+  source (PickUp, Catch, RightStuff, JumpUp, Intercept) return Unported only when a name is
+  held and the step waits again: 0 OUTs in every set.
+- **PickUp: Secure the Ball for a non-acting picker** is ported (`secure_rescue_other`,
+  `secure_offer_other`: his Sure Hands, else the other-player offer; the engine's
+  `ask_for_reroll_if_available_request`, 1121 :320-328). Test
+  `secure_the_ball_by_the_player_on_the_ball_asks_with_his_sure_hands`.
+- **InitSelecting**: a non-Move dispatch now takes the engine's tail, which was Unported
+  before. RemoveConfusion goes on to the next step. A Hail Mary bomb without a target ends the
+  action. Every other action publishes DispatchPlayerAction. Test
+  `the_other_dispatches_take_the_engine_tail`. Site 1188 (a foul dispatched without a target,
+  only from an engine-loaded step) stays (b).
+- **EndTurn bribes**: reclassified (a). In bb2025 only the "bribes" inducement type has
+  AVOID_BAN, so the converter's "not the one inducement" mark cannot be set. Both sites are
+  debug-asserted.
+- **Needs players.rs (the other lane)**:
+  - Baleful Hex removal at the turn start (end_turn `refresh_players_for_turn_start`, the
+    table's HAS_TO_MISS_TURN) needs
+    `Players::remove_property(&mut self, slot: Slot, p: Prop) -> bool`. It removes a property
+    the table (not the overlay) holds and returns false when the representation cannot.
+  - The drive-end unzap of every zapped player needs `unzapped()` to answer `Some` whenever
+    the zap bits equal `g.zapped`, beyond ZAP_HELD.
+  - The two free modifier skills at the jump (jump.rs 635, 702) need
+    `Players::skill_before(&self, slot: Slot, a: SkillId, b: SkillId) -> Option<bool>`: the
+    order of the player's skills as the engine lists them (roster, then gained), `None` when
+    it is not held.
+  - Swift as the Breeze's option (jump.rs 616, 715) needs a re-roll-modifier-choice action
+    kind, which is an API change. It stays blocked.
+- Blocking post-die sites (`unported_sites.py --blocking`): 62 → 59 (739 sites in all):
+  multi_block 10; prayer 5; drop_falling_players, end_turn, jump, special_effect 4;
+  pass_steps 3; init_selecting, apothecary, block_chainsaw, catch_scatter_throw_in, end_game,
+  select_blitz_target_end, wisdom_of_the_white_dwarf 2; 11 other files 1.
+
 ## 12-27 The certification build (m36)
 
 The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit
@@ -1370,6 +1450,22 @@ that never ends, below). The list costs no more than before (28,631 vs 30,832
 ns/decision on k1_scope self-play).
 
 ### Suspected engine defects
+
+- **StepTrickster (bb2025) on an ineligible square (m37 lane S, round 10): the Rust engine
+  differs from Java.** In Java `StepTrickster.handleCommand` (ffb-server
+  `step/bb2025/block/StepTrickster.java` :128-139), a CLIENT_FIELD_COORDINATE that is not in
+  `eligibleSquares` leaves the status UNHANDLED_COMMAND, so `executeStep` does not run and
+  nothing changes. The same holds for a USE_SKILL from the wrong coach or for a skill without
+  canMoveBeforeBeingBlocked. The Rust engine (`step/bb2025/block/step_trickster.rs` :154-182)
+  ignores the square but then calls `execute_step` for every command. With
+  `using_trickster == Some(true)` and no square, that runs the used branch again: it saves
+  TRICKSTER as `last_turn_mode` and flips `home_playing` a second time. The game later ends
+  its turn in Trickster mode with an empty stack. Only an off-dialog answer reaches this (the
+  random agent's ineligible square: the five "stopped Empty" ends of fast self-play f1, gnome v
+  imperial_nobility 61042, 61056, 61065, 61072, 61076). The fast core follows the Rust engine.
+  The legal list now offers the dialog's squares only (`move_squares`, which the step fills with
+  the eligible squares as Java's `fieldModel.add(...)` does), so the list never sends such a
+  command. Not fixed: ffb-engine is read-only for this lane.
 
 - **Acting strength on a player change (m37 lane S): checked, faithful, no defect.** Java
   `ActingPlayer.setPlayerId` (ffb-common `model/ActingPlayer.java` :70-103, past the same-id

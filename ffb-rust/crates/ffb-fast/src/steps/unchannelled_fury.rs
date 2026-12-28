@@ -136,6 +136,21 @@ fn unused_fury(pos: &Position) -> bool {
         && !pos.acting.used_skills.has(SkillId::FuryOfTheBloodGod)
 }
 
+/// (m37 r10) The dialog of a waiting step (the legal list's dialog rule): `true` the re-roll
+/// dialog (the re-rolled action UNCHANNELLED_FURY with a source and the offer still open, as
+/// `go_for_it::dialog` reads it), `false` the Fury of the Blood God skill-use dialog. The step
+/// waits only at those two: after a declined or spent re-roll, or with none offered, it waits
+/// on the Fury dialog alone (star oracle: 8 agent misses, the skill's use not listed).
+/// The step's own mark ([`PH_FURY`]) tells them apart: after an accepted re-roll that failed
+/// again the re-roll state still reads UNCHANNELLED_FURY with the team re-roll.
+pub fn re_roll_dialog(_pos: &Position, e: &Entry) -> bool {
+    e.phase & PH_FURY == 0
+}
+
+/// (m37 r10) `Entry::phase`: the step waits at the Fury of the Blood God dialog (set when it
+/// asks; the bridge loads it from the engine's prompt, a skill-use prompt, and compares it).
+pub const PH_FURY: u8 = 1 << 0;
+
 /// The failed roll: the action is cancelled, the failure label.
 fn fail(pos: &mut Position, e: &Entry, fx: &mut Fx) -> Flow {
     cancel_player_action(pos);
@@ -165,6 +180,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             debug_assert!(r != Answered::Unknown, "an undecided re-roll");
             if unused_fury(pos) && pos.acting.action == Some(PlayerAction::Block) {
                 // The Fury of the Blood God dialog (12-26).
+                e.phase |= PH_FURY;
                 return Flow::Continue;
             }
             return fail(pos, e, fx);
@@ -196,6 +212,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // `has_unused_fury_of_blood_god` on a block action: the skill-use dialog.
     if unused_fury(pos) && action.is_some_and(is_block_action) {
         // The Fury of the Blood God dialog (12-26).
+        e.phase |= PH_FURY;
         return Flow::Continue;
     }
     fail(pos, e, fx)
@@ -555,6 +572,32 @@ mod tests {
         with_fury(&mut c);
         c.pos.acting.used_skills.insert(SkillId::FuryOfTheBloodGod);
         assert_eq!(outcome(c), FAILED);
+    }
+
+    /// (m37 r10) The two dialogs told apart ([`re_roll_dialog`]): the re-roll offer of a failed
+    /// block roll, then, the re-roll accepted (two team re-rolls, one left) and failed again,
+    /// the Fury of the Blood God dialog, although the re-roll state still reads
+    /// UNCHANNELLED_FURY with the team re-roll and an offer is still open (star oracle: eight
+    /// agent misses). The Loner-less re-roll spends one of the two.
+    #[test]
+    fn the_fury_dialog_after_a_spent_re_roll_is_told_from_the_re_roll_offer() {
+        let mut c = with_bank(&[1, 1], 2);
+        c.pos.acting.action = Some(PlayerAction::Block);
+        with_fury(&mut c);
+        let mut m: Machine<Action> = Machine::new();
+        let seq = [entry(), Entry::new(StepId::NoOp), Entry::labelled(StepId::NoOp, Label::END_SELECTING)];
+        assert!(m.stack.push_sequence(&seq));
+        let mut c = C { c, got: Vec::new() };
+        let mut fx = Fx::new();
+        assert_eq!(m.run::<T>(&mut c, &mut fx), Halt::Decision);
+        let e = *m.current().unwrap();
+        assert!(re_roll_dialog(&c.c.pos, &e));
+        assert_eq!(m.apply::<T>(&mut c, Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Halt::Decision);
+        let e = *m.current().unwrap();
+        assert_eq!((e.step, c.c.dice.n, c.c.pos.turn[0].rerolls), (STEP, 2, 1));
+        assert_eq!((reroll::action_of(e.p[RR], 0), reroll::source_of(e.p[RR], 0)), (action::UNCHANNELLED_FURY, source::TEAM));
+        assert_eq!(reroll::offer(&c.c.pos, action::UNCHANNELLED_FURY, false), Offer::Asked);
+        assert!(!re_roll_dialog(&c.c.pos, &e));
     }
 
     /// A failed roll with a team re-roll waits; the die was rolled, the player not touched

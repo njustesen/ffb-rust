@@ -1294,7 +1294,24 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
             return if standing_up { Flow::Next } else { Flow::Goto(label) };
         }
         if e.p[DISPATCH] != dispatch_word(PlayerAction::Move) {
-            return Flow::Unported;
+            // (m37 r10) The engine's tail for the other dispatches (step_init_selecting.rs
+            // :1907-1921): REMOVE_CONFUSION goes on to the next step with no dispatch (Java
+            // sets none for it); any other action publishes its dispatch alone (its target
+            // parameters are those of the arms above), the next step for a player standing up
+            // (not BLITZ_SELECT), else the label. The step sets none of them itself: they come
+            // with an engine step loaded mid-sequence (a HAIL_MARY_BOMB, say). A HAIL_MARY_BOMB
+            // without a target is given up first, as the throws above.
+            let a = PlayerAction::from_u8((e.p[DISPATCH] - 1) as u8);
+            if a == PlayerAction::RemoveConfusion {
+                return Flow::Next;
+            }
+            if a == PlayerAction::HailMaryBomb && target == NO_PLAYER {
+                pos.g.stalling = false;
+                fx.publish(ParamKey::EndPlayerAction, 1);
+                return Flow::Goto(label);
+            }
+            fx.publish(ParamKey::DispatchPlayerAction, a as i32);
+            return if standing_up { Flow::Next } else { Flow::Goto(label) };
         }
         // (m37 r9) A pinned player that can gaze (`UtilPlayer::can_gaze`: his Hypnotic Gaze, the
         // only bb2025 skill with `inflictsConfusion`, unused, and he is active): EndSelecting
@@ -1367,6 +1384,32 @@ mod tests {
 
     fn step() -> Entry {
         Entry::new(StepId::InitSelecting).with(GOTO_ON_END, Label::END_SELECTING as i16)
+    }
+
+    /// (m37 r10) step_init_selecting.rs :1907-1921, the dispatch tail for an action no arm
+    /// names (a step loaded with it): REMOVE_CONFUSION the next step and no dispatch; another
+    /// action its dispatch alone, the label (the next step standing up); a HAIL_MARY_BOMB with
+    /// nobody given up as the throws are (:1717-1733).
+    #[test]
+    fn the_other_dispatches_take_the_engine_tail() {
+        let run = |a: PlayerAction, target: i16, standing_up: bool| {
+            let mut c = game();
+            c.pos.acting.slot = ATT;
+            c.pos.acting.action = Some(PlayerAction::Move);
+            c.pos.acting.set_flag(ap::STANDING_UP, standing_up);
+            c.pos.g.stalling = true;
+            let mut e = step();
+            e.p[DISPATCH] = dispatch_word(a);
+            let mut fx = Box::new(Fx::new());
+            let flow = execute_step(&mut c.pos, &mut e, &mut fx, target, false);
+            (flow, published(&fx), c.pos.g.stalling)
+        };
+        let label = Flow::Goto(Label::END_SELECTING);
+        assert_eq!(run(PlayerAction::RemoveConfusion, NO_PLAYER, false), (Flow::Next, vec![], true));
+        let hmb = PlayerAction::HailMaryBomb as i32;
+        assert_eq!(run(PlayerAction::HailMaryBomb, DEF as i16, false), (label, vec![(ParamKey::DispatchPlayerAction, hmb)], true));
+        assert_eq!(run(PlayerAction::HailMaryBomb, DEF as i16, true), (Flow::Next, vec![(ParamKey::DispatchPlayerAction, hmb)], true));
+        assert_eq!(run(PlayerAction::HailMaryBomb, NO_PLAYER, false), (label, vec![(ParamKey::EndPlayerAction, 1)], false));
     }
 
     /// The engine's CLIENT_USE_FUMBLEROOSKIE arm (:337-346, no test of its own): the held ball

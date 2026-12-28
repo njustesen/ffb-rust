@@ -53,8 +53,8 @@ src/select.rs	staller_check	pick-up partners	c	m37: the stalling test of a playe
 src/select.rs	is_considered_stalling	squig rage carrier stalling	c	Squig Rage: no bb2025 position or star has it (ffb-fast-start data25.rs), so the entry refuses a team with it
 src/init_selecting.rs	grant_enhancement	a tracked skill enhancement the table does not hold	b	a tracked skill enhancement the players table does not hold
 src/steps/end_feeding.rs	remove_tracked_effects	a tracked skill enhancement in a table a raise led to	a	m37 r6, debug assert: every table with a grant knows its base (players::derive Tracked and Raise, TableX::build_granted)
-src/steps/end_turn.rs	ask_for_secret_weapon_bribes	bribes that are not the one inducement	b	bribes held as something other than the one Bribes inducement (the inducement set's representation)
-src/steps/end_turn.rs	use_secret_weapon_bribes	bribes that are not the one inducement	b	the same
+src/steps/end_turn.rs	ask_for_secret_weapon_bribes	bribes that are not the one inducement	a	m37 r10: bribes held as something other than the one Bribes inducement: in bb2025 only the "bribes" inducement type has AVOID_BAN (ffb-model bb2025 inducement_collection.rs), so the converter's -1 is never set in a bb2025 game; debug-asserted
+src/steps/end_turn.rs	use_secret_weapon_bribes	bribes that are not the one inducement	a	the same
 src/steps/end_turn.rs	argue_the_call	argue the call with several inducements of a usage	b	Argue the Call with several inducements of one usage
 src/steps/end_turn.rs	rest	drive_end && !drive_end_is_fielded	c	m37: the end of a conceded / admin-mode game, a Two for One partner (bb2020 star skill), a used Ghostly Flames / Then I Started Blastin' / I'll Carry You (bb2020 skills, no bb2025 table row): refuse at entry (game conceded or admin mode; skills Two for One, Ghostly Flames, Then I Started Blastin', I'll Carry You)
 src/steps/end_turn.rs	rest	drive_end && !drive_end_unzap_is_held	b	m37: a zapped player whose unzap the players table does not hold at the drive end (the table's representation, as the Wisdom rows)
@@ -118,7 +118,6 @@ src/steps/jump.rs	handle_failure	update_move_squares	b	helper: moves::update_mov
 src/steps/pick_up.rs	start	None => return Flow::Unported,	b	helper: reroll use of the source undecided (reroll.rs lane)
 src/steps/pick_up.rs	pick_up	None => return Flow::Unported,	b	helper: reroll::use_skill undecided (reroll.rs lane)
 src/steps/pick_up.rs	rescue_other	None => return Flow::Unported,	b	helper: reroll::use_skill (Sure Hands) undecided (reroll.rs lane)
-src/steps/pick_up.rs	rescue_other	if secure	b	Secure the Ball rolled by a player on the ball who is not the acting player (after Trickster)
 src/steps/pick_up.rs	set_param	p.v >= crate::board::SLOTS	a	PLAYER_ON_BALL_ID is published by the fast core only, a slot
 # m37 r4 closed (a), debug assert in the source: pick_up.rs set_param THROWN_PLAYER_ID (its one publisher above a PickUp is InitMoving's team-mate throw arm, refused at the decision)
 # m37 r5 closed (a), debug assert in the source: end_moving.rs execute_step a move stack without a path (MOVE_STACK is published with the path's length) or a move start off the pitch (the mover's square at the selection or InitMoving)
@@ -317,7 +316,6 @@ src/steps/spectators.rs	start	fan_home > i8::MAX	a	a capacity of the fast state:
 src/machine.rs	publish_walk	if let Recv::Unknown = Self::deliver::<R>(ctx, top, p)	a	no refusal of its own: it hands on the Recv::Unknown of a step's set_param, and each of those is a site classified where it is
 src/init_selecting.rs	execute_step	if !at.is_on_pitch() { return Flow::Unported;	d	a pass, hand-off or bomb at a receiver without a square: the legal list offers receivers on the pitch only
 src/init_selecting.rs	execute_step	if target == NO_PLAYER { return Flow::Unported;	b	a foul dispatched without the player to foul (the engine waits at InitFouling for a command that is not mapped)
-src/init_selecting.rs	execute_step	dispatch_word(PlayerAction::Move) { return Flow::Unported;	b	a dispatch of an action the step does not hand on: not ported
 src/steps/end_turn.rs	rest	refresh_players_for_turn_start(	b	a player whose table (not the overlay) holds hasToMissTurn at the turn start: the removal of that enhancement is not held
 src/steps/special_effect.rs	zap_player	pos.players.remade(	b	a zap while the players' table holds a grant or a raised player (Players::remade makes no table then)
 # m37 lane S round 8 (12-28): the multiple block. The parameter receivers, the helper arms and the result reads are debug-asserted class a in the source; StepDoubleStrength's one-player Indomitable dialog is ported.

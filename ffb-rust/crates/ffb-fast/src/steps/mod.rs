@@ -918,15 +918,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         // source, which no payload does. StepBlockRoll reads the name itself. (StepApothecary
         // spends any source the command names, REGENERATION_RE_ROLL_SOURCES: its bare accept.
         // StepMoveDodge records the names its payload holds, `move_dodge::recorded_source`, and
-        // hands the others back itself.)
+        // hands the others back itself; so does StepJump since m37 r10, `jump::recorded_source`.)
         let records = matches!(
             e.step,
-            StepId::PickUp
-                | StepId::CatchScatterThrowIn
-                | StepId::RightStuff
-                | StepId::Jump
-                | StepId::JumpUp
-                | StepId::Intercept
+            StepId::PickUp | StepId::CatchScatterThrowIn | StepId::RightStuff | StepId::JumpUp | StepId::Intercept
         );
         if e.step == StepId::BlockRoll {
             return Flow::Unported;

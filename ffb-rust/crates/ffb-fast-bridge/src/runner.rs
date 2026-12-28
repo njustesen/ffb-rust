@@ -2638,7 +2638,27 @@ pub(crate) fn dialog_loads(
             | StepId::WeatherMage
             | StepId::Apothecary
             | StepId::AllYouCanEat
+            | StepId::UnchannelledFury
+            | StepId::AnimalSavagery
     ) {
+        return Ok(());
+    }
+    // (m37 r10) StepUnchannelledFury and StepAnimalSavagery: whether the step waits at its skill
+    // question (Fury of the Blood God, Primal Savagery) rather than at the re-roll offer; after
+    // an accepted re-roll that failed again the JSON reads the same either way. The engine's
+    // prompt says which (a skill-use prompt at the question).
+    if matches!(e.step, StepId::UnchannelledFury | StepId::AnimalSavagery) {
+        let bit = if e.step == StepId::UnchannelledFury {
+            ffb_fast::steps::unchannelled_fury::PH_FURY
+        } else {
+            ffb_fast::steps::animal_savagery::PH_PRIMAL
+        };
+        e.phase &= !bit;
+        match prompt {
+            Ok(Some(p)) if p.get("type").and_then(Value::as_str) == Some("skillUse") => e.phase |= bit,
+            Ok(_) => {}
+            Err(m) => return Err(format!("{:?}: the engine's prompt: {m}", e.step)),
+        }
         return Ok(());
     }
     // `StepAllYouCanEat` writes no JSON. Its one wait is the re-roll offer after a failed first
@@ -3113,6 +3133,9 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         // dialog, the keyword question (with the regeneration mark of the JSON).
         StepId::BlockRoll => e.phase & ffb_fast::steps::block_roll::PH_PROMPT,
         StepId::LookIntoMyEyes => e.phase & ffb_fast::steps::look_into_my_eyes::look_into_my_eyes::PH_ACK,
+        // (m37 r10) The skill question of the two negative-trait steps (`dialog_loads`).
+        StepId::UnchannelledFury => e.phase & ffb_fast::steps::unchannelled_fury::PH_FURY,
+        StepId::AnimalSavagery => e.phase & ffb_fast::steps::animal_savagery::PH_PRIMAL,
         StepId::ApothecaryMultiple => {
             use ffb_fast::steps::multi_block::apothecary_multiple::{PH_KEYWORD_ASKED, PH_REGEN_DONE};
             e.phase & (PH_KEYWORD_ASKED | PH_REGEN_DONE)
@@ -3377,6 +3400,7 @@ pub(crate) fn diff_game_from(
             let mapped = action_of(&action, mp);
             // F13: the legal-action differential (`legal_probe.rs`), when a run turned it on.
             if crate::legal_probe::on() {
+                crate::legal_probe::set_where(seed, d);
                 crate::legal_probe::observe(&f.m, &f.ctx, mapped.as_ref(), s.game());
             }
             let played = mapped.is_some();
