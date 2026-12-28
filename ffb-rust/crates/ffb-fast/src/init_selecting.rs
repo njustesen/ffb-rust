@@ -2310,12 +2310,13 @@ mod tests {
         c.pos.used[ATT as usize].insert(SkillId::Incorporeal);
         assert_eq!(command(&mut c, &mut step(), &a, &mut Fx::new()), Flow::Continue);
         assert_eq!(c.pos.players.grant(), None);
-        // A table without the grant: refused.
+        // A table without the grant: impossible (m37 r18, class a: every table makes the grant),
+        // debug-asserted, refused.
         let mut c = game();
         let mut skills = crate::state::SkillSet::EMPTY;
         skills.insert(SkillId::Incorporeal);
         c.pos.players[ATT as usize].set_skills(skills);
-        assert_eq!(command(&mut c, &mut step(), &a, &mut Fx::new()), Flow::Unported);
+        crate::entry::assert_impossible(Flow::Unported, || command(&mut c, &mut step(), &a, &mut Fx::new()));
     }
 
     /// step_init_selecting.rs `shot_to_nothing_declaration_is_pass_move_plus_use_skill` and

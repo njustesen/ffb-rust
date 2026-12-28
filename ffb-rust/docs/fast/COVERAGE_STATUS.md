@@ -1485,6 +1485,138 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
   blocking post-die sites (end_turn 2, prayer 2, special_effect 2, select_blitz_target 1,
   trap_door 1).
 
+### Round 18 (lane S): the grant list, the two debug reds, the setup loop, the certification list
+
+- Red 1, `BlockChoice without a block result` (10 panics, debug scene gate): not the scene and
+  not the class. The oracle's trial sent a BLOCK_CHOICE whose die index is past the roll's
+  dice at BlockRollMultiple (repro `m37s_r18_bc1o`: undead_sk v human_sk 92413, raise scene,
+  decision 32, die 2 of a two-dice roll). The engine takes it, publishes no BLOCK_RESULT
+  (`block_roll().get(index)` is None), and StepBlockChoice then waits with no prompt. No list
+  offers it. `block_roll_multiple::command` now refuses it (class d, unit test).
+- Red 2, regen2 92408 ApothecaryMultiple.injuryResults: not debug-only. The release exe gives
+  the same result with and without the oracle. The bridge loader read a regenerated Stunty
+  crowd push on a 9 (Badly Hurt with no casualty roll) as not regenerated; `runner.rs`
+  `load_apothecary_multiple` fixed. The game now has 628 decisions and 0 differences.
+- The grant list (players.rs; convert.rs + codec.rs in ONE commit, 568123de4):
+  - `TableX` holds one entry per source, `grant` and `wisdom`, each with the table without it
+    (`base`, `wbase`; `root()` clears both). `derive` makes a tracked grant next to a held
+    Wisdom grant and the reverse, giving the same table in either order (`keep` dedups).
+  - Ungrant clears the entry; remade/unzapped strip both entries and make both again.
+  - convert `GRANTS` holds the Zoat. `keep_both_table` and codec tag 4 carry both entries.
+  - cache.rs reads tag 4 through `keep_both_table`. Test
+    `a_game_with_both_grant_entries_is_kept_and_replays_equal`: heuristic seed 4 of
+    `human+star.grombrindal@data/teams_grants v orc_sk wisdomgrant`, kept, replay ledger
+    equal.
+  - select_blitz_target 200 and init_selecting grant_enhancement are class a now.
+  - special_effect 226 (a zap of a grant holder) is class a, proven in `zap_player`. The wizard
+    casts only in the END_OF_OWN_TURN and END_OF_OPPONENT_TURN windows. StepEndFeeding pushes
+    those windows after `mark_skills_tracked_outside_of_activation_and_remove_effects` has
+    removed the acting player's enhancement. Every tracked grant is the acting player's, so it
+    has gone before any zap.
+  - The only acting change inside an activation is a Swoop, and the thrower in a Swoop holds
+    no tracked grant. Grants come only from a Blitz, a Gaze, a Hail Mary or Incorporeal.
+    Gretchen, the one Incorporeal player, has no Throw Team-Mate, and Intensive Training
+    offers stars nothing.
+- Wisdom + a tracked star on one team, and the Zoat gaze (item 3):
+  - The bb2025 eligibility lists never put Grombrindal on a team with a tracked-skill star
+    (`docs/fast/tools/star_skill_teams.py`: SHARED []).
+  - So `data/teams_grants/bb2025/team_human.json` gives four human players the tracked skills
+    (Frenzied Rush, Slashing Nails, the Zoat, Shot to Nothing), and Grombrindal is hired.
+  - New force `harnessForce=wisdomgrant`. It declares Wisdom first and, with a Wisdom grant
+    held, a Blitz by a tracked-skill holder. At the blitz target it uses the Zoat's skill once
+    per selection; the agents offer only the Frenzy/Claws gains.
+  - Reach lines `FFB_FAST_REACH grant list: ...` are in runner.rs.
+
+  | run | games | decisions | differences | both entries (decisions) | Zoat grant | Wisdom only | FR | SN | StN | Inc |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | `m37s_r18_wisdom_forced` (oracle) | 120 | 92,734 | 0 | 64 (FR 28, SN 34, Zoat 2) | 79 | 755 | 54 | 60 | 11 | 0 |
+  | `m37s_r18_wisdom_tracked` (no force) | 120 | 92,535 | 0 | 0 | 0 | 788 | 106 | 78 | 16 | 0 |
+  | `m37s_r18_tracked_stars` (250 star lines of r17e, real stars) | 1,000 | 764,617 | 0 | 0 | 0 | 1,458 | 344 | 107 | 40 | 66 |
+
+  Without the force, no agent uses the Zoat's skill: 0 Zoat grants even with Zolcath fielded.
+- options2's 10 ConfirmSetup STOPs (item 4) were caused by the ENGINE random agent, not the
+  fast core.
+  - `canonical_setup_action` caps the setup at 11 on the pitch. Under `maxPlayersOnField=10`
+    the engine refuses the confirmation and the agent confirms again, forever. The fast core
+    mirrored the refusal.
+  - Fix in `harness.rs` `Player::act`: the random agent confirms once the maximum stands on
+    the pitch. The setup draws nothing, so the game stays deterministic.
+  - The 10 games now play to the end: 7,802 decisions, 0 differences, 0 STOPs.
+  - They are re-recorded fresh into `D:/ffb_fast/cache_m37s_echo` (key 99dbac1bb7b8596f), not
+    reconverted.
+- Tests on the final tree, all green:
+  - release: ffb-fast 1609, bridge 120, start 9;
+  - debug, the whole suite: ffb-fast 1615, bridge 120, start 9.
+  - The debug suite found one stale case: `an_incorporeal_move_parks_with_the_enhancement`
+    built a table without the grant, which is now class a. It is now an `assert_impossible`.
+- The whole debug scene gate (`m37s_r16_search_probe.txt`, 72 games, oracle) on the final tree
+  runs as `m37s_r18c_debug_scenes`, exe `m37s_r18c_debug.exe`. The pre-grant run
+  (`m37s_r18_debug_scenes`) stopped at 39 of 72 games with 0 panics.
+- Merge: origin/fast-core-legal 57bf24dbe (lane T round 15) is merged. The conflicts in
+  apothecary.rs and the tsv went to lane T's side (entry::raise_unheld, class_c), and the table
+  was regenerated.
+- Classification after the merge: 749 sites (a 399, b 6, c 96, d 248, unclassified 0). Blocking
+  post-die sites: 5.
+
+  | file | blocking post-die |
+  |---|---|
+  | prayer.rs | 2 |
+  | end_turn.rs | 1 |
+  | special_effect.rs | 1 |
+  | trap_door.rs | 1 |
+
+- Scene `root` (item 5), traced with `FFB_FAST_SEARCH_ALL` on human_sk v orc_sk 92431 (24
+  tries):
+  - Order 0 (the target on ROOT_A resolved first). The chain runs as designed: six pushes along
+    ROOT_PATH, the sixth onto ROOT_B, then a seventh pushes the second target off ROOT_B to
+    (3, 7).
+  - Then the second target's block makes no Pushback prompt, and the player now on ROOT_B does
+    not move. Each try's window ends at the next ActivatePlayer.
+  - The root is the fast step's root square for an empty stack whose starting square is not
+    the defender's square. The engine therefore never asked about the second target from ROOT_B
+    in these tries. Once he is off his square, the attacker at (5, 7) is not adjacent to him at
+    (3, 7).
+  - Order 1 (the second target first). His push goes before the chain and breaks ROOT_PATH at
+    the second push.
+  - From the engine's code: bb2025 `generate_block_evaluation_sequence` publishes no
+    STARTING_PUSHBACK_SQUARE for a target. It publishes only TargetPlayerId, NrOfDice,
+    BlockRoll, DiceIndex, OldDefenderState and BlockResult. The first target's StepPushback
+    ends by publishing `StartingPushbackSquare(None)`. So the second target's StepPushback
+    takes its starting square from its own hook, at the defender's current square.
+  - Not settled: whether the engine skips the second target's push because he moved, or
+    because of his die result. The step trace (`FFB_FAST_TRACE`) of one order-0 try settles
+    it. If he is skipped because he moved, the state cannot be built through the engine's
+    public interface: the engine pushes only a defender standing on his starting square.
+
+#### The m37 certification command list (run once by the final merge)
+
+Use one frozen exe, `D:/ffb_fast/m37_cert.exe`, a copy of the final
+`target/release/fast-bench.exe`, and the frozen debug exe `D:/ffb_fast/m37_cert_debug.exe`.
+Cache `D:/ffb_fast/cache_m37_cert` is recorded on the first run. `M` =
+`D:/ffb_fast/runs_start/matchups`. Every line is one command; nothing is scripted.
+
+1. The eleven sets with skillecho, with the oracle and the early side check (`--legal-early`):
+   - `m37_cert.exe --diff --cache D:/ffb_fast/cache_m37_cert --legal-oracle --legal-early --threads 8 --agent both --matchups M/m37s_r17e_full.txt --out D:/ffb_fast/cert_m37/full`
+   - the same for `options` and `skill_dir`, with no extra flags
+   - the same for `star`
+   - the same for `bias` and `forced`, plus `--coverage-bias 1`
+   - the same for `inducement`, `forced2`, `options2` and `forced3`, plus `--coverage-bias 1 --inducement-cash 2000000`
+   - the same for `inducement_same`, plus `--coverage-bias 1 --inducement-cash 2000000 --hire-same-star`
+2. Scenes: `m37_cert.exe --diff --no-cache --legal-oracle --legal-early --threads 4 --agent both --matchups M/m37s_r16_search_probe.txt --out D:/ffb_fast/cert_m37/scenes` (and lane T's scene files, zap2 and lashany, with its flags).
+3. Forced sets of both lanes, each line with its set flags, `--legal-oracle --legal-early`:
+   - `M/m37s_r18_wisdom_forced.txt`, with no extra flags
+   - `M/m37s_r18_setup.txt`, plus `--agent random --coverage-bias 1 --inducement-cash 2000000`
+   - `M/m37s_r18_bc1.txt` and `M/m37s_r18_rg1.txt`
+   - lane T's forced files (bncrush, trapdoors, team-of-32 gate)
+4. Debug: `m37_cert_debug.exe --diff --no-cache --legal-oracle --threads 4 --agent both --matchups M/m37s_r16_search_probe.txt --out D:/ffb_fast/cert_m37/debug_scenes`, the same on `M/m37s_r18_wisdom_forced.txt`, and `cargo test -p ffb-fast -p ffb-fast-bridge -p ffb-fast-start` (debug profile, the whole suite).
+5. Release unit tests: `cargo test --release -p ffb-fast -p ffb-fast-bridge -p ffb-fast-start`, then `python -I docs/fast/tools/unported_sites.py --check`.
+
+Green means:
+- 0 differences, 0 panics, 0 STOPs and 0 OUTs in every set;
+- oracle missing = extra = 0, and the early side check has 0 wrong verdicts;
+- the debug runs show no assert;
+- unported unclassified = 0.
+
 ## 12-27 The certification build (m36)
 
 The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit
