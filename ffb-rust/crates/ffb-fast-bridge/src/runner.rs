@@ -1677,8 +1677,14 @@ fn load_apothecary_multiple(
                     // stun from a regenerated casualty: a regenerated result was a casualty (it
                     // has a casualty roll), a stun has none.
                     let reported = v.get("alreadyReported").and_then(Value::as_bool).unwrap_or(false);
+                    // (m37 r18, m37s_r17g_debug_scenes regen2 92408) A Stunty player's 9 is Badly
+                    // Hurt, a casualty without a casualty roll (`injury_of_total`): a crowd push
+                    // (no modifier but Stunty) on 9 that regenerated is a regenerated result too;
+                    // a stun is a total under 9 (Thick Skull only turns a knock-out into a stun).
                     let casualty = v.get("casualtyRoll").is_some_and(|c| !c.is_null());
-                    let regenerated = regen_done && !injury.request && injury.base == ffb_fast::pstate::RESERVE && !reported && casualty;
+                    let stunty_badly_hurt = v.get("injuryModifiers").and_then(Value::as_array).is_some_and(|m| m.len() == 1 && m[0].as_str() == Some("Stunty"))
+                        && v.get("injuryRoll").and_then(Value::as_array).is_some_and(|d| d.iter().filter_map(Value::as_i64).sum::<i64>() == 9);
+                    let regenerated = regen_done && !injury.request && injury.base == ffb_fast::pstate::RESERVE && !reported && (casualty || stunty_badly_hurt);
                     let st = match (w[2] & ST_STATUS, choice) {
                         // A step that has not started shares its result objects with the
                         // running step of the other team (`injuryResults` is one list of
@@ -3695,6 +3701,14 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
     let engine_cont = top_cont(stack.entries(), engine_current.as_ref().map(|a| a.step));
     let fast_cont = top_cont(f.m.stack.entries(), f.m.current().map(|b| b.step));
     if reach() {
+        // (m37 r18) The grant list's entries the fast position holds.
+        let players = &f.ctx.pos.players;
+        match (players.grant(), players.wisdom()) {
+            (Some(g), Some(_)) => eprintln!("FFB_FAST_REACH grant list: {:?} and a Wisdom grant", g.skill),
+            (Some(g), None) => eprintln!("FFB_FAST_REACH grant list: {:?}", g.skill),
+            (None, Some(_)) => eprintln!("FFB_FAST_REACH grant list: a Wisdom grant"),
+            (None, None) => {}
+        }
         let below = f.m.stack.entries().iter().filter(|e| e.flags & ffb_fast::stack::F_CONT != 0 && e.step == StepId::ApothecaryMultiple).count();
         if fast_cont.is_some() {
             eprintln!("FFB_FAST_REACH apothecary multiple waiting with a fourth result");

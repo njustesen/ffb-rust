@@ -1395,6 +1395,96 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
   ExcuseMeAreYouAZoat → HypnoticGaze in `tracked_enhancement` and TRACKED, and two grants for a
   player with two tracked skills.
 
+### Round 17 (lane S): the skill echo on every set, the early-stop switch, the grant design
+
+- The eleven certification sets with `harnessForce=skillecho@3` (`m37s_r17e_<set>.txt`, made
+  by `matchups_with_opts.py`), recorded into the private cache `D:/ffb_fast/cache_m37s_echo`
+  (the existing engine run too: the answers change), every one with `--legal-oracle`
+  (`m37s_r17e_<set>`):
+
+  | set | games | decisions | differences | STOPs | OUTs | oracle checks = equal | missing | extra |
+  |---|---|---|---|---|---|---|---|---|
+  | full | 13,612 | 10,240,160 | 0 | 0 | 0 | 10,220,525 | 0 | 0 |
+  | options | 1,000 | 758,401 | 0 | 0 | 0 | 758,318 | 0 | 0 |
+  | skill_dir | 862 | 646,446 | 0 | 0 | 0 | 646,002 | 0 (56 in 1 before the fix) | 0 |
+  | star | 6,560 | 4,959,042 | 0 | 0 | 0 | 4,946,203 | 0 | 0 |
+  | bias | 492 | 335,936 | 0 | 0 | 0 | 335,929 | 0 | 0 |
+  | forced | 720 | 492,960 | 0 | 0 | 0 | 491,680 | 0 | 0 |
+  | inducement | 200 | 136,967 | 0 | 0 | 0 | 136,423 | 0 | 0 |
+  | forced2 | 760 | 525,383 | 0 | 0 | 0 | 523,719 | 0 | 0 |
+  | options2 | 280 | 221,981 | 0 | 10 | 0 | 221,373 | 0 | 0 |
+  | forced3 | 460 | 319,527 | 0 | 0 | 0 | 318,607 | 0 | 0 |
+  | inducement_same | 20 | 14,033 | 0 | 0 | 0 | 13,993 | 0 | 0 |
+
+  options2's 10 STOPs are the old TeamSetup ConfirmSetup loop (every options2 run since m24);
+  the echo took away its 12 Saboteur STOPs. The unlisted decisions (BuyInducements unsupported,
+  ApplyKickoffResult overflow) and the route-check rows are the same as before the echo.
+- Found (mine, fixed): StepDropFallingPlayers after the attacker's Saboteur yes and a failed
+  roll (skill_dir, the first state the echo reached): every pass rolls again
+  (`SaboteurBehaviour`), so any command changes the state; the direct arm listed only the
+  dialog's answers (56 codes missing in 1 decision). `drop_falling_players::rerun_rolls` now
+  sends it to the trial list; unit test in legal.rs. Nothing for the other lane.
+- Early stop (item 2): `Scratch::early` defaults to `EARLY_STOP_ALL`, so the commit that brings
+  the blocking post-die sites to 0 turns it on with no other edit. `--legal-early` (diff) runs
+  it on in a side build and re-runs the full trial of every stopped trial, counting a verdict
+  that differs (by step and by kind); `--early-unchecked` (selfplay) measures without the
+  check. The team-mate throw squares (`trial_from_throw`, band snapshots) took no early stop:
+  `throw_with_early_stop` now runs them through the early machine. Side checks, 0 wrong
+  verdicts each: skill_dir 249,950 stops (73,530 team-mate throws), forced2 591,064, star
+  1,937,209 (592,462 team-mate throws); the oracle stayed equal in all three. With the
+  blocking sites (13 at the run: prayer 3, special_effect 3, apothecary, drop_falling_players,
+  end_turn, getting_even, multi_block, select_blitz_target, trap_door; 8 after the merge and
+  this round's class-a sites) a stopped trial whose
+  run would go on to one of them would be Accepted where the full trial gives Unported or
+  Refused: none in these sets.
+- legal_hot under load (selfplay, one thread, ns a decision, off → on unchecked): lineman
+  6,100 → 4,063 (-33 %; InitMoving 28,287 → 8,874, InitSelecting declared 55,122 → 33,786);
+  k1_scope 10,069 → 9,824 (-2.4 %) before the throw path, 4,153 (-59 %) with it
+  (InitThrowTeamMate 120,973 → 18,114: more trials, as the band reuse is lost, at 113 ns each).
+- Scenes (item 4): even2 found 2 of 6 (the Getting Even keyword question 4, a fourth result 2;
+  `m37s_r17b_scenes`, 0 differences); root searches both push orders (try k: k / 2 draws, order
+  k % 2) and is still not found (24 not found, 9 not built).
+- The two `should_panic` tests that need debug assertions are `cfg(debug_assertions)`.
+- After merging lane T's convert commit (9d6c3a83a) (gate `m37s_r17f_skill_dir`: every game
+  reconverted from the echo cache, 0 differences, oracle 646,002 equal), with players.rs
+  given for it:
+  - Zoat → Hypnotic Gaze: `tracked_enhancement` and `TRACKED` take Excuse Me, Are You a Zoat?
+    (once a game: tracked outside the activation and removed at its end, as the other four;
+    the engine's `enhancement_skills` is edition-blind), select_blitz_target grants it; unit
+    test. convert.rs `GRANTS` owes the Zoat entry (lane T) before the engine's side of such a
+    game reads back.
+  - Class a now, debug-asserted: deselect's ungrant (every table with a grant knows its base,
+    as end_feeding asserts since r6). Class c, debug-asserted "refused at entry":
+    apothecary's `Tail::Unheld` and multi_block's unheld raise (an unheld Getting Even keyword
+    is refused at entry; RAISE_CANDIDATES 5 and the slot map's raise keywords from lane T r14
+    hold every raise but a full team of 32, a stated limit lane T refuses at entry and at
+    purchase; multi_block's line is the one the coordinator gave lane T, word for word).
+  - Left b for the grants: grant_enhancement and select_blitz_target with another grant or a
+    Wisdom grant held (one per table); the design below, which needs convert to read two.
+- Grant design (item 3):
+  - Bound from the data: in bb2025 the tracked skills (Frenzied Rush, Slashing Nails, Shot to
+    Nothing, Incorporeal) and the Zoat are held only by stars, one each (Glart Smashrip,
+    Roxanna Darknail, Gloriel Summerbloom, Gretchen Wächter, Zolcath); no roster position has
+    one. So one tracked grant a player, two a team (INDUCEMENT_STARS_MAX), four a match. Two
+    at once need one grant to outlive its activation while the second star acts.
+  - Held as a small fixed array of (slot, skill, source) entries, not a table per grant, so
+    it moves into the Position unchanged once the table is fixed per game after m37:
+    `grants: [Grant; 4]` (`Grant` with a source: tracked or Wisdom; an empty entry with
+    slot NO_SLOT), kept sorted by slot so comparison and hashing do not depend on the order
+    the grants were made in. The granted player is the table's player with the entries'
+    enhancements applied where the rules read him (`tracked_enhancement` /
+    `wisdom_enhancement` are pure functions of the player and the entry); ungrant = clear
+    the entry. Until it moves, the table keeps the one-grant derive as today and the second
+    entry goes in the same array; no table is rebuilt per grant.
+  - convert.rs must fill and compare the array (today `GRANTS` and one `grant()`): one change
+    set with lane T.
+  - The Zoat: done (above). A coach's UseSkill of the Zoat's skill at StepSelectBlitzTarget
+    reaches it (not a special in bb2025: canGazeAutomaticallyThreeSquaresAway only).
+- Classification: 742 sites, a 387, b 16, c 93, d 246 before the merge; after it (lane T r14
+  took 3 b off) and this round's: 746 sites, a 394, b 10, c 95, d 247, unclassified 0; 8
+  blocking post-die sites (end_turn 2, prayer 2, special_effect 2, select_blitz_target 1,
+  trap_door 1).
+
 ## 12-27 The certification build (m36)
 
 The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit

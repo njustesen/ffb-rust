@@ -54,10 +54,36 @@ impl Player {
     /// The agents read the existing engine's state (F5.1); they are not generic until F17.
     pub fn act(&mut self, gs: &GameState) -> Action {
         match self {
-            Player::Random(a) => a.act(gs),
+            Player::Random(a) => {
+                // (m37 r18, options2's ConfirmSetup STOPs) The random agent's setup
+                // (`canonical_setup_action`, no draw) fields eleven whatever maxPlayersOnField
+                // says; under a smaller maximum the engine refuses the confirmation and the agent
+                // asks again forever. It confirms once the maximum stands on the pitch, as the
+                // canonical setup does at eleven.
+                if let Some(ffb_model::prompts::AgentPrompt::TeamSetup { team_id, .. }) = gs.current_prompt() {
+                    if setup_full(gs, team_id) {
+                        return Action::ConfirmSetup;
+                    }
+                }
+                a.act(gs)
+            }
             Player::Heuristic(a) => a.act(gs),
         }
     }
+}
+
+/// Whether the team fields as many players as the game's maxPlayersOnField allows, a maximum
+/// under eleven (at eleven the random agent's own setup confirms).
+fn setup_full(gs: &GameState, team_id: &str) -> bool {
+    use ffb_model::option::{game_option_id, util_game_option};
+    let game = &gs.game;
+    let max = util_game_option::get_int_option(game, game_option_id::MAX_PLAYERS_ON_FIELD);
+    if max >= 11 {
+        return false;
+    }
+    let team = if game.team_home.id == team_id { &game.team_home } else { &game.team_away };
+    let on_pitch = team.players.iter().filter(|p| game.field_model.player_coordinate(&p.id).is_some_and(|c| c.is_on_pitch())).count();
+    on_pitch as i32 >= max
 }
 
 #[derive(Default, Clone, Copy, Debug)]

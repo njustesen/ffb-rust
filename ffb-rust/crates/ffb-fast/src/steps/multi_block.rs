@@ -1102,6 +1102,13 @@ pub mod block_roll_multiple {
             if !(0..=2).contains(&a.a) {
                 return Flow::Unported;
             }
+            if a.a >= e.p[ROLL + r] & NR_MASK {
+                // (m37 r18, class d) A die index past the roll's dice: the engine takes it and
+                // publishes no BLOCK_RESULT (`block_roll().get(index)` is None), so StepBlockChoice
+                // waits with no prompt; no list offers it (m37s_r17g_debug_scenes: the oracle's
+                // trial reached block_choice.rs's class-a assert).
+                return Flow::Unported;
+            }
             let w = &mut e.p[ROLL + r];
             // The die, Pro index -1, and no re-roll source chosen: the roll's sources go.
             *w = (*w & !(SEL_MASK | src::ALL)) | (a.a + 1) << SEL_SHIFT | PRO_NEG;
@@ -2868,6 +2875,31 @@ mod tests {
         assert_eq!(e.p[ROLL] & src::ALL, 0);
         assert_ne!(e.p[ROLL + 1] & src::TRR, 0);
         assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK_CHOICE, 0, 0), &mut Fx::new()), Flow::Next);
+    }
+
+    /// (m37 r18) A die index past the roll's dice would publish no block result (the engine's
+    /// `block_roll().get(index)` is None and StepBlockChoice waits without a prompt): refused.
+    #[test]
+    fn a_die_index_past_the_dice_is_refused() {
+        use block_roll_multiple::*;
+        // ST 5 (3) against two ST 2 who assist each other: one die each.
+        let mut c = game(&[3, 3]);
+        c.pos.players[ATT as usize] = player(5, &[]);
+        c.pos.players[D1 as usize] = player(2, &[]);
+        c.pos.players[D2 as usize] = player(2, &[]);
+        c.pos.turn[0].rerolls = 0;
+        c.pos.g.home_playing = true;
+        let mut e = Entry::new(StepId::BlockRollMultiple);
+        set_param(&mut e, &Param { key: ParamKey::BlockTargets, v: pair_of(D1, D2) as i32 });
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(e.p[ROLL] & NR_MASK, 1);
+        let before = e;
+        for die in [1, 2] {
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK_CHOICE, die, 0), &mut Fx::new()), Flow::Unported);
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK_CHOICE_FOR_TARGET, die, D1 as i16), &mut Fx::new()), Flow::Unported);
+            assert_eq!(e, before);
+        }
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::BLOCK_CHOICE, 0, 0), &mut Fx::new()), Flow::Continue);
     }
 
     /// step_block_roll_multiple.rs `hatred_is_listed_only_against_a_hated_keyword`: Hatred

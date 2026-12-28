@@ -265,6 +265,7 @@ mod tests {
 
     /// (m37, class a) Another label on success: a debug assertion (no sequence builds it).
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "Stab with the label")]
     fn another_label_is_a_debug_assertion() {
         let mut c = ctx(true);

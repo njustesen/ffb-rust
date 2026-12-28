@@ -1395,23 +1395,37 @@ fn shared_table(
     wisdom: TableGrant,
 ) -> Result<&'static TableX, String> {
     static TABLES: std::sync::Mutex<Vec<&'static TableX>> = std::sync::Mutex::new(Vec::new());
-    if grant.is_some() && wisdom.is_some() {
-        return Err("a tracked skill enhancement and a Wisdom of the White Dwarf grant".into());
-    }
     let base = |g: &ffb_fast::players::Grant, d: &PlayerData| {
         let mut t = players;
         t[g.slot as usize] = *d;
         t
     };
     let mut tables = TABLES.lock().unwrap_or_else(|e| e.into_inner());
+    // (m37 r18) Both entries of the grant list: each leads to the table without it.
+    if let (Some((g, dg)), Some((w, dw))) = (grant, wisdom) {
+        let same = |t: &&'static TableX| {
+            t.t == players
+                && t.raise == raise
+                && t.grant == Some(g)
+                && t.wisdom == Some(w)
+                && t.base().is_some_and(|b| b.t == base(&g, &dg))
+                && t.wbase().is_some_and(|b| b.t == base(&w, &dw))
+        };
+        if let Some(t) = tables.iter().rev().find(|t| same(t)) {
+            return Ok(t);
+        }
+        let t = keep_both_table(&players, &raise, (g, dg), (w, dw))?;
+        tables.push(t);
+        return Ok(t);
+    }
     let either = grant.or(wisdom);
     let same = |t: &&'static TableX| {
         t.t == players
             && t.raise == raise
             && t.grant == grant.map(|(g, _)| g)
             && t.wisdom == wisdom.map(|(g, _)| g)
-            && match (either, t.base()) {
-                (None, None) => true,
+            && match (either, if grant.is_some() { t.base() } else { t.wbase() }) {
+                (None, None) => t.base().is_none() && t.wbase().is_none(),
                 (Some((g, d)), Some(b)) => b.t == base(&g, &d),
                 _ => false,
             }
@@ -1467,6 +1481,33 @@ pub(crate) fn keep_wisdom_table(
     TableX::build_wisdom(players, w, base, keep).ok_or_else(|| "a Wisdom of the White Dwarf grant out of range".to_string())
 }
 
+/// (m37 r18) A table with both entries of the grant list: the table without the tracked grant
+/// (it holds the Wisdom grant: [`keep_wisdom_table`]) with the tracked grant made in it
+/// (`players::derive`, the table the fast core reaches the same way). `dg` is the player of the
+/// tracked grant's slot without it, `dw` the Wisdom grant's without it; on one player the table
+/// without both holds him without the Wisdom grant's skill too (`players::without_wisdom`).
+pub(crate) fn keep_both_table(
+    players: &Table,
+    raise: &ffb_fast::players::Raise,
+    (g, dg): (ffb_fast::players::Grant, PlayerData),
+    (w, dw): (ffb_fast::players::Grant, PlayerData),
+) -> Result<&'static TableX, String> {
+    let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut ffb_fast_start::game_start::keep_table;
+    let refused = || "a tracked skill enhancement and a Wisdom grant the fast core does not hold together".to_string();
+    if g.slot as usize >= SLOTS || w.slot as usize >= SLOTS {
+        return Err(refused());
+    }
+    let mut without = *players;
+    without[g.slot as usize] = dg;
+    let wd = if g.slot == w.slot { ffb_fast::players::without_wisdom(&dg, w.skill) } else { dw };
+    let wt = keep_wisdom_table(&without, raise, (w, wd))?;
+    let t = ffb_fast::players::derive(wt, ffb_fast::players::Change::Tracked(g.slot), keep).ok_or_else(refused)?;
+    if t.t != *players || t.grant != Some(g) || t.wisdom != Some(w) || t.wbase().map(|b| b.t[w.slot as usize]) != Some(dw) {
+        return Err(refused());
+    }
+    Ok(t)
+}
+
 /// The players of a table with the grants of its root (the table, or the table without its
 /// grant: `ffb_fast::players::build_grants`), made once per root for the life of the process.
 /// Every position the bridge makes goes through here, so the fast core's table maker is set
@@ -1479,7 +1520,7 @@ pub(crate) fn players_of(t: &'static TableX) -> Players {
     ffb_fast::players::set_keep(ffb_fast_start::game_start::keep_table);
     ffb_fast::players::set_trainable_count(ffb_fast_start::game_start::trainable_count);
     static GRANTS: std::sync::Mutex<Option<HashMap<usize, Option<&'static ffb_fast::players::Grants>>>> = std::sync::Mutex::new(None);
-    let root = if t.grant.is_some() || t.wisdom.is_some() { t.base() } else { Some(t) };
+    let root = t.root();
     let Some(root) = root else { return Players::shared(t) };
     let mut all = GRANTS.lock().unwrap_or_else(|e| e.into_inner());
     let all = all.get_or_insert_with(HashMap::new);
@@ -1492,8 +1533,8 @@ pub(crate) fn players_of(t: &'static TableX) -> Players {
 
 /// The Wisdom of the White Dwarf grant a player holds (the enhancement `WISDOM_SOURCE`): the
 /// granted skill and the player without it (`remove_enhancements(WISDOM_SOURCE)`, his overlay
-/// entries split off as for the player). Refused: a grant of another skill, of several, of a
-/// skill the player has of his own, or one next to a tracked skill enhancement.
+/// entries split off as for the player). Refused: a grant of another skill, of several, or of a
+/// skill the player has of his own.
 fn wisdom_split(p: &ffb_model::model::player::Player, map: &SlotMap) -> Result<Option<(fe::SkillId, PlayerData)>, String> {
     use ffb_fast::players::{WISDOM_SKILLS, WISDOM_SOURCE};
     if !p.has_active_enhancement(WISDOM_SOURCE) {
@@ -1512,10 +1553,9 @@ fn wisdom_split(p: &ffb_model::model::player::Player, map: &SlotMap) -> Result<O
     if base.has_skill(*s) || base.has_active_enhancement(WISDOM_SOURCE) {
         return refused();
     }
-    let (d, _, g) = player_split(&base, map)?;
-    if g.is_some() {
-        return refused();
-    }
+    // (m37 r18) A tracked skill enhancement on the same player is held next to the grant: the
+    // player without the Wisdom grant keeps it (the grant list's other entry).
+    let (d, _, _) = player_split(&base, map)?;
     Ok(Some((skill, d)))
 }
 
@@ -1679,11 +1719,13 @@ pub fn tracked_enhancements(p: &ffb_model::model::player::Player) -> Vec<ffb_mod
 
 /// The tracked skill enhancements the fast core holds as a `Grant`: the ones whose grant and
 /// removal are known (each grants under the skill's name what `remove_enhancements` takes away).
-const GRANTS: [ffb_model::enums::SkillId; 4] = [
+/// (m37 r18) Excuse Me, Are You a Zoat? (its Hypnotic Gaze, `players::tracked_enhancement`).
+const GRANTS: [ffb_model::enums::SkillId; 5] = [
     ffb_model::enums::SkillId::FrenziedRush,
     ffb_model::enums::SkillId::SlashingNails,
     ffb_model::enums::SkillId::ShotToNothing,
     ffb_model::enums::SkillId::Incorporeal,
+    ffb_model::enums::SkillId::ExcuseMeAreYouAZoat,
 ];
 
 /// A keyword of a position as `evaluateHatredAvailability` compares it (`k.to_lowercase()`) is

@@ -58,7 +58,10 @@
 //!     position question or a new home player.
 //!   - `root`: a multiple block whose first target (ROOT_A) is pushed along ROOT_PATH, a chain
 //!     of five pushes into occupied squares, its last push onto the second target's square
-//!     (ROOT_B); goal the second target's push about the player now on his square.
+//!     (ROOT_B); goal the second target's push about the player now on his square. The search
+//!     tries both push orders (try k: k / 2 burned draws, order k % 2; order 1 lists ROOT_A
+//!     first and rolls his dice first), so it makes twice the tries (m37 r17: still not found
+//!     in 6 games, 24 not found and 9 not built; `even2` found 2 of 6).
 //!   The searched scenes decline Grab (its pushes leave the wall) and pick the pushes that keep
 //!   the chain.
 //! - (m37 lane T r14) `bncrush`: the fall from a rush (a Ball and Chain player's failed rush
@@ -170,6 +173,7 @@ pub fn diff_game_scene(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mu
     let goals = goal_list(flags);
     // The activation the scene asks for, until the home coach declares it.
     let planned: RefCell<Option<EngineAction>> = RefCell::new(None);
+    ROOT_ORDER.with(|o| o.set(0));
     let tweak = make_tweak(f, flags, &planned);
     let mut live = live_for(seed, spec, agent, &tweak);
     let mut last_turn = (0, 0);
@@ -195,7 +199,9 @@ pub fn diff_game_scene(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mu
                     let Some(a) = goal.build(&mut l.g) else {
                         unreachable!("the replay built the scene on the same game");
                     };
-                    burn(&mut l.g, k);
+                    let (draws, order) = draws_and_order(goal, k);
+                    ROOT_ORDER.with(|o| o.set(order));
+                    burn(&mut l.g, draws);
                     *planned.borrow_mut() = Some(a);
                     found = true;
                     if reach {
@@ -204,6 +210,8 @@ pub fn diff_game_scene(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mu
                     true
                 }
                 None => {
+                    // The game goes on in order 0 whatever the thread's last try was.
+                    ROOT_ORDER.with(|o| o.set(0));
                     if reach {
                         eprintln!("FFB_FAST_REACH scene searched: {} not found", goal.name());
                     }
@@ -393,21 +401,24 @@ fn root_answer(g: &GameState, a: &EngineAction) -> Option<EngineAction> {
     match (g.current_prompt(), a) {
         (Some(AgentPrompt::MultiBlockTargets { .. }), EngineAction::MultiBlock { targets }) => {
             let first = first?;
-            // The engine resolves the pushes from the last target to the first: the target
-            // on ROOT_A goes last, his dice chosen last.
+            // The engine resolves the pushes from the last target to the first: in order 0 the
+            // target on ROOT_A goes last (his push first), his dice chosen last; in order 1 the
+            // other way round (m37 r17: both orders are searched).
+            let a_first = ROOT_ORDER.with(|o| o.get()) == 1;
             let i = targets.iter().position(|t| t.player_id.as_deref() == Some(first.as_str()))?;
-            let last = targets.len() - 1;
-            if i == last {
+            let want = if a_first { 0 } else { targets.len() - 1 };
+            if i == want {
                 return None;
             }
             let mut t = targets.clone();
-            t.swap(last, i);
+            t.swap(want, i);
             Some(EngineAction::MultiBlock { targets: t })
         }
         (Some(AgentPrompt::BlockRollsForTargets { targets, .. }), EngineAction::BlockChoice { die_index, target_id }) => {
             let first = first?;
-            let other = targets.iter().find(|(id, needs)| *needs && id != first).map(|(id, _)| id.clone())?;
-            (target_id.as_deref() != Some(other.as_str())).then(|| EngineAction::BlockChoice { die_index: *die_index, target_id: Some(other) })
+            let a_first = ROOT_ORDER.with(|o| o.get()) == 1;
+            let pick = targets.iter().find(|(id, needs)| *needs && ((id == first) == a_first)).map(|(id, _)| id.clone())?;
+            (target_id.as_deref() != Some(pick.as_str())).then(|| EngineAction::BlockChoice { die_index: *die_index, target_id: Some(pick) })
         }
         (Some(AgentPrompt::Pushback { squares, .. }), _) => {
             let c = ROOT_PATH.iter().map(|p| sq(*p)).find(|c| squares.contains(c))?;
@@ -533,13 +544,33 @@ fn burn(g: &mut GameState, k: u32) {
     }
 }
 
+thread_local! {
+    /// (m37 r17) The `root` push order of the game this thread plays: 0 the target on ROOT_A
+    /// last in the multiple block's list (his push resolved first), 1 first.
+    static ROOT_ORDER: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// The dice to draw and the `root` push order of try `k` of [`search`]: for `root` the tries
+/// alternate the two orders for each number of draws, for every other goal `k` draws.
+fn draws_and_order(goal: Goal, k: u32) -> (u32, u32) {
+    if goal == Goal::Root {
+        (k / 2, k % 2)
+    } else {
+        (k, 0)
+    }
+}
+
 /// The number of dice to draw before the scene of `goal` at home turn `turn` so that its
 /// activation reaches the goal, found by replaying the game (the same seed, agent and answers:
 /// the game up to that turn is the same) for each number in turn; `None` when the scene cannot
 /// be built there or no number below [`Goal::draws`] reaches it.
 fn search(seed: u64, spec: &GameSpec, agent: AgentKind, f: u32, flags: u32, goal: Goal, turn: (i32, i32)) -> Option<u32> {
     use crate::view::EngineSide;
-    for k in 0..goal.draws() {
+    // `root` tries both push orders for each number of draws ([`draws_and_order`]).
+    let tries = if goal == Goal::Root { 2 * goal.draws() } else { goal.draws() };
+    for k in 0..tries {
+        let (draws, order) = draws_and_order(goal, k);
+        ROOT_ORDER.with(|o| o.set(order));
         let planned: RefCell<Option<EngineAction>> = RefCell::new(None);
         let tweak = make_tweak(f, flags, &planned);
         let mut r = live_for(seed, spec, agent, &tweak);
@@ -565,7 +596,7 @@ fn search(seed: u64, spec: &GameSpec, agent: AgentKind, f: u32, flags: u32, goal
             }
             return None;
         };
-        burn(&mut r.g, k);
+        burn(&mut r.g, draws);
         *planned.borrow_mut() = Some(a);
         let away0: Vec<String> = on_pitch(&r.g.game).1;
         let home0 = r.g.game.team_home.players.len();
