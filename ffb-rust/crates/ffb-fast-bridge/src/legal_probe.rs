@@ -251,9 +251,52 @@ pub struct StepStats {
 }
 
 static STATS: Mutex<BTreeMap<String, StepStats>> = Mutex::new(BTreeMap::new());
+/// (m37 r10) The agent's accepts that name their source (`reroll::named`), by step and name:
+/// which sets reach a Drive Bonus re-roll where (the NAMED lines of `legal.txt`).
+static NAMED: Mutex<BTreeMap<(String, u16), u64>> = Mutex::new(BTreeMap::new());
+
+/// The name of a `reroll::named` value for the NAMED lines.
+fn named_text(n: u16) -> String {
+    use ffb_fast::reroll::named;
+    if n & named::COMPOSED != 0 {
+        let mut s = String::new();
+        if n & named::PRO != 0 {
+            s.push_str("Pro ");
+        }
+        if n & named::MASCOT != 0 {
+            s.push_str("Mascot ");
+        }
+        if n & named::PART_TEAM != 0 {
+            s.push_str("TRR ");
+        }
+        if n & named::PART_DRIVE_BONUS != 0 {
+            s.push_str("DriveBonus ");
+        }
+        s.trim_end().to_string()
+    } else if n & named::SKILL != 0 {
+        format!("skill {}", n & 0xff)
+    } else {
+        format!("{n:#x}")
+    }
+}
 
 thread_local! {
     static BUF: RefCell<Option<Box<(LegalBuf, Scratch, LegalBuf)>>> = const { RefCell::new(None) };
+    /// (m37 r10) The game's seed and the decision's index (set by the runner before each
+    /// observation), for the AGENT_MISS lines on stderr.
+    static WHERE: std::cell::Cell<(u64, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// (m37 r10) The seed and decision index the next observation belongs to.
+pub fn set_where(seed: u64, decision: usize) {
+    WHERE.with(|w| w.set((seed, decision)));
+}
+
+/// (m37 r10) Every agent miss, one line on stderr with its seed and decision (the samples keep
+/// a few a step).
+fn report_miss(key: &str, text: &str) {
+    let (seed, d) = WHERE.with(|w| w.get());
+    eprintln!("AGENT_MISS seed {seed} decision {d} {key}: {text}");
 }
 
 const SAMPLES: usize = 12;
@@ -449,6 +492,11 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
     {
         key.push_str(" (jumping)");
     }
+    if let Some(a) = agent {
+        if a.kind == act::USE_RE_ROLL && a.a != 0 {
+            *NAMED.lock().unwrap().entry((key.clone(), a.a as u16)).or_default() += 1;
+        }
+    }
     BUF.with(|cell| {
         let mut cell = cell.borrow_mut();
         let bs = cell.get_or_insert_with(|| Box::new((LegalBuf::new(), Scratch::new(), LegalBuf::new())));
@@ -494,7 +542,9 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
                             sample(&mut st, format!("off-dialog agent {} (n {}) {}", describe(a), buf.n, why(ctx, buf, a)));
                         } else {
                             st.agent_miss = 1;
-                            sample(&mut st, format!("miss {} (n {}) {}", describe(a), buf.n, why(ctx, buf, a)));
+                            let text = format!("miss {} (n {}) {}", describe(a), buf.n, why(ctx, buf, a));
+                            report_miss(&key, &text);
+                            sample(&mut st, text);
                         }
                     }
                     Trial::Accepted => {}
@@ -633,7 +683,9 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
                         sample(&mut st, format!("off-dialog agent {} (n {}) {}", describe(a), buf.n, why(ctx, buf, a)));
                     } else {
                         st.agent_miss = 1;
-                        sample(&mut st, format!("miss {} (n {}) {}", describe(a), buf.n, why(ctx, buf, a)));
+                        let text = format!("miss {} (n {}) {}", describe(a), buf.n, why(ctx, buf, a));
+                        report_miss(&key, &text);
+                        sample(&mut st, text);
                     }
                 }
                 Trial::Accepted => {}
@@ -1033,6 +1085,9 @@ pub fn report() -> String {
         writeln!(out, "BLOCKDICE_SAMPLE {x}").unwrap();
     }
     drop(blk);
+    for ((k, n), c) in NAMED.lock().unwrap().iter() {
+        writeln!(out, "NAMED {k}: {} {c}", named_text(*n)).unwrap();
+    }
     dialog_report(&mut out);
     writeln!(
         out,

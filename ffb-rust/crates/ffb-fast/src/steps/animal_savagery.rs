@@ -314,25 +314,17 @@ pub(crate) fn choice_targets(pos: &Position, e: &Entry) -> Option<u64> {
 /// lash-out skill) rather than at its re-roll offer: no target list and no lash-out answer,
 /// the re-roll declined or no longer offered, and the question's conditions hold. Read by the
 /// legal list (the dialog rule).
-pub(crate) fn primal_question(pos: &Position, e: &Entry) -> bool {
-    if (e.p[END_TURN] >> IDS_SHIFT) & IDS_MASK != 0 || attack(e) != ATTACK_UNSET {
-        return false;
-    }
-    let slot = pos.acting.slot;
-    if slot == NO_SLOT || !pos.players[slot as usize].has_prop(prop::CAN_LASH_OUT_AGAINST_OPPONENTS) {
-        return false;
-    }
-    let w = e.p[END_TURN];
-    let at_offer = reroll::action_of(w, RR_SHIFT) == action::ANIMAL_SAVAGERY
-        && reroll::source_of(w, RR_SHIFT) != reroll::source::NONE
-        && reroll::offer(pos, action::ANIMAL_SAVAGERY, false) == Offer::Asked;
-    if at_offer {
-        return false;
-    }
-    let unused = matches!(reroll::only_skill_with(pos, slot, prop::CAN_LASH_OUT_AGAINST_OPPONENTS),
-        Some(Some(s)) if !pos.acting.used_skills.has(s) && !pos.used[slot as usize].has(s));
-    unused && adjacent_targets(pos, pos.board.coord(slot), !pos.g.home_playing) != 0
+pub(crate) fn primal_question(_pos: &Position, e: &Entry) -> bool {
+    // (m37 r10) The step's own mark ([`PH_PRIMAL`]): after an accepted re-roll that failed
+    // again the re-roll state still reads ANIMAL_SAVAGERY with the team re-roll, so with an
+    // offer still open the state alone took the question for the re-roll offer (star oracle:
+    // five agent misses, Primal Savagery's answer not listed).
+    e.phase & PH_PRIMAL != 0 && (e.p[END_TURN] >> IDS_SHIFT) & IDS_MASK == 0 && attack(e) == ATTACK_UNSET
 }
+
+/// (m37 r10) `Entry::phase`: the step waits at the Primal Savagery question (set when it asks;
+/// the bridge loads it from the engine's prompt, a skill-use prompt, and compares it).
+pub const PH_PRIMAL: u8 = 1 << 0;
 
 /// The failure branch of the hook: the targets among the team's
 /// players, then nobody (the action is cancelled), the one (he is lashed out at), or the
@@ -358,6 +350,7 @@ fn failure<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             };
             let unused = skill.is_some_and(|s| !pos.acting.used_skills.has(s) && !pos.used[slot as usize].has(s));
             if unused && adjacent_targets(pos, at, !home) != 0 {
+                e.phase |= PH_PRIMAL;
                 return Flow::Continue;
             }
         }
@@ -524,6 +517,8 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         }
         let used = a.a != 0;
         set_attack(e, if used { ATTACK_OPPONENTS } else { ATTACK_TEAM_MATES });
+        // The question is answered: the step waits, if at all, for the target choice.
+        e.phase &= !PH_PRIMAL;
         // `markUsed` on the player (not the activation's set).
         if used {
             ctx.pos.used[slot as usize].insert(SkillId::PrimalSavagery);
@@ -1016,7 +1011,9 @@ mod tests {
         let before = e;
         let mut fx = Fx::new();
         assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
-        assert_eq!(e, before);
+        // (m37 r10) Nothing but the mark of the question.
+        assert_eq!((e.p, e.phase), (before.p, PH_PRIMAL));
+        assert!(primal_question(&c.pos, &e));
         assert!(fx.published(0).is_none());
         assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, SkillId::PrimalSavagery as i16), &mut fx), Flow::Next);
         assert_eq!((c.dice.n, c.pos.g.defender), (3, 40));
@@ -1081,6 +1078,31 @@ mod tests {
         assert_eq!(reroll::source_of(e.p[END_TURN], RR_SHIFT), reroll::source::NONE);
         let (mut c, mut e, mut fx) = waiting(&[3]);
         assert_eq!(command(&mut c, &mut e, &Action::new(act::END_TURN, 0, 0), &mut fx), Flow::Unported);
+        // (m37 r10) A Primal Savagery player: the re-roll offer is no question; the re-roll
+        // accepted and failed again, the question, although the re-roll state still reads
+        // ANIMAL_SAVAGERY with the team re-roll and one is left (star oracle: five agent misses).
+        let mut c = ctx(&[3, 3, 4, 4], PlayerAction::Move);
+        c.pos.turn[0].rerolls = 2;
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SKILL);
+        skills.insert(SkillId::PrimalSavagery);
+        c.pos.players[P as usize].set_skills(skills);
+        c.pos.g.options = opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION;
+        with_mate(&mut c, MATE, Coord::new(4, 5));
+        with_mate(&mut c, 40, Coord::new(6, 5));
+        let mut e = entry(&[]);
+        let mut fx = Fx::new();
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert!(!primal_question(&c.pos, &e));
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Continue);
+        assert_eq!((c.dice.n, c.pos.turn[0].rerolls), (2, 1));
+        assert_eq!(reroll::source_of(e.p[END_TURN], RR_SHIFT), reroll::source::TEAM);
+        assert_eq!(reroll::offer(&c.pos, action::ANIMAL_SAVAGERY, false), Offer::Asked);
+        assert!(primal_question(&c.pos, &e));
+        // Answered: no question any more (the step goes on to the lash-out).
+        let mut d = e;
+        let _ = command(&mut c, &mut d, &Action::new(act::USE_SKILL, 0, SkillId::PrimalSavagery as i16), &mut fx);
+        assert_eq!(d.phase & PH_PRIMAL, 0);
     }
 
     /// `start`: a pending target coordinate becomes the catcher, whatever else the step does.

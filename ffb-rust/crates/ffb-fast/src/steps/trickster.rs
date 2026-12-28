@@ -628,6 +628,30 @@ mod tests {
         assert_eq!(last_turn_mode(&e), Some(TurnMode::Trickster));
     }
 
+    /// (m37 r10) The dialog rule at the square wait: the list offers the eligible squares (the
+    /// move squares) alone; a square the dialog does not offer would re-run the step as above
+    /// and leave TRICKSTER behind it (self-play gnome v imperial_nobility 61042: an empty stack).
+    #[test]
+    fn the_square_wait_lists_the_eligible_squares_only() {
+        use crate::legal::{decode, legal, LegalBuf, Scratch, Status};
+        use crate::machine::Machine;
+        use crate::stack::Stack;
+        let mut ctx = trickster();
+        let mut e = entry(trickster_trigger::BLOCK);
+        assert_eq!(run(&mut ctx, &mut e), Flow::Continue);
+        assert_eq!(use_skill(&mut ctx, &mut e), Flow::Continue);
+        assert_eq!(wait(&e), WAIT_SQUARE);
+        let m = Machine::at_decision(Stack::new(), e);
+        let (mut buf, mut s) = (Box::new(LegalBuf::new()), Box::new(Scratch::new()));
+        assert_eq!(legal(&m, &ctx, &mut buf, &mut s), Status::Listed);
+        let mut moves: Vec<Coord> =
+            buf.as_slice().iter().map(|&c| decode(c, &buf)).filter(|a| a.kind == act::TRICKSTER_MOVE).map(|a| Coord::unpack(a.a)).collect();
+        let mut want: Vec<Coord> = ctx.pos.move_squares.as_slice().iter().map(|m| m.c).collect();
+        moves.sort_by_key(|c| c.pack());
+        want.sort_by_key(|c| c.pack());
+        assert_eq!((moves.len(), &moves), (7, &want));
+    }
+
     /// `chosen_trickster_square_moves_the_defender_and_hands_the_turn_back`,
     /// `trickster_move_to_eligible_square_accepted`: the defender moves, DEFENDER_POSITION is
     /// published, the turn goes back, the move squares are cleared; the ball he holds goes with

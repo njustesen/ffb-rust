@@ -277,7 +277,7 @@ fn pick_up<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secu
 /// the acting player's only). The rolled-again pick-up comes back through [`pick_up`].
 fn rescue_other<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secure: bool) -> Flow {
     if secure {
-        return Flow::Unported;
+        return secure_rescue_other(ctx, e, fx, slot);
     }
     reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::PICK_UP);
     let pos = &mut ctx.pos;
@@ -312,6 +312,35 @@ fn rescue_other<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8,
     e.p[STATE] |= AWAITING;
     reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::TEAM);
     Flow::Continue
+}
+
+/// (m37 r10) `offer_rescue` under Secure the Ball for a picker who is not the acting player
+/// (the player on the ball after Trickster): 1121 :320-328 `ask_for_reroll_if_available_request`
+/// for him, which resolves the re-roll skill with `find_player_reroll_source` (his Sure Hands,
+/// used or not: the request's ignore set is read for the acting player only), then
+/// `re_roll_offer`: no automatic use, no modifier choice. The dialog is raised
+/// ([`secure_offer_other`]) and the step records "TRR"; else the failure. The answer comes back
+/// through `use_source_for` as the other rescue's does.
+fn secure_rescue_other<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8) -> Flow {
+    reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::PICK_UP);
+    if e.p[STATE] & USED != 0 || secure_offer_other(&ctx.pos, slot) != Offer::Asked {
+        return fail_pick_up(e, fx, false);
+    }
+    e.p[STATE] |= AWAITING;
+    reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::TEAM);
+    Flow::Continue
+}
+
+/// `re_roll_offer(game, picker, "PICKUP", .., find_player_reroll_source(picker))` for a picker
+/// who is not the acting player: his skill that re-rolls a pick-up (Sure Hands, no used check)
+/// raises the dialog whatever the team re-roll (bb2025: `team_re_roll_option` true, recorded
+/// "TRR"); without it the mechanic's own terms, [`reroll::other_offer`] (his unused single-die
+/// skill, the team re-roll or the mascot of the re-roll team, never Pro).
+pub fn secure_offer_other(pos: &Position, slot: u8) -> Offer {
+    if pos.players[slot as usize].has_skill(SkillId::SureHands) {
+        return Offer::Asked;
+    }
+    reroll::other_offer(pos, slot)
 }
 
 /// `use_reroll(source, picker)` for the recorded source: the team re-roll (or the source the
@@ -829,6 +858,51 @@ mod tests {
         assert_eq!((e.p[IGNORE] & IGNORE_BIT, on_ball(&e)), (1, 63));
         set_param(&mut e, &Param { key: ParamKey::FollowupChoice, v: 1 });
         assert_eq!((e.p[IGNORE] & IGNORE_BIT, on_ball(&e)), (0, 63));
+    }
+
+    /// (m37 r10) 1121 offerRescue :320-328 under Secure the Ball for the player on the ball
+    /// after Trickster (not the acting player): `ask_for_reroll_if_available_request` resolves
+    /// his Sure Hands (the ignore set is the acting player's only), which raises the "TRR"
+    /// dialog with no automatic use; without a re-roll of any kind the failure. The roll is
+    /// against 2+ (Secure the Ball's agility) for him too.
+    #[test]
+    fn secure_the_ball_by_the_player_on_the_ball_asks_with_his_sure_hands() {
+        let rig = |rolls, skill: Option<SkillId>| {
+            let mut c = ctx(rolls, PlayerAction::SecureTheBall);
+            c.pos.board.set_coord(3, Coord::new(9, 9));
+            c.pos.board.set_coord(40, Coord::new(5, 5));
+            c.pos.board.set_state(40, PState(STANDING | BIT_ACTIVE));
+            c.pos.players[40].base_agility = 5;
+            if let Some(s) = skill {
+                let mut skills = SkillSet::EMPTY;
+                skills.insert(s);
+                c.pos.players[40].set_skills(skills);
+            }
+            let mut e = entry();
+            set_param(&mut e, &Param { key: ParamKey::PlayerOnBallId, v: 40 });
+            set_param(&mut e, &Param { key: ParamKey::PickUpOptional, v: 1 });
+            (c, e)
+        };
+        // A 2 passes Secure the Ball's 2+ whatever his agility.
+        let (mut c, mut e) = rig(&[2], None);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut Fx::new()), Flow::Next);
+        assert!(!c.pos.g.ball_moving);
+        // A 1 with his Sure Hands: the dialog, no die more, "TRR" recorded.
+        let (mut c, mut e) = rig(&[1], Some(SkillId::SureHands));
+        assert_eq!(secure_offer_other(&c.pos, 40), Offer::Asked);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut Fx::new()), Flow::Continue);
+        assert_eq!(state(&e), (1, false, true, action::PICK_UP, source::TEAM));
+        assert_eq!(c.dice.main_calls(), 1);
+        assert!(re_roll_wait(&e));
+        // Declined: the failure of the optional pick-up.
+        assert_eq!(answer(&mut c, &mut e, act::DECLINE_RE_ROLL).0, Flow::Next);
+        assert!(c.pos.g.ball_moving);
+        // Nothing to re-roll with (his team's re-rolls are not the re-roll team's): the failure.
+        let (mut c, mut e) = rig(&[1], None);
+        c.pos.turn[1].rerolls = 2;
+        assert_eq!(secure_offer_other(&c.pos, 40), Offer::None);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut Fx::new()), Flow::Next);
+        assert_eq!((c.dice.main_calls(), c.pos.turn[1].rerolls), (1, 2));
     }
 
     /// step_pick_up.rs `pickup_player_id` (the override first) and the Trickster's optional

@@ -2437,8 +2437,19 @@ fn unsaved_of(s: &OracleStep) -> Option<&serde_json::Map<String, Value>> {
 /// `oldPlayerState`, EndBomb `bombExploded`, BuyInducements' used gold, prayers bought and the
 /// Josef Bugman bought (from the teams' inducement sets), TrapDoor `enteringSquareIds`,
 /// LookIntoMyEyes `pushSelect`, ApothecaryMultiple `actingTeam`. (The getting-even players are
-/// read by [`getting_even_of`].) A step of these kinds without the object is refused.
+/// read by [`getting_even_of`].) A step of these kinds without the object is refused. (m37 r9)
+/// EndTurn `isHomeTurnEnding` (null: not captured yet; no object: nothing).
 fn load_unsaved(s: &OracleStep, e: &mut Entry, map: &SlotMap) -> Result<(), String> {
+    if e.step == StepId::EndTurn {
+        use ffb_fast::steps::end_turn::{PH_ENDING_HOME, PH_ENDING_SET};
+        e.phase &= !(PH_ENDING_SET | PH_ENDING_HOME);
+        match unsaved_of(s).and_then(|u| u.get("isHomeTurnEnding")) {
+            None | Some(Value::Null) => {}
+            Some(Value::Bool(home)) => e.phase |= PH_ENDING_SET | if *home { PH_ENDING_HOME } else { 0 },
+            Some(v) => return Err(format!("EndTurn.isHomeTurnEnding: {v:?}")),
+        }
+        return Ok(());
+    }
     let kinds = [
         StepId::EndSelecting,
         StepId::TakeRoot,
@@ -2630,7 +2641,27 @@ pub(crate) fn dialog_loads(
             | StepId::WeatherMage
             | StepId::Apothecary
             | StepId::AllYouCanEat
+            | StepId::UnchannelledFury
+            | StepId::AnimalSavagery
     ) {
+        return Ok(());
+    }
+    // (m37 r10) StepUnchannelledFury and StepAnimalSavagery: whether the step waits at its skill
+    // question (Fury of the Blood God, Primal Savagery) rather than at the re-roll offer; after
+    // an accepted re-roll that failed again the JSON reads the same either way. The engine's
+    // prompt says which (a skill-use prompt at the question).
+    if matches!(e.step, StepId::UnchannelledFury | StepId::AnimalSavagery) {
+        let bit = if e.step == StepId::UnchannelledFury {
+            ffb_fast::steps::unchannelled_fury::PH_FURY
+        } else {
+            ffb_fast::steps::animal_savagery::PH_PRIMAL
+        };
+        e.phase &= !bit;
+        match prompt {
+            Ok(Some(p)) if p.get("type").and_then(Value::as_str) == Some("skillUse") => e.phase |= bit,
+            Ok(_) => {}
+            Err(m) => return Err(format!("{:?}: the engine's prompt: {m}", e.step)),
+        }
         return Ok(());
     }
     // `StepAllYouCanEat` writes no JSON. Its one wait is the re-roll offer after a failed first
@@ -3104,8 +3135,12 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
     let decided = |e: &Entry| match e.step {
         StepId::DivingTackle => e.phase & ffb_fast::steps::diving_tackle::DECIDED,
         StepId::MoveDodge => e.phase & ffb_fast::steps::move_dodge::DT_SET,
-        // Which of the step's six optional booleans hold a value.
-        StepId::EndTurn => e.phase & ffb_fast::steps::end_turn::PH_LOADED,
+        // Which of the step's six optional booleans hold a value, and `isHomeTurnEnding` (from
+        // the unsaved fields, m37 r9).
+        StepId::EndTurn => {
+            use ffb_fast::steps::end_turn::{PH_ENDING_HOME, PH_ENDING_SET, PH_LOADED};
+            e.phase & (PH_LOADED | PH_ENDING_SET | PH_ENDING_HOME)
+        }
         // Whether the block keys are consumed after each evaluation.
         StepId::BlockRollMultiple => e.phase & ffb_fast::steps::multi_block::block_roll_multiple::PH_CONSUME,
         // The block defender (`blockDefenderId`, slot + 1).
@@ -3116,6 +3151,9 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         // dialog, the keyword question (with the regeneration mark of the JSON).
         StepId::BlockRoll => e.phase & ffb_fast::steps::block_roll::PH_PROMPT,
         StepId::LookIntoMyEyes => e.phase & ffb_fast::steps::look_into_my_eyes::look_into_my_eyes::PH_ACK,
+        // (m37 r10) The skill question of the two negative-trait steps (`dialog_loads`).
+        StepId::UnchannelledFury => e.phase & ffb_fast::steps::unchannelled_fury::PH_FURY,
+        StepId::AnimalSavagery => e.phase & ffb_fast::steps::animal_savagery::PH_PRIMAL,
         StepId::ApothecaryMultiple => {
             use ffb_fast::steps::multi_block::apothecary_multiple::{PH_KEYWORD_ASKED, PH_REGEN_DONE};
             e.phase & (PH_KEYWORD_ASKED | PH_REGEN_DONE)
@@ -3380,6 +3418,7 @@ pub(crate) fn diff_game_from(
             let mapped = action_of(&action, mp);
             // F13: the legal-action differential (`legal_probe.rs`), when a run turned it on.
             if crate::legal_probe::on() {
+                crate::legal_probe::set_where(seed, d);
                 crate::legal_probe::observe(&f.m, &f.ctx, mapped.as_ref(), s.game());
             }
             let played = mapped.is_some();
@@ -3685,6 +3724,15 @@ mod dialog_load_tests {
         use ffb_fast::steps::multi_block::apothecary_multiple::{ACTING, RESULTS};
         assert_eq!(ld(StepId::ApothecaryMultiple, json!({"actingTeam": true})).unwrap().p[RESULTS + 1], ACTING);
         assert_eq!(ld(StepId::ApothecaryMultiple, json!({"actingTeam": null})).unwrap().p[RESULTS + 1], 0);
+        // (m37 r9) EndTurn `isHomeTurnEnding`: set and its value; null and no object, nothing.
+        use ffb_fast::steps::end_turn::{ending_home, PH_ENDING_HOME, PH_ENDING_SET};
+        let e = ld(StepId::EndTurn, json!({"isHomeTurnEnding": true})).unwrap();
+        assert_eq!((e.phase, ending_home(&e)), (PH_ENDING_SET | PH_ENDING_HOME, Some(true)));
+        assert_eq!(ending_home(&ld(StepId::EndTurn, json!({"isHomeTurnEnding": false})).unwrap()), Some(false));
+        assert_eq!(ld(StepId::EndTurn, json!({"isHomeTurnEnding": null})).unwrap().phase, 0);
+        assert!(ld(StepId::EndTurn, json!({"isHomeTurnEnding": 1})).is_err());
+        let bare_end = OracleStep { entry: Entry::new(StepId::EndTurn), json: json!({}) };
+        assert!(load_unsaved(&bare_end, &mut bare_end.entry.clone(), &m).is_ok());
         // No unsaved object: refused for these kinds, nothing for the others.
         let bare = OracleStep { entry: Entry::new(StepId::TakeRoot), json: json!({}) };
         assert!(load_unsaved(&bare, &mut bare.entry.clone(), &m).is_err());

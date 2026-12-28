@@ -554,6 +554,238 @@ Plan for the rest of m37:
   D:/ffb_fast/runs_start/matchups/m37s_r8_bc.txt --threads 1`. The debug build's cache key
   differs from the fast profile's, so every cached oracle run uses the fast-profile exe.
 
+### Lane S, round 9 (the hard core: Jump's Diving Tackle, InitSelecting, EndTurn, the catch)
+
+Each item: ported from the engine step, unit-tested from its tests, reached in a comparison
+(a harness force where play does not reach it, counted with a probe that was removed after),
+0 differences.
+
+- **Jump: Diving Tackle on a leap** (`steps/jump.rs`, `check_diving_tackle_1121`). After a
+  successful leap with an eligible tackler next to the take-off square, the opposing coach is
+  always asked (PlayerChoice DIVING_TACKLE: none or one of `eligible_jump_tacklers`; the legal
+  list and the decider/kind in `legal.rs` / `legal/prompt.rs`). When Diving Tackle's +2 would
+  trip the jumper, the free modifier skill is asked first, then the re-roll offer
+  (`dtRerollAsked`, `modifierChoiceOffered`); the re-roll answered there makes JUMP the
+  re-rolled action without spending anything, and the kept roll is judged again after the
+  answer. An accepted Diving Tackle adds +2, is reported once (`alreadyReported`) and
+  USING_DIVING_TACKLE goes out after the leap. Every rolled die clears
+  `modifierChoiceOffered`. The payload holds `usingDivingTackle` (+1, two bits),
+  `alreadyReported`, `dtRerollAsked` in the ROLL word and `modifierChoiceOffered` in the RR
+  word; the Jump's `set_param` takes USING_DIVING_TACKLE (its own publication reaches it while
+  it waits). **The single-die offer** is ported with it: an offer only Halfling Luck / Thinking
+  Man's Troll raise is the bb2025 "TRR" offer. Tests `diving_tackle_is_always_asked`,
+  `diving_tackle_can_stop_a_leap`, `a_single_die_skill_raises_the_jump_re_roll_offer`,
+  `the_re_roll_is_offered_before_a_tripping_diving_tackle`, and the set_param test.
+  Reached with the new force `leapdt` (`forced.rs`: a Leap player next to a standing opposing
+  Diving Tackle player declares a jump and lands two squares away): `m37s_r9_jump.txt` (slann
+  v slann, wood elf v slann, goblin v dwarf, 160 games), 103 Diving Tackle answers, 39 re-roll
+  offers before the answer; 0 differences, 0 panics. Two OUTs in one game (heuristic 78577):
+  a "Drive Bonus ReRoll" named at the jump's re-roll offer, then the Diving Tackle question
+  makes the step wait again. The fast core refuses a named source at a step that records the
+  command's source and waits again (`steps::command`, "records"), and the payload's three
+  source bits cannot hold the twelve composed names: a representation limit, not new (it was
+  hidden behind the unported Diving Tackle).
+  Left (b): Swift as the Breeze's option against the +2 and two free skills with the +2 (the
+  same two limits as without Diving Tackle: the re-roll modifier choice has no fast action
+  kind, and the skills' order is not held).
+- **InitSelecting**: BLITZ_MOVE without a target selection is no continuation: it falls
+  through to `start_after_blitz_continuation` and retires the player (test
+  `a_blitz_move_without_a_target_retires_the_player`; not met in play). The pinned gazer: a
+  rooted or chomped player with an unused Hypnotic Gaze activated to MOVE ends the action at
+  once (EndPlayerAction, the goto label), as the engine's `pinned_gazer` does (test
+  `a_pinned_gazer_ends_the_action`). Reached with the new force `pinnedgazer` on
+  `m37s_r9_init.txt` (vampire v underworld_sk, 120 games): 5 pinned gazers, 0 differences.
+  The TTM/KTM leftover dispatch is class a (debug-asserted).
+- **EndTurn: Star of the Show with the secret-weapon gates.** `isHomeTurnEnding`, which the
+  engine keeps outside its JSON, is held in two `Entry::phase` bits (`PH_ENDING_SET`,
+  `PH_ENDING_HOME`, captured with the turn number), loaded from the step's unsaved fields
+  (`runner::load_unsaved`) and compared (`decided`). The gates now answer with an accepted
+  Star of the Show, and the last pass grants the re-roll to the team whose turn ended (unset:
+  the playing team, as the engine reads it). Test
+  `star_of_the_show_after_the_argue_gates_goes_to_the_team_whose_turn_ended` (also after an
+  off-turn touchdown) and the bridge's `the_unsaved_fields_load`. Set `m37s_r9_star.txt`
+  (vampire with Count Luthor v goblin, 200 games, `m37s_r9_star_probe8`): an accepted Star of
+  the Show answered after the gates 7 times, 0 differences, 0 OUTs (3 STOPs: the random agent's
+  known loop at a Juggernaut SkillUse prompt).
+  EndTurn's other five stay (b): the Baleful Hex removal at the turn start (twice) and the
+  unzap at the drive end need the players' table (`players.rs`, not this lane's), the bribes
+  held other than as the one inducement need the inducement set's representation; the fifth is
+  the drive end of a game no bb2025 comparison fields (class c, refused at entry).
+- **The diving catch**: the refusal of a held catcher who is not under the ball
+  (`regular_catch`, `handle_bomb`) is gone; such a catcher catches as anyone does, as the
+  engine's `handle_regular_catch` calls `catch_ball` for whoever the catcher is. In play the
+  refusal was never met: the catch choice moves the ball to the chosen diver first
+  (`player_choice`, as the engine's `handle_player_choice`). Forced with the new force
+  `divingcatch` (the last diver offered is chosen) on `m37s_r9_catch.txt` (elf_sk v elf,
+  slann v elf_sk, and an all-Diving-Catch elf mirror `elf_dc`, 200 games): 0 differences.
+- **Apothecary**: the failed-Regeneration offer is class a (the inducement takes the
+  REGENERATION bit only with a use left; the single-die skill and the team offer are decided),
+  debug-asserted outside the unit tests. The raise tails, Getting Even tails, the shared result,
+  the fourth injury result and the multiple block's Pastries stay (b): table representations.
+- **Multiple block**: the Dauntless minimum below 1 cannot be: bb2025 has no temporary strength
+  modifier (its temporary stat modifiers are the prayers' MA -1 / AV +1 and Dodgy Snack's
+  MA -1 / AV -1), so the target's strength is his base strength, and the roll is required only
+  for eff < ST < eff + 6: the minimum is 2 to 6 (test `a_required_dauntless_minimum_is_2_to_6`;
+  class a, debug-asserted). Indomitable's player choice for two successes (the command is not
+  mapped), the fourth injury result, two Getting Even results / pushes stay (b).
+- **PickUp's Secure the Ball for a non-acting picker** stays (b): the engine asks
+  `ask_for_reroll_if_available_request` for him, which does NOT ignore his Sure Hands
+  (`find_player_reroll_source` for a non-acting player), with the team re-roll gated on his
+  team: a re-roll offer for another player that `reroll.rs` does not have; met only after a
+  Trickster jumps onto the ball during a Secure the Ball action.
+- **Item 8 (EndBlocking slot 20 or up)**: no bound holds (see round 8); nothing grows, the site
+  stays (b).
+- Blocking post-die sites (`unported_sites.py --blocking`): 86 → 85 (743 sites in all):
+  multi_block 10; end_turn, prayer 5; drop_falling_players, jump, special_effect 4;
+  init_selecting, pass_steps, projectile_vomit 3; apothecary, block_chainsaw,
+  catch_scatter_throw_in, end_feeding, end_game, foul_chainsaw, select_blitz_target_end,
+  treacherous, wisdom_of_the_white_dwarf 2; 26 other files 1.
+- The full oracle of round 8 (`m37s_r8_or_full`, full.txt, 13,612 games, cache-only):
+  TOTAL decisions 10,310,090, listed 10,290,455, unsupported 19,616, overflow 19,
+  agent_miss 0, sound_refused 0, oracle_equal 10,290,455 of 10,290,455, missing 0, extra 0;
+  0 differences, 0 OUTs, 123 STOPs (the random agent's loops at Juggernaut / Safe Pass
+  SkillUse prompts).
+- Gates (debug `m37s_r9c_debug.exe`, fast `m37s_r9.exe`, unit tests ffb-fast 1558 + bridge
+  110 and the rest, all pass): debug live m37s_r5 160 games (r9b), forced2 `--agent both` 760,
+  m37s_r9 jump 160 / init 120 / catch 200 / star 200, m37s_blockgate 240: 0 differences, 0 panics; the
+  only OUTs the jump set's two named-re-roll OUTs above. Debug self-play k1_scope 200: 0
+  differences; f1_matchups18 720: 6 differences, all the injury.rs Ball and Chain class-c
+  assertion (goblin v snotling, `injury.rs:3368`), the other lane's red, not this round's.
+  Cache-only oracle star.txt (6,560 games, 100 % hits): 0 differences, 0 OUTs, the same TOTAL as
+  round 8's (27 agent misses and 4 "no prompt" STOPs, both already there). `--speed
+  --verify-fastpath` lineman: 0 mismatches, position 3,496 bytes (unchanged). forced2 is not in
+  the cache (760 misses), so it ran live.
+
+### Lane S, round 10 (self-play stops, the star oracle's agent misses, Drive Bonus at the jump)
+
+- **Self-play f1 on the merged tree** (origin/fast-core-legal 2e694fd4c merged). The
+  standalone fast self-play (`--selfplay`, f1_matchups18, 720 games) ended 5 games "stopped
+  Empty" (gnome v imperial_nobility seeds 61042, 61056, 61065, 61072, 61076) and 1 "empty list
+  Referee" (goblin v snotling 61089). The five were a **list fault**: at the Trickster's square
+  wait the list offered every square within 3 (`squares_near`), but the engine's dialog offers
+  the eligible squares only (`move_squares`). A square outside them re-ran the Trickster step,
+  which saved TRICKSTER as the last turn mode and flipped `home_playing` twice. The game then
+  ended its turn in Trickster mode with nothing listed. The list now offers `move_squares`
+  only (test `the_square_wait_lists_the_eligible_squares_only`). After the fix, 719 games were
+  over and 1 ended "empty list Referee" (61089): JD-002, the engine's own Referee wait after a
+  foul (payload FACTS 19: held, armour broken, no armour roll). The engine self-play
+  (`--legal-engine-selfplay`, 720 games, 0 differences, 0 STOPs) shows the same JD-002 wait on
+  61081 and 61095 ("engine without prompt").
+- **The star oracle's 27 agent misses** (each an action the engine's agent sent that the list
+  did not offer), by cause:
+  - Catch of the Day, 8 misses: the action was not declarable at the selection. It was missing
+    from `DECLARABLE` and from `skill_action_skill`.
+  - Unchannelled Fury, 8 misses: the Fury of the Blood God dialog. After an accepted re-roll
+    that failed again, the re-roll state still reads UNCHANNELLED_FURY with the team re-roll.
+    With an offer still open, the list took the dialog for the re-roll offer.
+  - Animal Savagery, 5 misses: the same fault at the Primal Savagery question.
+  - Intercept, 5 misses (4 Yoink!, 1 Thinking Man's Troll): the dialog's named skill
+    (`intercept::dialog_skill`, step_intercept.rs :700-712) was not listed as
+    INTERCEPT_WITH_SKILL. The interceptor is now the catcher slot of the re-roll sources.
+  - InitMoving, 1 miss: the **agent's off-dialog answer**. In star seed 5955 (chaos_pact v
+    snotling, random agent), decision 491, Kreek Rustgouger (Ball and Chain) is on a
+    BlitzMove after his block, with 0 move left. The engine's Move prompt offers five
+    adjacent squares: (9,6), (9,8), (11,6), (11,7), (11,8). The agent sends a four-square
+    path through (9,8). The engine ignores it (no die, the same prompt at decision 492), and
+    the fast core does the same (0 differences). Nothing to list.
+
+  The two dialog faults are fixed with an `Entry::phase` bit in each step (`PH_FURY`,
+  `PH_PRIMAL`). The bit is set when the step asks its skill question and cleared when the
+  question is answered. The bridge loads it from the engine's prompt (a skillUse prompt,
+  `dialog_loads`) and compares it (`decided`). Tests
+  `the_fury_dialog_after_a_spent_re_roll_is_told_from_the_re_roll_offer` and the re-roll case
+  in `the_re_roll_of_a_failed_roll`.
+
+  The cache-only star oracle on the fixed build (`m37s_r10c_or_star`, 6,560 games, 100 %
+  hits) finds 1 agent miss (was 27): the off-dialog Ball and Chain path above. The other
+  totals: sound_refused 0, agent_unported 0, oracle_equal 4,982,098 of 4,982,098, 0
+  differences, 0 OUTs. Its 68 STOPs are unchanged: 56 Juggernaut, 6 Kaboom, 2 Safe Pass, and
+  4 with no prompt.
+- **The 4 "no prompt" STOPs** (star seeds 587, 2311, 5643, 7296) are the engine's agent and
+  the engine, not the list. In each, after a Throw Team-Mate, the SkillUse Bullseye prompt
+  (StepSwoop / StepInitScatterPlayer) is answered by the engine's random agent with
+  `UseSkill { Block, true }`, and the engine then has no prompt. The fast core follows with 0
+  differences. This is the family of the Juggernaut / Safe Pass / Kaboom "no progress" STOPs:
+  the agent answers a skill prompt with another skill.
+- **Drive Bonus at the jump.** A named team-re-roll source used to be refused at a step that
+  records the command's source and waits again. The jump now has its own source table
+  (`reroll::source_field_named`, `jump::SOURCE_NAMES`: the seven names an agent sends there)
+  and holds the recorded name while it waits again (test
+  `a_named_source_is_held_while_the_jump_waits_again`). Jump is out of the "records" list.
+  `m37s_r9_jump` (160 games): 0 OUTs (was 2), 0 differences. The engine's agents name Drive
+  Bonus only at a ReRollProperties / ReRollModifierChoice dialog
+  (`agent::offered_team_source`), never at the block dialog. The other steps that record the
+  source (PickUp, Catch, RightStuff, JumpUp, Intercept) return Unported only when a name is
+  held and the step waits again: 0 OUTs in every set.
+
+  The star oracle's new NAMED tally (agent USE_RE_ROLL with a name, per step) shows where a
+  Drive Bonus re-roll is answered. It is reached at the rush (GoForIt 478), the dodge
+  (MoveDodge 452), the pick-up (PickUp 55), the pass (Pass 30) and the catch
+  (CatchScatterThrowIn 19). It is also reached at the negative traits (Really Stupid 60, Bone
+  Head 24, Unchannelled Fury 19, Take Root 13, Animal Savagery 12, Blood Lust 9), at Throw
+  Team-Mate 11, Right Stuff 5, Jump 1, and others. All of these hold the name or take it at
+  once: 0 differences, 0 OUTs. The block is never reached, for the reason above, so no set
+  can reach it with the engine's agents. The star set is the set for the other five; no new
+  set is needed.
+- **PickUp: Secure the Ball for a non-acting picker** is ported (`secure_rescue_other`,
+  `secure_offer_other`: his Sure Hands, else the other-player offer; the engine's
+  `ask_for_reroll_if_available_request`, 1121 :320-328). Test
+  `secure_the_ball_by_the_player_on_the_ball_asks_with_his_sure_hands`.
+- **InitSelecting**: a non-Move dispatch now takes the engine's tail, which was Unported
+  before. RemoveConfusion goes on to the next step. A Hail Mary bomb without a target ends the
+  action. Every other action publishes DispatchPlayerAction. Test
+  `the_other_dispatches_take_the_engine_tail`. Site 1188 (a foul dispatched without a target,
+  only from an engine-loaded step) stays (b).
+- **EndTurn bribes**: reclassified (a). In bb2025 only the "bribes" inducement type has
+  AVOID_BAN, so the converter's "not the one inducement" mark cannot be set. Both sites are
+  debug-asserted.
+- **Needs players.rs (the other lane)**:
+  - Baleful Hex removal at the turn start (end_turn `refresh_players_for_turn_start`, the
+    table's HAS_TO_MISS_TURN) needs
+    `Players::remove_property(&mut self, slot: Slot, p: Prop) -> bool`. It removes a property
+    the table (not the overlay) holds and returns false when the representation cannot.
+  - The drive-end unzap of every zapped player needs `unzapped()` to answer `Some` whenever
+    the zap bits equal `g.zapped`, beyond ZAP_HELD.
+  - The two free modifier skills at the jump (jump.rs 635, 702) need
+    `Players::skill_before(&self, slot: Slot, a: SkillId, b: SkillId) -> Option<bool>`: the
+    order of the player's skills as the engine lists them (roster, then gained), `None` when
+    it is not held.
+  - Swift as the Breeze's option (jump.rs 616, 715) needs a re-roll-modifier-choice action
+    kind, which is an API change. It stays blocked.
+- **Merged origin/fast-core-legal aa2c2b329** (league options). The list now offers nothing
+  at the Mvp step's parked wait (`mvp::PH_PARKED`, the engine's wait without a prompt; a
+  check in `an_mvp_nomination_lists_the_sets_of_the_size_asked`). The Trickster hunk the
+  other lane wrote is already in, as `move_squares`: the step fills those with
+  `trickster::eligible` at the wait. The engine's behaviour on an ineligible square is under
+  "Suspected engine defects" (the Rust engine re-runs the step; Java ignores the command).
+- Gates on the merged tree (debug `m37s_r10d_debug.exe`, fast `m37s_r10d.exe`):
+  - forced2 760 games: 0 differences, 0 OUTs; 15 STOPs (13 Saboteur, 2 Juggernaut).
+  - m37s_r9 jump 160 / init 120 / catch 200 / star 200, m37s_blockgate 240, m37s_r5 160:
+    0 differences, 0 panics, 0 OUTs.
+  - Engine self-play: f1 720 games, 0 differences, 718 over and 2 JD-002 Referee waits
+    (61081, 61095); k1 200 games, 0 differences, all over.
+  - Fast self-play f1: 719 over and 1 JD-002 (61089).
+  - `--verify-fastpath` lineman 1-20: 0 mismatches, position 3,496 bytes (unchanged).
+  - Unit tests: ffb-fast 1,567 and bridge 110 on the round's commit, and 1,571 and 110 on
+    the merged tree: all pass.
+  - Cache-only full oracle (`m37s_r10d_or_full`, full.txt, 13,612 games, 100 % hits):
+    agent_miss 0, sound_refused 0, oracle_equal 10,290,455 of 10,290,455, 0 differences,
+    0 OUTs. Its 123 STOPs are the same as round 8's (115 Juggernaut, 8 Safe Pass).
+- **Merged origin/fast-core-legal 236d1fd2f** (Baleful Hex on a table player is class a,
+  unzap rebuilt from the table, the double zap). Two edits on this side:
+  - The decider asks a dump-off thrower his own Pass question (legal/prompt.rs, the hunk
+    from the other lane, with a check in `the_defenders_block_skills_go_to_his_coach`).
+  - forced.rs: both lanes had taken force bit 1024 (`leapdt` and `foendturn`), so
+    `foendturn` moves to 8192. The option names, not the bits, name the games.
+
+  On that tree: m37s_r5 160 games and m37s_blockgate 240, 0 differences, 0 OUTs; fast
+  self-play f1 719 over and 1 JD-002; unit tests ffb-fast 1,572 and bridge 110, all pass.
+- Blocking post-die sites (`unported_sites.py --blocking`): 62 → 59 on this lane's commit,
+  57 after the first merge, 53 after the second (the other lane's end_game, end_turn,
+  special_effect and wisdom sites): multi_block 10; prayer 5; drop_falling_players, jump 4;
+  pass_steps, special_effect 3; init_selecting, apothecary, block_chainsaw,
+  catch_scatter_throw_in, end_turn, select_blitz_target_end 2; 12 other files 1.
+
 ## 12-27 The certification build (m36)
 
 The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit
@@ -1268,6 +1500,22 @@ that never ends, below). The list costs no more than before (28,631 vs 30,832
 ns/decision on k1_scope self-play).
 
 ### Suspected engine defects
+
+- **StepTrickster (bb2025) on an ineligible square (m37 lane S, round 10): the Rust engine
+  differs from Java.** In Java `StepTrickster.handleCommand` (ffb-server
+  `step/bb2025/block/StepTrickster.java` :128-139), a CLIENT_FIELD_COORDINATE that is not in
+  `eligibleSquares` leaves the status UNHANDLED_COMMAND, so `executeStep` does not run and
+  nothing changes. The same holds for a USE_SKILL from the wrong coach or for a skill without
+  canMoveBeforeBeingBlocked. The Rust engine (`step/bb2025/block/step_trickster.rs` :154-182)
+  ignores the square but then calls `execute_step` for every command. With
+  `using_trickster == Some(true)` and no square, that runs the used branch again: it saves
+  TRICKSTER as `last_turn_mode` and flips `home_playing` a second time. The game later ends
+  its turn in Trickster mode with an empty stack. Only an off-dialog answer reaches this (the
+  random agent's ineligible square: the five "stopped Empty" ends of fast self-play f1, gnome v
+  imperial_nobility 61042, 61056, 61065, 61072, 61076). The fast core follows the Rust engine.
+  The legal list now offers the dialog's squares only (`move_squares`, which the step fills with
+  the eligible squares as Java's `fieldModel.add(...)` does), so the list never sends such a
+  command. Not fixed: ffb-engine is read-only for this lane.
 
 - **Acting strength on a player change (m37 lane S): checked, faithful, no defect.** Java
   `ActingPlayer.setPlayerId` (ffb-common `model/ActingPlayer.java` :70-103, past the same-id

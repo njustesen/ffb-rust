@@ -1279,6 +1279,9 @@ impl<D: Dice + Clone> Lister<'_, D> {
             Some(e) if self.step == StepId::TrapDoor && e.p[crate::steps::trap_door::PLAYER] & crate::steps::trap_door::PLAYER_MASK > 0 => {
                 ((e.p[crate::steps::trap_door::PLAYER] & crate::steps::trap_door::PLAYER_MASK) - 1) as Slot
             }
+            // (m37 r10) At an interception the interceptor (his single-die skill, Thinking
+            // Man's Troll, raises the offer: star oracle, 1 agent miss).
+            Some(_) if self.step == StepId::Intercept => self.pos().g.interceptor,
             _ => NO_SLOT,
         };
         for slot in [a, d, t, catcher] {
@@ -2273,6 +2276,9 @@ const DECLARABLE: &[PlayerAction] = &[
     PlayerAction::MultipleBlock,
     // Look Into My Eyes (12-27, reach lane's port): its skill declaration, tried.
     PlayerAction::LookIntoMyEyes,
+    // (m37 r10) Catch of the Day: its skill declaration, tried. InitSelecting dispatches it
+    // since 12-26, but the list left it out (the star oracle's 27 agent misses).
+    PlayerAction::CatchOfTheDay,
 ];
 
 /// Bit `i`: `DECLARABLE[i]` is allowed to `slot` by `limits::allows` (and is MOVE in a
@@ -2416,6 +2422,7 @@ fn skill_action_skill(a: PlayerAction) -> Option<SkillId> {
         PlayerAction::ViciousVines => SkillId::ViciousVines,
         PlayerAction::MultipleBlock => SkillId::MultipleBlock,
         PlayerAction::LookIntoMyEyes => SkillId::LookIntoMyEyes,
+        PlayerAction::CatchOfTheDay => SkillId::CatchOfTheDay,
         _ => return None,
     })
 }
@@ -3210,6 +3217,16 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             l.yes_no(act::INTERCEPT);
             l.players(act::SELECT_PLAYER);
             l.try_kind(act::SELECT_NONE, 0, 0);
+            // (m37 r10) The dialog's interception skill (Yoink), named with the interceptor
+            // picked: tried for every player (the step takes a candidate only).
+            let thrower = ctx.pos.g.thrower;
+            if thrower != NO_SLOT && ctx.pos.g.turn_mode == crate::enums::TurnMode::Interception && !ctx.pos.g.interceptor_chosen {
+                if let Some(s) = crate::steps::pass_steps::intercept::dialog_skill(&ctx.pos, thrower) {
+                    for t in 0..SLOTS as u8 {
+                        l.try_kind(act::INTERCEPT_WITH_SKILL, t as i16, s as i16);
+                    }
+                }
+            }
             l.rerolls();
         }
         StepId::PickUp => {
@@ -3226,7 +3243,17 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             use crate::steps::trickster::{wait, WAIT_PICK_UP, WAIT_SQUARE};
             let w = wait(e);
             if w == WAIT_SQUARE {
-                l.squares_near(act::TRICKSTER_MOVE, acting_at, 3);
+                // (m37 r10) The dialog offers the eligible squares, the move squares the step
+                // set; another square re-runs the step, which saves TRICKSTER as the mode to go
+                // back to and hands the turn back twice (the engine's own path: no dialog offers
+                // it). Listed, the guided self-play kept TRICKSTER past the step and stopped
+                // with an empty stack (gnome v imperial_nobility 61042, 61056, 61065, 61072,
+                // 61076).
+                let n = ctx.pos.move_squares.as_slice().len();
+                for i in 0..n {
+                    let c = ctx.pos.move_squares.as_slice()[i].c;
+                    l.try_kind(act::TRICKSTER_MOVE, c.pack(), 0);
+                }
             } else if w == WAIT_PICK_UP {
                 l.yes_no(act::PICK_UP_CHOICE);
             } else if direct {
@@ -3364,6 +3391,11 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             // not a star, mercenary or infamous staff, not dead or missing), any set of them; the
             // step takes any non-empty list.
             use crate::steps::end_game::mvp;
+            // (m37 r10) The engine's wait without a prompt (a nominating team with one eligible
+            // player or none): nothing is listed.
+            if e.phase & mvp::PH_PARKED != 0 {
+                return Status::Listed;
+            }
             let pos = &ctx.pos;
             let home = e.p[mvp::HOME_CHOICES] < e.p[mvp::HOME_MVPS];
             let t = !home as usize;
@@ -3983,8 +4015,9 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             }
             (_, None) => l.rerolls(),
         },
-        // UnchannelledFury (m34): its one wait is the re-roll dialog; the catch-all listed the
-        // skill uses its command takes as the recorded re-roll (star slice: 19 decisions).
+        // UnchannelledFury (m34): the re-roll dialog, the catch-all listed the skill uses its
+        // command takes as the recorded re-roll (star slice: 19 decisions); (m37 r10) or the
+        // Fury of the Blood God dialog (`unchannelled_fury::re_roll_dialog`).
         StepId::BreatheFire
         | StepId::HypnoticGaze
         | StepId::PuntDirection
@@ -3998,6 +4031,10 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             if e.step == StepId::Dauntless && e.p[STATE] & STATUS_MASK == WAITING {
                 l.try_kind(act::USE_SKILL, 0, SkillId::Indomitable as i16);
                 l.try_kind(act::USE_SKILL, 1, SkillId::Indomitable as i16);
+            } else if e.step == StepId::UnchannelledFury && !crate::steps::unchannelled_fury::re_roll_dialog(&ctx.pos, e) {
+                // (m37 r10) The Fury of the Blood God skill-use dialog, yes or no.
+                l.try_kind(act::USE_SKILL, 0, SkillId::FuryOfTheBloodGod as i16);
+                l.try_kind(act::USE_SKILL, 1, SkillId::FuryOfTheBloodGod as i16);
             } else {
                 l.rerolls();
             }
@@ -4068,6 +4105,19 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 l.try_kind(act::SELECT_NONE, 0, 0);
             } else {
                 l.rerolls();
+            }
+        }
+        // (m37 r9) StepJump waiting for the opposing coach's Diving Tackle player choice (the
+        // dialog rule): the eligible jump tacklers (`find_eligible_jump_tacklers`) or nobody.
+        // Its other waits keep the catch-all below.
+        StepId::Jump if crate::steps::jump::waiting_for_diving_tackle(e) => {
+            l.try_kind(act::SELECT_NONE, 0, 0);
+            let (from, to) = crate::steps::jump::jump_squares(&ctx.pos, e);
+            let set = crate::steps::jump::eligible_jump_tacklers(&ctx.pos, from, to);
+            for slot in 0..SLOTS as u8 {
+                if set >> slot & 1 != 0 {
+                    l.try_kind(act::SELECT_PLAYER, slot as i16, 0);
+                }
             }
         }
         // The re-roll and skill-use prompts and every other waiting step: the answers their
@@ -5217,6 +5267,21 @@ mod tests {
         assert_eq!(listed(&m, &c), [Action::new(act::ACKNOWLEDGE, 0, 0)]);
     }
 
+    /// (m37 r10) The star oracle's eight InitSelecting misses: a player with Catch of the Day
+    /// declares it at the selection (StepInitSelecting's skill-action arm, the dispatch alone).
+    #[test]
+    fn catch_of_the_day_is_declared_at_the_selection() {
+        let mut pos = two_players();
+        let (m, ctx) = at(StepId::InitSelecting, pos);
+        let a = Action::new(act::ACTIVATE, 0, PlayerAction::CatchOfTheDay as i16);
+        assert!(!listed(&m, &ctx).contains(&a));
+        let mut skills = SkillSet([0; 4]);
+        skills.insert(SkillId::CatchOfTheDay);
+        pos.players[0].set_skills(skills);
+        let (m, ctx) = at(StepId::InitSelecting, pos);
+        assert!(listed(&m, &ctx).contains(&a), "{:?}", listed(&m, &ctx));
+    }
+
     /// A chain of three pushes: the player the fourth push moves stands four squares from the
     /// attacker, so his free squares lie past the ring of three around the attacker; they are
     /// listed and taken (full matrix, the one Pushback miss).
@@ -5515,6 +5580,11 @@ mod tests {
         assert_eq!(list.len(), 10);
         assert!(list.iter().all(|a| a.kind == act::MVP_NOMINATION && (1..=2).contains(&a.path.len())));
         assert_eq!(binomial(16, 6), 8008);
+        // (m37 r10) The parked wait (the engine waits without a prompt): nothing listed.
+        let mut e = e;
+        e.phase |= mvp::PH_PARKED;
+        let m = Machine::at_decision(Stack::new(), e);
+        assert!(listed(&m, &ctx).is_empty());
     }
 
     /// StepPickMeUp: every set of the players left, the empty one included.

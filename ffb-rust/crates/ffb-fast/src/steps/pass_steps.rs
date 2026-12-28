@@ -1670,6 +1670,31 @@ pub mod intercept {
         NO_SLOT
     }
 
+    /// (m37 r10) The skill the interception dialog carries (`foundSkill`): the first candidate's
+    /// (team-list order) unused skill with `canInterceptEasily`, `None` without one. The client
+    /// names it with the interceptor it picks (`act::INTERCEPT_WITH_SKILL`); read by the legal
+    /// list (star oracle: 4 agent misses, Yoink not listed).
+    pub fn dialog_skill(pos: &Position, thrower: Slot) -> Option<SkillId> {
+        let mut s = 0;
+        while s < SLOTS {
+            if can_try(pos, thrower, s as Slot) && pos.players[s].has_prop(prop::CAN_INTERCEPT_EASILY) {
+                let mut i = 0;
+                while i < SkillId::COUNT {
+                    let k = SkillId::ALL[i];
+                    i += 1;
+                    if pos.players[s].has_skill(k)
+                        && crate::props::skill_props(k).has(prop::CAN_INTERCEPT_EASILY)
+                        && !pos.used[s].has(k)
+                    {
+                        return Some(k);
+                    }
+                }
+            }
+            s += 1;
+        }
+        None
+    }
+
     /// The sum of the interception modifiers (`interception_modifier_selection_service::
     /// find_modifiers`, no skill selected, no bomb, no card; "Thrower has Stunty" is gone on
     /// this revision): the opposing Disturbing Presences, pouring rain +1, an accurate pass +3,
@@ -3588,9 +3613,16 @@ mod tests {
         use crate::state::pass_result;
         let yoink = Action::new(act::INTERCEPT_WITH_SKILL, OPP as i16, SkillId::Yoink as i16);
         let (mut c, mut e) = intercept_rig(&[2], pass_result::ACCURATE);
+        // (m37 r10) Without the skill the dialog names none (the legal list offers no named
+        // answer).
+        assert_eq!(intercept::dialog_skill(&c.pos, c.pos.g.thrower), None);
         c.pos.players[OPP as usize].set_skills(skills(&[SkillId::Yoink]));
         c.pos.g.ball_moving = true;
         assert_eq!(intercept::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        // (m37 r10) The dialog names his unused Yoink! (step_intercept.rs :700-712
+        // `foundSkill`), so the legal list offers the answer naming it (star oracle: four agent
+        // misses).
+        assert_eq!(intercept::dialog_skill(&c.pos, c.pos.g.thrower), Some(SkillId::Yoink));
         let mut fx = Box::new(Fx::new());
         assert_eq!(intercept::command(&mut c, &mut e, &yoink, &mut fx), Flow::Next);
         assert_eq!(published(&fx), vec![(ParamKey::InterceptorId, OPP as i32), (ParamKey::InterceptionSuccessful, 1)]);

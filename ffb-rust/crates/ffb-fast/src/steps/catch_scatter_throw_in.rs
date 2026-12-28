@@ -55,8 +55,8 @@
 //! Unported: the deflection modes (m37 r5, class a: no bb2025 step makes them; a debug
 //! assertion), a throw-in from a square that is not
 //! on the edge (the engine step rolls and waits without a question); a ball in play
-//! without a coordinate; a catcher who is not under the ball after the catch choice (a
-//! catcher held from elsewhere); a diving catcher named who is not on the pitch;
+//! without a coordinate; a diving catcher named who is not on the pitch. (m37 r9: a held catcher
+//! who is not under the ball catches as anyone does; in play the choice moves the ball to him.)
 //! a failed catch roll of a catcher with Consummate Professional (the modifier options; the
 //! bb2025 Monstrous Mouth is no catch re-roll source and catches as anyone), and, on the first attempt, of a catcher with
 //! Catch and Pro, of one with two unused single-die re-roll skills, of one whose Pro re-roll
@@ -754,10 +754,12 @@ fn regular_catch<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Caugh
     if !pos.board.state(catcher).is_some_and(|s| s.has_tacklezones()) {
         return Caught::Mode(mode::FAILED_CATCH);
     }
-    if catcher != under {
-        // A diving catcher: the catch of a player who is not under the ball.
-        return Caught::Unported;
-    }
+    // (m37 r9) Whoever the held catcher is, he catches (`handle_regular_catch` calls `catch_ball`
+    // for the catcher): the modifiers are his own, a caught ball goes to his square, and after
+    // the choice (PROCESS) a failed catch leaves the ball where it is. (In play the catcher is
+    // always under the ball: the catch choice moves the ball to the chosen diver first,
+    // `player_choice`, as the engine's `handle_player_choice` does. The former refusal of a
+    // catcher off the ball's square was never met.)
     catch_ball(ctx, e, fx, catcher)
 }
 
@@ -774,10 +776,7 @@ fn handle_bomb<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Caught 
     let next = if e.p[CATCHER] != 0 {
         let catcher = (e.p[CATCHER] - 1) as Slot;
         if pos.board.state(catcher).is_some_and(|s| s.has_tacklezones()) && pos.g.bomb_moving {
-            if catcher != under {
-                // A diving catcher: the catch of a player who is not under the bomb.
-                return Caught::Unported;
-            }
+            // (m37 r9) A diving catcher of the bomb catches it as anyone does (`handle_bomb`).
             match catch_ball(ctx, e, fx, catcher) {
                 Caught::Mode(m) => m,
                 other => return other,
@@ -1777,12 +1776,18 @@ pub(crate) mod tests {
             assert_eq!(e.phase & PH_IDS != 0, asks);
             assert_eq!((divers_of(&e), e.p[PHASE] & PHASE_MASK), (0, 0));
         }
-        // The catch of a held catcher who is not under the ball is not played.
+        // (m37 r9) A held catcher who is not under the ball (the diving catcher the choice named)
+        // catches as anyone does (`handle_regular_catch`): one die, and a caught ball moves to
+        // his square. Off the pitch he has no tackle zones: the failed catch.
         let mut r = catch_rig(seed, HOME);
         let mut fx = Box::new(Fx::new());
         assert_eq!(start(&mut r.c, &mut step(mode::CATCH_SCATTER).with(CATCHER, AWAY as i16 + 1), &mut fx), Flow::Repeat);
+        assert_eq!(r.c.dice.calls, 0);
         place(&mut r.c.pos, AWAY, Coord::new(6, 5), STANDING);
-        assert_eq!(start(&mut r.c, &mut step(mode::CATCH_SCATTER).with(CATCHER, AWAY as i16 + 1), &mut fx), Flow::Unported);
+        r.c.pos.players[AWAY as usize].stats[stat::AG] = 1;
+        let flow = start(&mut r.c, &mut step(mode::CATCH_SCATTER).with(CATCHER, AWAY as i16 + 1), &mut fx);
+        assert_eq!((flow, r.c.dice.calls), (Flow::Next, 1));
+        assert_eq!((r.c.pos.g.ball, r.c.pos.g.ball_moving), (Coord::new(6, 5), false));
     }
 
     /// `a_diving_catch_on_the_kick_off_is_one_catcher_choice_from_the_switch_on`: a kick-off lands
