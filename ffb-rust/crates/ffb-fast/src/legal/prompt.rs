@@ -283,6 +283,9 @@ pub fn decider(m: &Machine<Action>, pos: &Position) -> bool {
         }
         StepId::BlockDodge | StepId::DumpOff => owner(pos, pos.g.defender).unwrap_or(home),
         StepId::InitPassing if pos.g.turn_mode == crate::enums::TurnMode::DumpOff => owner(pos, pos.g.thrower).unwrap_or(home),
+        // (m37 r10, from the other lane) A dump-off thrower is asked his own Pass question (the
+        // list arm already lists his skills).
+        StepId::Pass if pos.g.thrower_action == Some(crate::enums::PlayerAction::DumpOff) => owner(pos, pos.g.thrower).unwrap_or(home),
         // Wrestle: the attacker is asked first (when he has it), then the defender.
         StepId::Wrestle => {
             use crate::steps::wrestle::USING_ATTACKER;
@@ -869,6 +872,12 @@ mod tests {
         let mut fender = pos;
         fender.players[32].set_skills(fend);
         let (m, c) = at(Entry::new(StepId::Followup), fender);
+        assert!(!decider(&m, &c.pos));
+        // (m37 r10) The defender's dump-off: his own Pass question goes to his coach.
+        let mut dump = pos;
+        dump.g.thrower = 32;
+        dump.g.thrower_action = Some(crate::enums::PlayerAction::DumpOff);
+        let (m, c) = at(Entry::new(StepId::Pass), dump);
         assert!(!decider(&m, &c.pos));
     }
 
