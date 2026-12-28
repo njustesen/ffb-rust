@@ -1354,6 +1354,47 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
 - The version-1 scene files (`m37s_r15_scene*.txt` at `@1`) no longer load (version 2); kept as
   the record of the r15b-r15e runs.
 
+### Round 16 (lane S): searched scenes, the skill echo, no unclassified site
+
+- Searched scenes (`constructed.rs`, `harnessScene=fourth|regen2|raise|even2|guffle|root@2`, one
+  per game): the dice are found by replaying the game (the engine's counted stream; k draws
+  burned before the block, the first k whose activation reaches the goal is played). No die is
+  set by hand, no engine edit. Probe `m37s_r16_search_probe.txt` (36 games, exe of 12-28 17:50,
+  `m37s_r16h_probe`): 0 differences, 0 STOPs, 0 OUTs.
+  - fourth found 6/6: a fourth result waiting 11, current with 4 results 11.
+  - regen2 found 6/6: several failed Regenerations 6, a failed Regeneration's inducement 6
+    (the scene gives the blocked team a Mortuary Assistant: no other source asks in the other
+    team's turn).
+  - raise found 5/6: the RAISE_DEAD position question 5 (the crowd without Stunty: Stunty
+    prevents the raise).
+  - guffle found 6/6 (Guffle fielded at the setup by the tweak; Plague Ridden raises from a
+    BLOCK only, so he blocks).
+  - even2 and root not found: even2 needs two Getting Even players among one step's results
+    (10 not built, 24 not found); root's chain onto the second target's square pushes the
+    second target himself on (the chain goes into the occupied square), and the order of the
+    two pushes follows the dice.
+- Fixed on the way: the multiple step's position answer (ported in r12) was refused by
+  `steps::command`'s keyword/position filter (5 OUTs ApothecaryMultiple); the AM loader read a
+  crowd-push stun as a regenerated result (it now needs a casualty roll; 4 differences in
+  regen2).
+- STOPs (item 4): the star oracle's 68 no-progress STOPs and the 4 engine-without-prompt stops
+  are the random agent's SkillUse placeholder (`UseSkill{Block}` for every skill it has no arm
+  for: Juggernaut, Kaboom, Safe Pass re-ask; Bullseye answered as Block swoops without Swoop).
+  `docs/fast/tools/stop_cost.py`: r15 star lost 28,552 decisions (0.57 %); skill_dir 29,002
+  (4.24 %), forced2 6,678 (1.93 %), scene2 8,695 (1.58 %), chain 1,662 (0.74 %). The harness
+  force `skillecho` (forced.rs) answers with the asked skill: star with it
+  (`m37s_r16e_star_echo`, 6,560 games, `--legal-oracle`): 4,959,042 decisions, 0 differences,
+  0 STOPs, 0 OUTs. (`matchups_with_opts.py` adds the option to a matchup file.)
+- Classification (item 3): every site classified; `unported_sites.py --check`: 742 sites, a
+  387, b 16, c 93, d 246, unclassified 0. New class-a asserts in init_selecting.rs (deselect
+  canAvoidDodging, avoid_dodging, gain_hail_mary) and tentacles.rs (another re-roll source);
+  swoop's TTM_SCATTERS_IN_SINGLE_DIRECTION is a (its assert belongs to swoop.rs's owner).
+- b sites and players.rs (item 2): deselect Gaze goes with the Zoat port; deselect ungrant
+  needs the base kept on a raise-derived table; grant_enhancement needs a second concurrent
+  tracked grant (one grant a table today); select_blitz_target needs
+  ExcuseMeAreYouAZoat → HypnoticGaze in `tracked_enhancement` and TRACKED, and two grants for a
+  player with two tracked skills.
+
 ## 12-27 The certification build (m36)
 
 The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit

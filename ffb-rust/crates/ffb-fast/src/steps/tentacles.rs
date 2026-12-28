@@ -134,7 +134,11 @@ fn hook<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, mut held: bool) -
                         roll_it = false;
                     }
                 }
-                _ => return Flow::Unported,
+                _ => {
+                    // (m37 r16, class a) The step records NONE or TEAM only.
+                    debug_assert!(false, "Tentacles: a recorded re-roll source other than NONE or TEAM");
+                    return Flow::Unported;
+                }
             }
             if !roll_it {
                 held = false;

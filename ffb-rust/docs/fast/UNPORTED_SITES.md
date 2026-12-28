@@ -28,9 +28,9 @@ end and hold it to the same verdict.
 | phase | a | b | c | d | unclassified | total |
 |---|---|---|---|---|---|---|
 | post-die | 307 | 13 | 86 | 8 | 0 | 414 |
-| decision | 49 | 4 | 7 | 214 | 50 | 324 |
+| decision | 76 | 3 | 7 | 238 | 0 | 324 |
 | other | 4 | 0 | 0 | 0 | 0 | 4 |
-| all | 360 | 17 | 93 | 222 | 50 | 742 |
+| all | 387 | 16 | 93 | 246 | 0 | 742 |
 
 | kind | count |
 |---|---|
@@ -338,7 +338,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 
 | file | flow | recv | err | total | post-die | decision | other | a | b | c | d | unclassified |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| src/init_selecting.rs | 61 | 0 | 3 | 64 | 6 | 58 | 0 | 13 | 3 | 2 | 11 | 35 |
+| src/init_selecting.rs | 61 | 0 | 3 | 64 | 6 | 58 | 0 | 32 | 3 | 2 | 27 | 0 |
 | src/steps/multi_block.rs | 37 | 19 | 0 | 56 | 38 | 16 | 2 | 33 | 1 | 9 | 13 | 0 |
 | src/steps/pass_steps.rs | 30 | 9 | 0 | 39 | 31 | 8 | 0 | 27 | 0 | 4 | 8 | 0 |
 | src/steps/mod.rs | 33 | 1 | 0 | 34 | 2 | 32 | 0 | 3 | 0 | 0 | 31 | 0 |
@@ -346,13 +346,13 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/apothecary.rs | 23 | 2 | 0 | 25 | 11 | 14 | 0 | 8 | 1 | 3 | 13 | 0 |
 | src/steps/end_turn.rs | 14 | 0 | 4 | 18 | 8 | 10 | 0 | 8 | 1 | 3 | 6 | 0 |
 | src/steps/prayer.rs | 16 | 2 | 0 | 18 | 13 | 5 | 0 | 8 | 3 | 0 | 7 | 0 |
-| src/steps/pushback.rs | 16 | 2 | 0 | 18 | 5 | 13 | 0 | 6 | 0 | 1 | 1 | 10 |
+| src/steps/pushback.rs | 16 | 2 | 0 | 18 | 5 | 13 | 0 | 11 | 0 | 1 | 6 | 0 |
 | src/steps/catch_scatter_throw_in.rs | 16 | 1 | 0 | 17 | 8 | 9 | 0 | 8 | 0 | 3 | 6 | 0 |
 | src/steps/jump.rs | 17 | 0 | 0 | 17 | 11 | 6 | 0 | 10 | 0 | 1 | 6 | 0 |
 | src/steps/handle_drop_player_context.rs | 12 | 1 | 0 | 13 | 9 | 4 | 0 | 9 | 0 | 0 | 4 | 0 |
-| src/steps/move_dodge.rs | 13 | 0 | 0 | 13 | 5 | 8 | 0 | 6 | 0 | 0 | 6 | 1 |
+| src/steps/move_dodge.rs | 13 | 0 | 0 | 13 | 5 | 8 | 0 | 7 | 0 | 0 | 6 | 0 |
 | src/steps/end_game.rs | 11 | 1 | 0 | 12 | 11 | 1 | 0 | 2 | 0 | 9 | 1 | 0 |
-| src/steps/init_moving.rs | 11 | 1 | 0 | 12 | 2 | 10 | 0 | 6 | 0 | 0 | 3 | 3 |
+| src/steps/init_moving.rs | 11 | 1 | 0 | 12 | 2 | 10 | 0 | 6 | 0 | 0 | 6 | 0 |
 | src/steps/special_effect.rs | 10 | 2 | 0 | 12 | 12 | 0 | 0 | 6 | 3 | 3 | 0 | 0 |
 | src/steps/punt_steps.rs | 8 | 3 | 0 | 11 | 9 | 2 | 0 | 8 | 0 | 0 | 3 | 0 |
 | src/steps/drop_falling_players.rs | 9 | 1 | 0 | 10 | 9 | 1 | 0 | 4 | 1 | 4 | 1 | 0 |
@@ -364,7 +364,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/buy_inducements.rs | 8 | 0 | 0 | 8 | 3 | 5 | 0 | 3 | 0 | 0 | 5 | 0 |
 | src/steps/raiding_party.rs | 8 | 0 | 0 | 8 | 6 | 2 | 0 | 7 | 0 | 0 | 1 | 0 |
 | src/steps/animal_savagery.rs | 7 | 0 | 0 | 7 | 5 | 2 | 0 | 5 | 0 | 1 | 1 | 0 |
-| src/steps/swoop.rs | 7 | 0 | 0 | 7 | 1 | 6 | 0 | 3 | 1 | 0 | 3 | 0 |
+| src/steps/swoop.rs | 7 | 0 | 0 | 7 | 1 | 6 | 0 | 4 | 0 | 0 | 3 | 0 |
 | src/steps/bribes.rs | 6 | 0 | 0 | 6 | 4 | 2 | 0 | 4 | 0 | 0 | 2 | 0 |
 | src/steps/followup.rs | 5 | 1 | 0 | 6 | 5 | 1 | 0 | 4 | 0 | 1 | 1 | 0 |
 | src/steps/getting_even.rs | 6 | 0 | 0 | 6 | 5 | 1 | 0 | 3 | 1 | 1 | 1 | 0 |
@@ -379,7 +379,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/jump_up.rs | 5 | 0 | 0 | 5 | 3 | 2 | 0 | 2 | 0 | 1 | 2 | 0 |
 | src/steps/projectile_vomit.rs | 5 | 0 | 0 | 5 | 4 | 1 | 0 | 1 | 0 | 3 | 1 | 0 |
 | src/steps/shadowing.rs | 5 | 0 | 0 | 5 | 1 | 4 | 0 | 2 | 0 | 0 | 3 | 0 |
-| src/steps/tentacles.rs | 5 | 0 | 0 | 5 | 2 | 3 | 0 | 3 | 0 | 0 | 1 | 1 |
+| src/steps/tentacles.rs | 5 | 0 | 0 | 5 | 2 | 3 | 0 | 4 | 0 | 0 | 1 | 0 |
 | src/steps/trap_door.rs | 4 | 1 | 0 | 5 | 4 | 1 | 0 | 2 | 1 | 1 | 1 | 0 |
 | src/steps/baleful_hex.rs | 4 | 0 | 0 | 4 | 3 | 1 | 0 | 4 | 0 | 0 | 0 | 0 |
 | src/steps/breathe_fire.rs | 4 | 0 | 0 | 4 | 4 | 0 | 0 | 2 | 0 | 2 | 0 | 0 |
@@ -462,29 +462,29 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | class | rule | sites |
 |---|---|---|
 | c | a gate the entry refuses (`entry::class_c`), debug-asserted at the site | 52 |
-| a | impossible by construction, debug-asserted in the refusal's branch | 169 |
+| a | impossible by construction, debug-asserted in the refusal's branch | 170 |
 | a | dispatch: unported step kind (machine checks `ported` first) | 2 |
 | d | dispatch: action kind another step reads | 31 |
-| a | argument out of range / bad slot / bad code | 42 |
+| a | argument out of range / bad slot / bad code | 40 |
 | a | `update_move_squares` never errs (moves.rs: nothing is unported) | 8 |
 | a | a buffer or capacity of the fast state (`is_err` of a capped store) | 2 |
 | c | other edition / not bb2025 / never fielded (said so at the site) | 0 |
 | d | command refused at the decision | 170 |
 | b | a rule of the engine not ported (said so at the site) | 0 |
-| b | a skill's rule not ported (the skill or property the condition names) | 2 |
+| b | a skill's rule not ported (the skill or property the condition names) | 0 |
 | b | a re-roll offer or choice the fast core does not decide (`reroll.rs` `Offer::Unknown` / `Choice::Unknown`) | 0 |
-| (any) | by hand (`docs/fast/tools/unported_classes.tsv`) | 214 |
-| unclassified | (none matched) | 50 |
+| (any) | by hand (`docs/fast/tools/unported_classes.tsv`) | 267 |
+| unclassified | (none matched) | 0 |
 
 ## Sites
 
 | file | function | line | kind | phase | form | class | condition | why |
 |---|---|---|---|---|---|---|---|---|
-| src/init_selecting.rs | use_add_block_die | 201 | flow | decision | own | a | `if skill < 0 \|\| skill as usize >= SkillId::COUNT { return Flow::Unported;` |  |
-| src/init_selecting.rs | use_add_block_die | 211 | flow | decision | own | unclassified | `{ return Flow::Unported;` |  |
-| src/init_selecting.rs | use_add_block_die | 214 | flow | decision | own | unclassified | `if !(p.has_skill(skill) && !pos.used[slot as usize].has(skill) && !pos.acting.used_skills.has(skill)) { return Flow::Unported;` |  |
-| src/init_selecting.rs | use_add_block_die | 216 | flow | decision | helper | unclassified | `let Some(t) = pos.target else { return Flow::Unported };` |  |
-| src/init_selecting.rs | use_add_block_die | 219 | flow | decision | own | a | `if target == NO_SLOT { return Flow::Unported;` |  |
+| src/init_selecting.rs | use_add_block_die | 201 | flow | decision | own | a | `if skill < 0 \|\| skill as usize >= SkillId::COUNT { return Flow::Unported;` | argument out of range: the skill code of the command |
+| src/init_selecting.rs | use_add_block_die | 211 | flow | decision | own | d | `{ return Flow::Unported;` | m37 r16: a UseSkill the legal list does not offer: a skill without canAddBlockDie (Gored By The Bull is the one bb2025 skill with it), not held or used, or no blitz target selected; a Gored By The Bull holder with Shot to Nothing or Incorporeal (whose properties send the command to their arms first): no roster or star has them together |
+| src/init_selecting.rs | use_add_block_die | 214 | flow | decision | own | d | `if !(p.has_skill(skill) && !pos.used[slot as usize].has(skill) && !pos.acting.used_skills.has(skill)) { return Flow::Unported;` | m37 r16: a UseSkill the legal list does not offer: a skill without canAddBlockDie (Gored By The Bull is the one bb2025 skill with it), not held or used, or no blitz target selected; a Gored By The Bull holder with Shot to Nothing or Incorporeal (whose properties send the command to their arms first): no roster or star has them together |
+| src/init_selecting.rs | use_add_block_die | 216 | flow | decision | helper | d | `let Some(t) = pos.target else { return Flow::Unported };` | m37 r16: a UseSkill the legal list does not offer: a skill without canAddBlockDie (Gored By The Bull is the one bb2025 skill with it), not held or used, or no blitz target selected; a Gored By The Bull holder with Shot to Nothing or Incorporeal (whose properties send the command to their arms first): no roster or star has them together |
+| src/init_selecting.rs | use_add_block_die | 219 | flow | decision | own | a | `if target == NO_SLOT { return Flow::Unported;` | a selection whose status is SELECTED names its player |
 | src/init_selecting.rs | start | 287 | flow | post-die | own | c (asserted) | `if rage_player(pos) { debug_assert!(false, "Squig Rage is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
 | src/init_selecting.rs | command | 324 | flow | decision | own | d | `if rage_player(&ctx.pos) { return Flow::Unported;` |  |
 | src/init_selecting.rs | command | 340 | flow | decision | own | d | `{ return Flow::Unported;` |  |
@@ -504,46 +504,46 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/init_selecting.rs | command | 534 | flow | decision | helper | a | `if crate::moves::update_move_squares(&mut ctx.pos, true).is_err() { return Flow::Unported;` |  |
 | src/init_selecting.rs | command | 538 | flow | decision | own | d | `_ => Flow::Unported,` |  |
 | src/init_selecting.rs | deselect | 556 | flow | decision | own | c (asserted) | `if p.has_prop(prop::CAN_CARRY_PARTNER) { debug_assert!(false, "I'll Carry You is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
-| src/init_selecting.rs | deselect | 562 | flow | decision | own | b | `if !avoid_dodge && p.has_prop(prop::CAN_AVOID_DODGING) && reroll::only_skill_with(pos, slot, prop::CAN_AVOID_DODGING) != Some(Some(SkillId::Incorporeal)) { return Flow::Unported;` |  |
-| src/init_selecting.rs | deselect | 571 | flow | decision | own | unclassified | `if matches!(action, Some(PlayerAction::Gaze) \| Some(PlayerAction::GazeMove) \| Some(PlayerAction::GazeSelect)) { return Flow::Unported;` |  |
-| src/init_selecting.rs | deselect | 593 | flow | decision | own | b | `if !pos.players.ungrant() { return Flow::Unported;` | a deselect of a player with a tracked grant in a table a raise led to: the table does not know him without the grant |
-| src/init_selecting.rs | activate_block | 624 | flow | decision | helper | unclassified | `if apply_moving_activation_updates(pos, slot, PlayerAction::Block).is_err() \|\| check_for_staller(pos).is_err() { return Flow::Unported;` |  |
-| src/init_selecting.rs | activate_special_block | 645 | flow | decision | helper | unclassified | `if apply_moving_activation_updates(pos, slot, declared).is_err() \|\| check_for_staller(pos).is_err() { return Flow::Unported;` |  |
-| src/init_selecting.rs | activate | 701 | flow | decision | helper | unclassified | `if check_for_staller(pos).is_err() { return Flow::Unported;` |  |
-| src/init_selecting.rs | activate | 724 | flow | decision | helper | unclassified | `if check_for_staller(pos).is_err() { return Flow::Unported;` |  |
-| src/init_selecting.rs | activate | 735 | flow | decision | helper | unclassified | `if check_for_staller(pos).is_err() { return Flow::Unported;` |  |
-| src/init_selecting.rs | activate | 742 | flow | decision | own | unclassified | `if pos.target.is_some() { return Flow::Unported;` |  |
-| src/init_selecting.rs | activate | 746 | flow | decision | own | unclassified | `Err(Unported(_)) => Flow::Unported,` |  |
-| src/init_selecting.rs | activate | 763 | flow | decision | own | unclassified | `if pos.target.is_some() { return Flow::Unported;` |  |
-| src/init_selecting.rs | activate | 767 | flow | decision | own | unclassified | `Err(Unported(_)) => Flow::Unported,` |  |
-| src/init_selecting.rs | activate | 774 | flow | decision | own | unclassified | `if pos.target.is_some() { return Flow::Unported;` |  |
-| src/init_selecting.rs | activate | 777 | flow | decision | helper | unclassified | `if declare_targetless(pos, e, slot, declared).is_err() { return Flow::Unported;` |  |
-| src/init_selecting.rs | activate | 787 | flow | decision | own | unclassified | `if pos.target.is_some() { return Flow::Unported;` |  |
-| src/init_selecting.rs | activate | 792 | flow | decision | helper | unclassified | `if check_for_staller(pos).is_err() { return Flow::Unported;` |  |
-| src/init_selecting.rs | activate | 802 | flow | decision | own | unclassified | `if pos.target.is_some() { return Flow::Unported;` |  |
-| src/init_selecting.rs | activate | 813 | flow | decision | own | unclassified | `if declared != PlayerAction::Move { return Flow::Unported;` |  |
-| src/init_selecting.rs | activate | 817 | flow | decision | own | unclassified | `Err(Unported(_)) => Flow::Unported,` |  |
-| src/init_selecting.rs | activate_with_target | 845 | flow | decision | own | unclassified | `_ => return Flow::Unported,` |  |
-| src/init_selecting.rs | activate_with_target | 852 | flow | decision | own | unclassified | `Err(Unported(_)) => Flow::Unported,` |  |
-| src/init_selecting.rs | activate_with_target | 857 | flow | decision | own | unclassified | `if fired { return Flow::Unported;` |  |
-| src/init_selecting.rs | activate_with_target | 863 | flow | decision | own | unclassified | `if fired \|\| pos.target.is_some() { return Flow::Unported;` |  |
-| src/init_selecting.rs | activate_with_target | 867 | flow | decision | own | unclassified | `Err(Unported(_)) => Flow::Unported,` |  |
-| src/init_selecting.rs | activate_with_target | 881 | flow | decision | own | unclassified | `) { return Flow::Unported;` |  |
-| src/init_selecting.rs | activate_with_target | 885 | flow | decision | own | unclassified | `Err(Unported(_)) => Flow::Unported,` |  |
-| src/init_selecting.rs | activate_skill_move | 900 | flow | decision | own | unclassified | `_ => return Flow::Unported,` |  |
-| src/init_selecting.rs | activate_skill_move | 909 | flow | decision | own | unclassified | `if pos.target.is_some() { return Flow::Unported;` |  |
-| src/init_selecting.rs | activate_skill_move | 925 | flow | decision | own | unclassified | `{ return Flow::Unported;` |  |
-| src/init_selecting.rs | activate_skill_move | 931 | flow | decision | helper | unclassified | `if declare_targetless(pos, e, slot, PlayerAction::PassMove).is_err() \|\| gain_hail_mary(pos, slot).is_err() { return Flow::Unported;` |  |
-| src/init_selecting.rs | activate_skill_move | 938 | flow | decision | own | unclassified | `if !(0..crate::board::SLOTS as i16).contains(&target) { return Flow::Unported;` |  |
-| src/init_selecting.rs | activate_skill_move | 944 | flow | decision | own | unclassified | `{ return Flow::Unported;` |  |
-| src/init_selecting.rs | grant_enhancement | 961 | err | decision | own | b | `if !players.grant_tracked(slot) \|\| players.grant() != Some(g) { return Err(Unported("a tracked skill enhancement the table does not hold"));` | a tracked skill enhancement the players table does not hold |
-| src/init_selecting.rs | avoid_dodging | 976 | err | decision | own | unclassified | `if reroll::only_skill_with(pos, slot, prop::CAN_AVOID_DODGING) != Some(Some(SkillId::Incorporeal)) { return Err(Unported("a canAvoidDodging skill other than Incorporeal"));` |  |
-| src/init_selecting.rs | gain_hail_mary | 992 | err | decision | own | unclassified | `if reroll::only_skill_with(pos, slot, prop::CAN_GAIN_HAIL_MARY) != Some(Some(SkillId::ShotToNothing)) { return Err(Unported("a canGainHailMary skill other than Shot to Nothing"));` |  |
-| src/init_selecting.rs | execute_step | 1161 | flow | post-die | own | d | `if !at.is_on_pitch() { return Flow::Unported;` | a pass, hand-off or bomb at a receiver without a square: the legal list offers receivers on the pitch only; proof: the oracle (--legal-oracle counts every engine command the lists do not offer, 0 on skill_dir) |
-| src/init_selecting.rs | execute_step | 1173 | flow | post-die | own | a | `if !kicked && e.p[DISPATCH] != dispatch_word(PlayerAction::ThrowTeamMate) { debug_assert!(false, "a throw dispatch outside the list"); return Flow::Unported;` |  |
-| src/init_selecting.rs | execute_step | 1277 | flow | post-die | own | a | `if target == NO_PLAYER { debug_assert!(false, "a keg dispatched without its target"); return Flow::Unported;` |  |
-| src/init_selecting.rs | execute_step | 1289 | flow | post-die | own | a | `if target == NO_PLAYER { debug_assert!(false, "a gaze dispatched without its victim"); return Flow::Unported;` |  |
-| src/init_selecting.rs | execute_step | 1337 | flow | post-die | own | a | `Err(Unported(_)) => { debug_assert!(false, "no_step refused"); return Flow::Unported;` |  |
+| src/init_selecting.rs | deselect | 564 | flow | decision | own | a | `if !avoid_dodge && p.has_prop(prop::CAN_AVOID_DODGING) && reroll::only_skill_with(pos, slot, prop::CAN_AVOID_DODGING) != Some(Some(SkillId::Incorporeal)) { debug_assert!(false, "InitSelecting: a canAvoidDodging skill oth` | m37 r16, debug-asserted: in bb2025 only Incorporeal has canAvoidDodging (skill_id.rs properties), so a player with the property has Incorporeal |
+| src/init_selecting.rs | deselect | 573 | flow | decision | own | b | `if matches!(action, Some(PlayerAction::Gaze) \| Some(PlayerAction::GazeMove) \| Some(PlayerAction::GazeSelect)) { return Flow::Unported;` | m37 r16: a deselect after a gaze target selection (unused_gaze: the gaze skill's use is given back); a gaze target selection is made only by Excuse Me Are You a Zoat's gaze (select_blitz_target's b row: its Hypnotic Gaze grant), so it goes with that port |
+| src/init_selecting.rs | deselect | 595 | flow | decision | own | b | `if !pos.players.ungrant() { return Flow::Unported;` | a deselect of a player with a tracked grant in a table a raise led to: the table does not know him without the grant |
+| src/init_selecting.rs | activate_block | 626 | flow | decision | helper | a | `if apply_moving_activation_updates(pos, slot, PlayerAction::Block).is_err() \|\| check_for_staller(pos).is_err() { return Flow::Unported;` | m37 r16: no refusal of its own: it hands on apply_moving_activation_updates' and check_for_staller's, each classified at its own sites |
+| src/init_selecting.rs | activate_special_block | 647 | flow | decision | helper | a | `if apply_moving_activation_updates(pos, slot, declared).is_err() \|\| check_for_staller(pos).is_err() { return Flow::Unported;` | m37 r16: no refusal of its own: it hands on apply_moving_activation_updates' and check_for_staller's, each classified at its own sites |
+| src/init_selecting.rs | activate | 703 | flow | decision | helper | a | `if check_for_staller(pos).is_err() { return Flow::Unported;` | m37 r16: no refusal of its own: it hands on check_for_staller's, classified at its own sites |
+| src/init_selecting.rs | activate | 726 | flow | decision | helper | a | `if check_for_staller(pos).is_err() { return Flow::Unported;` | m37 r16: no refusal of its own: it hands on check_for_staller's, classified at its own sites |
+| src/init_selecting.rs | activate | 737 | flow | decision | helper | a | `if check_for_staller(pos).is_err() { return Flow::Unported;` | m37 r16: no refusal of its own: it hands on check_for_staller's, classified at its own sites |
+| src/init_selecting.rs | activate | 744 | flow | decision | own | d | `if pos.target.is_some() { return Flow::Unported;` | m37 r16: an activation while a target selection is open (a blitz or Zoat selection waits for its target or the deselect, and the end of an action removes it): the legal list offers no activation then |
+| src/init_selecting.rs | activate | 748 | flow | decision | own | a | `Err(Unported(_)) => Flow::Unported,` | m37 r16: no refusal of its own: it hands on the declaration helper's (declare_blitz, declare_targetless, plain_move), each classified at its own sites |
+| src/init_selecting.rs | activate | 765 | flow | decision | own | d | `if pos.target.is_some() { return Flow::Unported;` | m37 r16: an activation while a target selection is open (a blitz or Zoat selection waits for its target or the deselect, and the end of an action removes it): the legal list offers no activation then |
+| src/init_selecting.rs | activate | 769 | flow | decision | own | a | `Err(Unported(_)) => Flow::Unported,` | m37 r16: no refusal of its own: it hands on the declaration helper's (declare_blitz, declare_targetless, plain_move), each classified at its own sites |
+| src/init_selecting.rs | activate | 776 | flow | decision | own | d | `if pos.target.is_some() { return Flow::Unported;` | m37 r16: an activation while a target selection is open (a blitz or Zoat selection waits for its target or the deselect, and the end of an action removes it): the legal list offers no activation then |
+| src/init_selecting.rs | activate | 779 | flow | decision | helper | a | `if declare_targetless(pos, e, slot, declared).is_err() { return Flow::Unported;` | m37 r16: no refusal of its own: it hands on declare_targetless', classified at its own sites |
+| src/init_selecting.rs | activate | 789 | flow | decision | own | d | `if pos.target.is_some() { return Flow::Unported;` | m37 r16: an activation while a target selection is open (a blitz or Zoat selection waits for its target or the deselect, and the end of an action removes it): the legal list offers no activation then |
+| src/init_selecting.rs | activate | 794 | flow | decision | helper | a | `if check_for_staller(pos).is_err() { return Flow::Unported;` | m37 r16: no refusal of its own: it hands on check_for_staller's, classified at its own sites |
+| src/init_selecting.rs | activate | 804 | flow | decision | own | d | `if pos.target.is_some() { return Flow::Unported;` | m37 r16: an activation while a target selection is open (a blitz or Zoat selection waits for its target or the deselect, and the end of an action removes it): the legal list offers no activation then |
+| src/init_selecting.rs | activate | 815 | flow | decision | own | d | `if declared != PlayerAction::Move { return Flow::Unported;` | m37 r16: a declaration with no arm here: the legal list offers only the declarations ported (each arm above) |
+| src/init_selecting.rs | activate | 819 | flow | decision | own | a | `Err(Unported(_)) => Flow::Unported,` | m37 r16: no refusal of its own: it hands on the declaration helper's (declare_blitz, declare_targetless, plain_move), each classified at its own sites |
+| src/init_selecting.rs | activate_with_target | 847 | flow | decision | own | d | `_ => return Flow::Unported,` | m37 r16: a fired declaration other than PASS or HAND_OVER: the legal list offers the fired form of those two only |
+| src/init_selecting.rs | activate_with_target | 854 | flow | decision | own | a | `Err(Unported(_)) => Flow::Unported,` | m37 r16: no refusal of its own: it hands on declare_foul's, declare_gaze's or declare_targetless', each classified at its own sites |
+| src/init_selecting.rs | activate_with_target | 859 | flow | decision | own | d | `if fired { return Flow::Unported;` | m37 r16: a fired special block or gaze, or a gaze while a target selection is open: the legal list offers neither |
+| src/init_selecting.rs | activate_with_target | 865 | flow | decision | own | d | `if fired \|\| pos.target.is_some() { return Flow::Unported;` | m37 r16: a fired special block or gaze, or a gaze while a target selection is open: the legal list offers neither |
+| src/init_selecting.rs | activate_with_target | 869 | flow | decision | own | a | `Err(Unported(_)) => Flow::Unported,` | m37 r16: no refusal of its own: it hands on declare_foul's, declare_gaze's or declare_targetless', each classified at its own sites |
+| src/init_selecting.rs | activate_with_target | 883 | flow | decision | own | d | `) { return Flow::Unported;` | m37 r16: a declaration with a target this arm has no tail for: the legal list offers the targeted declarations ported only |
+| src/init_selecting.rs | activate_with_target | 887 | flow | decision | own | a | `Err(Unported(_)) => Flow::Unported,` | m37 r16: no refusal of its own: it hands on declare_foul's, declare_gaze's or declare_targetless', each classified at its own sites |
+| src/init_selecting.rs | activate_skill_move | 902 | flow | decision | own | d | `_ => return Flow::Unported,` | m37 r16: a skill-move kind the legal list does not offer |
+| src/init_selecting.rs | activate_skill_move | 911 | flow | decision | own | d | `if pos.target.is_some() { return Flow::Unported;` | m37 r16: an activation while a target selection is open: the legal list offers no activation then |
+| src/init_selecting.rs | activate_skill_move | 927 | flow | decision | own | a | `{ return Flow::Unported;` | m37 r16: no refusal of its own: it hands on avoid_dodging's, check_for_staller's, apply_moving_activation_updates', declare_targetless' and gain_hail_mary's, each classified at its own sites |
+| src/init_selecting.rs | activate_skill_move | 933 | flow | decision | helper | a | `if declare_targetless(pos, e, slot, PlayerAction::PassMove).is_err() \|\| gain_hail_mary(pos, slot).is_err() { return Flow::Unported;` | m37 r16: no refusal of its own: it hands on declare_targetless' and gain_hail_mary's, each classified at its own sites |
+| src/init_selecting.rs | activate_skill_move | 940 | flow | decision | own | d | `if !(0..crate::board::SLOTS as i16).contains(&target) { return Flow::Unported;` | m37 r16: a receiver code out of range: the legal list names players only |
+| src/init_selecting.rs | activate_skill_move | 946 | flow | decision | own | a | `{ return Flow::Unported;` | m37 r16: no refusal of its own: it hands on avoid_dodging's, check_for_staller's, apply_moving_activation_updates', declare_targetless' and gain_hail_mary's, each classified at its own sites |
+| src/init_selecting.rs | grant_enhancement | 963 | err | decision | own | b | `if !players.grant_tracked(slot) \|\| players.grant() != Some(g) { return Err(Unported("a tracked skill enhancement the table does not hold"));` | a tracked skill enhancement the players table does not hold |
+| src/init_selecting.rs | avoid_dodging | 980 | err | decision | own | a | `if reroll::only_skill_with(pos, slot, prop::CAN_AVOID_DODGING) != Some(Some(SkillId::Incorporeal)) { debug_assert!(false, "InitSelecting: a canAvoidDodging skill other than Incorporeal"); return Err(Unported("a canAvoidD` | m37 r16, debug-asserted: in bb2025 only Incorporeal has canAvoidDodging |
+| src/init_selecting.rs | gain_hail_mary | 998 | err | decision | own | a | `if reroll::only_skill_with(pos, slot, prop::CAN_GAIN_HAIL_MARY) != Some(Some(SkillId::ShotToNothing)) { debug_assert!(false, "InitSelecting: a canGainHailMary skill other than Shot to Nothing"); return Err(Unported("a ca` | m37 r16, debug-asserted: in bb2025 only Shot to Nothing has canGainHailMary |
+| src/init_selecting.rs | execute_step | 1167 | flow | post-die | own | d | `if !at.is_on_pitch() { return Flow::Unported;` | a pass, hand-off or bomb at a receiver without a square: the legal list offers receivers on the pitch only; proof: the oracle (--legal-oracle counts every engine command the lists do not offer, 0 on skill_dir) |
+| src/init_selecting.rs | execute_step | 1179 | flow | post-die | own | a | `if !kicked && e.p[DISPATCH] != dispatch_word(PlayerAction::ThrowTeamMate) { debug_assert!(false, "a throw dispatch outside the list"); return Flow::Unported;` |  |
+| src/init_selecting.rs | execute_step | 1283 | flow | post-die | own | a | `if target == NO_PLAYER { debug_assert!(false, "a keg dispatched without its target"); return Flow::Unported;` |  |
+| src/init_selecting.rs | execute_step | 1295 | flow | post-die | own | a | `if target == NO_PLAYER { debug_assert!(false, "a gaze dispatched without its victim"); return Flow::Unported;` |  |
+| src/init_selecting.rs | execute_step | 1343 | flow | post-die | own | a | `Err(Unported(_)) => { debug_assert!(false, "no_step refused"); return Flow::Unported;` |  |
 | src/injury.rs | drop_player | 3441 | err | post-die | helper | a | `let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else { debug_assert!(false, "drop_player: a Ball and Chain player off the slots"); return Err(Unported("ball and chain placed prone"));` | m37 r7, debug assert: handle_ball_and_chain is total on the slots in every mode (THROWN_PLAYER ported: a Fanatic named as the thrown player, StepInitThrowTeamMate takes any id), and the dropped player has a state, so a slot |
 | src/injury.rs | stun_player | 3504 | err | post-die | helper | a | `let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else { debug_assert!(false, "stun_player: a Ball and Chain player off the slots"); return Err(Unported("ball and chain stunned"));` | m37 r7, debug assert: the same |
 | src/injury.rs | update_state_dependent_properties | 3573 | err | post-die | own | c (asserted) | `if !crate::steps::kickoff::update_player_state_dependent_properties(pos) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a knock-out or casualty"));` | m37: the partner of Two for One (reducesLonerRollIfPartnerIsHurt, a bb2020 star skill) when a player goes to a box: refused at entry |
@@ -813,10 +813,10 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/init_moving.rs | command | 172 | flow | decision | own | a | `if a.a < 0 \|\| a.a >= crate::board::SLOTS as i16 { return Flow::Unported;` |  |
 | src/steps/init_moving.rs | command | 197 | flow | decision | own | d | `_ => Flow::Unported,` |  |
 | src/steps/init_moving.rs | throw | 224 | flow | decision | own | a | `if slot == NO_SLOT { return Flow::Unported;` |  |
-| src/steps/init_moving.rs | throw | 228 | flow | decision | own | unclassified | `if !matches!(pos.acting.action, Some(PlayerAction::HandOverMove) \| Some(PlayerAction::HandOver)) { return Flow::Unported;` |  |
+| src/steps/init_moving.rs | throw | 228 | flow | decision | own | d | `if !matches!(pos.acting.action, Some(PlayerAction::HandOverMove) \| Some(PlayerAction::HandOver)) { return Flow::Unported;` | m37 r16: a hand-off command while the acting player's action is not a hand-off: the legal list offers it to a hand-off only |
 | src/steps/init_moving.rs | throw | 231 | flow | decision | own | a | `if a.a < 0 \|\| a.a >= crate::board::SLOTS as i16 { return Flow::Unported;` |  |
-| src/steps/init_moving.rs | throw | 244 | flow | decision | own | unclassified | `if !matches!(pos.acting.action, Some(PlayerAction::PassMove) \| Some(PlayerAction::Pass)) { return Flow::Unported;` |  |
-| src/steps/init_moving.rs | throw | 248 | flow | decision | own | unclassified | `if !target.is_on_pitch() { return Flow::Unported;` |  |
+| src/steps/init_moving.rs | throw | 244 | flow | decision | own | d | `if !matches!(pos.acting.action, Some(PlayerAction::PassMove) \| Some(PlayerAction::Pass)) { return Flow::Unported;` | m37 r16: a pass command while the acting player's action is not a pass: the legal list offers it to a pass only |
+| src/steps/init_moving.rs | throw | 248 | flow | decision | own | d | `if !target.is_on_pitch() { return Flow::Unported;` | m37 r16: a pass at a square off the pitch: the legal list offers squares on the pitch only |
 | src/steps/init_moving.rs | execute_step | 299 | flow | post-die | own | a | `if !coordinate_to.is_on_pitch() { return Flow::Unported;` | the path comes from the legal list: squares on the pitch |
 | src/steps/init_moving.rs | set_param | 370 | recv | post-die | own | a | `ParamKey::BallAndChainRrSetting if p.v != NONE as i32 => return Recv::Unknown,` | the fast core publishes BALL_AND_CHAIN_RR_SETTING none only |
 | src/steps/init_passing.rs | command | 77 | flow | decision | own | d | `if !target.is_on_pitch() { return Flow::Unported;` |  |
@@ -908,16 +908,16 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/mod.rs | command | 851 | flow | decision | own | d | `{ return Flow::Unported;` |  |
 | src/steps/mod.rs | command | 855 | flow | decision | own | d | `if matches!(a.kind, crate::rules::act::BUY_NOTHING \| crate::rules::act::BUY_INDUCEMENTS) && e.step != StepId::BuyInducements { return Flow::Unported;` |  |
 | src/steps/mod.rs | command | 879 | flow | decision | own | d | `{ return Flow::Unported;` |  |
-| src/steps/mod.rs | command | 887 | flow | decision | own | d | `{ return Flow::Unported;` |  |
-| src/steps/mod.rs | command | 891 | flow | decision | own | d | `if a.kind == crate::rules::act::KICKOFF_RESULT_CHOICE && e.step != StepId::KickoffResultRoll { return Flow::Unported;` |  |
-| src/steps/mod.rs | command | 895 | flow | decision | own | d | `if a.kind == crate::rules::act::DWARFEN_WISDOM_CHOICE && e.step != StepId::DwarfenWisdom { return Flow::Unported;` |  |
-| src/steps/mod.rs | command | 899 | flow | decision | own | d | `if a.kind == crate::rules::act::BLOODLUST_ACTION && e.step != StepId::BloodLust { return Flow::Unported;` |  |
-| src/steps/mod.rs | command | 910 | flow | decision | own | d | `{ return Flow::Unported;` |  |
-| src/steps/mod.rs | command | 919 | flow | decision | own | d | `if !crate::reroll::named::valid(n) { return Flow::Unported;` |  |
-| src/steps/mod.rs | command | 932 | flow | decision | own | d | `if e.step == StepId::BlockRoll { return Flow::Unported;` |  |
-| src/steps/mod.rs | command | 939 | flow | decision | own | d | `if records && flow == Flow::Continue { return Flow::Unported;` |  |
-| src/steps/mod.rs | command_bare | 1073 | flow | decision | own | a | `_ => Flow::Unported,` |  |
-| src/steps/mod.rs | set_param | 1103 | recv | post-die | own | a | `step if crate::consumers::opaque_receiver(step) => Recv::Unknown,` | a parameter delivered to an unported kind: the machine halts before such a kind runs, and no ported kind pushes one (UNPORTED_SITES "Step kinds") |
+| src/steps/mod.rs | command | 888 | flow | decision | own | d | `{ return Flow::Unported;` |  |
+| src/steps/mod.rs | command | 892 | flow | decision | own | d | `if a.kind == crate::rules::act::KICKOFF_RESULT_CHOICE && e.step != StepId::KickoffResultRoll { return Flow::Unported;` |  |
+| src/steps/mod.rs | command | 896 | flow | decision | own | d | `if a.kind == crate::rules::act::DWARFEN_WISDOM_CHOICE && e.step != StepId::DwarfenWisdom { return Flow::Unported;` |  |
+| src/steps/mod.rs | command | 900 | flow | decision | own | d | `if a.kind == crate::rules::act::BLOODLUST_ACTION && e.step != StepId::BloodLust { return Flow::Unported;` |  |
+| src/steps/mod.rs | command | 911 | flow | decision | own | d | `{ return Flow::Unported;` |  |
+| src/steps/mod.rs | command | 920 | flow | decision | own | d | `if !crate::reroll::named::valid(n) { return Flow::Unported;` |  |
+| src/steps/mod.rs | command | 933 | flow | decision | own | d | `if e.step == StepId::BlockRoll { return Flow::Unported;` |  |
+| src/steps/mod.rs | command | 940 | flow | decision | own | d | `if records && flow == Flow::Continue { return Flow::Unported;` |  |
+| src/steps/mod.rs | command_bare | 1074 | flow | decision | own | a | `_ => Flow::Unported,` |  |
+| src/steps/mod.rs | set_param | 1104 | recv | post-die | own | a | `step if crate::consumers::opaque_receiver(step) => Recv::Unknown,` | a parameter delivered to an unported kind: the machine halts before such a kind runs, and no ported kind pushes one (UNPORTED_SITES "Step kinds") |
 | src/steps/move_.rs | start | 87 | flow | post-die | own | a | `if several { return Flow::Unported;` | m37 r5, debug assert: two skills with CAN_MAKE_AN_EXTRA_GFI_ONCE on one player (Burst of Speed's editions only, never both on a player; as only_skill_with) |
 | src/steps/move_ball_and_chain.rs | set_param | 141 | recv | post-die | own | a | `ParamKey::BallAndChainRrSetting if p.v != NONE as i32 => { debug_assert!(false, "MoveBallAndChain: a re-roll setting other than none"); return Recv::Unknown;` |  |
 | src/steps/move_dodge.rs | start | 266 | flow | post-die | own | a | `if slot == NO_SLOT { return Flow::Unported;` | DODGING is set only for an acting player (init_moving) |
@@ -929,7 +929,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/move_dodge.rs | command | 324 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
 | src/steps/move_dodge.rs | command | 353 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
 | src/steps/move_dodge.rs | command | 362 | flow | decision | own | d | `let flow = re_roll_answer(ctx, e, fx, offered, decided, use_src, use_src); return if flow == Flow::Continue { Flow::Unported } else { flow };` |  |
-| src/steps/move_dodge.rs | re_roll_answer | 379 | flow | decision | helper | unclassified | `None => return Flow::Unported,` |  |
+| src/steps/move_dodge.rs | re_roll_answer | 379 | flow | decision | helper | a | `None => return Flow::Unported,` | m37 r16: no refusal of its own: it hands on reroll::use_source's None, classified at its sites in reroll.rs |
 | src/steps/move_dodge.rs | dodge | 522 | flow | post-die | own | a | `if re_roll_possible && reroll::choice(pos, action::DODGE, canceled) == Choice::Unknown { #[cfg(not(test))] debug_assert!(false, "MoveDodge: a dodger off the playing team"); return Flow::Unported;` | m37 r6, debug assert (not in unit tests: the fast path's random positions make one): reroll::choice is Unknown only for an acting player off the playing team, which play never makes |
 | src/steps/move_dodge.rs | dodge | 550 | flow | post-die | helper | a | `None => { debug_assert!(false, "stalling_roll_at_end_of_turn undecided"); return Flow::Unported;` | m37 r7, debug assert: stalling_roll_at_end_of_turn is total (its only refusal is a Squig Rage carrier, refused at entry; the kick-off return branch of is_considered_stalling needs a KickoffReturn turn and the helper answers false outside a regular turn) |
 | src/steps/move_dodge.rs | dodge | 560 | flow | post-die | own | a | `Choice::Unknown => { #[cfg(not(test))] debug_assert!(false, "MoveDodge: a dodger off the playing team"); return Flow::Unported;` | m37 r6, debug assert (not in unit tests: the fast path's random positions make one): reroll::choice is Unknown only for an acting player off the playing team, which play never makes |
@@ -1085,19 +1085,19 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/pushback.rs | execute | 1015 | flow | post-die | own | a | `Outcome::Unported => { *e = before; Flow::Unported` | m37 r14: every source of Outcome::Unported in hooks is debug-asserted: a starting square and chain that do not fit the position (the step's own state), no attacker / the attacker on the square (r7), a hook's skill without its property (r13), a chain position past CHAIN_CAP (r14). Ported in r14: the chain past 4 pushes, the third answer and the root held in F_CONT continuation entries (stack::F_CONT, pushback::Held), another player on the starting square pushed (the multiple block); r11: rooted and chomped |
 | src/steps/pushback.rs | execute | 1028 | flow | post-die | own | c (asserted) | `if let Some(s) = old_state { ctx.pos.board.set_state(defender, s); } Flow::Unported` | m37 r8: handle_crowd_push refuses only a defender property no bb2025 player has (injury::unfielded_props, the bb2016 cards: entry::class_c), debug-asserted; the waiting player and the chain squares are debug-asserted (a, r7) |
 | src/steps/pushback.rs | execute | 1053 | flow | post-die | own | a | `if !pop_pushes(&mut ctx.pos, fx, &pushes, k, None) { debug_assert!(false, "Pushback: pop_pushes refused"); return Flow::Unported;` | m37 r7, debug assert: update_move_squares refuses nothing (moves.rs), so neither does pop_pushes |
-| src/steps/pushback.rs | command_held | 1129 | flow | decision | helper | unclassified | `let Some((pushed, _)) = waiting_player(&ctx.pos, e, h) else { return Flow::Unported };` |  |
-| src/steps/pushback.rs | command_held | 1138 | flow | decision | own | unclassified | `_ => return Flow::Unported,` |  |
+| src/steps/pushback.rs | command_held | 1129 | flow | decision | helper | a | `let Some((pushed, _)) = waiting_player(&ctx.pos, e, h) else { return Flow::Unported };` | m37 r16: the step waits for an answer only with a pushed player (the game's defender or the last chosen square's player): a waiting step always has one |
+| src/steps/pushback.rs | command_held | 1138 | flow | decision | own | d | `_ => return Flow::Unported,` | m37 r16: a skill answer with no Stand Firm / Side Step / Grab question open, or a command other than the push: the legal list offers neither |
 | src/steps/pushback.rs | command_held | 1145 | flow | decision | own | a | `} else if !set_answer(e, h, map, pushed, at, yes) { debug_assert!(false, "Pushback: a chain position past CHAIN_CAP"); return Flow::Unported;` |  |
 | src/steps/pushback.rs | command_held | 1150 | flow | decision | own | d | `if a.kind != act::PUSH_TO { return Flow::Unported;` |  |
-| src/steps/pushback.rs | command_held | 1156 | flow | decision | helper | unclassified | `let Some((player, from)) = waiting_player(&ctx.pos, e, h) else { return Flow::Unported };` |  |
-| src/steps/pushback.rs | command_held | 1158 | flow | decision | own | unclassified | `if !to.is_on_pitch() \|\| to == from { return Flow::Unported;` |  |
-| src/steps/pushback.rs | command_held | 1166 | flow | decision | own | unclassified | `if word == 0 { return Flow::Unported;` |  |
-| src/steps/pushback.rs | command_held | 1170 | flow | decision | own | unclassified | `if squares(&ctx.pos, square, dir) != Squares::Chain { return Flow::Unported;` |  |
-| src/steps/pushback.rs | command_held | 1172 | flow | decision | helper | unclassified | `let Some((_, side)) = behind(square, dir).into_iter().find(\|(c, _)\| *c == to) else { return Flow::Unported };` |  |
+| src/steps/pushback.rs | command_held | 1156 | flow | decision | helper | a | `let Some((player, from)) = waiting_player(&ctx.pos, e, h) else { return Flow::Unported };` | m37 r16: the step waits for an answer only with a pushed player (the game's defender or the last chosen square's player): a waiting step always has one |
+| src/steps/pushback.rs | command_held | 1158 | flow | decision | own | d | `if !to.is_on_pitch() \|\| to == from { return Flow::Unported;` | m37 r16: a push to a square off the pitch or to the pushed player's own: the legal list offers the step's push squares only |
+| src/steps/pushback.rs | command_held | 1166 | flow | decision | own | d | `if word == 0 { return Flow::Unported;` | m37 r16: a push onto an occupied square without an open starting square: the legal list offers occupied squares only in a chain (all three taken) |
+| src/steps/pushback.rs | command_held | 1170 | flow | decision | own | d | `if squares(&ctx.pos, square, dir) != Squares::Chain { return Flow::Unported;` | m37 r16: a push onto an occupied square while a free square is offered: the legal list offers the free squares then |
+| src/steps/pushback.rs | command_held | 1172 | flow | decision | helper | d | `let Some((_, side)) = behind(square, dir).into_iter().find(\|(c, _)\| *c == to) else { return Flow::Unported };` | m37 r16: a push to a square not behind the pushed player: the legal list offers the three squares behind only |
 | src/steps/pushback.rs | command_held | 1182 | flow | decision | own | a | `if !chain_append(e, h, side) { debug_assert!(false, "Pushback: a chain past CHAIN_CAP"); *h = before_h; return Flow::Unported;` |  |
-| src/steps/pushback.rs | command_held | 1194 | flow | decision | helper | unclassified | `let Some((pushes, k)) = chain_pushes(&ctx.pos, e, h) else { return Flow::Unported };` |  |
-| src/steps/pushback.rs | command_held | 1196 | flow | decision | helper | unclassified | `let Ok(on_ball) = push_player(pos, player, to) else { return Flow::Unported };` |  |
-| src/steps/pushback.rs | command_held | 1203 | flow | decision | own | unclassified | `if !pop_pushes(pos, fx, &pushes, k, Some((player, on_ball))) { return Flow::Unported;` |  |
+| src/steps/pushback.rs | command_held | 1194 | flow | decision | helper | a | `let Some((pushes, k)) = chain_pushes(&ctx.pos, e, h) else { return Flow::Unported };` | m37 r16: the held chain's pushes read back from the entry and its continuation: what chain_append wrote (capped and debug-asserted there) |
+| src/steps/pushback.rs | command_held | 1196 | flow | decision | helper | a | `let Ok(on_ball) = push_player(pos, player, to) else { return Flow::Unported };` | m37 r16: no refusal of its own: it hands on push_player's, classified at its own sites |
+| src/steps/pushback.rs | command_held | 1203 | flow | decision | own | a | `if !pop_pushes(pos, fx, &pushes, k, Some((player, on_ball))) { return Flow::Unported;` | m37 r16: no refusal of its own: it hands on pop_pushes' (push_player per push), classified at its own sites |
 | src/steps/pushback.rs | set_param | 1218 | recv | post-die | helper | a | `None => return Recv::Unknown,` | OLD_DEFENDER_STATE is published by the fast core only, a held state |
 | src/steps/pushback.rs | set_param | 1222 | recv | post-die | own | a | `if p.v < 0 \|\| p.v > i16::MAX as i32 { return Recv::Unknown;` | STARTING_PUSHBACK_SQUARE is published by the fast core only, a packed square |
 | src/steps/quick_bite.rs | execute | 127 | flow | post-die | own | a | `if n > 2 { return Flow::Unported;` | a capacity of the fast state: the payload holds two biters (three Quick Bite opponents next to one catcher) |
@@ -1172,7 +1172,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/steady_footing.rs | set_param | 347 | recv | post-die | helper | a | `let Some(c) = Sfc::unpack(p.v) else { return Recv::Unknown };` | STEADY_FOOTING_CONTEXT is published by the fast core only, always packed (Sfc::pack) |
 | src/steps/steady_footing.rs | set_param | 358 | recv | post-die | own | a | `_ => return Recv::Unknown,` | OLD_DEFENDER_STATE is published by the fast core only, a held state |
 | src/steps/swoop.rs | take_off | 163 | flow | post-die | helper | a | `if pass.is_none() { debug_assert!(false, "a swoop from a throw scatter without a pass square"); return Flow::Unported;` | m37 r12, debug assert: a throw scatter comes only from DispatchScatterPlayer in the Throw Team-Mate sequence, after InitThrowTeamMate set the pass square; no step between them clears it (the clearing steps run before the target is chosen and send the action back to InitThrowTeamMate) |
-| src/steps/swoop.rs | swoop | 232 | flow | decision | own | b | `if player == NO_SLOT \|\| !pos.players[player as usize].has_prop(prop::TTM_SCATTERS_IN_SINGLE_DIRECTION) { return Flow::Unported;` |  |
+| src/steps/swoop.rs | swoop | 232 | flow | decision | own | a | `if player == NO_SLOT \|\| !pos.players[player as usize].has_prop(prop::TTM_SCATTERS_IN_SINGLE_DIRECTION) { return Flow::Unported;` | m37 r16 (was b, no reason): the hook runs only in the swooping state, which the thrown player's Swoop answer sets after change_acting_player(thrown, SWOOP); Swoop is the one skill with ttmScattersInSingleDirection, so the acting player has it (the engine's hook would set no outcome and wait with no prompt); the debug_assert is owed in swoop.rs (a TTM file, the other lane's) |
 | src/steps/swoop.rs | swoop | 248 | flow | decision | helper | a | `if from.is_none() { return Flow::Unported;` |  |
 | src/steps/swoop.rs | command | 287 | flow | decision | own | d | `if e.p[THROWN] == 0 \|\| e.phase & PH_COORDINATE == 0 { return Flow::Unported;` |  |
 | src/steps/swoop.rs | command | 311 | flow | decision | own | d | `if a.kind != act::USE_SKILL \|\| e.p[FLAGS] & SWOOP_MASK != 0 { return Flow::Unported;` |  |
@@ -1182,9 +1182,9 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/take_root.rs | command | 151 | flow | decision | own | d | `if !reroll::answer(&mut e.p[RR], 0, a.kind) { return Flow::Unported;` |  |
 | src/steps/tentacles.rs | command | 107 | flow | decision | own | d | `if a.kind != act::SHADOW_CHOICE \|\| a.b != 1 \|\| e.p[USING] != 0 \|\| offered \|\| e.phase & DECIDED != 0 { return Flow::Unported;` |  |
 | src/steps/tentacles.rs | hook | 124 | flow | decision | own | a | `if mover == NO_SLOT { return Flow::Unported;` |  |
-| src/steps/tentacles.rs | hook | 137 | flow | decision | own | unclassified | `_ => return Flow::Unported,` |  |
-| src/steps/tentacles.rs | start | 202 | flow | post-die | own | a | `if e.p[USING] != 0 { return Flow::Unported;` | the answer to the tentacles question is taken by command, the step is not started with it |
-| src/steps/tentacles.rs | start | 209 | flow | post-die | own | a | `if slot == NO_SLOT { return Flow::Unported;` | DODGING / JUMPING is set only for an acting player |
+| src/steps/tentacles.rs | hook | 140 | flow | decision | own | a | `_ => { debug_assert!(false, "Tentacles: a recorded re-roll source other than NONE or TEAM"); return Flow::Unported;` |  |
+| src/steps/tentacles.rs | start | 206 | flow | post-die | own | a | `if e.p[USING] != 0 { return Flow::Unported;` | the answer to the tentacles question is taken by command, the step is not started with it |
+| src/steps/tentacles.rs | start | 213 | flow | post-die | own | a | `if slot == NO_SLOT { return Flow::Unported;` | DODGING / JUMPING is set only for an acting player |
 | src/steps/then_i_started_blastin.rs | blastin::execute | 109 | flow | post-die | own | a | `_ => { debug_assert!(false, "an unused canBlastRemotePlayer skill that is not found"); return Flow::Unported;` |  |
 | src/steps/then_i_started_blastin.rs | blastin::hit_player | 226 | flow | post-die | helper | c (asserted) | `let Some(injury) = handle_blastin(ctx, player) else { debug_assert!(false, "Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)"); return Flow::Unported;` |  |
 | src/steps/then_i_started_blastin.rs | blastin::handle | 258 | flow | decision | own | a | `if a.a < 0 \|\| a.a as usize >= SLOTS { return Flow::Unported;` |  |
