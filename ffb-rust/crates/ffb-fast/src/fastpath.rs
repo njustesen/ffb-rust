@@ -3254,11 +3254,13 @@ mod tests {
             if !plain && r.below(60) == 0 {
                 skills.insert(SkillId::PickMeUp);
             }
-            let mut temp = crate::props::PropSet::EMPTY;
-            if !plain && r.below(80) == 0 {
-                temp.0[(prop::HAS_TO_MISS_TURN.0 >> 6) as usize] |= 1 << (prop::HAS_TO_MISS_TURN.0 & 63);
+            // The Baleful Hex as the fast core holds it: the overlay entry (m37 round 9: a table
+            // player with hasToMissTurn is class a, `end_turn::refresh_players_for_turn_start`).
+            let hexed = !plain && r.below(80) == 0;
+            pos.players[slot as usize] = crate::state::PlayerData::new([1 + r.below(9) as i8, 3, 3, 4, 9], skills, crate::props::PropSet::EMPTY);
+            if hexed {
+                let _ = pos.g.overlay.add(slot, crate::state::ov::HEX, 0);
             }
-            pos.players[slot as usize] = crate::state::PlayerData::new([1 + r.below(9) as i8, 3, 3, 4, 9], skills, temp);
             if !plain && r.below(120) == 0 {
                 pos.players[slot as usize].wisdom_granted = true;
             }

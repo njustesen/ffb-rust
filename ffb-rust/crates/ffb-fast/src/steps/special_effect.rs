@@ -160,8 +160,8 @@ pub fn zapped(p: &PlayerData) -> PlayerData {
 /// (CATCH_SCATTER_THROW_IN_MODE SCATTER_BALL); standing, a player of the acting team ends the
 /// turn. The frog keeps a prayer's temporaries ([`Raise::temps`](crate::players::Raise::temps),
 /// `temp::apply`). Unported: a player whose temporaries are not known, a gained Hatred (`ov::HATRED`), a
-/// table that cannot be remade (a grant held, a raised player), or more zapped players at once
-/// than `players::ZAP_HELD`.
+/// table that cannot be remade (a grant held, a raised player). (m37 round 9: a frog zapped
+/// again is held; more zaps than `players::ZAP_HELD` are refused at entry.)
 fn zap_player<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, is_standing: bool, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
     let s = slot as usize;
@@ -169,16 +169,27 @@ fn zap_player<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, is_standing: bool, fx: &mut
     // keeps the temporary modifiers and properties; the overlay applies them to the frog's
     // stats, `Position::ma` / `av` / `has_to_miss_turn`). A gained Hatred is a seriously
     // injured player's, who is out of the game.
+    // (m37 round 9) A frog (a held zap entry) with the code 0 is not plain in the table (the
+    // zap's remade table clears the bit, as the conversion does); his temporaries are his
+    // original's, so he holds none when he is the bare frog (`zapped` of himself).
+    let frog_plain = s < SLOTS
+        && pos.players.raise().temps[s] == 0
+        && pos.players.raise().zap_slot.contains(&slot)
+        && pos.players[s] == zapped(&pos.players[s]);
     if s >= SLOTS
-        || !pos.players.raise().temps_known(slot)
+        || !(pos.players.raise().temps_known(slot) || frog_plain)
         || pos.g.overlay.entries().iter().any(|x| x.slot == slot && x.kind == crate::state::ov::HATRED)
     {
         return Flow::Unported;
     }
     let mut t: crate::players::Table = *pos.players;
     // The player before the zap, put back at the drive end with his temporaries
-    // (`Raise::zap_slot`; more zapped players at once than `ZAP_HELD` are unported).
-    let Some(raise) = pos.players.raise().with_zapped(slot, t[s]) else { return Flow::Unported };
+    // (`Raise::zap_slot`; a frog zapped again takes a second entry). Every entry taken is
+    // refused at entry (m37 round 9: `players::ZAP_HELD` is the game's bound, `entry::zaps_possible`).
+    let Some(raise) = pos.players.raise().with_zapped(slot, t[s]) else {
+        debug_assert!(false, "more zaps than players::ZAP_HELD are refused at entry (entry::class_c)");
+        return Flow::Unported;
+    };
     // The frog keeps the temporaries (`Raise::temps`, the prayers' enhancements).
     let code = if raise.zap_plain >> s & 1 != 0 { 0 } else { raise.temps[s] };
     let Some(frog) = crate::players::temp::apply(&zapped(&t[s]), code) else { return Flow::Unported };
@@ -581,7 +592,7 @@ mod tests {
         assert_eq!(start(&mut c, &mut zap(MATE, false), &mut fx), Flow::Next);
         assert_eq!(fx.published(0), Some(Param { key: ParamKey::CatchScatterThrowInMode, v: catch_mode::SCATTER_BALL as i32 - 1 }));
         assert_eq!(fx.published(1), Some(Param { key: ParamKey::EndTurn, v: 1 }));
-        // The zapped player's bit is cleared: zapping him again is unported. Prone: no END_TURN.
+        // The zapped player's bit is cleared (as the conversion has it). Prone: no END_TURN.
         assert_eq!(c.pos.players.raise().zap_plain >> MATE & 1, 0);
         let mut c = game(1);
         c.pos.g.turn_mode = TurnMode::Regular;
@@ -603,15 +614,63 @@ mod tests {
         plain(&mut c);
         assert!(c.pos.g.overlay.add(MATE, crate::state::ov::HATRED, 1));
         assert_eq!(start(&mut c, &mut zap(MATE, false), &mut Fx::new()), Flow::Unported);
-        // A third zapped player at once (`ZAP_HELD`): unported, nothing changed.
+        // A third zap (`ZAP_HELD`, the game's bound): refused at entry.
         let mut c = game(1);
         plain(&mut c);
         let mut r = *c.pos.players.raise();
         r = r.with_zapped(20, c.pos.players[20]).unwrap().with_zapped(21, c.pos.players[21]).unwrap();
         c.pos.players.set_raise(r);
+        // Two entries and a wizard use left: three zaps possible, refused at entry.
+        assert_eq!(crate::entry::class_c(&c.pos), None);
+        c.pos.turn[0].wizards = 1;
+        assert!(crate::entry::class_c(&c.pos).is_some());
         let before = c.pos.players[MATE as usize];
-        assert_eq!(start(&mut c, &mut zap(MATE, false), &mut Box::new(Fx::new())), Flow::Unported);
-        assert_eq!(c.pos.players[MATE as usize], before);
+        crate::entry::assert_refused_at_entry((Flow::Unported, before), || {
+            let flow = start(&mut c, &mut zap(MATE, false), &mut Box::new(Fx::new()));
+            (flow, c.pos.players[MATE as usize])
+        });
+    }
+
+    /// m37 round 9: a frog zapped again (engine `Game::add_zapped_player` pushes a second list
+    /// entry, the frog as its original) and the drive ends: `unzap_player` once per player takes
+    /// the first entry, so he gets his own player back and stays zapped; the next drive end puts
+    /// the frog back for good (`Game::unzap_all_players` order, `restore_original`).
+    #[test]
+    fn a_frog_zapped_again_keeps_his_second_entry() {
+        let mut c = game(1);
+        c.pos.g.turn_mode = TurnMode::Regular;
+        plain(&mut c);
+        c.pos.board.set_state(MATE, PState(PRONE));
+        let orig = c.pos.players[MATE as usize];
+        assert_eq!(start(&mut c, &mut zap(MATE, false), &mut Box::new(Fx::new())), Flow::Next);
+        let frog = c.pos.players[MATE as usize];
+        assert_eq!(frog, zapped(&orig));
+        // Zapped again (any roll that succeeds on ST 1): a second entry, the frog its original.
+        let mut fx = Box::new(Fx::new());
+        let mut done = false;
+        for seed in 0..20 {
+            let mut d = game(seed);
+            d.pos = c.pos;
+            if start(&mut d, &mut zap(MATE, false), &mut fx) == Flow::Next {
+                c = d;
+                done = true;
+                break;
+            }
+        }
+        assert!(done);
+        let r = *c.pos.players.raise();
+        assert_eq!((r.zap_slot, r.zap_orig), ([MATE, MATE], [orig, frog]));
+        assert_eq!(c.pos.players[MATE as usize], frog);
+        // The first drive end: his own player back, still zapped (the frog's entry kept).
+        crate::steps::end_turn::unzap_players(&mut c.pos);
+        assert_eq!(c.pos.players[MATE as usize], orig);
+        assert!(crate::injury::is_zapped(&c.pos, MATE));
+        assert_eq!(c.pos.players.raise().zap_slot, [MATE, crate::board::NO_SLOT]);
+        // The second: the frog for good, nobody zapped.
+        crate::steps::end_turn::unzap_players(&mut c.pos);
+        assert_eq!(c.pos.players[MATE as usize], frog);
+        assert!(!crate::injury::is_zapped(&c.pos, MATE));
+        assert_eq!(c.pos.players.raise().zap_slot, [crate::board::NO_SLOT; crate::players::ZAP_HELD]);
     }
 
     /// `Game::add_zapped_player` keeps the temporaries (engine test

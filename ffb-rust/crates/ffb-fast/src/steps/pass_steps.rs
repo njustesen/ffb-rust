@@ -809,8 +809,9 @@ pub mod pass {
             return Flow::Unported;
         }
         let bomb = thrower_action == PlayerAction::ThrowBomb;
-        // A dump-off is never offered a re-roll here (see below): a recorded one is not held.
-        if dump_off && reroll::action_of(e.p[RR], 0) != action::NONE {
+        // A dump-off is offered the thrower's Pass skill only (m37 round 9, below): another
+        // recorded re-roll is not held.
+        if dump_off && !matches!(reroll::action_of(e.p[RR], 0), action::NONE | action::PASS) {
             return Flow::Unported;
         }
         // Strong Passing Game answered: the thrower is the acting player (no dump-off).
@@ -826,7 +827,8 @@ pub mod pass {
             false
         } else {
             let had_source = reroll::source_of(e.p[RR], 0) != source::NONE;
-            match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::PASS) {
+            // `use_reroll(.., thrower)`: the thrower's (the acting player but for a dump-off).
+            match reroll::answered_of(pos, &mut ctx.dice, thrower, e.p[RR], 0, action::PASS) {
                 Answered::First => false,
                 Answered::ReRoll => {
                     e.p[ROLL] = 0;
@@ -975,15 +977,22 @@ pub mod pass {
                         return Flow::Continue;
                     }
                 } else if !stands && reroll::action_of(e.p[RR], 0) == action::NONE && pa > 0 && dump_off {
-                    // The thrower is not the acting player and not on the playing team: his Pass
-                    // skill (`pass_skill_offer`, and the re-roll skill `resolve_re_roll_skill`
-                    // finds for him whether used or not) or an unused single-die skill raises a
-                    // question whose answer would be spent on him, which is not held; the team
-                    // re-roll, the mascot and Pro are not his (`re_roll_offer`), and DUMP_OFF
-                    // prohibits the team re-roll anyway.
-                    if p.has_skill(SkillId::Pass)
-                        || reroll::has_unused_skill_with(pos, thrower, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
-                    {
+                    // The thrower is not the acting player and not on the playing team (m37 round
+                    // 9, the engine traced): `pass_skill_offer` asks him about his Pass skill
+                    // (`find_player_reroll_source` of the thrower, REGULAR usage: Pass) once a
+                    // pass, in a DialogSkillUseParameter of his id, which his coach answers (the
+                    // legal list's decider: the thrower's owner); a use re-rolls for him
+                    // (`use_reroll(.., thrower)`, `answered_of` above). The team re-roll, the
+                    // mascot and Pro are not his (`re_roll_offer`), and DUMP_OFF prohibits the
+                    // team re-roll anyway. Unported still: an unused single-die skill of his
+                    // (`ask_for_reroll_if_available_for(thrower)`; a star's, Halfling Luck), whose
+                    // offer and use go by the acting player here.
+                    if !pos.g.pass_skill_used && p.has_skill(SkillId::Pass) {
+                        pos.g.pass_skill_used = true;
+                        fx.publish(ParamKey::PassingDistance, d);
+                        return Flow::Continue;
+                    }
+                    if reroll::has_unused_skill_with(pos, thrower, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
                         return Flow::Unported;
                     }
                 } else if !stands && reroll::action_of(e.p[RR], 0) == action::NONE && pa > 0 {
@@ -3917,12 +3926,13 @@ mod tests {
 
     /// step_pass.rs `a_dump_off_re_roll_never_resolves_the_blockers_pass_skill_at_head`: the
     /// blocked defender's failed dump-off asks nothing (the blocker's Pass is not his, the team
-    /// re-roll is not his and DUMP_OFF prohibits it); his own Pass would raise a question that
-    /// is not held.
+    /// re-roll is not his and DUMP_OFF prohibits it). m37 round 9: his own Pass raises the
+    /// question (`pass_skill_offer` of the thrower), and a use re-rolls for him
+    /// (`use_reroll(.., thrower)`); declined, the roll stands and nothing more is asked.
     #[test]
     fn a_failed_dump_off_is_offered_nothing() {
-        for own_pass in [false, true] {
-            let mut c = fixed(PlayerAction::Block, &[2]);
+        for (own_pass, use_it) in [(false, false), (true, true), (true, false)] {
+            let mut c = fixed(PlayerAction::Block, &[2, 6]);
             c.pos.players[THROWER as usize].set_skills(skills(&[SkillId::Pass]));
             c.pos.board.set_coord(OPP, Coord::new(14, 7));
             c.pos.board.set_state(OPP, PState(STANDING));
@@ -3935,10 +3945,23 @@ mod tests {
             c.pos.g.thrower_action = Some(PlayerAction::DumpOff);
             c.pos.g.turn_mode = TurnMode::DumpOff;
             c.pos.g.pass_coordinate = Coord::new(16, 7);
-            let flow = pass::start(&mut c, &mut pass_step(), &mut Fx::new());
+            let mut e = pass_step();
+            let flow = pass::start(&mut c, &mut e, &mut Fx::new());
             assert_eq!(c.dice.1, 1);
             if own_pass {
-                assert_eq!(flow, Flow::Unported);
+                assert_eq!(flow, Flow::Continue);
+                assert!(c.pos.g.pass_skill_used);
+                let answer = Action::new(act::USE_SKILL, use_it as i16, SkillId::Pass as i16);
+                let flow = pass::command(&mut c, &mut e, &answer, &mut Fx::new());
+                if use_it {
+                    // The second die, a 6: accurate.
+                    assert_eq!(c.dice.1, 2);
+                    assert_eq!(c.pos.g.pass_result, crate::state::pass_result::ACCURATE, "{flow:?}");
+                } else {
+                    assert_eq!(c.dice.1, 1);
+                    assert!(matches!(flow, Flow::Next | Flow::Goto(Label::MISSED_PASS)), "{flow:?}");
+                    assert_ne!(c.pos.g.pass_result, crate::state::pass_result::ACCURATE);
+                }
             } else {
                 assert!(matches!(flow, Flow::Next | Flow::Goto(Label::MISSED_PASS)), "{flow:?}");
                 assert_ne!(c.pos.g.pass_result, crate::state::pass_result::ACCURATE);

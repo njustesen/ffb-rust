@@ -146,7 +146,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     } else {
         false
     };
+    // (a, m37 round 9) A second grant in one activation: the fast core pushes this step only for
+    // the WISDOM_OF_THE_WHITE_DWARF action (`end_selecting`), which is offered while the skill
+    // is unused (the engine's `legal_actions`: not in `used_skills`), and a grant marks it used.
+    // (The engine's CLIENT_USE_TEAM_MATES_WISDOM, which pushes the step again at the blitz
+    // target selection, is a command the fast core does not have.)
     if granting && pos.acting.wisdom_target != NO_SLOT {
+        debug_assert!(false, "a second Wisdom grant in one activation");
         return Flow::Unported;
     }
     let mut players = pos.players;
@@ -274,6 +280,13 @@ mod tests {
             assert_eq!((e.p[PLAYER], e.p[SKILL]), (MATE as i16 + 1, SkillId::MightyBlow as i16 + 1));
             assert!(c.pos.used[ATT as usize].has(SkillId::WisdomOfTheWhiteDwarf));
             assert_eq!(c.pos.acting.wisdom_target, MATE);
+            // m37 round 9 (a): a second grant in the activation is impossible (the WISDOM action
+            // is offered while the skill is unused; the grant marked it used).
+            if state == STANDING {
+                let mut c = game(&[(MATE, Coord::new(6, 5), state, THREE)]);
+                c.pos.acting.wisdom_target = MATE;
+                crate::entry::assert_impossible(Flow::Unported, || run(&mut c, &mut Entry::new(StepId::WisdomOfTheWhiteDwarf), None));
+            }
         }
     }
 

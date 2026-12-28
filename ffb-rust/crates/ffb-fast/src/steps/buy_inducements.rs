@@ -602,7 +602,9 @@ pub fn add_to_set(pos: &mut Position, home: bool, counts: &[i16; ity::N]) -> boo
     // Refused sets: more than one mascot or Weather Mage (the uses the held bits cannot count),
     // a Josef Bugman with the types its replacement adds. (A bought Bribery and Corruption is
     // its REROLL_ARGUE uses, `bribery_left`; the leave's grant replaces it with one use.)
-    if n(ity::TEAM_MASCOT) > 1 || n(ity::WEATHER_MAGE) > 1 {
+    // (m37 round 9) More than one wizard (an inducementWizardsMax above the default 1): the zap
+    // entries hold one zap per team (`players::ZAP_HELD`).
+    if n(ity::TEAM_MASCOT) > 1 || n(ity::WEATHER_MAGE) > 1 || n(ity::WIZARD) > 1 {
         return false;
     }
     if has(ity::JOSEF_BUGMAN) && (counts[ity::BUGMANS_XXXXXX] >= 0 || counts[ity::DWARFEN_WISDOM] >= 0) {
