@@ -1093,6 +1093,163 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
   - multi_block's 4 are all b: the fourth result (×2, payload), the shared result, the raise
     candidates not held. pushback's 1 is the hooks' payload limits (b).
 
+### Lane S, round 14 (continuation entries: the pushback payload limits; route-search reuse)
+
+- **Continuation entries** (`stack::F_CONT`, `machine.rs`): one holding for what a step's payload
+  cannot hold, without growing the Position or the Entry.
+  - A continuation is an Entry of the owner's step kind with flag bit 3 (`F_CONT`). While the
+    owner waits as the current step it sits on top of the stack; for an owner not yet started it
+    sits right below the owner's entry.
+  - Before the owner runs (`apply_command`, `run_with`), the machine pops the consecutive F_CONT
+    entries of the owner's kind into `Fx` (at most `CONT_MAX` = 2). The step reads them with
+    `fx.conts()` and writes them with `fx.set_conts()`.
+  - After the step, the machine puts them back: on top for Continue / Repeat; under the
+    re-inserted step for `push_self`. Otherwise they go with the step. A step that waits on the
+    stack with continuations is debug-asserted and halts Unported.
+  - Publishes never reach an F_CONT entry (the three walks of `publish_walk` skip them).
+  - Hot-path cost: one peek at the stack top per step. `--speed` lineman 1-20: apply_mean 231.2 →
+    237.9 ns. Shared machine, within run-to-run noise.
+- **Why the board cannot stand in for it**: several chains can end on the same last square. The
+  engine's locked pushback squares are in neither the fast Position nor the cached view
+  (`cache.rs` keeps only `pushback_locked`), so the path of the chain must be held.
+- **Pushback, held** (`steps/pushback.rs`, `Held`, `Chain`):
+  - The CHAIN word keeps the first 4 pushes (CHAIN_MAX).
+  - The CONT_CHAIN continuation holds:
+    - word 0: the root square + 1, when the chain does not start on the game defender's square;
+    - word 1: the count of further pushes;
+    - from word 2: 5 directions a word.
+    - The cap is `CHAIN_CAP` 23 (the engine's bound is 21: the players on the pitch).
+  - The CONT_ANSWERS continuation holds the Stand Firm / Side Step answers by chain position
+    (4 bits a position). It is written only when the two-player answer map is full.
+  - **The player on the starting square is pushed, whoever he is**
+    (`state.defender = fieldModel.getPlayer(coord)`). In a multiple block the other target's
+    chain can push someone onto this target's square; he is pushed now, and the root is held.
+  - Every source of `Outcome::Unported` in `hooks` is now debug-asserted (class a), and the
+    tsv row moves from b to a:
+    - a starting square and chain that do not fit the position: the step's own state, which only
+      the step changes while it waits;
+    - no attacker, or the attacker on the square (r7);
+    - a hook's skill without its property (r13);
+    - a chain position past CHAIN_CAP.
+  - Unit tests: `a_chain_longer_than_the_entry_holds` (7 pushes), `a_third_answer_is_held`,
+    `the_player_on_the_starting_square_is_pushed`, and `the_machine_carries_the_continuation`
+    (through `Machine::apply`). The two impossible-state cases of
+    `the_unported_branches_change_nothing` became asserts.
+  - **Bridge** (`runner.rs`):
+    - Engine answer maps of more than two players are carried as bridge-only F_CONT entries
+      (phase `PUSHBACK_RAW`).
+    - `pushback_held` rebuilds the chain (with a locked square: the one chain that fits, or the
+      fast step's when it is among those that fit) and the answers by chain position.
+    - `compare_view` compares the Held structs and leaves the fast top continuations out of the
+      stack comparison.
+    - Limit: a root other than the defender, with a chain under way, cannot be found on entry.
+      The fast step's root is taken when a player stands there.
+  - New forced option `pushchain` (forced.rs bit 524288; the other lane has 131072 and 262144): the first occupied square at a
+    pushback choice, and "no" to Stand Firm / Side Step.
+  - New set `m37s_r14_chain`: chaos dwarf (Stand Firm) against orc, human and nippon (Grab /
+    Side Step); 4 lines, seeds 79401-79560, `harnessForce=pushchain@3`.
+  - **Probe counts** (removed after; diff checked):
+    - m37s_r14_chain, 320 games, 3,649 Pushback decisions: 0 chains past 4, 0 third answers,
+      0 roots held.
+    - m37s_blockgate 240, m37s_r12_multi 320 and m37s_r13_regen 320: 0 of each.
+    - These three paths are reached by the unit tests only. Natural play does not build the
+      five-in-a-line clusters a chain past four needs, and pushchain changes only the choice
+      among squares that are all occupied.
+- **ApothecaryMultiple's fourth result (×2) and the shared result: not done.**
+  - `set_param(e, p)` has no context and no access to the stack. Holding a fourth result would
+    need a machine hook in the publish walk, inserting a continuation below a step not yet
+    started.
+  - Every result reader of the step (about 50 `result(e, i)` / `status_of` sites) would then need
+    to read across the entry and its continuations, and the bridge would need to load more than
+    three results.
+  - The design is the same F_CONT entry, below the owner. Estimate: 2-3 hours with the gates.
+  - The team of the "team cannot be told" case (site :1227) is the acting team at the step's
+    start (`acting == game.home_playing`, engine :351-357). Reading it needs either the context
+    in `set_param` or a bit set by `on_push`, plus a bridge load of that bit.
+  - Neither path was reached in 960 games (r12_multi, r13_regen, blockgate).
+- **Raise candidates 3 → 5** (the other lane's 9b197a445, merged):
+  - Every roster's raise positions now fit, renegades' 5 included.
+  - The two refusals stay b, narrowed (multi_block `!r.held[raising]`, apothecary
+    `Tail::Unheld`). `convert::raise_of` still leaves a raise unheld when:
+    - a candidate has a custom keyword no player of the match carries (the slot map holds the
+      match's custom keywords only);
+    - or the team is full (32 players).
+  - Raise candidates with custom keywords exist (e.g. a Dark Elf lineman):
+    `runner::tests::some_raise_candidates_have_custom_keywords`.
+  - Holding them needs the slot map to take the roster's lineman keywords (convert.rs, the
+    cache keys): the other lane's files.
+  - New set `m37s_r14_raise`: renegades with Guffle Pusmaw against halfling, wood elf and goblin;
+    4 lines, seeds 79601-79760, half with `harnessForce=multiblock@3`.
+    - 320 games (debug): 0 differences, 0 STOPs, 0 OUTs.
+    - Probes on the raise in Apothecary and in ApothecaryMultiple: 0. A raise by Plague Ridden
+      needs Guffle's own block to kill, a few in a thousand games, so the 5-candidate raise is
+      reached by unit tests only.
+  - After the merge (debug `m37s_r14xp.exe`, fast `m37s_r14xf.exe`):
+    - m37s_r12_multi 320: 0 differences, 0 STOPs, 0 OUTs.
+    - m37s_blockgate 240: 0 differences, 1 Juggernaut STOP (as before).
+    - m37s_r14_chain 320 `--legal-oracle`: 222,637 checks all equal (as before the merge).
+    - Engine self-play f1 720: clean.
+    - `--verify-fastpath` 1-20: 0 mismatches, position 3,496 bytes.
+    - Tests: ffb-fast 1,608 pass, bridge 113 pass.
+    - Blocking table: 16 post-die sites, all b.
+- **Reach of the round 12-13 unit-only paths** (probes in the bridge at every compared
+  ApothecaryMultiple decision; removed):
+  - m37s_r12_multi 320: the one-fail inducement question 3 times.
+  - m37s_r13_regen 320: the one-fail inducement question once.
+  - 0 in both sets: the several-fails question, the team re-roll offer, several Getting Even
+    results, the RAISE_DEAD position question, three results held.
+  - These need two Regeneration targets both casualties in one multiple block, or a raise with a
+    dead player of the step's team. Still unit-only.
+- **Speed: route-search reuse** (`legal/routes.rs`, `Inputs`):
+  - *Proof.* `run_inputs` reads the position only through `Inputs::of`: the mover's square,
+    movement, current move, extra rushes, Ignore Tackle Zones; the dodge table (the tackle-zone
+    sets, harder-dodge set, base minimum, count-zones flag); the occupied squares; the rush
+    probability; the loose ball, or the pick-up square and probability. Every table array it
+    reads back is stamped with this search's epoch. So the observable table (`n`, the cells, the
+    first cell per square, `layers`, `overflow`, `masked`, `start`) is a function of (inputs,
+    first-step mask, jumps).
+  - A search with the last search's inputs and mask, and no jumps either time, keeps the last
+    table and does not run.
+  - Why not reuse across a mover's squares: after a step the best routes from the new square are
+    not in the old table (the old table holds the best route from the old square only, and the
+    occupancy changes: the old square is freed, the new one taken). Only an equal-input repeat
+    is sound.
+  - Test `a_repeated_search_is_the_fresh_table`: 40,000 searches over random positions,
+    changed in one input at a time (or not at all), with jump searches between. Every table is
+    equal to a fresh search's, cell for cell and bit for bit (28,273 reused, 9,594 searched).
+  - Measured (one thread, shared machine):
+    - `--selfplay --kinds` lineman seeds 21-60: InitMoving legal_hot 11,317 → 8,491 ns; declared
+      InitSelecting 34,615 → 26,349 ns; TOTAL 4,097 → 3,946 ns.
+    - The kinds rows time repeated lists of one position, which the reuse favours.
+    - The whole loop (`--selfplay` 1-300 ×3): 9,034 → 8,979 ns a decision. Within noise.
+    - The real hit is a declared player's list followed by the StepInitMoving list on the same
+      board.
+- **InitThrowTeamMate, the trials' common prefix**: the run up to the throw is already shared
+  (one `throw_snapshot` per distance band; each square only runs from StepThrowTeamMate on).
+  - The throw roll is the same for every square of a band (same dice, same modifiers), but the
+    scatter and landing read the square. A second snapshot after the roll would share only the
+    roll step.
+  - Every trial past the roll rolls dice, so it is Accepted unless a later step refuses. That is
+    early stop's rule. The gain is left to early stop.
+- Gates (debug `m37s_r14dp.exe` with the probes, fast `m37s_r14f.exe`):
+  - m37s_r14_chain 320 (fast, `--legal-oracle`): 0 differences; 222,637 checks all equal, 0
+    missing, 0 extra (Pushback 3,649 of 3,649). 7 Saboteur STOPs; 10 OUTs, all MoveDodge
+    `reRollSource: "Pro"` (the loader's known refusal).
+  - m37s_r12_multi 320 and m37s_r13_regen 320 (debug): 0 differences, 0 STOPs, 0 OUTs.
+  - m37s_blockgate 240 (debug): 0 differences, 0 OUTs, 1 Juggernaut STOP (as before).
+  - m37s_r5 160 (debug): clean.
+  - skill_dir `--legal-oracle` from cache2: 655,160 checks all equal, 0 missing, 0 extra; 0
+    differences, 0 OUTs (the 38 known agent-loop STOPs).
+  - Fast self-play f1: 719 over, plus the 1 JD-002 Referee empty list (as before).
+  - forced2 380 `--legal-oracle` (live, fast build): 0 differences, 0 OUTs, 15 STOPs (13
+    Saboteur, 2 Juggernaut; as before); 337,861 checks all equal, 0 missing, 0 extra.
+  - Engine self-play f1 720 and k1 200: 0 differences, 0 STOPs.
+  - `--verify-fastpath` 1-20: 0 mismatches, position 3,496 bytes (unchanged).
+  - Debug self-play k1_scope 200: 200 over, no assertion.
+  - ffb-fast tests: lib 1,604 pass (6 ignored), the integration tests (unported_sites
+    included) pass; ffb-fast-bridge 111 pass + 7 ignored.
+- Blocking table: 31 post-die sites (pushback's payload site is gone).
+
 ## 12-27 The certification build (m36)
 
 The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit

@@ -76,6 +76,9 @@
 //!   Animal Savagery team-mate, is activated to hand off (HAND_OVER_MOVE) and hands the ball to
 //!   him; with `lashout` that player's own hand-off or pass then rolls Animal Savagery with the
 //!   action open.
+//! - `pushchain` (m37 r14): at a pushback choice the first occupied square offered is taken (a
+//!   chain push), and Stand Firm / Side Step are answered "no", so chains grow and the answer
+//!   maps fill. A new name: the lines without it are unchanged, so [`VERSION`] stays.
 //!
 //! This file is not part of the cache keys: the games it changes are named by their option,
 //! whose [`VERSION`] moves when a rewrite changes.
@@ -115,6 +118,9 @@ pub mod force {
     pub const MERC_VLL: u32 = 1048576;
     pub const IT_PICK: u32 = 2097152;
     pub const LASH_BALL: u32 = 4194304;
+    // (merge of the two lanes' r13/r14 forces: both took 524288; the bits are internal, the
+    // option names the forces.)
+    pub const PUSH_CHAIN: u32 = 8388608;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -160,6 +166,7 @@ pub fn forces(spec: &GameSpec) -> u32 {
                 "mercvll" => force::MERC_VLL,
                 "itpick" => force::IT_PICK,
                 "lashball" => force::LASH_BALL,
+                "pushchain" => force::PUSH_CHAIN,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
             };
         }
@@ -277,6 +284,28 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
             if let Some(t) = &d.knockout_reserve_inducement {
                 return EngineAction::UseInducement { inducement_type: Some(t.clone()), card_id: None, player_ids: vec![player_id.clone()] };
             }
+        }
+    }
+    // (m37 r14) The chain push: at the push dialog an occupied square, when one is offered
+    // (the chain goes on), and at the pushed player's Stand Firm or Side Step question "no",
+    // so chains grow long and their players' answers pile up.
+    if f & force::PUSH_CHAIN != 0 {
+        match gs.current_prompt() {
+            Some(AgentPrompt::Pushback { squares, .. }) => {
+                if let Some(c) = squares.iter().find(|c| gs.game.field_model.player_at(**c).is_some()) {
+                    return EngineAction::PushTo { coord: *c };
+                }
+            }
+            Some(AgentPrompt::SkillUse { skill_id, .. }) => {
+                use ffb_model::enums::SkillId;
+                let s = *skill_id;
+                if [SkillId::StandFirm, SkillId::SideStep, SkillId::Sidestep].iter().any(|k| *k as u16 == s) {
+                    if let EngineAction::UseSkill { skill_id, .. } = a {
+                        return EngineAction::UseSkill { skill_id, use_skill: false };
+                    }
+                }
+            }
+            _ => {}
         }
     }
     // (m37 r13) A failed Regeneration's inducement dialog (the agents decline the multiple

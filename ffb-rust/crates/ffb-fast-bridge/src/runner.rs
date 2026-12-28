@@ -1125,6 +1125,10 @@ pub fn load_payload(s: &OracleStep, map: &SlotMap) -> Result<Entry, String> {
         let word = if f.kind == FieldKind::PlayerAnswer {
             match v {
                 Value::Null => 0,
+                // (m37 r14) A Pushback map of more than two players: its word is filled in when
+                // the stack of pushes is known (`pushback_held`), from the whole map
+                // (`pushback_raw`).
+                Value::Object(m) if m.len() > 2 && e.step == StepId::Pushback => 0,
                 _ => {
                     let m = v.as_object().filter(|m| m.len() <= 2).ok_or_else(bad)?;
                     let mut entries = [(0u8, false); 2];
@@ -2576,6 +2580,113 @@ fn getting_even_of(os: &OracleStack, map: &SlotMap) -> Result<Vec<(ffb_fast::boa
     Ok(out)
 }
 
+/// `Entry::phase` of a bridge-only entry on top of a loaded stack: a whole Pushback answer map
+/// of more than two players (word 0: the map's payload index, word 1: the number of players in
+/// this entry, then two players a word: slot + 1 in bits 0-6, the answer in bit 7). Never in a
+/// machine: `pushback_held` takes them off.
+const PUSHBACK_RAW: u8 = 0x40;
+
+/// The raw entries of one map ([`PUSHBACK_RAW`]).
+fn pushback_raw(map_at: usize, entries: &[(ffb_fast::board::Slot, bool)]) -> Vec<Entry> {
+    let mut out = Vec::new();
+    for chunk in entries.chunks(8) {
+        let mut e = Entry::new(StepId::Pushback);
+        e.flags = ffb_fast::stack::F_CONT;
+        e.phase = PUSHBACK_RAW;
+        e.p[0] = map_at as i16;
+        e.p[1] = chunk.len() as i16;
+        for (i, (s, yes)) in chunk.iter().enumerate() {
+            e.p[2 + i / 2] |= ((*s as i16 + 1) | (*yes as i16) << 7) << (8 * (i % 2));
+        }
+        out.push(e);
+    }
+    out
+}
+
+/// (m37 r14) The loaded waiting Pushback step made whole: the raw maps ([`PUSHBACK_RAW`]) taken
+/// off the stack top, the stack of pushes found from the position when a pushback square is
+/// locked (`PH_LOCKED`: the one chain that fits, or `prefer` when it is among those that fit),
+/// and every answer filed as the step files it (`pushback::load_answers`). The step's
+/// continuation entries are returned.
+fn take_pushback_raw(stack: &mut Stack) -> Vec<Entry> {
+    let mut out = Vec::new();
+    while let Some(t) = stack.peek().filter(|t| t.flags & ffb_fast::stack::F_CONT != 0 && t.phase == PUSHBACK_RAW).copied() {
+        stack.pop();
+        out.push(t);
+    }
+    out
+}
+
+fn pushback_held(
+    pos: &ffb_fast::state::Position,
+    current: &mut Entry,
+    raws: &[Entry],
+    prefer: Option<ffb_fast::steps::pushback::Chain>,
+) -> Result<ffb_fast::steps::pushback::Held, String> {
+    use ffb_fast::steps::pushback::{load_answers, load_chain, loaded_chains_full, Chain, Held, PH_LOCKED, SIDE_STEP, STAND_FIRM};
+    let mut raw: [Vec<(ffb_fast::board::Slot, bool)>; 2] = [Vec::new(), Vec::new()];
+    for t in raws {
+        let which = (t.p[0] as usize == SIDE_STEP) as usize;
+        for i in 0..t.p[1] as usize {
+            let b = (t.p[2 + i / 2] as u16 >> (8 * (i % 2))) & 0xff;
+            raw[which].push(((b & 0x7f) as ffb_fast::board::Slot - 1, b & 0x80 != 0));
+        }
+    }
+    let mut h = Held::NONE;
+    if current.step != StepId::Pushback {
+        return Ok(h);
+    }
+    // The whole maps: from the raw entries, or from the words.
+    let whole = |at: usize, r: &Vec<(ffb_fast::board::Slot, bool)>| -> Vec<(ffb_fast::board::Slot, bool)> {
+        if !r.is_empty() {
+            return r.clone();
+        }
+        let w = current.p[at] as u16;
+        [w & 0xff, w >> 8].into_iter().filter(|b| *b != 0).map(|b| ((b & 0x7f) as ffb_fast::board::Slot - 1, b & 0x80 != 0)).collect()
+    };
+    let firm = whole(STAND_FIRM, &raw[0]);
+    let side = whole(SIDE_STEP, &raw[1]);
+    let mut chain = Chain::EMPTY;
+    if current.phase & PH_LOCKED != 0 {
+        let yes: Vec<ffb_fast::board::Slot> = side.iter().filter(|(_, y)| *y).map(|(s, _)| *s).collect();
+        let mut found = [Chain::EMPTY; 4];
+        let n = loaded_chains_full(pos, current, &yes, &mut found);
+        chain = match prefer {
+            Some(p) if found[..n.min(4)].contains(&p) => p,
+            _ if n == 1 => found[0],
+            _ => return Err("Pushback: the stack of pushes is not in the stack JSON (no single chain fits the position)".into()),
+        };
+        current.phase &= !PH_LOCKED;
+    }
+    if !load_chain(current, &mut h, &chain) {
+        return Err("Pushback: a chain past CHAIN_CAP".into());
+    }
+    if raw[0].is_empty() && raw[1].is_empty() {
+        return Ok(h);
+    }
+    // The chain positions: the defender's square, then each square the pushes chose.
+    let d = pos.g.defender;
+    let mut at = if d == ffb_fast::board::NO_SLOT { ffb_fast::geom::Coord::NONE } else { pos.board.coord(d) };
+    let mut players = vec![pos.board.player_at(at)];
+    for i in 0..chain.n as usize {
+        at = at.step(ffb_fast::steps::pushback::DIRS[chain.dirs[i] as usize], 1);
+        players.push(pos.board.player_at(at));
+    }
+    for (map_at, entries) in [(STAND_FIRM, &firm), (SIDE_STEP, &side)] {
+        if entries.len() <= 2 {
+            continue;
+        }
+        let mut positions = Vec::new();
+        for (s, _) in entries.iter() {
+            positions.push(players.iter().position(|p| p == s).ok_or_else(|| format!("Pushback: an answer of a player outside the chain ({s})"))?);
+        }
+        if !load_answers(current, &mut h, map_at, entries, &positions) {
+            return Err("Pushback: an answer map the step cannot hold".into());
+        }
+    }
+    Ok(h)
+}
+
 fn loaded(os: &OracleStack, map: &SlotMap, pushback_locked: bool) -> Result<(Stack, Option<Entry>), String> {
     let mut stack = Stack::new();
     for s in os.steps.iter().rev() {
@@ -2613,6 +2724,24 @@ fn loaded(os: &OracleStack, map: &SlotMap, pushback_locked: bool) -> Result<(Sta
             }
             if pushback_locked {
                 c.phase |= PH_LOCKED;
+            }
+            // (m37 r14) The maps of more than two players, whole, on top of the stack
+            // (`pushback_raw`), for `pushback_held`.
+            if let Some(s) = os.current.as_ref() {
+                use ffb_fast::steps::pushback::{SIDE_STEP, STAND_FIRM};
+                for (key, map_at) in [("usingStandFirm", STAND_FIRM), ("usingSideStep", SIDE_STEP)] {
+                    let Some(m) = s.json.get(key).and_then(Value::as_object).filter(|m| m.len() > 2) else { continue };
+                    let mut entries = Vec::new();
+                    for (id, answer) in m {
+                        let bad = || format!("Pushback.{key}: {m:?}");
+                        entries.push((map.slot(id).ok_or_else(bad)?, answer.as_bool().ok_or_else(bad)?));
+                    }
+                    for raw in pushback_raw(map_at, &entries) {
+                        if !stack.push(raw) {
+                            return Err("stack overflow".into());
+                        }
+                    }
+                }
             }
         }
         if c.step == StepId::GoForIt && !os.self_on_stack {
@@ -3015,6 +3144,7 @@ fn lash_out_reset_action(pos: &ffb_fast::state::Position, entries: &[ffb_fast::s
 pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, String> {
     let sv = view.stack.as_ref().as_ref().map_err(Clone::clone)?;
     let (mut stack, current) = sv.loaded.clone()?;
+    let pushback_raws = take_pushback_raw(&mut stack);
     let mut current = current.ok_or("no waiting step")?;
     if !rules::ported(current.step) {
         return Err(format!("{:?}", current.step));
@@ -3113,17 +3243,17 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
     // The alternate results the StepSteadyFooting contexts carry (`Scalars::modified`).
     pos.g.modified = sv.modified.clone()?;
     // `StepPushback::pushback_stack` (no JSON key) while a pushback square is locked: the one
-    // stack of pushes the position admits (`pushback::loaded_chains`), else the step is not
-    // entered.
-    {
-        use ffb_fast::steps::pushback::{loaded_chains, CHAIN, PH_LOCKED};
-        if current.step == StepId::Pushback && current.phase & PH_LOCKED != 0 {
-            let mut found = [0; 4];
-            if loaded_chains(&pos, &current, &mut found) != 1 {
-                return Err("Pushback: the stack of pushes is not in the stack JSON (no single chain fits the position)".into());
+    // stack of pushes the position admits (`pushback::loaded_chains_full`), else the step is
+    // not entered. (m37 r14) What the entry does not hold (a chain past CHAIN_MAX, the answers
+    // of maps of more than two players) goes into its continuation entries, on top of the
+    // stack (`stack::F_CONT`).
+    if current.step == StepId::Pushback {
+        let held = pushback_held(&pos, &mut current, &pushback_raws, None)?;
+        let (es, n) = held.entries();
+        for c in &es[..n] {
+            if !stack.push(*c) {
+                return Err("stack overflow".into());
             }
-            current.p[CHAIN] = found[0];
-            current.phase &= !PH_LOCKED;
         }
     }
     // The RAISE_DEAD position prompt (`handle_rip_raise` with several raise positions): the
@@ -3222,22 +3352,38 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
     // stack is one the position admits (`pushback::loaded_chains`); the fast step's must be
     // among them (it is the only one when one fits). Without a locked square it is empty, and
     // the fast step's must be too (the loaded word is 0).
-    let mut engine_current = {
-        use ffb_fast::steps::pushback::{loaded_chains, CHAIN, PH_LOCKED};
-        let (_, current) = sv.loaded.as_ref().map_err(Clone::clone)?;
-        current.as_ref().map(|a| {
+    // (m37 r14) The step's continuation entries (`stack::F_CONT`, on top of the fast stack) are
+    // compared as the engine's step loads into them (`pushback_held`), and left out of the
+    // stack comparison.
+    let (stack, current) = sv.loaded.as_ref().map_err(Clone::clone)?;
+    let mut stack = stack.clone();
+    let pushback_raws = take_pushback_raw(&mut stack);
+    let fast_conts = f.m.conts_on_top();
+    let mut engine_current = match current.as_ref() {
+        None => None,
+        Some(a) => {
+            use ffb_fast::steps::pushback::{chain_of, Held, C_ROOT};
             let mut a = *a;
-            if a.step == StepId::Pushback && a.phase & PH_LOCKED != 0 {
-                if let Some(b) = f.m.current().filter(|b| b.step == StepId::Pushback) {
-                    let mut found = [0; 4];
-                    let n = loaded_chains(&want, &a, &mut found).min(found.len());
-                    if b.p[CHAIN] != 0 && found[..n].contains(&b.p[CHAIN]) {
-                        a.p[CHAIN] = b.p[CHAIN];
+            if a.step == StepId::Pushback {
+                let fast = f.m.current().filter(|b| b.step == StepId::Pushback);
+                let fh = Held::of_stack(&f.m.stack);
+                let prefer = fast.map(|b| chain_of(b, &fh));
+                let mut held = pushback_held(&want, &mut a, &pushback_raws, prefer)?;
+                // The root of a multiple block's chain whose first pushed player is not the
+                // game's defender is not in the engine's JSON: the fast step's is taken when a
+                // player stands there.
+                if let Some(root) = fh.chain.map(|c| c.p[C_ROOT]).filter(|r| *r != 0) {
+                    if want.board.player_at(ffb_fast::geom::Coord::from_index((root - 1) as usize)) != ffb_fast::board::NO_SLOT {
+                        let c = held.chain.get_or_insert(fh.chain.unwrap_or(Entry::new(StepId::Pushback)));
+                        c.p[C_ROOT] = root;
                     }
                 }
+                if fast.is_some() && held != fh {
+                    return Err(format!("Pushback continuation: engine {held:?} fast {fh:?}"));
+                }
             }
-            a
-        })
+            Some(a)
+        }
     };
     // What only the engine's open dialog shows, as `enter_view` loads it.
     if let Some(a) = engine_current.as_mut() {
@@ -3249,7 +3395,6 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
     if !want.is_empty() && want != f.ctx.path {
         return Err(format!("move stack: engine {:?} fast {:?}", want.as_slice(), f.ctx.path.as_slice()));
     }
-    let (stack, _) = sv.loaded.as_ref().map_err(Clone::clone)?;
     // Every payload word is compared: what the engine steps hold outside their JSON is loaded
     // from the recording (`load_unsaved`, m34), so no field is skipped.
     let seen = |e: &Entry| {
@@ -3304,10 +3449,11 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
     if sv.self_on_stack != fast_self_on_stack {
         return Err(format!("self on stack: engine {} fast {fast_self_on_stack}", sv.self_on_stack));
     }
-    if stack.len() != f.m.stack.len() {
-        return Err(format!("stack depth: engine {} fast {}", stack.len(), f.m.stack.len()));
+    let fast_stack = &f.m.stack.entries()[..f.m.stack.len() - fast_conts];
+    if stack.len() != fast_stack.len() {
+        return Err(format!("stack depth: engine {} fast {}", stack.len(), fast_stack.len()));
     }
-    for (i, (a, b)) in stack.entries().iter().zip(f.m.stack.entries()).enumerate() {
+    for (i, (a, b)) in stack.entries().iter().zip(fast_stack).enumerate() {
         if !same(a, b) {
             return Err(format!("stack entry {i}: engine {a:?} fast {b:?}"));
         }
@@ -3912,6 +4058,33 @@ mod dialog_load_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// (m37 r14) What is left of an unheld raise after RAISE_CANDIDATES 5
+    /// (`convert::tests::every_roster_raise_is_held`): `convert::raise_of` also leaves a raise
+    /// unheld when a candidate has a custom keyword no player of the match carries (the slot map
+    /// holds only the match's custom keywords), or with a full team (32 players). Raise
+    /// candidates with custom keywords exist (e.g. a Dark Elf lineman), so the steps' unheld-raise
+    /// refusals stay b: a raise of a team none of whose players carries its lineman's keyword.
+    #[test]
+    fn some_raise_candidates_have_custom_keywords() {
+        use ffb_mechanics::injury_mechanic::InjuryMechanic as _;
+        use ffb_model::enums::{Keyword, Rules};
+        use ffb_model::model::server_revision::ServerRevision;
+        let mechanic = ffb_mechanics::bb2025::injury_mechanic::InjuryMechanic::new();
+        let (mut candidates, mut custom) = (0, 0);
+        for rj in ffb_model::data::loader::bb2025_rosters() {
+            let roster = ffb_model::data::loader::roster_json_to_roster(&rj, Rules::Bb2025);
+            let mut team = ffb_model::model::team::Team::default();
+            team.roster = Some(Box::new(roster).into());
+            for pos in mechanic.raise_positions(&team, Rules::Bb2025) {
+                let p = ffb_model::model::player::Player::from_position("raise candidate", "raise candidate", 0, &pos);
+                custom += p.keywords.iter().any(|k| matches!(Keyword::for_name_at(k, ServerRevision::newest()), Keyword::CUSTOM(_))) as u32;
+                candidates += 1;
+            }
+        }
+        println!("RAISE candidates={candidates} with a custom keyword={custom}");
+        assert!(candidates > 20 && custom > 0, "{candidates} {custom}");
+    }
 
     /// m37 round 11: the ResetToMove's action is worked out from the activation's GotoLabel
     /// (`useAlternateLabel`), the victim (the game's defender) and the end step's `endTurn`

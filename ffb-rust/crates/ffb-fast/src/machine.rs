@@ -12,7 +12,10 @@
 
 use crate::counters;
 use crate::enums::{Label, ParamKey, StepId};
-use crate::stack::{Entry, KeyMasks, Stack, F_RE_PUSHED};
+use crate::stack::{Entry, KeyMasks, Stack, F_CONT, F_RE_PUSHED};
+
+/// The most continuation entries a step has (`stack::F_CONT`).
+pub const CONT_MAX: usize = 2;
 
 /// `DriverStepEntry.self_on_stack`: the waiting step is also the stack top (Java
 /// `pushCurrentStepOnStack()` with nothing pushed over it).
@@ -74,8 +77,10 @@ pub struct Fx {
     overflow: bool,
     n_entries: u16,
     n_ops: u16,
+    n_cont: u8,
     entries: [Entry; FX_ENTRIES],
     ops: [Op; FX_OPS],
+    cont: [Entry; CONT_MAX],
 }
 
 impl Fx {
@@ -87,8 +92,10 @@ impl Fx {
             overflow: false,
             n_entries: 0,
             n_ops: 0,
+            n_cont: 0,
             entries: [Entry::new(StepId::NoOp); FX_ENTRIES],
             ops: [Op::Push { at: 0, len: 0, ordered: false, masks: None }; FX_OPS],
+            cont: [Entry::new(StepId::NoOp); CONT_MAX],
         }
     }
 
@@ -99,6 +106,30 @@ impl Fx {
         self.overflow = false;
         self.n_entries = 0;
         self.n_ops = 0;
+        self.n_cont = 0;
+    }
+
+    /// (m37 r14) The continuation entries of the running step (`stack::F_CONT`), as the
+    /// machine took them off the stack, the one that was on top first. The step may change
+    /// them ([`Fx::set_conts`]); the machine puts back what is here when the step stays
+    /// current (a wait or a repeat) or goes back on the stack under what it pushed, and drops
+    /// it otherwise.
+    #[inline]
+    pub fn conts(&self) -> &[Entry] {
+        &self.cont[..self.n_cont as usize]
+    }
+
+    /// Replaces the continuation entries (at most [`CONT_MAX`]; each gets `F_CONT`).
+    pub fn set_conts(&mut self, c: &[Entry]) {
+        let n = c.len().min(CONT_MAX);
+        if c.len() > CONT_MAX {
+            self.overflow = true;
+        }
+        for (d, s) in self.cont[..n].iter_mut().zip(c) {
+            *d = *s;
+            d.flags |= F_CONT;
+        }
+        self.n_cont = n as u8;
     }
 
     /// Forgets everything asked so far (what the machine does before every step): for a caller
@@ -422,9 +453,42 @@ impl<A: Copy> Machine<A> {
         h
     }
 
+    /// (m37 r14) Takes the continuation entries of `e` (`stack::F_CONT`, of its kind, on top
+    /// of the stack) into `fx`.
+    #[inline]
+    fn take_conts(&mut self, e: &Entry, fx: &mut Fx) {
+        while let Some(t) = self.stack.peek() {
+            if t.flags & F_CONT == 0 || t.step != e.step || fx.n_cont as usize == CONT_MAX {
+                break;
+            }
+            if let Some(t) = self.stack.pop() {
+                fx.cont[fx.n_cont as usize] = t;
+                fx.n_cont += 1;
+            }
+        }
+    }
+
+    /// Puts the continuation entries `fx` holds on the stack at `at`, so that the one first in
+    /// `fx` ends highest.
+    fn put_conts(&mut self, at: usize, fx: &Fx) -> Result<(), Halt> {
+        for c in fx.conts() {
+            if !self.stack.insert(at, *c) {
+                return Err(Halt::Overflow);
+            }
+        }
+        Ok(())
+    }
+
+    /// The number of continuation entries on top of the stack (for the bridge, which leaves
+    /// them out of its comparisons).
+    pub fn conts_on_top(&self) -> usize {
+        self.stack.entries().iter().rev().take_while(|t| t.flags & F_CONT != 0).count()
+    }
+
     fn apply_command<R: Steps<Action = A>, const TAIL: bool>(&mut self, ctx: &mut R::Ctx, a: A, fx: &mut Fx) -> Halt {
         let Some(mut e) = self.current.take() else { return Halt::Empty };
         fx.reset();
+        self.take_conts(&e, fx);
         counters::add(counters::STEPS, 1);
         let t0 = counters::now();
         let flow = R::command(ctx, &mut e, &a, fx);
@@ -481,6 +545,7 @@ impl<A: Copy> Machine<A> {
                 return Halt::Unported(step);
             }
             fx.reset();
+            self.take_conts(&e, fx);
             counters::add(counters::STEPS, 1);
             // A forwarded command is rare: the common step moves no command at all.
             let done = if self.forwarded.is_some() {
@@ -554,11 +619,25 @@ impl<A: Copy> Machine<A> {
             // `apply_push_self`: under the plain pushes of this outcome; the flow is dropped.
             e.flags |= F_RE_PUSHED;
             let at = self.stack.len().saturating_sub(pushed_len);
-            if !self.stack.insert(at, e) {
+            // Its continuation entries go under it.
+            self.put_conts(at, fx)?;
+            if !self.stack.insert(at + fx.conts().len(), e) {
                 return Err(Halt::Overflow);
             }
             self.waiting = false;
             return Ok(());
+        }
+        if fx.n_cont > 0 {
+            if waits_on_stack {
+                // The waiting step is also the stack top: no continuation can sit on top.
+                debug_assert!(false, "{:?}: continuation entries with the step on the stack", e.step);
+                self.current = Some(e);
+                return Err(Halt::Unported(e.step));
+            }
+            if matches!(flow, Flow::Continue | Flow::Repeat) {
+                let n = self.stack.len();
+                self.put_conts(n, fx)?;
+            }
         }
         self.waiting = flow == Flow::Continue;
         match flow {
@@ -679,7 +758,7 @@ impl<A: Copy> Machine<A> {
         let mut called = R::takes(e.step, p.key) as u64;
         if consumed {
             // The top entry and no further.
-            if let Some(top) = self.stack.entries_mut().last_mut() {
+            if let Some(top) = self.stack.entries_mut().last_mut().filter(|t| t.flags & F_CONT == 0) {
                 called += R::takes(top.step, p.key) as u64;
                 if let Recv::Unknown = Self::deliver::<R>(ctx, top, p) {
                     return Err(Halt::Unported(top.step));
@@ -694,7 +773,7 @@ impl<A: Copy> Machine<A> {
         // consumes. A build with debug assertions holds every other entry to that first.
         #[cfg(debug_assertions)]
         for entry in self.stack.entries_mut().iter_mut() {
-            if !R::takes(entry.step, p.key) {
+            if !R::takes(entry.step, p.key) && entry.flags & F_CONT == 0 {
                 let _ = Self::deliver::<R>(ctx, entry, p);
             }
         }
@@ -704,6 +783,10 @@ impl<A: Copy> Machine<A> {
             |step| R::takes(step, p.key),
             |entry| {
                 called += 1;
+                // A continuation entry receives nothing (`stack::F_CONT`).
+                if entry.flags & F_CONT != 0 {
+                    return false;
+                }
                 match R::set_param(ctx, entry, p) {
                     Recv::Pass => false,
                     Recv::Consumed => true,

@@ -23,6 +23,13 @@ pub const PAYLOAD: usize = 6;
 pub const F_RE_PUSHED: u8 = 1 << 0;
 /// The entry received a parameter its step kind cannot store yet (the kind is not ported).
 pub const F_STALE: u8 = 1 << 1;
+/// (m37 r14) A continuation entry: payload words of the step entry directly above it (or of
+/// the current step, when it is the stack top) that the entry does not hold. Its `step` is its
+/// owner's kind; it receives no parameter and never runs: the machine takes the continuation
+/// entries off the stack into [`crate::machine::Fx`] before its owner runs and puts back what
+/// the owner leaves there while the owner stays current (`machine::Fx::conts`). No engine step
+/// has one: the bridge leaves them out of every comparison.
+pub const F_CONT: u8 = 1 << 3;
 /// Free for the step kind, as `Entry::phase` is (a ninth bit for it). The machine never reads
 /// or writes it (bit 2 is `machine::F_SELF_ON_STACK`). Used by `steps::end_moving`.
 pub const F_STEP: u8 = 1 << 7;

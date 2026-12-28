@@ -24,13 +24,14 @@
 //! Unported:
 //! - (m37 r12: `start` without a starting square waits as the engine does, and a missing old
 //!   defender state counts as having tackle zones, as in the engine);
-//! - a player on the starting square who is not the game's defender (two players on one
-//!   square);
-//! - a push into the crowd with an injury that is not held (`injury::handle_crowd_push`);
-//! - a chain of more than [`CHAIN_MAX`] pushes; a push onto an occupied square that was not
-//!   offered; an answer map with a third player;
-//! - an attacker who has Grab or Eye Gouge without
-//!   the skill's properties (or the properties without the skill).
+//! - (m37 r14: a player on the starting square who is not the game's defender is the one
+//!   pushed, as in the engine; a chain longer than [`CHAIN_MAX`] and answer maps of more than
+//!   two players are held in the step's continuation entries, [`Held`]);
+//! - a push into the crowd with an injury that is not held (`injury::handle_crowd_push`, a
+//!   bb2016 card property, class c);
+//! - a push onto an occupied square that was not offered (class d);
+//! - an attacker who has Grab or Eye Gouge without the skill's properties (or the properties
+//!   without the skill; class a).
 //!
 //! Eye Gouge (priority 3) sets the eye-gouged bit of the game's defender whenever the hooks
 //! reach it for him. Grab (priority 5; [`grab_applies`]) cancels the defender's Side Step and
@@ -92,6 +93,257 @@ pub const CHAIN: usize = 5;
 /// The most pushes [`CHAIN`] holds.
 pub const CHAIN_MAX: usize = 4;
 
+/// (m37 r14) The most pushes a chain holds: [`CHAIN`] the first [`CHAIN_MAX`], the step's chain
+/// continuation ([`CONT_CHAIN`]) the rest. A chain moves each player once (a square chosen
+/// among three occupied ones, nobody moving before the chain ends) and never the attacker:
+/// at most the 21 other players on the pitch.
+pub const CHAIN_CAP: usize = 23;
+
+/// (m37 r14) `Entry::phase` of the step's continuation entry (`stack::F_CONT`) that holds what
+/// [`CHAIN`] does not: the root square (word [`C_ROOT`]: `Coord::index` + 1 of the square of
+/// the chain's first pushed player when that is not the game's defender's square, as in a
+/// multiple block whose other target's chain pushed someone onto it; 0 = the defender's), the
+/// number of pushes past [`CHAIN_MAX`] ([`C_MORE`]) and their directions, five a word from
+/// [`C_DIRS`] (three bits each, the first lowest).
+pub const CONT_CHAIN: u8 = 1;
+/// (m37 r14) `Entry::phase` of the continuation entry that holds the answers the two answer
+/// words have no room for: by chain position (0 the root player, `i` the player the `i`-th
+/// push reached), four bits a position, four positions a word (the lowest first): bits 0-1
+/// `usingStandFirm`, bits 2-3 `usingSideStep` (0 none, 1 false, 2 true). Each answer is the
+/// one of the player at its position, so the map is whole: [`answer`].
+pub const CONT_ANSWERS: u8 = 2;
+pub const C_ROOT: usize = 0;
+pub const C_MORE: usize = 1;
+pub const C_DIRS: usize = 2;
+
+/// (m37 r14) The step's continuation entries ([`CONT_CHAIN`], [`CONT_ANSWERS`]), taken from the
+/// machine (`Fx::conts`) when the step runs and given back ([`Held::put`]) when it ends.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Held {
+    pub chain: Option<Entry>,
+    pub answers: Option<Entry>,
+}
+
+impl Held {
+    pub const NONE: Held = Held { chain: None, answers: None };
+
+    /// The Pushback continuation entries among `conts`.
+    pub fn of(conts: &[Entry]) -> Held {
+        let mut h = Held::NONE;
+        for c in conts {
+            if c.step != crate::enums::StepId::Pushback {
+                continue;
+            }
+            match c.phase {
+                CONT_CHAIN => h.chain = Some(*c),
+                CONT_ANSWERS => h.answers = Some(*c),
+                _ => {}
+            }
+        }
+        h
+    }
+
+    /// The continuation entries on top of a stack whose current step is a Pushback (`legal`).
+    pub fn of_stack(stack: &crate::stack::Stack) -> Held {
+        let es = stack.entries();
+        let n = es.iter().rev().take_while(|t| t.flags & crate::stack::F_CONT != 0).count();
+        Held::of(&es[es.len() - n..])
+    }
+
+    /// The entries, in the order the machine keeps them.
+    pub fn entries(&self) -> ([Entry; 2], usize) {
+        let mut out = [Entry::new(crate::enums::StepId::Pushback); 2];
+        let mut n = 0;
+        for c in [self.chain, self.answers].into_iter().flatten() {
+            out[n] = c;
+            n += 1;
+        }
+        (out, n)
+    }
+
+    /// Gives the entries to the machine.
+    pub fn put(&self, fx: &mut Fx) {
+        let (es, n) = self.entries();
+        fx.set_conts(&es[..n]);
+    }
+
+    fn cont(phase: u8) -> Entry {
+        let mut e = Entry::new(crate::enums::StepId::Pushback);
+        e.flags = crate::stack::F_CONT;
+        e.phase = phase;
+        e
+    }
+}
+
+/// (m37 r14) A whole stack of pushes: the directions, first first (for the bridge, which finds
+/// it from the position, [`chains_full`], and loads it, [`load_chain`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Chain {
+    pub n: u8,
+    pub dirs: [u8; CHAIN_CAP],
+}
+
+impl Chain {
+    pub const EMPTY: Chain = Chain { n: 0, dirs: [0; CHAIN_CAP] };
+
+    fn with(mut self, dir: Dir) -> Chain {
+        self.dirs[self.n as usize] = dir as u8;
+        self.n += 1;
+        self
+    }
+}
+
+/// The number of pushes on the stack.
+pub fn chain_count(e: &Entry, h: &Held) -> usize {
+    chain_len(e.p[CHAIN]) + h.chain.map_or(0, |c| c.p[C_MORE] as usize)
+}
+
+/// The direction of push `i` (below [`chain_count`]).
+pub fn chain_dir_at(e: &Entry, h: &Held, i: usize) -> Dir {
+    if i < CHAIN_MAX {
+        return chain_dir(e.p[CHAIN], i);
+    }
+    let j = i - CHAIN_MAX;
+    let w = h.chain.map_or(0, |c| c.p[C_DIRS + j / 5]);
+    DIRS[((w >> (3 * (j % 5))) & 7) as usize]
+}
+
+/// The stack of pushes as a [`Chain`].
+pub fn chain_of(e: &Entry, h: &Held) -> Chain {
+    let mut c = Chain::EMPTY;
+    for i in 0..chain_count(e, h).min(CHAIN_CAP) {
+        c = c.with(chain_dir_at(e, h, i));
+    }
+    c
+}
+
+/// One more push in `dir`; `false` when the stack holds [`CHAIN_CAP`].
+fn chain_append(e: &mut Entry, h: &mut Held, dir: Dir) -> bool {
+    let k = chain_count(e, h);
+    if k < CHAIN_MAX {
+        if let Some(w) = chain_with(e.p[CHAIN], dir) {
+            e.p[CHAIN] = w;
+            return true;
+        }
+        return false;
+    }
+    if k >= CHAIN_CAP {
+        return false;
+    }
+    let c = h.chain.get_or_insert(Held::cont(CONT_CHAIN));
+    let j = k - CHAIN_MAX;
+    c.p[C_DIRS + j / 5] |= (dir as i16) << (3 * (j % 5));
+    c.p[C_MORE] += 1;
+    true
+}
+
+/// The stack of pushes emptied (the root goes with it: the step ends).
+fn chain_clear(e: &mut Entry, h: &mut Held) {
+    e.p[CHAIN] = 0;
+    h.chain = None;
+}
+
+/// Writes a whole stack of pushes into the entry and its continuation (for the bridge).
+pub fn load_chain(e: &mut Entry, h: &mut Held, c: &Chain) -> bool {
+    let root = h.chain.map_or(0, |x| x.p[C_ROOT]);
+    e.p[CHAIN] = 0;
+    h.chain = None;
+    for i in 0..c.n as usize {
+        if !chain_append(e, h, DIRS[c.dirs[i] as usize & 7]) {
+            return false;
+        }
+    }
+    if root != 0 {
+        h.chain.get_or_insert(Held::cont(CONT_CHAIN)).p[C_ROOT] = root;
+    }
+    true
+}
+
+/// The square of the chain's first pushed player: the game's defender's, or the one
+/// [`CONT_CHAIN`] holds.
+fn root_square(pos: &Position, h: &Held) -> Coord {
+    match h.chain.map_or(0, |c| c.p[C_ROOT]) {
+        0 => {
+            let d = pos.g.defender;
+            if d == NO_SLOT {
+                Coord::NONE
+            } else {
+                pos.board.coord(d)
+            }
+        }
+        w => Coord::from_index((w - 1) as usize),
+    }
+}
+
+/// Keeps `square` (the starting square of an empty stack, about to change) as the root when it
+/// is not the game's defender's square.
+fn hold_root(pos: &Position, h: &mut Held, square: Coord) {
+    let d = pos.g.defender;
+    if d != NO_SLOT && pos.board.coord(d) == square {
+        return;
+    }
+    h.chain.get_or_insert(Held::cont(CONT_CHAIN)).p[C_ROOT] = square.index() as i16 + 1;
+}
+
+/// The answer the map `map` ([`STAND_FIRM`] or [`SIDE_STEP`]) holds for `player`, who stands at
+/// chain position `at`: from the map's word, else from [`CONT_ANSWERS`].
+pub fn answer(e: &Entry, h: &Held, map: usize, player: Slot, at: usize) -> Option<bool> {
+    answer_of(e.p[map], player).or_else(|| {
+        let c = h.answers?;
+        if at > CHAIN_CAP {
+            return None;
+        }
+        let shift = 4 * (at % 4) + if map == SIDE_STEP { 2 } else { 0 };
+        match (c.p[at / 4] as u16 >> shift) & 3 {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        }
+    })
+}
+
+/// `player`'s answer (at chain position `at`) put in the map `map`: into its word while it has
+/// room, else into [`CONT_ANSWERS`].
+pub fn set_answer(e: &mut Entry, h: &mut Held, map: usize, player: Slot, at: usize, yes: bool) -> bool {
+    if let Some(w) = answer_set(e.p[map], player, yes) {
+        e.p[map] = w;
+        return true;
+    }
+    if at > CHAIN_CAP {
+        return false;
+    }
+    let c = h.answers.get_or_insert(Held::cont(CONT_ANSWERS));
+    let shift = 4 * (at % 4) + if map == SIDE_STEP { 2 } else { 0 };
+    let w = (c.p[at / 4] as u16 & !(3 << shift)) | ((1 + yes as u16) << shift);
+    c.p[at / 4] = w as i16;
+    true
+}
+
+/// (m37 r14) The answers of a map loaded whole (the bridge: the engine's `HashMap`): the two
+/// players at the lowest chain positions into the word, the others into [`CONT_ANSWERS`], as the
+/// step files them (in the order the chain reaches the players). `positions[i]`: the chain
+/// position of `entries[i].0`. `false` when two players share a position.
+pub fn load_answers(e: &mut Entry, h: &mut Held, map: usize, entries: &[(Slot, bool)], positions: &[usize]) -> bool {
+    e.p[map] = 0;
+    let mut order = [0usize; CHAIN_CAP + 1];
+    let n = entries.len().min(CHAIN_CAP + 1);
+    for (i, o) in order.iter_mut().enumerate().take(n) {
+        *o = i;
+    }
+    order[..n].sort_by_key(|i| positions[*i]);
+    for w in order[..n].windows(2) {
+        if positions[w[0]] == positions[w[1]] {
+            return false;
+        }
+    }
+    for &i in &order[..n] {
+        if !set_answer(e, h, map, entries[i].0, positions[i], entries[i].1) {
+            return false;
+        }
+    }
+    entries.len() == n
+}
+
 /// `Entry::phase`: the step waits for a square without a starting square (after a side step
 /// or a Grab), with the stack of pushes [`CHAIN`] holds: this machine came to the wait itself,
 /// or the bridge loaded the waiting step and knows the stack.
@@ -120,21 +372,24 @@ pub const fn chain_with(w: i16, dir: Dir) -> Option<i16> {
     Some((w & !7) | (dir as i16) << (3 + 3 * k) | (k as i16 + 1))
 }
 
-/// The squares the pushes of a [`CHAIN`] word chose, from the game's defender's square, and
-/// their number; `None` when the defender is off the pitch or a square is.
-fn chain_squares(pos: &Position, w: i16) -> Option<([Coord; CHAIN_MAX], usize)> {
-    let k = chain_len(w);
-    let d = pos.g.defender;
-    if k > CHAIN_MAX || d == NO_SLOT {
+/// The squares the pushes of the stack chose, from the root square ([`root_square`]), and their
+/// number; `None` when a square is off the pitch (the root of a non-empty stack too) or the
+/// stack holds more than [`CHAIN_CAP`].
+fn chain_squares(pos: &Position, e: &Entry, h: &Held) -> Option<([Coord; CHAIN_CAP], usize)> {
+    let k = chain_count(e, h);
+    let mut out = [Coord::NONE; CHAIN_CAP];
+    if k == 0 {
+        return Some((out, 0));
+    }
+    if k > CHAIN_CAP || chain_len(e.p[CHAIN]) > CHAIN_MAX {
         return None;
     }
-    let mut c = pos.board.coord(d);
+    let mut c = root_square(pos, h);
     if !c.is_on_pitch() {
         return None;
     }
-    let mut out = [Coord::NONE; CHAIN_MAX];
     for (i, slot) in out.iter_mut().enumerate().take(k) {
-        c = c.step(chain_dir(w, i), 1);
+        c = c.step(chain_dir_at(e, h, i), 1);
         if !c.is_on_pitch() {
             return None;
         }
@@ -144,20 +399,23 @@ fn chain_squares(pos: &Position, w: i16) -> Option<([Coord; CHAIN_MAX], usize)> 
 }
 
 /// The pushes of the stack, first first: the player each moves and the square it chose (the
-/// first moves the game's defender, each later one the player on the square before). `None`
-/// when a square of the chain holds nobody.
-fn chain_pushes(pos: &Position, w: i16) -> Option<([(Slot, Coord); CHAIN_MAX], usize)> {
-    let (squares, k) = chain_squares(pos, w)?;
-    let mut out = [(NO_SLOT, Coord::NONE); CHAIN_MAX];
-    let mut player = pos.g.defender;
+/// first moves the player on the root square, each later one the player on the square before).
+/// `None` when a square of the chain holds nobody.
+fn chain_pushes(pos: &Position, e: &Entry, h: &Held) -> Option<([(Slot, Coord); CHAIN_CAP], usize)> {
+    let (squares, k) = chain_squares(pos, e, h)?;
+    let mut out = [(NO_SLOT, Coord::NONE); CHAIN_CAP];
+    if k == 0 {
+        return Some((out, 0));
+    }
+    let mut player = pos.board.player_at(root_square(pos, h));
     for i in 0..k {
-        out[i] = (player, squares[i]);
-        player = pos.board.player_at(squares[i]);
         if player == NO_SLOT {
             return None;
         }
+        out[i] = (player, squares[i]);
+        player = pos.board.player_at(squares[i]);
     }
-    Some((out, k))
+    (player != NO_SLOT).then_some((out, k))
 }
 
 /// The [`CHAIN`] words of the stacks of pushes that end on `last` (with its direction, when
@@ -167,6 +425,24 @@ fn chain_pushes(pos: &Position, w: i16) -> Option<([(Slot, Coord); CHAIN_MAX], u
 /// four are written to `out`; the number found is returned. For the bridge, which enters a
 /// waiting step inside a chain: the engine's JSON holds the last square, not the stack.
 pub fn chains(pos: &Position, last: Coord, last_dir: Option<Dir>, out: &mut [i16; 4]) -> usize {
+    let mut full = [Chain::EMPTY; 4];
+    let found = chains_full(pos, last, last_dir, &mut full);
+    let mut n = 0;
+    for c in &full[..found.min(4)] {
+        if (c.n as usize) <= CHAIN_MAX {
+            let mut w = 0;
+            for d in &c.dirs[..c.n as usize] {
+                w = chain_with(w, DIRS[*d as usize]).unwrap_or(w);
+            }
+            out[n] = w;
+            n += 1;
+        }
+    }
+    n
+}
+
+/// (m37 r14) [`chains`] of any length (up to [`CHAIN_CAP`]), as [`Chain`]s.
+pub fn chains_full(pos: &Position, last: Coord, last_dir: Option<Dir>, out: &mut [Chain; 4]) -> usize {
     let d = pos.g.defender;
     if d == NO_SLOT || !pos.board.coord(d).is_on_pitch() || !last.is_on_pitch() {
         return 0;
@@ -178,7 +454,7 @@ pub fn chains(pos: &Position, last: Coord, last_dir: Option<Dir>, out: &mut [i16
         // Some direction the first push may have come from offers `d0` as a chain square.
         let offered = [DIRS[(i + 7) % 8], d0, DIRS[(i + 1) % 8]].iter().any(|init| squares(pos, from, *init) == Squares::Chain);
         if offered {
-            walk(pos, from.step(d0, 1), d0, (d0 as i16) << 3 | 1, last, last_dir, out, &mut found);
+            walk(pos, from.step(d0, 1), d0, Chain::EMPTY.with(d0), last, last_dir, out, &mut found);
         }
     }
     found
@@ -189,51 +465,73 @@ pub fn chains(pos: &Position, last: Coord, last_dir: Option<Dir>, out: &mut [i16
 /// the chain-pushed player who side-stepped (the one player other than the game's defender
 /// whose Side Step answer is "yes"). 0 for anything else.
 pub fn loaded_chains(pos: &Position, e: &Entry, out: &mut [i16; 4]) -> usize {
+    let w = e.p[SIDE_STEP] as u16;
+    let mut yes = [NO_SLOT; 2];
+    let mut n = 0;
+    for b in [w & 0xff, w >> 8] {
+        if b != 0 && b & 0x80 != 0 {
+            yes[n] = ((b & 0x7f) - 1) as Slot;
+            n += 1;
+        }
+    }
+    let mut full = [Chain::EMPTY; 4];
+    let found = loaded_chains_full(pos, e, &yes[..n], &mut full);
+    let mut k = 0;
+    for c in &full[..found.min(4)] {
+        if (c.n as usize) <= CHAIN_MAX {
+            let mut w = 0;
+            for d in &c.dirs[..c.n as usize] {
+                w = chain_with(w, DIRS[*d as usize]).unwrap_or(w);
+            }
+            out[k] = w;
+            k += 1;
+        }
+    }
+    k
+}
+
+/// (m37 r14) [`loaded_chains`] of any length; `side_yes`: the players whose Side Step answer
+/// is "yes" (the whole map, which the bridge reads from the engine's).
+pub fn loaded_chains_full(pos: &Position, e: &Entry, side_yes: &[Slot], out: &mut [Chain; 4]) -> usize {
     let word = e.p[STARTING_SQUARE];
     if word != 0 {
         if (word - 1) & (SQ_LOCKED | SQ_SELECTED) != SQ_LOCKED | SQ_SELECTED {
             return 0;
         }
         let (c, d) = square_of(word);
-        return chains(pos, c, Some(d), out);
+        return chains_full(pos, c, Some(d), out);
     }
-    let w = e.p[SIDE_STEP] as u16;
     let mut n = 0;
     let mut last = Coord::NONE;
-    for b in [w & 0xff, w >> 8] {
-        if b != 0 && b & 0x80 != 0 {
-            let s = ((b & 0x7f) - 1) as Slot;
-            if s != pos.g.defender {
-                n += 1;
-                last = pos.board.coord(s);
-            }
+    for s in side_yes {
+        if *s != pos.g.defender {
+            n += 1;
+            last = pos.board.coord(*s);
         }
     }
     if n != 1 {
         return 0;
     }
-    chains(pos, last, None, out)
+    chains_full(pos, last, None, out)
 }
 
-/// [`chains`] from the chain square `at`, reached in `dir`, with the stack `w` so far.
+/// [`chains_full`] from the chain square `at`, reached in `dir`, with the stack `c` so far.
 #[allow(clippy::too_many_arguments)]
-fn walk(pos: &Position, at: Coord, dir: Dir, w: i16, last: Coord, last_dir: Option<Dir>, out: &mut [i16; 4], found: &mut usize) {
+fn walk(pos: &Position, at: Coord, dir: Dir, c: Chain, last: Coord, last_dir: Option<Dir>, out: &mut [Chain; 4], found: &mut usize) {
     if !at.is_on_pitch() || pos.board.player_at(at) == NO_SLOT {
         return;
     }
     if at == last && last_dir.map_or(true, |l| l == dir) {
         if *found < out.len() {
-            out[*found] = w;
+            out[*found] = c;
         }
         *found += 1;
     }
-    if chain_len(w) >= CHAIN_MAX || squares(pos, at, dir) != Squares::Chain {
+    if c.n as usize >= CHAIN_CAP || squares(pos, at, dir) != Squares::Chain {
         return;
     }
     for (next, side) in behind(at, dir) {
-        if let Some(w2) = chain_with(w, side) {
-            walk(pos, next, side, w2, last, last_dir, out, found);
-        }
+        walk(pos, next, side, c.with(side), last, last_dir, out, found);
     }
 }
 
@@ -293,34 +591,44 @@ pub fn has_free_square(pos: &Position, from: Coord, dir: Dir) -> bool {
 /// with an empty stack of pushes the game's defender, on the starting square (or, waiting
 /// without one after a side step or a Grab, on his own); else the player on the square the
 /// last push chose, which is the starting square while there is one. `None` for anything else
-/// (another player on the starting square, a chain that does not fit the position).
-pub fn waiting_player(pos: &Position, e: &Entry) -> Option<(Slot, Coord)> {
+/// (nobody on the starting square, a chain that does not fit the position).
+///
+/// (m37 r14) The player on the starting square of an empty stack is the one pushed, whoever he
+/// is (`state.defender = fieldModel.getPlayer(defenderCoordinate)`): in a multiple block the
+/// other target's chain may have pushed someone onto the square of this one. His square is
+/// then the root of the chain ([`hold_root`]).
+pub fn waiting_player(pos: &Position, e: &Entry, h: &Held) -> Option<(Slot, Coord)> {
     let word = e.p[STARTING_SQUARE];
     let d = pos.g.defender;
     if d == NO_SLOT {
         return None;
     }
-    let (squares, k) = chain_squares(pos, e.p[CHAIN])?;
+    let (squares, k) = chain_squares(pos, e, h)?;
     if k == 0 {
         if word == 0 {
-            let at = pos.board.coord(d);
-            return (e.phase & PH_OPEN != 0 && at.is_on_pitch() && pos.board.player_at(at) == d).then_some((d, at));
+            let at = root_square(pos, h);
+            if e.phase & PH_OPEN == 0 || !at.is_on_pitch() {
+                return None;
+            }
+            let x = pos.board.player_at(at);
+            return (x != NO_SLOT).then_some((x, at));
         }
         if (word - 1) & (SQ_LOCKED | SQ_SELECTED) != 0 {
             return None;
         }
         let (square, _) = square_of(word);
-        return (pos.board.player_at(square) == d).then_some((d, square));
+        let x = pos.board.player_at(square);
+        return (x != NO_SLOT).then_some((x, square));
     }
     let last = squares[k - 1];
     let x = pos.board.player_at(last);
-    if x == NO_SLOT || x == d {
+    if x == NO_SLOT || x == pos.board.player_at(root_square(pos, h)) {
         return None;
     }
     if word == 0 {
         return (e.phase & PH_OPEN != 0).then_some((x, last));
     }
-    if (word - 1) & (SQ_LOCKED | SQ_SELECTED) != SQ_LOCKED | SQ_SELECTED || square_of(word) != (last, chain_dir(e.p[CHAIN], k - 1)) {
+    if (word - 1) & (SQ_LOCKED | SQ_SELECTED) != SQ_LOCKED | SQ_SELECTED || square_of(word) != (last, chain_dir_at(e, h, k - 1)) {
         return None;
     }
     Some((x, last))
@@ -422,16 +730,23 @@ pub enum Outcome {
 /// The hooks of `execute_step` for the player on the starting square (the game's defender, or
 /// the player a chain push reaches): Take Root and Monstrous Mouth (priority 1), Stand Firm
 /// (2), Side Step (4), Grab (5). The answer maps are updated as the hooks update them.
-pub fn hooks(pos: &Position, e: &mut Entry) -> Outcome {
+pub fn hooks(pos: &Position, e: &mut Entry, h: &mut Held) -> Outcome {
     let word = e.p[STARTING_SQUARE];
     if word == 0 {
         // (m37 r12) No starting square: the engine runs no hook and, with nothing to push,
         // returns `cont()` (step_pushback.rs :313, :587-589): it waits, nothing changed.
         return Outcome::Wait;
     }
-    let Some((defender, square)) = waiting_player(pos, e) else { return Outcome::Unported };
+    let Some((defender, square)) = waiting_player(pos, e, h) else {
+        // (m37 r14, class a) A starting square with nobody on it, a locked square with no chain
+        // push, or a chain the board does not hold: the step's own state, which only this step
+        // changes while it waits (the block publishes the defender's occupied square, a chain
+        // push locks the square it moves onto, and the chain is held whole in the continuation).
+        debug_assert!(false, "Pushback: the starting square and the chain do not fit the position");
+        return Outcome::Unported;
+    };
     let (_, dir) = square_of(word);
-    let k = chain_len(e.p[CHAIN]);
+    let k = chain_count(e, h);
     let attacker = pos.acting.slot;
     if attacker == NO_SLOT || defender == attacker {
         // (m37 r12, class a) A push is made in a block action (the acting player is set),
@@ -472,8 +787,8 @@ pub fn hooks(pos: &Position, e: &mut Entry) -> Outcome {
         debug_assert!(false, "Pushback: a hook's skill without its property, or the property without the skill");
         return Outcome::Unported;
     }
-    let mut firm = answer_of(e.p[STAND_FIRM], defender);
-    let side = answer_of(e.p[SIDE_STEP], defender);
+    let mut firm = answer(e, h, STAND_FIRM, defender, k);
+    let side = answer(e, h, SIDE_STEP, defender, k);
     // The tackle zones the two skills ask for: with an empty stack of pushes
     // `old_defender_state.has_tacklezones()` (a step without the old state counts as "has
     // tackle zones" in the engine, and the word 0 cannot tell); in a chain the pushed player's
@@ -493,8 +808,11 @@ pub fn hooks(pos: &Position, e: &mut Entry) -> Outcome {
                 && is_home_slot(attacker) != is_home_slot(defender))
         {
             firm = Some(false);
-            let Some(w) = answer_set(e.p[STAND_FIRM], defender, false) else { return Outcome::Unported };
-            e.p[STAND_FIRM] = w;
+            if !set_answer(e, h, STAND_FIRM, defender, k, false) {
+                // (m37 r14, class a) A chain position past CHAIN_CAP: no chain is that long.
+                debug_assert!(false, "Pushback: a chain position past CHAIN_CAP");
+                return Outcome::Unported;
+            }
         }
         match firm {
             None => return Outcome::AskStandFirm,
@@ -654,8 +972,8 @@ fn publish_push(fx: &mut Fx, player: Slot, on_ball: bool) {
 /// onto the square his push chose, which the push after it emptied; `first` (the player of the
 /// last push, already moved or gone) is not among them. Then the parameters of each push, in
 /// that order. `false`: the move squares could not be updated.
-fn pop_pushes(pos: &mut Position, fx: &mut Fx, pushes: &[(Slot, Coord); CHAIN_MAX], k: usize, first: Option<(Slot, bool)>) -> bool {
-    let mut made = [(NO_SLOT, false); CHAIN_MAX + 1];
+fn pop_pushes(pos: &mut Position, fx: &mut Fx, pushes: &[(Slot, Coord); CHAIN_CAP], k: usize, first: Option<(Slot, bool)>) -> bool {
+    let mut made = [(NO_SLOT, false); CHAIN_CAP + 1];
     let mut n = 0;
     if let Some(f) = first {
         made[0] = f;
@@ -674,14 +992,15 @@ fn pop_pushes(pos: &mut Position, fx: &mut Fx, pushes: &[(Slot, Coord); CHAIN_MA
 }
 
 /// `execute_step`: the hooks for the player on the starting square, and what they come to.
-fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, h: &mut Held, fx: &mut Fx) -> Flow {
     let before = *e;
-    let outcome = hooks(&ctx.pos, e);
+    let pushed_now = waiting_player(&ctx.pos, e, h);
+    let outcome = hooks(&ctx.pos, e, h);
     // Eye Gouge (priority 3: after a Stand Firm that did not end the hooks, before Side Step
     // and Grab) marks the game's defender, each time the hooks run for him.
     let defender = ctx.pos.g.defender;
     let old_state = if defender == NO_SLOT { None } else { ctx.pos.board.state(defender) };
-    let pushed_now = if matches!(outcome, Outcome::Unported | Outcome::Wait) { None } else { waiting_player(&ctx.pos, e) };
+    let pushed_now = if matches!(outcome, Outcome::Unported | Outcome::Wait) { None } else { pushed_now };
     if !matches!(outcome, Outcome::Unported | Outcome::Wait | Outcome::AskStandFirm | Outcome::StandsFirm | Outcome::Chomped)
         && pushed_now.is_some_and(|(x, _)| x == defender)
         && ctx.pos.players[ctx.pos.acting.slot as usize].has_skill(SkillId::EyeGouge)
@@ -717,7 +1036,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 debug_assert!(false, "Pushback: Crowd without a waiting player");
                 return restore(ctx, e);
             };
-            let Some((pushes, k)) = chain_pushes(&ctx.pos, e.p[CHAIN]) else {
+            let Some((pushes, k)) = chain_pushes(&ctx.pos, e, h) else {
                 debug_assert!(false, "Pushback: a chain square holds nobody");
                 return restore(ctx, e);
             };
@@ -725,7 +1044,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 debug_assert!(false, "Pushback: a bb2016 card property at a crowd push is refused at entry (entry::class_c)");
                 return restore(ctx, e);
             }
-            e.p[CHAIN] = 0;
+            chain_clear(e, h);
             e.phase &= !PH_OPEN;
             // (m37 r7, class a) `update_move_squares` refuses nothing, so neither does
             // `pop_pushes`.
@@ -738,7 +1057,10 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         Outcome::Grabs => {
             // The free squares around the defender are the attacker's choice; the starting
             // square goes, and so does the answer (the engine keeps `grabbing` only while it
-            // is "no").
+            // is "no"). An empty stack keeps its root.
+            if let Some((_, square)) = pushed_now.filter(|_| chain_count(e, h) == 0) {
+                hold_root(&ctx.pos, h, square);
+            }
             e.p[STARTING_SQUARE] = 0;
             e.p[GRAB] = 0;
             e.phase |= PH_OPEN;
@@ -748,7 +1070,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             // No push: the squares and the stack of pushes go, the hook's parameters, then the
             // step's two.
             e.p[STARTING_SQUARE] = 0;
-            e.p[CHAIN] = 0;
+            chain_clear(e, h);
             fx.publish(ParamKey::FollowupChoice, 0);
             fx.publish(ParamKey::BallKnockedLoose, 0);
             fx.publish(ParamKey::CatchScatterThrowInModeCleared, 0);
@@ -759,7 +1081,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         Outcome::Chomped => {
             // The Monstrous Mouth hook publishes the cleared square itself, first.
             e.p[STARTING_SQUARE] = 0;
-            e.p[CHAIN] = 0;
+            chain_clear(e, h);
             fx.publish(ParamKey::StartingPushbackSquare, 0);
             fx.publish(ParamKey::FollowupChoice, 0);
             fx.publish(ParamKey::BallKnockedLoose, 0);
@@ -770,7 +1092,10 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
         Outcome::SideSteps => {
             // The squares around the pushed player are his team's choice; the starting square
-            // goes.
+            // goes. An empty stack keeps its root.
+            if let Some((_, square)) = pushed_now.filter(|_| chain_count(e, h) == 0) {
+                hold_root(&ctx.pos, h, square);
+            }
             e.p[STARTING_SQUARE] = 0;
             e.phase |= PH_OPEN;
             Flow::Continue
@@ -780,33 +1105,46 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 
 /// `start`.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
-    execute(ctx, e, fx)
+    let mut h = Held::of(fx.conts());
+    let flow = execute(ctx, e, &mut h, fx);
+    h.put(fx);
+    flow
 }
 
 /// `handle_command`: the answer to the open skill question, or CLIENT_PUSHBACK; then
 /// `execute_step`.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    let mut h = Held::of(fx.conts());
+    let flow = command_held(ctx, e, &mut h, a, fx);
+    h.put(fx);
+    flow
+}
+
+fn command_held<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, h: &mut Held, a: &Action, fx: &mut Fx) -> Flow {
     if a.kind == act::USE_SKILL {
         // The answer is filed against the player the open question named (the engine keeps
         // that question outside its JSON; the hooks, run again on the same state, name it).
         let mut probe = *e;
-        let Some((pushed, _)) = waiting_player(&ctx.pos, e) else { return Flow::Unported };
-        let answer = a.a != 0;
-        match hooks(&ctx.pos, &mut probe) {
-            Outcome::AskStandFirm => match answer_set(e.p[STAND_FIRM], pushed, answer) {
-                Some(w) => e.p[STAND_FIRM] = w,
-                None => return Flow::Unported,
-            },
-            Outcome::AskSideStep => match answer_set(e.p[SIDE_STEP], pushed, answer) {
-                Some(w) => e.p[SIDE_STEP] = w,
-                None => return Flow::Unported,
-            },
-            Outcome::AskGrab => e.p[GRAB] = answer as i16 + 1,
+        let mut probe_h = *h;
+        let Some((pushed, _)) = waiting_player(&ctx.pos, e, h) else { return Flow::Unported };
+        let at = chain_count(e, h);
+        let yes = a.a != 0;
+        let map = match hooks(&ctx.pos, &mut probe, &mut probe_h) {
+            Outcome::AskStandFirm => STAND_FIRM,
+            Outcome::AskSideStep => SIDE_STEP,
+            Outcome::AskGrab => GRAB,
             // No question is open: the engine runs the step again on an answer it does not
             // file. Not held.
             _ => return Flow::Unported,
+        };
+        if map == GRAB {
+            e.p[GRAB] = yes as i16 + 1;
+        } else if !set_answer(e, h, map, pushed, at, yes) {
+            // (m37 r14, class a) A chain position past CHAIN_CAP: no chain is that long.
+            debug_assert!(false, "Pushback: a chain position past CHAIN_CAP");
+            return Flow::Unported;
         }
-        return execute(ctx, e, fx);
+        return execute(ctx, e, h, fx);
     }
     if a.kind != act::PUSH_TO {
         return Flow::Unported;
@@ -815,7 +1153,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     // The player this push moves (`chain_pushed_player`): the game's defender, or the player
     // on the square the last push of the stack chose; waiting without a starting square (after
     // a side step or a Grab) only with [`PH_OPEN`].
-    let Some((player, from)) = waiting_player(&ctx.pos, e) else { return Flow::Unported };
+    let Some((player, from)) = waiting_player(&ctx.pos, e, h) else { return Flow::Unported };
     if !to.is_on_pitch() || to == from {
         return Flow::Unported;
     }
@@ -832,23 +1170,32 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             return Flow::Unported;
         }
         let Some((_, side)) = behind(square, dir).into_iter().find(|(c, _)| *c == to) else { return Flow::Unported };
-        let Some(chain) = chain_with(e.p[CHAIN], side) else { return Flow::Unported };
-        let before = *e;
-        e.p[CHAIN] = chain;
+        let (before, before_h) = (*e, *h);
+        if chain_count(e, h) == 0 {
+            hold_root(&ctx.pos, h, square);
+        }
+        if !chain_append(e, h, side) {
+            // (m37 r14, class a) A push past CHAIN_CAP: a chain moves each of the 21 players
+            // other than the attacker at most once.
+            debug_assert!(false, "Pushback: a chain past CHAIN_CAP");
+            *h = before_h;
+            return Flow::Unported;
+        }
         e.p[STARTING_SQUARE] = square_word(to, side, ctx.pos.g.home_playing, true, true);
         e.phase &= !PH_OPEN;
-        let flow = execute(ctx, e, fx);
+        let flow = execute(ctx, e, h, fx);
         if flow == Flow::Unported {
             *e = before;
+            *h = before_h;
         }
         return flow;
     }
     // A free square: this push and then those of the stack are made, last first.
-    let Some((pushes, k)) = chain_pushes(&ctx.pos, e.p[CHAIN]) else { return Flow::Unported };
+    let Some((pushes, k)) = chain_pushes(&ctx.pos, e, h) else { return Flow::Unported };
     let pos = &mut ctx.pos;
     let Ok(on_ball) = push_player(pos, player, to) else { return Flow::Unported };
     e.p[STARTING_SQUARE] = 0;
-    e.p[CHAIN] = 0;
+    chain_clear(e, h);
     e.phase &= !PH_OPEN;
     fx.publish(ParamKey::DefenderPushed, 1);
     fx.publish(ParamKey::StartingPushbackSquare, 0);
@@ -1094,11 +1441,8 @@ mod tests {
         let mut e = step();
         assert_eq!(push(&mut c, &mut e, Coord::new(7, 4)), (Flow::Unported, vec![]));
         assert_eq!(e, step());
-        // A stack that does not fit the position (nobody on its square) is not continued.
-        let (mut c, mut e) = rig();
-        assert_eq!(push(&mut c, &mut e, Coord::new(7, 5)).0, Flow::Continue);
-        c.pos.board.remove_coord(42);
-        assert_eq!(push(&mut c, &mut e, Coord::new(8, 5)).0, Flow::Unported);
+        // (A stack that does not fit the position, nobody on its square, is class a since m37
+        // r14: debug-asserted in `hooks`.)
     }
 
     /// The engine's `while (!pushbackStack.isEmpty())` with three pushes, and a chain that ends
@@ -1462,6 +1806,180 @@ mod tests {
         assert_eq!(c.pos.board.coord(DEF), Coord::new(5, 0));
     }
 
+    /// A command with the step's continuation entries carried from the call before, as the
+    /// machine carries them (`Fx::conts`).
+    fn push_held(c: &mut Ctx<SeededDice>, e: &mut Entry, conts: &mut Vec<Entry>, a: Action) -> (Flow, Vec<(ParamKey, i32)>) {
+        let mut fx = Box::new(Fx::new());
+        fx.set_conts(conts);
+        let flow = if a.kind == 0 { start(c, e, &mut fx) } else { command(c, e, &a, &mut fx) };
+        *conts = fx.conts().to_vec();
+        let mut out = Vec::new();
+        while let Some(p) = fx.published(out.len()) {
+            out.push((p.key, p.v));
+        }
+        (flow, out)
+    }
+
+    /// (m37 r14) step_pushback.rs :277-308, :544-568 with a chain of seven pushes down a
+    /// corridor three players wide: the pushes past [`CHAIN_MAX`] go into the continuation
+    /// entry, the stack is emptied last push first, and the bridge finds the whole chain.
+    #[test]
+    fn a_chain_longer_than_the_entry_holds() {
+        let mut c = game();
+        let mut s = 41;
+        for x in 7..=13 {
+            for y in 4..=6 {
+                place(&mut c, s, x, y);
+                s += 1;
+            }
+        }
+        let mut e = step();
+        let mut conts = Vec::new();
+        assert_eq!(push_held(&mut c, &mut e, &mut conts, Action::new(0, 0, 0)).0, Flow::Continue);
+        for x in 7..=13 {
+            let (flow, out) = push_held(&mut c, &mut e, &mut conts, Action::new(act::PUSH_TO, Coord::new(x, 5).pack(), 0));
+            assert_eq!((flow, out), (Flow::Continue, vec![]), "x {x}");
+            let h = Held::of(&conts);
+            assert_eq!(chain_count(&e, &h), (x - 6) as usize);
+            assert_eq!(h.chain.is_some(), x - 6 > CHAIN_MAX as i8);
+            assert_eq!(waiting_player(&c.pos, &e, &h), Some((c.pos.board.player_at(Coord::new(x, 5)), Coord::new(x, 5))));
+        }
+        let h = Held::of(&conts);
+        assert_eq!(chain_of(&e, &h).n, 7);
+        assert!(chain_of(&e, &h).dirs[..7].iter().all(|d| *d == Dir::East as u8));
+        // The bridge's search from the position finds this one stack.
+        let mut found = [Chain::EMPTY; 4];
+        assert_eq!(chains_full(&c.pos, Coord::new(13, 5), Some(Dir::East), &mut found), 1);
+        assert_eq!(found[0], chain_of(&e, &h));
+        let (mut e2, mut h2) = (e, Held::NONE);
+        e2.p[CHAIN] = 0;
+        assert!(load_chain(&mut e2, &mut h2, &found[0]));
+        assert_eq!((e2, h2), (e, h));
+        // The push onto the free square: every player one square east, the last pushed first.
+        let movers: Vec<Slot> = (6..=13).map(|x| c.pos.board.player_at(Coord::new(x, 5))).collect();
+        let (flow, out) = push_held(&mut c, &mut e, &mut conts, Action::new(act::PUSH_TO, Coord::new(14, 5).pack(), 0));
+        assert_eq!(flow, Flow::Next);
+        assert!(conts.is_empty() || Held::of(&conts).chain.is_none());
+        for (i, m) in movers.iter().enumerate() {
+            assert_eq!(c.pos.board.coord(*m), Coord::new(7 + i as i8, 5));
+        }
+        let entering: Vec<i32> = out.iter().filter(|(k, _)| *k == ParamKey::PlayerEnteringSquare).map(|(_, v)| *v).collect();
+        assert_eq!(entering, movers.iter().rev().map(|m| *m as i32).collect::<Vec<_>>());
+        c.pos.board.check().unwrap();
+    }
+
+    /// (m37 r14) stand_firm_behaviour.rs: each player the chain reaches is asked Stand Firm;
+    /// the third answer goes into the continuation entry by chain position, and the map is
+    /// whole (`answer`). The bridge's load of the engine's map gives the same words.
+    #[test]
+    fn a_third_answer_is_held() {
+        let mut c = game();
+        for (s, x, y) in [(41, 7, 4), (42, 7, 5), (43, 7, 6), (44, 8, 4), (45, 8, 5), (46, 8, 6)] {
+            place(&mut c, s, x, y);
+        }
+        for s in [DEF, 42, 45] {
+            with_skill(&mut c, s, SkillId::StandFirm);
+        }
+        let mut e = step();
+        let mut conts = Vec::new();
+        let no = Action::new(act::USE_SKILL, 0, 0);
+        assert_eq!(push_held(&mut c, &mut e, &mut conts, Action::new(0, 0, 0)).0, Flow::Continue);
+        assert_eq!(push_held(&mut c, &mut e, &mut conts, no).0, Flow::Continue);
+        assert_eq!(push_held(&mut c, &mut e, &mut conts, Action::new(act::PUSH_TO, Coord::new(7, 5).pack(), 0)).0, Flow::Continue);
+        assert_eq!(push_held(&mut c, &mut e, &mut conts, no).0, Flow::Continue);
+        assert!(Held::of(&conts).answers.is_none());
+        assert_eq!(push_held(&mut c, &mut e, &mut conts, Action::new(act::PUSH_TO, Coord::new(8, 5).pack(), 0)).0, Flow::Continue);
+        // Asked again: the third player has not answered.
+        let mut probe = e;
+        assert_eq!(hooks(&c.pos, &mut probe, &mut Held::of(&conts)), Outcome::AskStandFirm);
+        assert_eq!(push_held(&mut c, &mut e, &mut conts, no).0, Flow::Continue);
+        let h = Held::of(&conts);
+        assert!(h.answers.is_some());
+        for (s, at) in [(DEF, 0), (42, 1), (45, 2)] {
+            assert_eq!(super::answer(&e, &h, STAND_FIRM, s, at), Some(false), "{s}");
+        }
+        assert_eq!(answer_of(e.p[STAND_FIRM], 45), None);
+        let mut probe = e;
+        assert_eq!(hooks(&c.pos, &mut probe, &mut h.clone()), Outcome::Regular);
+        // The bridge's load of the whole map.
+        let (mut e2, mut h2) = (e, Held { chain: h.chain, answers: None });
+        assert!(load_answers(&mut e2, &mut h2, STAND_FIRM, &[(45, false), (DEF, false), (42, false)], &[2, 0, 1]));
+        assert_eq!((e2, h2), (e, h));
+        // The push ends the chain; the answers go with the step.
+        let (flow, _) = push_held(&mut c, &mut e, &mut conts, Action::new(act::PUSH_TO, Coord::new(9, 5).pack(), 0));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!(c.pos.board.coord(45), Coord::new(9, 5));
+    }
+
+    /// (m37 r14) step_pushback.rs :317-337 (`state.defender = fieldModel.getPlayer(
+    /// defenderCoordinate)`): in a multiple block the other target's chain may have pushed
+    /// another player onto this target's square; he is the one pushed, his square is the
+    /// chain's root.
+    #[test]
+    fn the_player_on_the_starting_square_is_pushed() {
+        let mut c = game();
+        // The game's defender stands elsewhere; player 41 stands on the starting square.
+        c.pos.board.set_coord(DEF, Coord::new(10, 10));
+        place(&mut c, 41, 6, 5);
+        let mut e = step();
+        let mut conts = Vec::new();
+        assert_eq!(push_held(&mut c, &mut e, &mut conts, Action::new(0, 0, 0)).0, Flow::Continue);
+        assert_eq!(waiting_player(&c.pos, &e, &Held::NONE), Some((41, Coord::new(6, 5))));
+        let (flow, out) = push_held(&mut c, &mut e, &mut conts, Action::new(act::PUSH_TO, Coord::new(7, 5).pack(), 0));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!((c.pos.board.coord(41), c.pos.board.coord(DEF)), (Coord::new(7, 5), Coord::new(10, 10)));
+        assert_eq!(out[2], (ParamKey::PlayerEnteringSquare, 41));
+        // A chain from that square holds its root.
+        let mut c = game();
+        c.pos.board.set_coord(DEF, Coord::new(10, 10));
+        place(&mut c, 41, 6, 5);
+        for (s, x, y) in [(42, 7, 4), (43, 7, 5), (44, 7, 6)] {
+            place(&mut c, s, x, y);
+        }
+        let mut e = step();
+        let mut conts = Vec::new();
+        assert_eq!(push_held(&mut c, &mut e, &mut conts, Action::new(0, 0, 0)).0, Flow::Continue);
+        assert_eq!(push_held(&mut c, &mut e, &mut conts, Action::new(act::PUSH_TO, Coord::new(7, 5).pack(), 0)).0, Flow::Continue);
+        let h = Held::of(&conts);
+        assert_eq!(h.chain.map(|c| c.p[C_ROOT]), Some(Coord::new(6, 5).index() as i16 + 1));
+        assert_eq!(waiting_player(&c.pos, &e, &h), Some((43, Coord::new(7, 5))));
+        let (flow, _) = push_held(&mut c, &mut e, &mut conts, Action::new(act::PUSH_TO, Coord::new(8, 5).pack(), 0));
+        assert_eq!(flow, Flow::Next);
+        assert_eq!((c.pos.board.coord(43), c.pos.board.coord(41), c.pos.board.coord(DEF)), (Coord::new(8, 5), Coord::new(7, 5), Coord::new(10, 10)));
+    }
+
+    /// (m37 r14) The machine carries the continuation entries across the wait: on top of the
+    /// stack while the step waits, taken off when it runs, dropped when it ends; a published
+    /// parameter never reaches them.
+    #[test]
+    fn the_machine_carries_the_continuation() {
+        use crate::machine::Machine;
+        use crate::rules::Bb25;
+        let mut c = game();
+        let mut s = 41;
+        for x in 7..=12 {
+            for y in 4..=6 {
+                place(&mut c, s, x, y);
+                s += 1;
+            }
+        }
+        let mut m: Machine<Action> = Machine::at_decision(crate::stack::Stack::new(), step());
+        let mut fx = Box::new(Fx::new());
+        for x in 7..=12 {
+            let h = m.apply::<Bb25<SeededDice>>(&mut c, Action::new(act::PUSH_TO, Coord::new(x, 5).pack(), 0), &mut fx);
+            assert_eq!(h, crate::machine::Halt::Decision);
+            let want = if x - 6 > CHAIN_MAX as i8 { 1 } else { 0 };
+            assert_eq!(m.conts_on_top(), want, "x {x}");
+            assert_eq!(m.stack.len(), want);
+            let held = Held::of_stack(&m.stack);
+            assert_eq!(chain_count(m.current().unwrap(), &held), (x - 6) as usize);
+        }
+        let h = m.apply::<Bb25<SeededDice>>(&mut c, Action::new(act::PUSH_TO, Coord::new(13, 5).pack(), 0), &mut fx);
+        assert_eq!(h, crate::machine::Halt::Empty);
+        assert_eq!(m.stack.len(), 0);
+        assert_eq!(c.pos.board.coord(DEF), Coord::new(7, 5));
+    }
+
     /// The hooks and the chain branches that are unported change nothing.
     #[test]
     fn the_unported_branches_change_nothing() {
@@ -1471,17 +1989,10 @@ mod tests {
         let mut e = step();
         assert_eq!(push(&mut c, &mut e, Coord::new(7, 5)), (Flow::Unported, vec![]));
         assert_eq!((c.pos.board.coord(DEF), e), (Coord::new(6, 5), step()));
-        // A locked starting square: a chain push under way.
-        let mut c = game();
-        let mut e = step();
-        e.p[STARTING_SQUARE] = square_word(Coord::new(6, 5), Dir::East, true, true, true);
-        assert_eq!(wait(&mut c, &mut e), Flow::Unported);
-        assert_eq!(push(&mut c, &mut e, Coord::new(7, 5)).0, Flow::Unported);
-        // Another player on the starting square.
-        let mut c = game();
-        c.pos.g.defender = 41;
-        assert_eq!(wait(&mut c, &mut step()), Flow::Unported);
-        assert_eq!(push(&mut c, &mut step(), Coord::new(7, 5)).0, Flow::Unported);
+        // (A locked starting square with no chain push is class a since m37 r14: debug-asserted
+        // in `hooks`.)
+        // (Another player on the starting square is ported since m37 r14:
+        // `the_player_on_the_starting_square_is_pushed`.)
         // The hooks. (A rooted and chomped defender is ported since m37 r11:
         // `a_rooted_or_chomped_defender_is_not_pushed`. A hook's property without its skill is
         // class a since m37 r13: `the_hooks_skills_and_their_properties_go_together`.)
@@ -1507,7 +2018,7 @@ mod tests {
         let mut e = step();
         e.p[OLD_DEFENDER_STATE] = 0;
         assert_eq!(wait(&mut c, &mut e), Flow::Continue);
-        assert_eq!(hooks(&c.pos, &mut e.clone()), Outcome::AskStandFirm);
+        assert_eq!(hooks(&c.pos, &mut e.clone(), &mut Held::default()), Outcome::AskStandFirm);
         let mut c = game();
         let mut e = step();
         e.p[STARTING_SQUARE] = 0;
