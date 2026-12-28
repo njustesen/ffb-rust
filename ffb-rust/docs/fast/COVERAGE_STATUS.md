@@ -1250,6 +1250,110 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
     included) pass; ffb-fast-bridge 111 pass + 7 ignored.
 - Blocking table: 31 post-die sites (pushback's payload site is gone).
 
+### Lane S, round 15 (ApothecaryMultiple's fourth result and shared result; MoveDodge "Pro"; constructed positions)
+
+- **ApothecaryMultiple holds up to six results** (`MAX` 6: three in the entry, `IN_ENTRY`, three
+  in an F_CONT continuation).
+  - `Recv::Spill` (`machine.rs`): a step's `set_param` answers it when its entry is full. The
+    publish walk records the owner (up to `SPILLS` = 2 a parameter); after the walk
+    `Machine::spill` finds the owner, inserts an empty continuation right below it when it has
+    none, and hands both to the new `Steps::set_param_cont` (default Unknown; `rules.rs` sends
+    ApothecaryMultiple's to `apothecary_multiple::set_param_cont`). An orphan continuation popped
+    by `run_with` is skipped. The publish walk's hot path gains one match arm; the spill is
+    `#[cold]`.
+  - The step's readers take the entry with its continuation: `trait Res` (the entry alone, or
+    `W { e, c }`), `at` / `at_mut` map result `i` to the entry or the continuation. `start` and
+    `command` wrap the entry with `fx.conts()` and put the continuation back (`W::put_back`);
+    `legal.rs` reads the waiting step with the stack top (`W::of_stack`). The pastries offer marks
+    live in each holder's phase (`offered`, `set_offered`).
+  - `set_param`: a result that does not fit first drops the other team's results (`keep_own`, as
+    before); only a fourth of the step's team, or one whose team cannot be told yet, spills.
+  - **The shared result** (`InjuryResultShared`, the single Apothecary step's status synced by
+    uid): `shared` finds the result of the same player and mode in the entry or the continuation
+    and holds the single step's status as this step's (`status_of_single`: DO_NOT_USE /
+    RESULT_CHOICE split by the request bit into the pastries' answers; new status
+    `WAIT_FOR_IGOR_USE` 11, held before the step starts only). A full entry without the player
+    spills, so a fourth result's status reaches the continuation.
+  - Unit tests: `a_fourth_result_goes_to_the_continuation_below_the_step` (the machine's spill,
+    a fifth into the same continuation, the started step's read), `the_step_applies_four_results_with_its_continuation`,
+    `the_shared_result_reaches_the_continuation`, and the r12 test's crowd case (now held).
+  - **Bridge**: `load_payload_cont` loads results past the third into a continuation; `loaded`
+    puts it below an unstarted step and on top for the waiting step; `dialog_loads_cont` /
+    `getting_even_loads_cont` fill the waiting step's; `compare_view` folds each continuation into
+    its owner (`read_view` of the pair) and compares the stacks without them. An unstarted step's
+    own-team statuses are loaded through `status_of_single` (they were read as FRESH). A result is
+    read as REGENERATED only when the engine has not reported it again (`alreadyReported` false:
+    the engine's first pass clears the flag, the others are reported again, regenerated ones are
+    not); a crowd push's stun to the reserves (injury 9, no apothecary) had been read as
+    REGENERATED (m37s_r15b_scene's 62 differences).
+  - Sites: the two r12 b rows and the r13 shared-result b row are gone; new class a rows
+    (`set_param_cont`'s seventh result, debug-asserted: at most six results in a multiple block;
+    the trait default; `shared`'s unknown status, debug-asserted).
+- **MoveDodge `reRollSource: "Pro"`** (the 10 OUTs of m37s_r14_chain): the step's source list
+  names Pro and Pro TRR in the codes of Sure Hands and Pass (no dodge re-roll), so a command's Pro
+  is recorded and loaded. m37s_r15a_chain (320, fast, `--legal-oracle`): 0 differences, 0 OUTs
+  (was 10). `convert::tests::the_re_roll_skills_and_source_names_equal_the_engines` asserts the
+  old list (`move_dodge::SOURCE_NAMES[..5] == reroll::SOURCE_NAMES[..5]`): convert.rs is the other
+  lane's; the line must become `[..3]` (handed over).
+- **Loader refusals**: every `Err` of `runner.rs`'s loader and of convert.rs was listed; over the
+  latest skill_dir (862), forced2 (380 ×2) and star (200) runs every one counts 0 OUTs. The
+  MoveDodge "Pro" one was the only one met (m37s_r14_chain), now ported.
+- **Constructed positions** (`forced.rs` → `constructed.rs`, option `harnessScene`): a setup force
+  cannot build a chain past four (a push goes into an occupied square only when all of its up to
+  three squares are taken, so a one-wide column (`formation`, kept: m37s_r15p_column 320, 0
+  differences, 0 OUTs, 0 chains past four) never chains, and eleven players a side set up in
+  wide zones cannot make a block five deep). So the runner builds the position mid-game:
+  `runner::diff_game_core` takes a `rebuild` callback asked at each decision; when it changes the
+  engine's game (only through the engine's public API: `FieldModel::set_player_coordinate`,
+  `set_player_state`, `Player::add_skill`), the fast game and the slot map are dropped and entered
+  again from the changed engine state, and both engines play on to the end, compared at every
+  decision. Scenes (at the first activation prompt of each home turn, one per turn in turn):
+  `chain` (a 3-wide block up to six deep behind the blocked player), `crowd` (a multiple block on
+  the sideline whose pushes go into the crowd: four results of the targets' team), `crowdregen`
+  (`crowd` with Regeneration on the eight opposing players). The scene's activation is declared
+  through the tweak, and so are the scene's push choices: `chain` pushes along the row (the
+  occupied square in the pushed player's row; `pushchain`'s first occupied square turned the
+  chain diagonal, out of the block: m37s_r15c_chain reached no chain), `crowd` into the occupied
+  sideline square. Version 2: the crowd scenes' eight opposing players get armour 3 and Stunty
+  (more results, more casualties). Scenes are played live only (`--no-cache`).
+  - Reach report `FFB_FAST_REACH` (stderr lines at compared decisions, counted with
+    `probe_count.py <out> FFB_FAST_REACH`): pushback chain past the entry, root held, answers past
+    the entry; ApothecaryMultiple with a fourth result (waiting or on the stack), several failed
+    Regenerations, the re-roll offer, the RAISE_DEAD position question, the keyword question.
+  - Set `m37s_r15_scene` (version 1, seeds 91801-92000, 400 games, exe r15e): 0 differences,
+    0 OUTs, 20 known STOPs; scenes built 4,005, not built 2,207 (no player offered a block, or
+    fewer than eight opponents on the pitch); reached (decisions): the re-roll offer of a failed
+    Regeneration 1,078, a pushback chain past the entry 937, the Getting Even keyword question 10.
+  - Set `m37s_r15_scene2` (version 2, seeds 92001-92400, 800 games, exe r15g): 0 differences,
+    0 OUTs, 20 known STOPs (Saboteur / Juggernaut / ReRollOffer no-progress, as before); scenes
+    built 6,384; reached: ApothecaryMultiple current with 1 / 2 / 3 results 1,003 / 4,046 / 179,
+    the re-roll offer 3,207, a chain past the entry 2,031, **answers past the entry 2**, the
+    keyword question 30.
+  - Not reached yet: a fourth result (both targets down with their armour broken and both
+    pushes into the crowd in one block), several failed Regenerations in one step, the RAISE_DEAD
+    position question, the root held (a multiple block whose other target's chain moved the
+    first pushed player off the defender's square, in a chain past four), a Plague Ridden raise
+    by Guffle Pusmaw (needs a renegades spec with the star). Their unit tests stand; a scene that
+    also forces the dice is the next step (the harness may set the engine's dice only through
+    the tweak's choices today).
+- **Gates** (all 0 differences, 0 panics, 0 OUTs):
+  - Debug (debug asserts on), exe r15dp: m37s_r12_multi 320, m37s_r13_regen 320, blockgate 240
+    (1 known STOP), r5 160, forced2 380 (15 known STOPs), m37s_r15_scene2 800 (20 known STOPs).
+  - Fast with `--legal-oracle`, exe r15g: m37s_r14_chain 320 (7 known STOPs; was 10 OUTs),
+    forced2 live 380, skill_dir from cache2 (no bias) 862 (38 known STOPs), star 6,560 (68
+    known STOPs: Juggernaut / Kaboom / Safe Pass no-progress, 4 engine-without-prompt; one
+    AGENT_MISS line, seed 5955, the known Ball & Chain agent miss of r10).
+  - Engine self-play on the legal lists: f1 720, k1 200.
+  - `--speed --verify-fastpath` (seeds 1-20, 3 reps): 0 mismatches, 87.5 % fast; fast apply
+    193 ns a decision against 202 ns for r14xf in the same minute (no change beyond noise);
+    position 3,496 bytes, unchanged.
+  - Bridge lib tests: 115 pass, 1 fails: `convert::tests::the_re_roll_skills_and_source_names_equal_the_engines`
+    (the convert.rs line handed over above). ffb-fast tests pass.
+  - `unported_sites.py --check`: 742 sites (a 360, b 17, c 93, d 222, unclassified 50 as
+    before); b down from 20.
+- The version-1 scene files (`m37s_r15_scene*.txt` at `@1`) no longer load (version 2); kept as
+  the record of the r15b-r15e runs.
+
 ## 12-27 The certification build (m36)
 
 The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit

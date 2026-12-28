@@ -1535,8 +1535,62 @@ fn load_multi_block(e: &mut Entry, obj: &serde_json::Map<String, Value>, map: &S
             }
             Ok(())
         })(),
-        StepId::ApothecaryMultiple => (|| {
+        StepId::ApothecaryMultiple => {
+            let w = load_apothecary_multiple(e, obj, map, &only);
+            match w {
+                Ok(w) if w.cont_used() => Err("ApothecaryMultiple: more results than the entry holds (load_payload_cont)".into()),
+                Ok(w) => {
+                    *e = w.e;
+                    Ok(())
+                }
+                Err(m) => Err(m),
+            }
+        }
+        _ => return None,
+    };
+    Some(r)
+}
+
+/// (m37 r15) [`load_payload`] with the continuation entry of a step whose payload words do not
+/// all fit its entry (ApothecaryMultiple's results past the third), flagged `F_CONT`.
+pub fn load_payload_cont(s: &OracleStep, map: &SlotMap) -> Result<(Entry, Option<Entry>), String> {
+    if s.entry.step != StepId::ApothecaryMultiple {
+        return Ok((load_payload(s, map)?, None));
+    }
+    let obj = s.json.as_object().ok_or("step JSON is not an object")?;
+    let only = |keys: &[&str]| -> Result<(), String> {
+        for (k, v) in obj {
+            if k == "stepId" || k == "label" || k == "stepResult" || k == crate::stack_convert::UNSAVED || keys.contains(&k.as_str()) {
+                continue;
+            }
+            // (As `load_multi_block`'s.)
+            if !(v.is_null() || v == &Value::Bool(false) || v.as_array().is_some_and(Vec::is_empty) || v.as_object().is_some_and(|o| o.is_empty())) {
+                return Err(format!("ApothecaryMultiple.{k} is set"));
+            }
+        }
+        Ok(())
+    };
+    let w = load_apothecary_multiple(&mut s.entry.clone(), obj, map, &only)?;
+    let cont = w.cont_used().then(|| {
+        let mut c = w.c;
+        c.flags |= ffb_fast::stack::F_CONT;
+        c
+    });
+    Ok((w.e, cont))
+}
+
+/// The ApothecaryMultiple entry (and its continuation) from the engine step's JSON.
+fn load_apothecary_multiple(
+    e: &mut Entry,
+    obj: &serde_json::Map<String, Value>,
+    map: &SlotMap,
+    only: &dyn Fn(&[&str]) -> Result<(), String>,
+) -> Result<ffb_fast::steps::multi_block::apothecary_multiple::W, String> {
+    use ffb_fast::steps::multi_block::apothecary_multiple;
+    let mut w = apothecary_multiple::W { e: *e, c: Entry::new(StepId::ApothecaryMultiple) };
+    let r: Result<(), String> = (|| {
             use apothecary_multiple::*;
+            let e = &mut w;
             // `regenerationFailedResults` is not null once the regeneration pass ran (it is then
             // empty: its results moved to `injuryResults`).
             let regen_done = obj.get("injuryResultsRegenerationFailed").is_some_and(|v| !v.is_null());
@@ -1578,14 +1632,25 @@ fn load_multi_block(e: &mut Entry, obj: &serde_json::Map<String, Value>, map: &S
                     // A regenerated result (`regenerated_results`, written after the others):
                     // NO_APOTHECARY with the player a RESERVE; no other result is a RESERVE
                     // without an apothecary.
-                    let regenerated = regen_done && !injury.request && injury.base == ffb_fast::pstate::RESERVE;
+                    // (m37 r15, m37s_r15_scene) A crowd push whose injury roll stuns sends the
+                    // player to the reserves too (`injury` 9, NO_APOTHECARY). The regeneration
+                    // pass clears every result's `alreadyReported` and reports the others again
+                    // before the step waits; a regenerated result is "not reported again"
+                    // (engine :419-425), so it is the RESERVE result whose flag stays clear.
+                    let reported = v.get("alreadyReported").and_then(Value::as_bool).unwrap_or(false);
+                    let regenerated = regen_done && !injury.request && injury.base == ffb_fast::pstate::RESERVE && !reported;
                     let st = match (w[2] & ST_STATUS, choice) {
                         // A step that has not started shares its result objects with the
                         // running step of the other team (`injuryResults` is one list of
                         // shared results until `retain` at the start): the running step's
                         // statuses show here on results of the running step's team, which
-                        // this step drops when it starts. The fast copy keeps them fresh.
-                        (_, _) if !regen_done => status::FRESH,
+                        // this step drops when it starts (`read_view` drops them, so they
+                        // are not compared). (m37 r15) And on its own team's results the
+                        // statuses of a single Apothecary step that shares the result
+                        // (`apothecary_multiple::status_of_single`), which the fast step
+                        // follows.
+                        (_, true) if !regen_done => status::WAIT_FOR_APOTHECARY_CHOICE,
+                        (single, false) if !regen_done => apothecary_multiple::status_of_single(single, injury.request).ok_or_else(bad)?,
                         // (m37 r12) The pastries statuses (the single step holds USE_PASTRIES
                         // and DO_NOT_USE_PASTRIES as RESULT_CHOICE and DO_NOT_USE_APOTHECARY
                         // with the request bit clear; the multiple step's own are set).
@@ -1608,15 +1673,13 @@ fn load_multi_block(e: &mut Entry, obj: &serde_json::Map<String, Value>, map: &S
                     if (pre_regen && st == status::REGENERATED) || !add(e, injury) {
                         return Err(bad());
                     }
-                    e.p[RESULTS + 2 * i + 1] |= st << ST_SHIFT;
+                    or_status(e, i, st);
                     set_pre(e, i, pre_regen);
                 }
             }
             Ok(())
-        })(),
-        _ => return None,
-    };
-    Some(r)
+        })();
+    r.map(|()| w)
 }
 
 /// `StepApplyKickoffResult.playerIdsSelected` as the fast step holds it (a bit per eligible
@@ -2687,16 +2750,36 @@ fn pushback_held(
     Ok(h)
 }
 
+/// (m37 r15) Takes the ApothecaryMultiple continuation entry of the waiting step `step` off the
+/// stack top (`loaded` put it there); `None` for another step or none.
+fn take_cont_of(stack: &mut Stack, step: StepId) -> Option<Entry> {
+    if step != StepId::ApothecaryMultiple {
+        return None;
+    }
+    let top = stack.peek().filter(|t| t.flags & ffb_fast::stack::F_CONT != 0 && t.step == step).copied()?;
+    stack.pop();
+    Some(top)
+}
+
 fn loaded(os: &OracleStack, map: &SlotMap, pushback_locked: bool) -> Result<(Stack, Option<Entry>), String> {
     let mut stack = Stack::new();
     for s in os.steps.iter().rev() {
-        let mut e = load_payload(s, map)?;
+        // (m37 r15) A continuation entry right below its step (one not yet started).
+        let (mut e, cont) = load_payload_cont(s, map)?;
         load_unsaved(s, &mut e, map)?;
-        if !stack.push(e) {
+        if cont.is_some_and(|c| !stack.push(c)) || !stack.push(e) {
             return Err("stack overflow".into());
         }
     }
-    let mut current = os.current.as_ref().map(|s| load_payload(s, map)).transpose()?;
+    let mut current_cont = None;
+    let mut current = match os.current.as_ref() {
+        Some(s) => {
+            let (e, c) = load_payload_cont(s, map)?;
+            current_cont = c;
+            Some(e)
+        }
+        None => None,
+    };
     if let (Some(s), Some(c)) = (os.current.as_ref(), current.as_mut()) {
         load_unsaved(s, c, map)?;
     }
@@ -2749,6 +2832,13 @@ fn loaded(os: &OracleStack, map: &SlotMap, pushback_locked: bool) -> Result<(Sta
             c.phase |= go_for_it_kind(n.checked_sub(1).map(|j| &es[j]), n.checked_sub(2).map(|j| &es[j]));
         }
     }
+    // (m37 r15) The waiting step's continuation entry, on top of the stack (where the machine
+    // keeps it while the step waits).
+    if let Some(c) = current_cont {
+        if !stack.push(c) {
+            return Err("stack overflow".into());
+        }
+    }
     Ok((stack, current))
 }
 
@@ -2768,11 +2858,25 @@ fn loaded(os: &OracleStack, map: &SlotMap, pushback_locked: bool) -> Result<(Sta
 /// `blockSkillReRoll`, the die `blockChoice` by its `own_choice`), and the open dialog gives
 /// StepWeatherMage's sum (`weather_mage::SUM`: the weather dialog's `weatherOptions`, or the
 /// "Weather Mage" information dialog of a one-option sum, kept as 7).
+#[cfg(test)]
 pub(crate) fn dialog_loads(
     dialog: &Result<Option<Value>, String>,
     prompt: &Result<Option<Value>, String>,
     pos: &ffb_fast::state::Position,
     e: &mut Entry,
+    map: &SlotMap,
+) -> Result<(), String> {
+    dialog_loads_cont(dialog, prompt, pos, e, &mut None, map)
+}
+
+/// (m37 r15) [`dialog_loads`] with the waiting step's continuation entry (ApothecaryMultiple's
+/// results past the third), which it may fill.
+pub(crate) fn dialog_loads_cont(
+    dialog: &Result<Option<Value>, String>,
+    prompt: &Result<Option<Value>, String>,
+    pos: &ffb_fast::state::Position,
+    e: &mut Entry,
+    cont: &mut Option<Entry>,
     map: &SlotMap,
 ) -> Result<(), String> {
     if !matches!(
@@ -2910,7 +3014,10 @@ pub(crate) fn dialog_loads(
             }
         }
         StepId::ApothecaryMultiple => {
-            use ffb_fast::steps::multi_block::apothecary_multiple::{load_keyword_question, ACTING, RESULTS};
+            use ffb_fast::steps::multi_block::apothecary_multiple::{load_keyword_question, W, ACTING, RESULTS};
+            let mut w = W { e: *e, c: cont.unwrap_or(Entry::new(StepId::ApothecaryMultiple)) };
+            let r = (|| -> Result<(), String> {
+            let e = &mut w;
             // `acting_team` is loaded from the step's unsaved fields (m34, `load_unsaved`); at
             // the apothecaries question the engine's prompt names the step's team, which must
             // agree.
@@ -2957,6 +3064,15 @@ pub(crate) fn dialog_loads(
                     return Err("ApothecaryMultiple: no attacker offers the keyword question's keywords".into());
                 }
             }
+            Ok(())
+            })();
+            r?;
+            *e = w.e;
+            if w.cont_used() {
+                let mut c = w.c;
+                c.flags |= ffb_fast::stack::F_CONT;
+                *cont = Some(c);
+            }
         }
         _ => {}
     }
@@ -2966,16 +3082,35 @@ pub(crate) fn dialog_loads(
 /// m34: the keyword question's players (`StackView::getting_even`, the engine's whole
 /// `gettingEvenResults`): the first is the one the dialog names, which `dialog_loads` loaded;
 /// the others wait behind him (`apothecary_multiple::load_waiting_behind`). A waiting
-/// ApothecaryMultiple outside the question holds none.
-pub(crate) fn getting_even_loads(
+/// ApothecaryMultiple outside the question holds none. (m37 r15) With the waiting step's
+/// continuation entry, which it may fill (more than three players waiting).
+pub(crate) fn getting_even_loads_cont(
     getting_even: &Result<Vec<(ffb_fast::board::Slot, u64)>, String>,
     pos: &ffb_fast::state::Position,
-    e: &mut Entry,
+    entry: &mut Entry,
+    cont: &mut Option<Entry>,
 ) -> Result<(), String> {
-    use ffb_fast::steps::multi_block::apothecary_multiple::{keyword_question, load_waiting_behind, PH_KEYWORD_ASKED};
-    if e.step != StepId::ApothecaryMultiple {
+    use ffb_fast::steps::multi_block::apothecary_multiple::W;
+    if entry.step != StepId::ApothecaryMultiple {
         return Ok(());
     }
+    let mut w = W { e: *entry, c: cont.unwrap_or(Entry::new(StepId::ApothecaryMultiple)) };
+    getting_even_loads_w(getting_even, pos, &mut w)?;
+    *entry = w.e;
+    if w.cont_used() {
+        let mut c = w.c;
+        c.flags |= ffb_fast::stack::F_CONT;
+        *cont = Some(c);
+    }
+    Ok(())
+}
+
+fn getting_even_loads_w(
+    getting_even: &Result<Vec<(ffb_fast::board::Slot, u64)>, String>,
+    pos: &ffb_fast::state::Position,
+    e: &mut ffb_fast::steps::multi_block::apothecary_multiple::W,
+) -> Result<(), String> {
+    use ffb_fast::steps::multi_block::apothecary_multiple::{keyword_question, load_waiting_behind, PH_KEYWORD_ASKED};
     let list = getting_even.as_ref().map_err(Clone::clone)?;
     // (m37 r12) Behind the position question: every getting-even player waits.
     {
@@ -3286,8 +3421,13 @@ pub(crate) fn enter_view(view: &View, seed: u64, map: &SlotMap) -> Result<Fast, 
     // What only the engine's open dialog shows (`dialog_loads`): the Arm Bar wait, the
     // defender's die, `StepLookIntoMyEyes::awaiting_ack`, the keyword question.
     // And from the engine's prompt: the BlockRoll prompt half, the AllYouCanEat offer.
-    dialog_loads(&view.dialog, &view.prompt, &pos, &mut current, map)?;
-    getting_even_loads(&sv.getting_even, &pos, &mut current)?;
+    // (m37 r15) With the waiting step's continuation entry from the stack top.
+    let mut cont = take_cont_of(&mut stack, current.step);
+    dialog_loads_cont(&view.dialog, &view.prompt, &pos, &mut current, &mut cont, map)?;
+    getting_even_loads_cont(&sv.getting_even, &pos, &mut current, &mut cont)?;
+    if cont.is_some_and(|c| !stack.push(c)) {
+        return Err("stack overflow".into());
+    }
     // `StepInitPunt::punt_to_crowd` has no JSON key. It is decided without a question for a
     // punter off the boundary; on it, a waiting step may wait for the answer or hold it (`false`,
     // at the square). A waiting InitPunt whose punter stands on the boundary is not entered.
@@ -3358,7 +3498,6 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
     let (stack, current) = sv.loaded.as_ref().map_err(Clone::clone)?;
     let mut stack = stack.clone();
     let pushback_raws = take_pushback_raw(&mut stack);
-    let fast_conts = f.m.conts_on_top();
     let mut engine_current = match current.as_ref() {
         None => None,
         Some(a) => {
@@ -3381,14 +3520,35 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
                 if fast.is_some() && held != fh {
                     return Err(format!("Pushback continuation: engine {held:?} fast {fh:?}"));
                 }
+                // (m37 r15) `FFB_FAST_REACH`: one line on stderr per compared decision at which
+                // the fast step holds a continuation (for counting what a run reached:
+                // `docs/fast/tools/probe_count.py <output> FFB_FAST_REACH`).
+                if reach() && fast.is_some() {
+                    if let Some(c) = fh.chain {
+                        if c.p[ffb_fast::steps::pushback::C_MORE] > 0 {
+                            eprintln!("FFB_FAST_REACH pushback chain past the entry ({} more)", c.p[ffb_fast::steps::pushback::C_MORE]);
+                        }
+                        if c.p[C_ROOT] != 0 {
+                            eprintln!("FFB_FAST_REACH pushback root held");
+                        }
+                    }
+                    if fh.answers.is_some() {
+                        eprintln!("FFB_FAST_REACH pushback answers past the entry");
+                    }
+                }
             }
             Some(a)
         }
     };
     // What only the engine's open dialog shows, as `enter_view` loads it.
     if let Some(a) = engine_current.as_mut() {
-        dialog_loads(&view.dialog, &view.prompt, &want, a, map)?;
-        getting_even_loads(&sv.getting_even, &want, a)?;
+        // (m37 r15) With the waiting step's continuation entry from the stack top.
+        let mut cont = take_cont_of(&mut stack, a.step);
+        dialog_loads_cont(&view.dialog, &view.prompt, &want, a, &mut cont, map)?;
+        getting_even_loads_cont(&sv.getting_even, &want, a, &mut cont)?;
+        if cont.is_some_and(|c| !stack.push(c)) {
+            return Err("stack overflow".into());
+        }
     }
     // The squares matter only while a step holds a path (the payloads say which do).
     let want = sv.path.clone()?;
@@ -3397,12 +3557,16 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
     }
     // Every payload word is compared: what the engine steps hold outside their JSON is loaded
     // from the recording (`load_unsaved`, m34), so no field is skipped.
-    let seen = |e: &Entry| {
-        let mut p = e.p;
+    // (m37 r15) An entry with its continuation entry (ApothecaryMultiple's results past the
+    // third; `None`: it has none, read as empty).
+    let seen = |e: &Entry, c: Option<&Entry>| {
+        let mut p = (e.p, [0i16; ffb_fast::stack::PAYLOAD]);
         // `StepApothecaryMultiple` before its start: the results it reads (`read_view`).
         if e.step == StepId::ApothecaryMultiple {
             use ffb_fast::steps::multi_block::apothecary_multiple as am;
-            p = am::read_view(&f.ctx.pos, e).p;
+            let w = am::W { e: *e, c: c.copied().unwrap_or(Entry::new(StepId::ApothecaryMultiple)) };
+            let v = am::read_view(&f.ctx.pos, &w);
+            p = (v.e.p, v.c.p);
         }
         p
     };
@@ -3436,29 +3600,84 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
         }
         _ => 0,
     };
-    let same = |a: &Entry, b: &Entry| {
-        a.step == b.step && a.label == b.label && (!rules::ported(a.step) || (seen(a) == seen(b) && decided(a) == decided(b)))
+    // The offer marks of the continuation (its phase holds nothing else).
+    let decided_c = |c: Option<&Entry>| c.map_or(0, |c| c.phase & 7 * ffb_fast::steps::multi_block::apothecary_multiple::PH_OFFER);
+    let same = |a: &Entry, ac: Option<&Entry>, b: &Entry, bc: Option<&Entry>| {
+        a.step == b.step
+            && a.label == b.label
+            && (!rules::ported(a.step) || (seen(a, ac) == seen(b, bc) && decided(a) == decided(b) && decided_c(ac) == decided_c(bc)))
     };
+    // (m37 r15) The continuation entries are left out of the stacks and compared with their
+    // step: the one right below a step's entry is its (a step not yet started); the ones on top
+    // are the waiting step's.
+    let top_cont = |es: &[Entry], step: Option<StepId>| -> Option<Entry> {
+        es.last().filter(|t| t.flags & ffb_fast::stack::F_CONT != 0 && Some(t.step) == step && t.step == StepId::ApothecaryMultiple).copied()
+    };
+    let fold = |es: &[Entry]| -> Vec<(Entry, Option<Entry>)> {
+        let mut out = Vec::new();
+        for (i, t) in es.iter().enumerate() {
+            if t.flags & ffb_fast::stack::F_CONT != 0 {
+                continue;
+            }
+            let c = i.checked_sub(1).map(|j| es[j]).filter(|c| c.flags & ffb_fast::stack::F_CONT != 0 && c.step == t.step);
+            out.push((*t, c));
+        }
+        out
+    };
+    let engine_cont = top_cont(stack.entries(), engine_current.as_ref().map(|a| a.step));
+    let fast_cont = top_cont(f.m.stack.entries(), f.m.current().map(|b| b.step));
+    if reach() {
+        let below = f.m.stack.entries().iter().filter(|e| e.flags & ffb_fast::stack::F_CONT != 0 && e.step == StepId::ApothecaryMultiple).count();
+        if fast_cont.is_some() {
+            eprintln!("FFB_FAST_REACH apothecary multiple waiting with a fourth result");
+        } else if below > 0 {
+            eprintln!("FFB_FAST_REACH apothecary multiple on the stack with a fourth result");
+        }
+        if let Some(b) = f.m.current().filter(|b| b.step == StepId::ApothecaryMultiple) {
+            use ffb_fast::steps::multi_block::apothecary_multiple as am;
+            let w = am::W::of_stack(b, &f.m.stack);
+            let held = (0..am::MAX).filter(|i| am::result(&w, *i).is_some()).count();
+            eprintln!("FFB_FAST_REACH apothecary multiple current with {held} results");
+            match am::regen_question(&f.ctx.pos, &w) {
+                Some(am::RegenAsk::Several(..)) => eprintln!("FFB_FAST_REACH apothecary multiple: several failed Regenerations"),
+                Some(am::RegenAsk::Offer(_)) => eprintln!("FFB_FAST_REACH apothecary multiple: the re-roll offer of a failed Regeneration"),
+                Some(am::RegenAsk::Inducement(..)) => eprintln!("FFB_FAST_REACH apothecary multiple: a failed Regeneration's inducement"),
+                None => {}
+            }
+            if b.phase & am::PH_RAISE_ASKED != 0 {
+                eprintln!("FFB_FAST_REACH apothecary multiple: the RAISE_DEAD position question");
+            }
+            if b.phase & am::PH_KEYWORD_ASKED != 0 {
+                eprintln!("FFB_FAST_REACH apothecary multiple: the Getting Even keyword question");
+            }
+        }
+    }
     match (engine_current.as_ref(), f.m.current()) {
-        (Some(a), Some(b)) if same(a, b) => {}
+        (Some(a), Some(b)) if same(a, engine_cont.as_ref(), b, fast_cont.as_ref()) => {}
         // The end of the game: no step waits on either side.
         (None, None) => {}
-        (a, b) => return Err(format!("waiting step: engine {a:?} fast {b:?}")),
+        (a, b) => return Err(format!("waiting step: engine {a:?} {engine_cont:?} fast {b:?} {fast_cont:?}")),
     }
     let fast_self_on_stack = f.m.current().is_some_and(|e| e.flags & ffb_fast::machine::F_SELF_ON_STACK != 0);
     if sv.self_on_stack != fast_self_on_stack {
         return Err(format!("self on stack: engine {} fast {fast_self_on_stack}", sv.self_on_stack));
     }
-    let fast_stack = &f.m.stack.entries()[..f.m.stack.len() - fast_conts];
-    if stack.len() != fast_stack.len() {
-        return Err(format!("stack depth: engine {} fast {}", stack.len(), fast_stack.len()));
+    let (engine_stack, fast_stack) = (fold(stack.entries()), fold(f.m.stack.entries()));
+    if engine_stack.len() != fast_stack.len() {
+        return Err(format!("stack depth: engine {} fast {}", engine_stack.len(), fast_stack.len()));
     }
-    for (i, (a, b)) in stack.entries().iter().zip(fast_stack).enumerate() {
-        if !same(a, b) {
-            return Err(format!("stack entry {i}: engine {a:?} fast {b:?}"));
+    for (i, ((a, ac), (b, bc))) in engine_stack.iter().zip(&fast_stack).enumerate() {
+        if !same(a, ac.as_ref(), b, bc.as_ref()) {
+            return Err(format!("stack entry {i}: engine {a:?} {ac:?} fast {b:?} {bc:?}"));
         }
     }
     Ok(())
+}
+
+/// (m37 r15) Whether `FFB_FAST_REACH` is set (read once).
+fn reach() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("FFB_FAST_REACH").is_some())
 }
 
 /// The most decisions a game is played for.
@@ -3540,7 +3759,22 @@ pub(crate) fn diff_game_from(
     s: &mut impl EngineSide,
     ledger: &mut Ledger,
     first: Option<Fast>,
+    sink: Option<&mut Vec<Action>>,
+) -> Result<(), Miss> {
+    diff_game_core(seed, s, ledger, first, sink, &mut |_| false)
+}
+
+/// (m37 r15) [`diff_game_from`] with `rebuild`, asked at each decision before anything else is
+/// read: `true` when it changed the engine's game (`constructed.rs`: a position built through
+/// the engine's public API). The fast game is then dropped and entered again from the engine's
+/// changed state (the slot map too, read again).
+pub(crate) fn diff_game_core<S: EngineSide>(
+    seed: u64,
+    s: &mut S,
+    ledger: &mut Ledger,
+    first: Option<Fast>,
     mut sink: Option<&mut Vec<Action>>,
+    rebuild: &mut dyn FnMut(&mut S) -> bool,
 ) -> Result<(), Miss> {
     let mut fx = Box::new(Fx::new());
     let standalone = first.is_some();
@@ -3574,6 +3808,10 @@ pub(crate) fn diff_game_from(
         if d == DECISION_LIMIT {
             stop(ledger, format!("decision limit {DECISION_LIMIT}"));
             break;
+        }
+        if rebuild(s) {
+            fast = None;
+            map = None;
         }
         if still.stuck(s)? {
             stop(ledger, format!("no progress: {NO_PROGRESS} decisions on one state, prompt {} action {last_action}", s.prompt_name()?));

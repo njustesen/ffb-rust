@@ -370,6 +370,14 @@ impl<D: Dice> Steps for Bb25<D> {
         steps::set_param(e, p)
     }
 
+    /// (m37 r15) The results past ApothecaryMultiple's payload.
+    fn set_param_cont(_ctx: &mut Ctx<D>, e: &mut Entry, cont: &mut Entry, p: &Param) -> Recv {
+        match e.step {
+            StepId::ApothecaryMultiple => steps::multi_block::apothecary_multiple::set_param_cont(e, cont, p),
+            _ => Recv::Unknown,
+        }
+    }
+
     #[inline]
     fn takes(step: StepId, key: crate::enums::ParamKey) -> bool {
         crate::interest::takes(step, key)
