@@ -39,6 +39,9 @@
 //! - (m37 round 10, an option gate: `inducementWizardsMax` has no maximum) more wizard uses
 //!   left and zap entries held than `players::ZAP_HELD` (8; [`zaps_possible`]; the purchase
 //!   refuses as many, `buy_inducements::add_to_set`);
+//! - (m37 r15) a zapped player the conversion does not hold (`Scalars::drive_end_unheld`);
+//! - (m37 r15, a stated limit) a team of 32 that can still raise ([`raise_unheld`]; the hire
+//!   that would make one refuses too, `buy_inducements::remake_with`);
 //! - `grantsSppFromSpecialActionsCas` as a temporary property (no bb2025 source grants it).
 //!   (m37 round 8: the gate on a CHAINSAW_TURNOVER value the steps do not name is gone; such a
 //!   value is none of the three the steps compare with.)
@@ -61,6 +64,15 @@ pub fn zaps_possible(pos: &Position) -> usize {
     held + pos.turn[0].wizards.max(0) as usize + pos.turn[1].wizards.max(0) as usize
 }
 
+/// (m37 r15) The team (0 home, 1 away) that can still raise (Masters of Undeath, or a player of
+/// the match who raises infected players; not raised yet) while the table holds no raise
+/// candidates for it (`Raise::held`: none for a full team of 32). `None`: no such team.
+pub fn raise_unheld(pos: &Position) -> Option<usize> {
+    let infected = (0..SLOTS).any(|s| pos.players[s].has_prop(prop::ALLOWS_RAISING_LINEMAN));
+    let r = pos.players.raise();
+    (0..2).find(|&t| (pos.g.masters_of_undeath[t] || infected) && !pos.g.raised[t] && !r.held[t])
+}
+
 /// The first class-c gate `pos` holds, named; `None` when the fast core holds every rule the
 /// game can reach.
 pub fn class_c(pos: &Position) -> Option<&'static str> {
@@ -76,6 +88,17 @@ pub fn class_c(pos: &Position) -> Option<&'static str> {
     // uses left of both teams and the zap entries held must fit them.
     if zaps_possible(pos) > crate::players::ZAP_HELD {
         return Some("more wizard uses and zapped players than players::ZAP_HELD (8)");
+    }
+    // (m37 r15) A zapped player the conversion does not hold (more than ZAP_HELD zapped
+    // players, or one whose temporaries it does not read): the drive end's unzap is not held.
+    if pos.g.drive_end_unheld {
+        return Some("a zapped player the conversion does not hold");
+    }
+    // (m37 r15, a stated limit) A team that can raise, has not raised, and whose raise
+    // candidates the table does not hold: since m37 r14 every roster's candidates fit, so that is
+    // a team of 32 players (the raised player would be its 33rd; the board holds 32 a team).
+    if let Some(t) = raise_unheld(pos) {
+        return Some(if t == 0 { "a home team of 32 players that can raise" } else { "an away team of 32 players that can raise" });
     }
     // (m37 round 10: the gate "Animal Savagery with animalSavageryLashOutEndsActivation off" is
     // gone; the action that goes on, `fallback_action`, is ported.)
@@ -235,7 +258,12 @@ fn player_gate(p: &PlayerData) -> Option<&'static str> {
 pub fn strip_unfielded(pos: &mut Position) {
     pos.g.swoop_distance = pos.g.swoop_distance.clamp(-(SWOOP_DISTANCE_HELD as i8), SWOOP_DISTANCE_HELD as i8);
     pos.g.end_unheld = false;
+    pos.g.drive_end_unheld = false;
     pos.g.options |= crate::state::opt::SAVAGERY_LASH_OUT_ENDS_ACTIVATION;
+    // (m37 r15) A team that could raise without held candidates has raised already.
+    while let Some(t) = raise_unheld(pos) {
+        pos.g.raised[t] = true;
+    }
     let mut s = 0;
     while s < SLOTS {
         if player_gate(&pos.players[s]).is_some() {
@@ -306,6 +334,23 @@ mod tests {
         let mut p = pos.clone();
         p.g.end_unheld = true;
         assert!(class_c(&p).is_some());
+        // (m37 r15) A zapped player the conversion does not hold.
+        let mut p = pos.clone();
+        p.g.drive_end_unheld = true;
+        assert_eq!(class_c(&p), Some("a zapped player the conversion does not hold"));
+        // (m37 r15, a stated limit) A team that can raise without held candidates (a full team);
+        // with them, or once raised, it passes.
+        let mut p = pos.clone();
+        p.g.masters_of_undeath[1] = true;
+        assert_eq!((raise_unheld(&p), class_c(&p)), (Some(1), Some("an away team of 32 players that can raise")));
+        p.g.raised[1] = true;
+        assert_eq!(class_c(&p), None);
+        p.g.raised[1] = false;
+        let mut r = *p.players.raise();
+        r.held[1] = true;
+        r.slot[1] = crate::board::TEAM_SLOTS as crate::board::Slot + 11;
+        p.players.set_raise(r);
+        assert_eq!(class_c(&p), None);
         let one = |skills: &[SkillId]| {
             let mut p = pos.clone();
             let mut set = crate::state::SkillSet::EMPTY;

@@ -12,7 +12,7 @@ use crate::enums::StepId;
 
 /// (m37 r7) The post-die sites of the whole table a release run of an entered game can reach
 /// (every class but a, d and c asserted; docs/fast/UNPORTED_SITES.md, "Blocking post-die sites").
-pub const BLOCKING_POST_DIE_SITES: u32 = 10;
+pub const BLOCKING_POST_DIE_SITES: u32 = 7;
 
 /// (m37 r7) No blocking post-die site is left anywhere: a trial that has drawn a die is
 /// accepted whatever runs after it, so `legal::trial` may stop at its first die.
@@ -27,6 +27,8 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::AlwaysHungry
         | StepId::AnimalSavagery
         | StepId::Animosity
+        | StepId::Apothecary
+        | StepId::ApothecaryMultiple
         | StepId::ApplyKickoffResult
         | StepId::AssignTouchdowns
         | StepId::AutoGazeZoat
@@ -88,6 +90,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::InitFouling
         | StepId::InitFuriousOutburst
         | StepId::InitInducement
+        | StepId::InitKickoff
         | StepId::InitLookIntoMyEyes
         | StepId::InitMoving
         | StepId::InitPassing
@@ -100,6 +103,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::Juggernaut
         | StepId::Jump
         | StepId::JumpUp
+        | StepId::Kickoff
         | StepId::KickoffAnimation
         | StepId::KickoffResultRoll
         | StepId::KickoffScatterRoll
@@ -140,6 +144,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::RiotousRookies
         | StepId::SecondMoveFuriousOutburst
         | StepId::SetDefender
+        | StepId::Setup
         | StepId::Shadowing
         | StepId::Spectators
         | StepId::Stab

@@ -147,7 +147,8 @@ pub const W1: usize = 1;
 pub const ARGUED: usize = 2;
 /// The second word of the sets (the field list names the first two).
 pub const FAILED: usize = 3;
-/// The team slots a set holds of each team (slot 17 and up: not held).
+/// The team slots a set holds of each team in the entry (slot 17 and up: in the continuation
+/// entry, [`CONT_SETS`]).
 pub const TEAM_BITS: u32 = 17;
 /// Where the failed bribes start in the field.
 pub const FAILED_SHIFT: u32 = 2 * TEAM_BITS;
@@ -243,6 +244,75 @@ fn put_set_at(e: &mut Entry, shift: u32, set: [u32; 2]) {
 /// Whether the payload holds this player set (none in team slot 17 or up).
 pub const fn set_fits(set: [u32; 2]) -> bool {
     set[0] >> TEAM_BITS == 0 && set[1] >> TEAM_BITS == 0
+}
+
+/// (m37 r15) `Entry::phase` of the step's continuation entry (`stack::F_CONT`) that holds the
+/// sets' players in team slot [`TEAM_BITS`] and up, a word a team and set: word 0 the argued
+/// home players, 1 the argued away players, 2 and 3 the failed bribes home and away; bit `i`
+/// of a word is team slot 17 + `i` (15 bits). The step has the entry only while a set holds
+/// such a player ([`store_with`]).
+pub const CONT_SETS: u8 = 1;
+
+/// (m37 r15) The sets' players past team slot 16 the continuation entries among `conts` hold
+/// (argued, failed; home, away; bit 0 = team slot 17).
+pub fn high_of(conts: &[Entry]) -> [[u32; 2]; 2] {
+    let mut h = [[0u32; 2]; 2];
+    for c in conts {
+        if c.step == crate::enums::StepId::EndTurn && c.phase == CONT_SETS {
+            h = [[c.p[0] as u16 as u32, c.p[1] as u16 as u32], [c.p[2] as u16 as u32, c.p[3] as u16 as u32]];
+        }
+    }
+    h
+}
+
+/// (m37 r15) The continuation entry of the high set bits `h` ([`high_of`]); `None` when all
+/// are 0.
+pub fn sets_cont(h: [[u32; 2]; 2]) -> Option<Entry> {
+    if h == [[0; 2]; 2] {
+        return None;
+    }
+    let mut c = Entry::new(crate::enums::StepId::EndTurn);
+    c.flags = crate::stack::F_CONT;
+    c.phase = CONT_SETS;
+    c.p[0] = h[0][0] as u16 as i16;
+    c.p[1] = h[0][1] as u16 as i16;
+    c.p[2] = h[1][0] as u16 as i16;
+    c.p[3] = h[1][1] as u16 as i16;
+    Some(c)
+}
+
+/// (m37 r15) [`state_of`] with the set bits of the continuation entries `conts`.
+pub fn state_with(e: &Entry, conts: &[Entry]) -> State {
+    let mut s = state_of(e);
+    let h = high_of(conts);
+    for t in 0..2 {
+        s.argued[t] |= h[0][t] << TEAM_BITS;
+        s.failed[t] |= h[1][t] << TEAM_BITS;
+    }
+    s
+}
+
+/// (m37 r15) [`store`] of a state whose sets may hold players past team slot 16: those go to
+/// the continuation entry, given to the machine through `fx` (none when no set holds one).
+/// `false`: a half or turn number the payload cannot hold (nothing written).
+pub fn store_with(e: &mut Entry, s: &State, fx: &mut Fx) -> bool {
+    let low = (1u32 << TEAM_BITS) - 1;
+    let mut lo = *s;
+    let mut h = [[0u32; 2]; 2];
+    for t in 0..2 {
+        lo.argued[t] &= low;
+        lo.failed[t] &= low;
+        h[0][t] = s.argued[t] >> TEAM_BITS;
+        h[1][t] = s.failed[t] >> TEAM_BITS;
+    }
+    if !store(e, &lo) {
+        return false;
+    }
+    match sets_cont(h) {
+        Some(c) => fx.set_conts(&[c]),
+        None => fx.set_conts(&[]),
+    }
+    true
 }
 
 /// The argued players of the payload (a bit a team slot; home, away).
@@ -559,10 +629,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // is empty here. The store cannot fail (no argued or failed player yet, the half at most
     // 3, the turn under 64): debug assertions.
     debug_assert!(e.p == [0; crate::stack::PAYLOAD] && e.phase & PH_LOADED == 0, "EndTurn started twice");
-    let mut s = state_of(e);
+    let mut s = state_with(e, fx.conts());
     s.turn_nr = pos.turn[!pos.g.home_playing as usize].turn_nr;
     s.half = pos.g.half as i16;
-    let stored = store(e, &s);
+    let stored = store_with(e, &s, fx);
     debug_assert!(stored, "EndTurn: half {} turn {}", s.half, s.turn_nr);
     set_ending_home(e, pos.g.home_playing);
     if matches!(
@@ -582,7 +652,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // Star of the Show: the skill-use prompt (the touchdown kept, the step waits; 12-26).
     if touchdown && pos.has_unused_prop(scorer, prop::CAN_GRANT_RE_ROLL_AFTER_TOUCHDOWN) {
         s.touchdown = Some(true);
-        let stored = store(e, &s);
+        let stored = store_with(e, &s, fx);
         debug_assert!(stored, "EndTurn: the touchdown store");
         return Flow::Continue;
     }
@@ -648,6 +718,13 @@ fn rest<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, mut s: State, tou
     // a bb2020 partner (Two for One) or once-per-half skill used.
     if drive_end && !drive_end_is_fielded(pos, new_half) {
         debug_assert!(false, "a conceded or admin-mode game, Two for One and the fallback once-per-half skills are refused at entry (entry::class_c)");
+        return Flow::Unported;
+    }
+    // (m37 r15, class c) A zapped player the conversion does not hold (`drive_end_unheld`: more
+    // zapped players than `players::ZAP_HELD`, or a zapped player whose temporaries it does not
+    // read) is refused at entry (`entry::class_c`).
+    if drive_end && pos.g.drive_end_unheld {
+        debug_assert!(false, "a zapped player the conversion does not hold is refused at entry (entry::class_c)");
         return Flow::Unported;
     }
     // The zapped players' unzap table (the position's representation).
@@ -756,14 +833,14 @@ fn rest<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, mut s: State, tou
     if drive_end {
         report_secret_weapons_used(ctx);
     }
-    finish(ctx, e, &mut s, Some(ending_home))
+    finish(ctx, e, fx, &mut s, Some(ending_home))
 }
 
 /// `handle_command`: the Star of the Show answer while the step waits for it; else the answer to
 /// the open secret-weapon gate, then `execute_step` from the gates on
 /// (`withinSecretWeaponHandling`).
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
-    let mut s = state_of(e);
+    let mut s = state_with(e, fx.conts());
     if !s.next_sequence_pushed && s.touchdown == Some(true) && s.star.is_none() && !s.within {
         let before = (ctx.pos, *e);
         let flow = star_answer(ctx, e, a, fx, s);
@@ -855,7 +932,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         return Flow::Unported;
     }
     let ending = ending_home(e);
-    finish(ctx, e, &mut s, ending)
+    finish(ctx, e, fx, &mut s, ending)
 }
 
 /// The uses the team's bribes have left (`Inducement::get_uses_left`); `None` while the set
@@ -1120,7 +1197,7 @@ fn remove_used_secret_weapons(pos: &mut Position) {
 
 /// `execute_step` from the secret-weapon gates on: the gates (a wait), then with all four
 /// choices made the send-off, the end of the drive and the start of the turn.
-fn finish<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, s: &mut State, ending_home: Option<bool>) -> Flow {
+fn finish<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, s: &mut State, ending_home: Option<bool>) -> Flow {
     let touchdown = s.touchdown == Some(true);
     let (new_half, end_game) = (s.new_half, s.end_game);
     let drive_end = touchdown || new_half;
@@ -1147,7 +1224,18 @@ fn finish<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, s: &mut State, ending_home: 
             debug_assert!(false, "bribes that are not held as the one inducement");
             return Flow::Unported;
         }
-        Ok(true) => return if store(e, s) { Flow::Continue } else { Flow::Unported },
+        Ok(true) => {
+            // (m37 r15) The sets' players past team slot 16 go to the continuation entry
+            // (`store_with`). (Class a) The half and the turn number were stored at the start
+            // (`start`'s assertion) or loaded from the engine's step, and the gates change
+            // neither.
+            let stored = store_with(e, s, fx);
+            debug_assert!(stored, "EndTurn: half {} turn {}", s.half, s.turn_nr);
+            if !stored {
+                return Flow::Unported;
+            }
+            return Flow::Continue;
+        }
         Ok(false) => {}
     }
     if ask {
@@ -2364,7 +2452,8 @@ mod tests {
         let mut c = ctx();
         touchdown(&mut c);
         c.pos.g.drive_end_unheld = true;
-        assert_eq!(run(&mut c).0, Flow::Unported);
+        assert!(crate::entry::class_c(&c.pos).is_some());
+        crate::entry::assert_refused_at_entry(Flow::Unported, || run(&mut c).0);
         // A zapped player whose original the table does not hold.
         let mut c = ctx();
         touchdown(&mut c);
@@ -2553,6 +2642,20 @@ mod tests {
             assert!(!store(&mut e, &State { failed: bad, ..s }));
         }
         assert_eq!(state_of(&e), State { argued: cases[6], failed: cases[6], ..s });
+        // (m37 r15) Every team slot with the continuation entry: slot 17 and up go there, and
+        // a state without them leaves none.
+        let mut fx = Fx::new();
+        for bad in [[1 << 17, 0], [0, 1 << 17], [0, 1 << 31], [u32::MAX, u32::MAX]] {
+            let one = State { argued: bad, failed: [bad[1], bad[0] | 1], ..s };
+            assert!(store_with(&mut e, &one, &mut fx));
+            assert_eq!(fx.conts().len(), 1);
+            assert_eq!(state_of(&e), State { argued: [bad[0] & full, bad[1] & full], failed: [bad[1] & full, (bad[0] | 1) & full], ..s });
+            assert_eq!(state_with(&e, fx.conts()), one);
+        }
+        assert!(store_with(&mut e, &s, &mut fx));
+        assert!(fx.conts().is_empty());
+        assert_eq!(state_with(&e, fx.conts()), s);
+        assert!(!store_with(&mut e, &State { turn_nr: 64, ..s }, &mut fx));
     }
 
     /// The two sets do not touch the other fields of [`W0`] and [`W1`], those do not touch

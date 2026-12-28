@@ -74,6 +74,15 @@ impl Slots {
                         }
                     }
                 }
+                // (m37 r15) And the raise positions' (`SlotMap::of`, m37 r14), so a raise to a
+                // position whose custom keyword no player carries is held (`raise_of`).
+                for &i in r.raise {
+                    for kw in team::position(i).raise.keywords {
+                        if let Kw::Custom(c) = kw {
+                            customs.push(c.to_string());
+                        }
+                    }
+                }
             }
         }
         customs.sort();

@@ -92,6 +92,17 @@
 //!   property (Juggernaut's, Kaboom's, Safe Pass's) does not take it and asks again forever
 //!   (the "no progress" STOPs of the star oracle). The answer names the skill asked about,
 //!   with the agent's use / decline kept. A new name, so [`VERSION`] stays.
+//! - `lashany` (m37 lane T r15): an Animal Savagery player with a standing team-mate next to
+//!   him declares, at the activation prompt, the action of the rotation Move, Block (on the
+//!   first standing opponent next to him), Blitz, Foul, Hand-off, Pass that the turn number
+//!   picks (or the next he is offered), so a lash out (with
+//!   animalSavageryLashOutEndsActivation off: ResetToMove) comes with each action on the
+//!   stack. A new name, so [`VERSION`] stays.
+//! - `zap2` (m37 lane T r15): the wizard is used whenever it is offered, and the spell is a Zap
+//!   on the first opposing frog on the pitch (a second zap of a zapped player), else on the
+//!   first standing opposing player on the pitch; with `inducementWizardsMax` 2 or more the
+//!   purchase takes two wizards (when the gold pays), so one team can zap its frog again. A new
+//!   name, so [`VERSION`] stays.
 //!
 //! This file is not part of the cache keys: the games it changes are named by their option,
 //! whose [`VERSION`] moves when a rewrite changes.
@@ -142,6 +153,10 @@ pub mod force {
     pub const FORMATION: u32 = 1 << 24;
     // (merge: the start lane's 1 << 21 is IT_PICK's bit here.)
     pub const SKILL_ECHO: u32 = 1 << 25;
+    /// (m37 lane T r15) `lashany`.
+    pub const LASH_ANY: u32 = 1 << 26;
+    /// (m37 lane T r15) `zap2`.
+    pub const ZAP2: u32 = 1 << 27;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -190,6 +205,8 @@ pub fn forces(spec: &GameSpec) -> u32 {
                 "pushchain" => force::PUSH_CHAIN,
                 "formation" => force::FORMATION,
                 "skillecho" => force::SKILL_ECHO,
+                "lashany" => force::LASH_ANY,
+                "zap2" => force::ZAP2,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
             };
         }
@@ -252,6 +269,20 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
                     skills: o.skills.clone(),
                     re_rolled_action: d.re_rolled_action.clone(),
                 };
+            }
+        }
+    }
+    // (m37 lane T r15) Every wizard use a Zap, on a frog first (see the module doc).
+    if f & force::ZAP2 != 0 {
+        if let Some(forced) = zap_frog_first(gs, &a) {
+            return forced;
+        }
+    }
+    // (m37 lane T r15) Every action of an Animal Savagery player in turn (see the module doc).
+    if f & force::LASH_ANY != 0 {
+        if let (Some(AgentPrompt::ActivatePlayer { eligible_players }), EngineAction::ActivatePlayer { .. }) = (gs.current_prompt(), &a) {
+            if let Some(forced) = lash_any_declaration(gs, eligible_players) {
+                return forced;
             }
         }
     }
@@ -501,6 +532,8 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
                     (force::PASTRIES, "bretonnianPastries", 1),
                     (force::ROOKIES2, "riotousRookies", 2),
                     (force::REGEN_REROLL, "mortuaryAssistant", 1),
+                    // (m37 lane T r15) `zap2`: two wizards, so one team can zap its frog again.
+                    (force::ZAP2, "wizard", 2),
                 ] {
                     if f & bit == 0 || (bit == force::REGEN_REROLL && !home) {
                         continue;
@@ -638,6 +671,88 @@ fn lash_out_declaration(gs: &GameState, eligible: &[(String, Vec<ffb_model::enum
             _ => continue,
         };
         return Some(EngineAction::ActivatePlayer { player_id: id.clone(), player_action: choice, block_defender_id: None });
+    }
+    None
+}
+
+/// `zap2`: the wizard used whenever offered; the spell a Zap on the first opposing frog on the
+/// pitch, else on the first standing opposing player on the pitch (roster order).
+fn zap_frog_first(gs: &GameState, a: &EngineAction) -> Option<EngineAction> {
+    let g = &gs.game;
+    match gs.current_prompt() {
+        Some(AgentPrompt::UseInducement { inducement_types, .. }) => {
+            let offered = inducement_types.iter().any(|t| t == "wizard");
+            let wizard = matches!(a, EngineAction::UseInducement { inducement_type: Some(t), .. } if t == "wizard");
+            (offered && !wizard).then(|| EngineAction::UseInducement { inducement_type: Some("wizard".into()), card_id: None, player_ids: vec![] })
+        }
+        Some(AgentPrompt::WizardSpell { team_id, .. }) => {
+            let home = *team_id == g.team_home.id;
+            let other = if home { &g.team_away } else { &g.team_home };
+            let on_pitch = |id: &str| g.field_model.player_coordinate(id).filter(|c| c.is_on_pitch());
+            let frog = other.players.iter().find(|p| p.is_zapped() && on_pitch(&p.id).is_some());
+            let standing = || other.players.iter().find(|p| on_pitch(&p.id).is_some() && g.field_model.player_state(&p.id).is_some_and(|s| s.is_standing()));
+            let target = frog.or_else(standing)?;
+            let c = on_pitch(&target.id)?;
+            Some(EngineAction::WizardSpell { spell: WizardSpellChoice::Zap, coord: if home { c } else { c.transform() } })
+        }
+        _ => None,
+    }
+}
+
+/// `lashany`: the first eligible Animal Savagery player with a standing team-mate next to him
+/// declares the action of the rotation (Move, Block, Blitz, Foul, Hand-off, Pass) the turn
+/// number picks, or the next one he is offered; a Block names the first standing opponent next
+/// to him (none: the rotation goes on).
+fn lash_any_declaration(gs: &GameState, eligible: &[(String, Vec<ffb_model::enums::PlayerAction>)]) -> Option<EngineAction> {
+    use ffb_model::enums::PlayerAction as PA;
+    let g = &gs.game;
+    let start = g.turn_data().turn_nr.max(0) as usize;
+    for (id, offered) in eligible {
+        let Some(p) = g.player(id) else { continue };
+        if !p.has_skill(ffb_model::enums::SkillId::AnimalSavagery) {
+            continue;
+        }
+        let Some(here) = g.field_model.player_coordinate(id) else { continue };
+        let home = g.team_home.has_player(id);
+        let standing_next = |own: bool| {
+            here.neighbours().into_iter().find_map(|c| {
+                let o = g.field_model.player_at(c)?;
+                let ok = (g.team_home.has_player(o) == home) == own && g.field_model.player_state(o).is_some_and(|s| s.is_standing());
+                ok.then(|| o.to_string())
+            })
+        };
+        if standing_next(true).is_none() {
+            continue;
+        }
+        let down_next = || {
+            here.neighbours().into_iter().find_map(|c| {
+                let o = g.field_model.player_at(c)?;
+                let ok = g.team_home.has_player(o) != home
+                    && g.field_model.player_state(o).is_some_and(|s| s.is_prone_or_stunned());
+                ok.then(|| o.to_string())
+            })
+        };
+        let has = |acts: &[PA]| offered.iter().any(|a| acts.contains(a));
+        for i in 0..6 {
+            let choice = match (start + i) % 6 {
+                0 if has(&[PA::Move]) => (PlayerActionChoice::Move, None),
+                1 if has(&[PA::Block]) => match standing_next(false) {
+                    Some(d) => (PlayerActionChoice::Block, Some(d)),
+                    None => continue,
+                },
+                2 if has(&[PA::Blitz, PA::BlitzMove]) => (PlayerActionChoice::Blitz, None),
+                // A foul is declared with the player to foul (the agents' form; FOUL_MOVE is not
+                // mapped by `runner::action_of`): a prone or stunned opponent next to him.
+                3 if has(&[PA::Foul, PA::FoulMove]) => match down_next() {
+                    Some(d) => (PlayerActionChoice::Foul, Some(d)),
+                    None => continue,
+                },
+                4 if has(&[PA::HandOver, PA::HandOverMove]) => (PlayerActionChoice::HandOffMove, None),
+                5 if has(&[PA::Pass, PA::PassMove]) => (PlayerActionChoice::PassMove, None),
+                _ => continue,
+            };
+            return Some(EngineAction::ActivatePlayer { player_id: id.clone(), player_action: choice.0, block_defender_id: choice.1 });
+        }
     }
     None
 }

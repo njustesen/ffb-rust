@@ -146,7 +146,18 @@ up to the stop.
   A game that could zap a ninth time is refused at its start (`entry::zaps_possible`) and at the
   purchase that would go above 8; a converted position with more than 8 zapped players is
   refused at the drive end (`drive_end_unheld`). Every game with at most 8 wizards is inside it.
-  `SEARCH_API.md` Guarantees states the same.
+  `SEARCH_API.md` Guarantees states the same. (m37 r15: a converted position marked
+  `drive_end_unheld` is now refused at entry, `entry::class_c`.)
+- **Stated limit: a raising team is held up to 31 players; the board holds 32 per team** (m37
+  r15, a size gate). The engine caps no team's size (`inducementMercenariesMax` has no maximum
+  by default), the fast state has 32 slots a team, and a raise from the dead takes the slot
+  after the team's players. A team that can still raise with 32 players is refused at entry
+  (`entry::raise_unheld`); a hire or riotous rookies that would bring it to 32 are refused
+  (`buy_inducements::remake_with`); a team above 32 is refused by the conversion
+  (`SlotMap::of`), the start (`game_start::Slots::of`) and the hire (`add_player`). Tests:
+  `entry::tests::each_gate_refuses_and_a_plain_game_passes`,
+  `buy_inducements::tests::a_hire_that_fills_a_raising_team_is_refused`. Fired 0 times over
+  every verification set (m37 lane T r15). `SEARCH_API.md` Guarantees states the same.
 - **Hash-order sites**: `docs/fast/nondeterminism.md` lists the engine's iterations over hash
   maps that may reach dice or prompts; none showed in any run (the runs are repeatable), but
   they are not proved order-free.

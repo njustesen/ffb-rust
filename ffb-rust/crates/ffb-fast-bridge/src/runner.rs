@@ -1554,6 +1554,25 @@ fn load_multi_block(e: &mut Entry, obj: &serde_json::Map<String, Value>, map: &S
 /// (m37 r15) [`load_payload`] with the continuation entry of a step whose payload words do not
 /// all fit its entry (ApothecaryMultiple's results past the third), flagged `F_CONT`.
 pub fn load_payload_cont(s: &OracleStep, map: &SlotMap) -> Result<(Entry, Option<Entry>), String> {
+    // (m37 r15) EndTurn's sets: the players in team slot 17 and up go to the continuation
+    // entry (`end_turn::CONT_SETS`), the rest to the entry.
+    if s.entry.step == StepId::EndTurn {
+        let mut low = s.clone();
+        let mut high = [[0u32; 2]; 2];
+        for (key, k) in [("playerIdsArgued", 0), ("playerIdsFailedBribe", 1)] {
+            if let Some(ids) = low.json.get_mut(key).and_then(Value::as_array_mut) {
+                ids.retain(|id| match id.as_str().and_then(|i| map.slot(i)) {
+                    Some(slot) if slot as usize % ffb_fast::board::TEAM_SLOTS >= ffb_fast::steps::end_turn::TEAM_BITS as usize => {
+                        let t = !ffb_fast::board::is_home_slot(slot) as usize;
+                        high[k][t] |= 1 << (slot as usize % ffb_fast::board::TEAM_SLOTS - ffb_fast::steps::end_turn::TEAM_BITS as usize);
+                        false
+                    }
+                    _ => true,
+                });
+            }
+        }
+        return Ok((load_payload(&low, map)?, ffb_fast::steps::end_turn::sets_cont(high)));
+    }
     if s.entry.step != StepId::ApothecaryMultiple {
         return Ok((load_payload(s, map)?, None));
     }
@@ -2758,7 +2777,7 @@ fn pushback_held(
 /// (m37 r15) Takes the ApothecaryMultiple continuation entry of the waiting step `step` off the
 /// stack top (`loaded` put it there); `None` for another step or none.
 fn take_cont_of(stack: &mut Stack, step: StepId) -> Option<Entry> {
-    if step != StepId::ApothecaryMultiple {
+    if step != StepId::ApothecaryMultiple && step != StepId::EndTurn {
         return None;
     }
     let top = stack.peek().filter(|t| t.flags & ffb_fast::stack::F_CONT != 0 && t.step == step).copied()?;
@@ -3573,6 +3592,10 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
             let v = am::read_view(&f.ctx.pos, &w);
             p = (v.e.p, v.c.p);
         }
+        // EndTurn's sets past team slot 16 (`end_turn::CONT_SETS`).
+        if e.step == StepId::EndTurn {
+            p.1 = c.map_or([0; ffb_fast::stack::PAYLOAD], |c| c.p);
+        }
         p
     };
     // The `Entry::phase` bits the JSON does carry: whether `usingDivingTackle` holds a value
@@ -3616,7 +3639,9 @@ pub(crate) fn compare_view(view: &View, f: &Fast, map: &SlotMap) -> Result<(), S
     // step: the one right below a step's entry is its (a step not yet started); the ones on top
     // are the waiting step's.
     let top_cont = |es: &[Entry], step: Option<StepId>| -> Option<Entry> {
-        es.last().filter(|t| t.flags & ffb_fast::stack::F_CONT != 0 && Some(t.step) == step && t.step == StepId::ApothecaryMultiple).copied()
+        es.last()
+            .filter(|t| t.flags & ffb_fast::stack::F_CONT != 0 && Some(t.step) == step && matches!(t.step, StepId::ApothecaryMultiple | StepId::EndTurn))
+            .copied()
     };
     let fold = |es: &[Entry]| -> Vec<(Entry, Option<Entry>)> {
         let mut out = Vec::new();
@@ -4767,6 +4792,41 @@ mod tests {
 
     fn load(s: &OracleStep) -> Result<Entry, String> {
         load_payload(s, &a_map())
+    }
+
+    /// (m37 r15) EndTurn's sets: players in team slot 17 and up load into the continuation entry
+    /// (`end_turn::CONT_SETS`), the rest into the entry; the step reads them back whole
+    /// (`end_turn::state_with`). `load_payload` alone still refuses them.
+    #[test]
+    fn end_turn_sets_past_slot_16_load_into_the_continuation() {
+        use ffb_fast::steps::end_turn;
+        use serde_json::json;
+        let mut g = new_oracle_game(1, "lineman", "lineman");
+        let game = &mut g.game;
+        let first = game.team_home.players[0].clone();
+        let mut k = 0;
+        while game.team_home.players.len() < 24 {
+            let mut p = first.clone();
+            p.id = format!("m37t-extra-{k}");
+            k += 1;
+            game.team_home.players.push(p);
+        }
+        let map = SlotMap::of(g.game()).unwrap();
+        let id = |s: u8| map.id(s).unwrap().to_string();
+        let away = |s: u8| map.id(ffb_fast::board::TEAM_SLOTS as u8 + s).unwrap().to_string();
+        let step = OracleStep {
+            entry: Entry::new(StepId::EndTurn),
+            json: json!({"playerIdsArgued": [id(2), id(17), id(23)], "playerIdsFailedBribe": [id(20), away(1)]}),
+        };
+        assert!(load_payload(&step, &map).is_err());
+        let (e, c) = load_payload_cont(&step, &map).unwrap();
+        let c = c.expect("a continuation entry");
+        assert!(c.flags & ffb_fast::stack::F_CONT != 0 && c.phase == end_turn::CONT_SETS);
+        let s = end_turn::state_with(&e, &[c]);
+        assert_eq!((s.argued, s.failed), ([1 << 2 | 1 << 17 | 1 << 23, 0], [1 << 20, 1 << 1]));
+        // Without such a player: no continuation entry.
+        let low = OracleStep { entry: Entry::new(StepId::EndTurn), json: json!({"playerIdsArgued": [id(2)]}) };
+        assert_eq!(load_payload_cont(&low, &map).unwrap(), (load_payload(&low, &map).unwrap(), None));
     }
 
     /// StepApplyKickoffResult's `playerIdsSelected` loads as a bit per eligible player (slot
