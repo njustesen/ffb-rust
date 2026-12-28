@@ -63,7 +63,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // Grit (category 9, never gained in play; entry::player_gate) or a bb2016 card property
     // (injury::unfielded_props); their slots are the acting player's and the type's.
     let Some(injury) = injury else {
-        debug_assert!(false, "FallDown: Dwarfen Grit or a card property (entry::class_c)");
+        debug_assert!(false, "FallDown: Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)");
         return Flow::Unported;
     };
     // Every type but the crowd push (`fallingDownCausesTurnover` false) is a turnover outside a
@@ -164,6 +164,25 @@ mod tests {
             };
             assert_eq!(fx.published(0), Some(Param { key: ParamKey::DropPlayerContext, v: want.pack() }));
         }
+    }
+
+    /// (m37 r12) The class-c site behind the fall helpers: a faller with an unused Dwarfen Grit
+    /// is refused at entry (`entry::class_c`), asserted at the site.
+    #[test]
+    fn a_fall_on_dwarfen_grit_is_refused_at_entry() {
+        use crate::pstate::{PState, BIT_ACTIVE, MOVING};
+        let mut c = Box::new(Ctx { pos: Position::blank(), dice: SeededDice::new(1), path: Path::EMPTY });
+        c.pos.acting.slot = 3;
+        c.pos.board.set_coord(3, Coord::new(5, 5));
+        c.pos.board.set_state(3, PState(MOVING | BIT_ACTIVE));
+        c.pos.players[3].stats[crate::state::stat::AV] = 2;
+        let mut s = *c.pos.players[3].skills();
+        s.insert(crate::enums::SkillId::DwarfenGrit);
+        c.pos.players[3].set_skills(s);
+        assert_eq!(crate::entry::class_c(&c.pos), Some("Dwarfen Grit"));
+        let mut e = Entry::new(StepId::FallDown);
+        set_param(&mut e, &Param { key: ParamKey::InjuryTypeName, v: fall::DODGE });
+        crate::entry::assert_refused_at_entry(Flow::Unported, || start(&mut c, &mut e, &mut Box::new(Fx::new())));
     }
 
     /// `InjuryTypeDropDodgeForSpp#<arm bar player>`: the arm bar player is the result's

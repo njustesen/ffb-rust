@@ -274,7 +274,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // the defender's unused Dwarfen Grit (category 9, never gained in play; entry::player_gate)
         // or a bb2016 card property; their modification cases are asserted in the helpers.
         let Some(injury) = injury else {
-            debug_assert!(false, "DropFallingPlayers: Dwarfen Grit or a card property (entry::class_c)");
+            debug_assert!(false, "DropFallingPlayers: Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)");
             return Flow::Unported;
         };
         let context = DropCtx {
@@ -327,7 +327,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         };
         // (m37 round 11, class c) As the defender's above.
         let Some(injury) = injury else {
-            debug_assert!(false, "DropFallingPlayers: Dwarfen Grit or a card property (entry::class_c)");
+            debug_assert!(false, "DropFallingPlayers: Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)");
             return Flow::Unported;
         };
         if triggered_attacker {
@@ -512,6 +512,25 @@ mod tests {
         let mut want = drop_ctx(DEF, ApothecaryMode::Defender, PRONE, false);
         want.eligible_for_safe_pair_of_hands = false;
         assert_eq!(fx.published(0), Some(Param { key: ParamKey::SteadyFootingContext, v: Sfc::Drop(want).pack() }));
+    }
+
+    /// (m37 r12) The class-c sites behind the block-injury helpers: a falling defender or a
+    /// falling attacker with an unused Dwarfen Grit is refused at entry (`entry::class_c`),
+    /// asserted at the site.
+    #[test]
+    fn a_fall_on_dwarfen_grit_is_refused_at_entry() {
+        for (attacker, defender, grit) in [(MOVING, FALLING, DEF), (FALLING, STANDING, ATT)] {
+            let mut c = Ctx { pos: game(attacker, defender).pos, dice: Fixed(&[6, 6, 4, 4, 4, 4], 0), path: Path::EMPTY };
+            c.pos.players[ATT as usize].stats[crate::state::stat::AV] = 9;
+            c.pos.players[DEF as usize].stats[crate::state::stat::AV] = 9;
+            let mut s = *c.pos.players[grit as usize].skills();
+            s.insert(SkillId::DwarfenGrit);
+            c.pos.players[grit as usize].set_skills(s);
+            assert_eq!(crate::entry::class_c(&c.pos), Some("Dwarfen Grit"));
+            let mut e = Entry::new(StepId::DropFallingPlayers);
+            set_param(&mut e, &Param { key: ParamKey::OldDefenderState, v: (STANDING | BIT_ACTIVE) as i32 });
+            crate::entry::assert_refused_at_entry(Flow::Unported, || start(&mut c, &mut e, &mut Box::new(Fx::new())));
+        }
     }
 
     /// `attacker_falling_publishes_end_turn`: END_TURN, then the attacker's injury with the

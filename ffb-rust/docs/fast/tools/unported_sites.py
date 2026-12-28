@@ -623,8 +623,10 @@ def classify(s):
 
 def blocks_early_stop(s):
     """Whether a site in a step's start closure keeps the kind out of the early-stop set: every
-    class but a (impossible by construction) and c (asserted) (refused at entry)."""
-    return not (s.cls == "a" or (s.cls == "c" and s.asserted))
+    class but a (impossible by construction), c (asserted) (refused at entry, the gate proven by
+    `entry::assert_refused_at_entry`) and (m37 r12) d (a command the legal lists never offer,
+    proven by the legal oracle, which plays every early-stopped trial to its end)."""
+    return not (s.cls == "a" or (s.cls == "c" and s.asserted) or s.cls == "d")
 
 
 def analyse():
@@ -714,8 +716,9 @@ def render(fns, sites, per_step, clean, early):
     w("\"refused at entry\" (`entry::class_c`, which every game start and every bridge entry")
     w("checks): no game reaches it, and it does not block the early-stop set.")
     w("Early-stop rule (m37 r6): a site blocks a kind's start closure unless it is class a")
-    w("(impossible by construction) or class c (asserted); debug builds and the legal oracle run")
-    w("each early-stopped trial to its end and hold it to the same verdict.")
+    w("(impossible by construction), class c (asserted) or (m37 r12) class d (a command the legal")
+    w("lists never offer); debug builds and the legal oracle run each early-stopped trial to its")
+    w("end and hold it to the same verdict.")
     w("")
     tot = len(sites)
     w("## Totals")
@@ -748,7 +751,7 @@ def render(fns, sites, per_step, clean, early):
     bl = blocking_post_die(sites)
     w("## Blocking post-die sites")
     w("")
-    w("(m37 r7) The post-die sites a release run of an entered game can reach (every class but a and")
+    w("(m37 r7) The post-die sites a release run of an entered game can reach (every class but a, d and")
     w("c asserted). While any is left, `legal/early_stop.rs` `EARLY_STOP_ALL` is false: a trial's")
     w(f"verdict is not settled at its first die. Left: {len(bl)}.")
     w("")
@@ -852,7 +855,7 @@ TABLE_RS = os.path.join(SRC, "legal", "early_stop.rs")
 
 def blocking_post_die(sites):
     """(m37 r7) The post-die sites of the whole table that a release run of an entered game can
-    reach (every class but a and c asserted): while any is left, a trial's verdict is not
+    reach (every class but a, d and c asserted): while any is left, a trial's verdict is not
     settled at its first die."""
     return [s for s in sites if s.phase == "post-die" and blocks_early_stop(s)]
 
@@ -873,7 +876,7 @@ def render_rs(early, n_blocking):
         "use crate::enums::StepId;",
         "",
         "/// (m37 r7) The post-die sites of the whole table a release run of an entered game can reach",
-        "/// (every class but a and c asserted; docs/fast/UNPORTED_SITES.md, \"Blocking post-die sites\").",
+        "/// (every class but a, d and c asserted; docs/fast/UNPORTED_SITES.md, \"Blocking post-die sites\").",
         f"pub const BLOCKING_POST_DIE_SITES: u32 = {n_blocking};",
         "",
         "/// (m37 r7) No blocking post-die site is left anywhere: a trial that has drawn a die is",
@@ -917,6 +920,13 @@ def main(argv):
         # --blocking: the blocking post-die sites of the whole table, per file.
         bl = blocking_post_die(sites)
         print(len(bl), "blocking post-die sites")
+        by_cls = {}
+        for s in bl:
+            by_cls[s.cls] = by_cls.get(s.cls, 0) + 1
+        print("  by class:", ", ".join(f"{c} {n}" for c, n in sorted(by_cls.items())))
+        # Post-die sites that do not block (a; c asserted; d), for the record.
+        free = [s for s in sites if s.phase == "post-die" and not blocks_early_stop(s)]
+        print("  not blocking post-die:", ", ".join(f"{c} {sum(1 for s in free if s.cls == c)}" for c in ("a", "c", "d")))
         per = {}
         for s in bl:
             per[s.path] = per.get(s.path, 0) + 1

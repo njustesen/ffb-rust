@@ -2922,6 +2922,45 @@ fn resolve_pass_unloadable(pos: &ffb_fast::state::Position, current: &Entry, sta
         && ffb_fast::board::is_home_slot(thrower) != (pos.g.home_playing != (mode == TurnMode::DumpOff))
 }
 
+/// (m37 r12) The reconversion check of a native decision: at a decision where the conversion
+/// works something out that the engine's JSON does not carry (the action of a ResetToMove below
+/// it after an Animal Savagery lash out, [`lash_out_reset_action`]), the engine's view is
+/// converted again and must give the fast core's own position and machine; `Some`: how it
+/// differs (or why it was refused). Elsewhere nothing is done.
+fn reconversion_differs(view: &View, f: &Fast, seed: u64, map: &SlotMap) -> Option<String> {
+    let pos = &f.ctx.pos;
+    let due = pos.acting.used_skills.has(ffb_fast::enums::SkillId::AnimalSavagery)
+        && f.m.stack.entries().iter().any(|e| e.step == StepId::ResetToMove);
+    if !due {
+        return None;
+    }
+    let again = match enter_view(view, seed, map) {
+        Ok(g) => g,
+        Err(why) => return Some(format!("refused: {why}")),
+    };
+    if !ffb_fast::fastpath::same_position(pos, &again.ctx.pos) {
+        return Some("the position".into());
+    }
+    // The ResetToMove entries (their phase holds the action). Other phases the JSON does not show
+    // (a CatchScatterThrowIn's, a ResolvePass's interception below the lash out) are the
+    // conversion's own business at an entry, not this check's.
+    let resets = |m: &ffb_fast::machine::Machine<ffb_fast::rules::Action>| {
+        let mut out = [0u8; 4];
+        let mut n = 0;
+        for e in m.stack.entries().iter().filter(|e| e.step == StepId::ResetToMove) {
+            if n < out.len() {
+                out[n] = e.phase;
+            }
+            n += 1;
+        }
+        (n, out)
+    };
+    if resets(&f.m) != resets(&again.m) {
+        return Some(format!("the ResetToMove action: native {:?}, converted {:?}", resets(&f.m), resets(&again.m)));
+    }
+    None
+}
+
 /// (m37 round 11) The action `StepResetToMove` holds below a decision (no JSON key), with the
 /// option `animalSavageryLashOutEndsActivation` off and Animal Savagery used in this
 /// activation; `None`: it holds none.
@@ -3435,6 +3474,10 @@ pub(crate) fn diff_game_from(
                 Ok(()) => {
                     ledger.native += 1;
                     crate::ledger::note_native(d);
+                    if let Some(e) = reconversion_differs(&view, f, seed, mp) {
+                        ledger.differences.push(format!("seed {seed} decision {d}: the reconversion differs: {e}"));
+                        return Ok(());
+                    }
                 }
                 Err(e) => {
                     ledger.differences.push(format!("seed {seed} decision {d}: {e}"));
