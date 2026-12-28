@@ -196,12 +196,13 @@ pub mod temp {
 /// zaps (`StepWizard`'s ZAP; no bb2025 skill, star or prayer zaps), each cast spends one use of
 /// the team's "wizard" (`use_one_of`), a use is never given back (`StateMechanic::
 /// reset_inducements` resets the CONDITIONAL_REROLL inducement only), and a team has at most
-/// `inducementWizardsMax` wizards, 1 by default. So a game holds at most two zaps in all, one
-/// per team, whatever the drives; a zap on a player zapped already (the other team's wizard on
-/// a frog) is a second entry for his slot, as the engine's list keeps it. A team with more
-/// wizards (a non-default option) is refused: at the purchase (`buy_inducements::add_to_set`)
-/// and at entry (`entry::zaps_possible`).
-pub const ZAP_HELD: usize = 2;
+/// `inducementWizardsMax` wizards, 1 by default. So a game holds at most one zap per wizard
+/// bought, whatever the drives; a zap on a player zapped already (the other team's wizard on a
+/// frog) is a second entry for his slot, as the engine's list keeps it. (m37 round 10) The
+/// option has no maximum (`GameOptionInt`, default 1): the table holds 8 entries, so both teams'
+/// wizards together up to 8 (4 a team with the option at 4); more is refused (an option gate):
+/// at the purchase (`buy_inducements::add_to_set`) and at entry (`entry::zaps_possible`).
+pub const ZAP_HELD: usize = 8;
 
 /// The most hire candidates (star, staff and mercenary positions) a team's roster may have for
 /// its hires to be held.
@@ -292,6 +293,47 @@ pub struct Hires {
     /// staff member.
     pub merc_drop: [[SkillSet; HIRE_CANDIDATES]; 2],
     pub merc_keep: [[SkillSet; HIRE_CANDIDATES]; 2],
+    /// (m37 round 10) Per slot `skill_categories_normal` (bit = `SkillCategory` discriminant),
+    /// [`CATEGORIES_UNKNOWN`] not known: with the count maker ([`set_trainable_count`]) the
+    /// Intensive Training count is made from the player as he is ([`trainable_count`]).
+    pub categories_slots: [u16; SLOTS],
+    /// The candidates' and the rookies' (as `categories_slots`).
+    pub categories: [[u16; HIRE_CANDIDATES]; 2],
+    pub rookie_categories: [[u16; ROOKIE_CANDIDATES]; 2],
+}
+
+/// [`Hires::categories_slots`] of a player whose normal categories are not known.
+pub const CATEGORIES_UNKNOWN: u16 = u16::MAX;
+
+/// The Intensive Training count of a player with the skills and the normal categories
+/// (`IntensiveTrainingHandler::eligible_skills`' length, capped at 254), made by the start's
+/// skill table (`ffb_fast_start::game_start::trainable_count`).
+pub type TrainableCount = fn(&SkillSet, u16) -> u8;
+
+static TRAINABLE_COUNT: std::sync::OnceLock<TrainableCount> = std::sync::OnceLock::new();
+
+/// Sets the count maker (once; a second call changes nothing).
+pub fn set_trainable_count(f: TrainableCount) {
+    let _ = TRAINABLE_COUNT.set(f);
+}
+
+/// The Intensive Training count of the slot's player as he is now (his temporary skills
+/// included, as `eligible_skills` reads `has_skill` and `has_skill_property_in`). `None`: his
+/// categories are not known, no count maker, or he has a temporary property (which the
+/// conflicts read and the skill table does not).
+pub fn trainable_count(players: &Players, slot: Slot) -> Option<u8> {
+    let s = slot as usize;
+    if s >= SLOTS {
+        return None;
+    }
+    let r = players.raise();
+    let cats = r.hires.categories_slots[s];
+    let p = &players[s];
+    // (A frog has the zapped position's categories, not his own.)
+    if cats == CATEGORIES_UNKNOWN || r.zap_slot.contains(&slot) || *p.temp_props() != crate::props::PropSet::EMPTY {
+        return None;
+    }
+    Some(TRAINABLE_COUNT.get()?(p.skills(), cats))
 }
 
 /// The most rookie positions a team's roster may have for its riotous rookies to be held.
@@ -319,6 +361,9 @@ impl Hires {
         rookie_trainable: [[0; ROOKIE_CANDIDATES]; 2],
         merc_drop: [[SkillSet::EMPTY; HIRE_CANDIDATES]; 2],
         merc_keep: [[SkillSet::EMPTY; HIRE_CANDIDATES]; 2],
+        categories_slots: [CATEGORIES_UNKNOWN; SLOTS],
+        categories: [[CATEGORIES_UNKNOWN; HIRE_CANDIDATES]; 2],
+        rookie_categories: [[CATEGORIES_UNKNOWN; ROOKIE_CANDIDATES]; 2],
     };
 
     /// The candidate of `team` of the kind and key, if held.

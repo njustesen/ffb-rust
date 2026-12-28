@@ -1292,7 +1292,15 @@ pub fn raise_of(game: &Game, map: &SlotMap, players: &Table, g: &Scalars) -> Res
         if let Some(p) = map.id(s as Slot).and_then(|id| game.player(id)) {
             use ffb_fast::players::{hire, name_key};
             use ffb_model::enums::PlayerType;
+            // (m37 round 10) The free jump skills in the order the fast core computes
+            // (`Players::skill_before`): a frog's Very Long Legs before Leap, any other
+            // player's Pogo, Leap, Very Long Legs. A team file's extra skills can list them
+            // otherwise.
+            if !jump_order_held(p, r.zap_slot.contains(&(s as Slot))) {
+                return Err("a player's free jump skills (Pogo, Leap, Very Long Legs) in an order the fast core does not compute".into());
+            }
             r.hires.trainable_slots[s] = trainable(p);
+            r.hires.categories_slots[s] = categories_of(p);
             // `players::Raise::zap_plain`: nothing temporary on the player as the table holds
             // him (the overlay, a tracked skill enhancement and a Wisdom grant apart: the table
             // of the grant shares its root's raise); else `Raise::temps`, his prayers' code.
@@ -1415,6 +1423,7 @@ pub(crate) fn players_of(t: &'static TableX) -> Players {
         ffb_fast::players::set_remake(remake);
     }
     ffb_fast::players::set_keep(ffb_fast_start::game_start::keep_table);
+    ffb_fast::players::set_trainable_count(ffb_fast_start::game_start::trainable_count);
     static GRANTS: std::sync::Mutex<Option<HashMap<usize, Option<&'static ffb_fast::players::Grants>>>> = std::sync::Mutex::new(None);
     let root = if t.grant.is_some() || t.wisdom.is_some() { t.base() } else { Some(t) };
     let Some(root) = root else { return Players::shared(t) };
@@ -1723,6 +1732,40 @@ fn player_data_with_enhancements(p: &ffb_model::model::player::Player, map: &Slo
     Ok(d)
 }
 
+/// `Hires::categories_slots`: the player's `skill_categories_normal`, a bit per `SkillCategory`
+/// discriminant (as the start's `Proto::categories`).
+pub(crate) fn categories_of(p: &ffb_model::model::player::Player) -> u16 {
+    let mut m = 0u16;
+    for c in &p.skill_categories_normal {
+        m |= 1 << (*c as u16);
+    }
+    m
+}
+
+/// Whether the player's free jump skills (`Player::all_skill_ids` order) are in the order
+/// `ffb_fast::players::skill_before` computes: `JUMP_ORDER_FROG` for a zapped player (`frog`),
+/// else `JUMP_ORDER`.
+pub(crate) fn jump_order_held(p: &ffb_model::model::player::Player, frog: bool) -> bool {
+    use ffb_fast::players::{JUMP_ORDER, JUMP_ORDER_FROG};
+    let order: &[ffb_fast::enums::SkillId] = if frog { &JUMP_ORDER_FROG } else { &JUMP_ORDER };
+    let mut last = None;
+    for s in p.all_skill_ids() {
+        let f = ffb_fast::enums::SkillId::from_u8(s as u8);
+        if !JUMP_ORDER.contains(&f) {
+            continue;
+        }
+        let Some(rank) = order.iter().position(|k| *k == f) else {
+            // A frog with Pogo: no order is computed for him.
+            return false;
+        };
+        if last.is_some_and(|l| l > rank) {
+            return false;
+        }
+        last = Some(rank);
+    }
+    true
+}
+
 /// `Hires::trainable_slots`: the length of `IntensiveTrainingHandler::eligible_skills` (bb2025)
 /// for the player with his starting and extra skills only (no temporary skill, no temporary
 /// property), capped at 254: the skills of the ruleset in his position's normal categories he
@@ -1827,6 +1870,7 @@ fn hires_of(game: &Game, map: &SlotMap, h: &mut ffb_fast::players::Hires) -> Res
             let d = if custom { Err(String::new()) } else { player_data(&p, map) };
             h.hireable[t][n] = d.is_ok();
             h.trainable[t][n] = trainable(&p);
+            h.categories[t][n] = categories_of(&p);
             if kind == hire::MERCENARY && d.is_ok() {
                 (h.merc_drop[t][n], h.merc_keep[t][n]) = merc_trainable(&p, h.trainable[t][n]);
             }
@@ -1847,6 +1891,7 @@ fn hires_of(game: &Game, map: &SlotMap, h: &mut ffb_fast::players::Hires) -> Res
                 Ok(d) if rookies < ffb_fast::players::ROOKIE_CANDIDATES && !custom => {
                     h.rookie[t][rookies] = d;
                     h.rookie_trainable[t][rookies] = trainable(&p);
+                    h.rookie_categories[t][rookies] = categories_of(&p);
                     rookies += 1;
                 }
                 _ => {
@@ -1864,6 +1909,7 @@ fn hires_of(game: &Game, map: &SlotMap, h: &mut ffb_fast::players::Hires) -> Res
             h.name[t] = [0; HIRE_CANDIDATES];
             h.cost[t] = [0; HIRE_CANDIDATES];
             h.trainable[t] = [0; HIRE_CANDIDATES];
+            h.categories[t] = [ffb_fast::players::CATEGORIES_UNKNOWN; HIRE_CANDIDATES];
             h.data[t] = [PlayerData::EMPTY; HIRE_CANDIDATES];
             h.hireable[t] = [false; HIRE_CANDIDATES];
             h.merc_drop[t] = [ffb_fast::state::SkillSet::EMPTY; HIRE_CANDIDATES];

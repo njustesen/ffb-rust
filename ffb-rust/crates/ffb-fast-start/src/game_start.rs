@@ -256,15 +256,22 @@ pub fn with_advancements(base: &Proto, extras: &[(u8, Option<&str>)]) -> Result<
 /// (StrongArm, Bullseye, LethalFlight, Saboteur) or none of whose conflicting properties his
 /// skills have.
 pub fn trainable(p: &Proto) -> u8 {
+    trainable_count(&SkillSet(p.skills), p.categories)
+}
+
+/// (m37 round 10) [`trainable`] of a player with the skills `held` and the normal categories
+/// `categories` (`ffb_fast::players::set_trainable_count`: the fast core's Intensive Training
+/// count of a player as he is, his temporary skills included).
+pub fn trainable_count(held: &SkillSet, categories: u16) -> u8 {
     use crate::tables::NO_CATEGORY;
-    if p.categories == 0 {
+    if categories == 0 {
         return 0;
     }
-    let held = SkillSet(p.skills);
-    let meets = |m: &[u64; 4]| (0..4).any(|k| m[k] & p.skills[k] != 0);
+    let held = *held;
+    let meets = |m: &[u64; 4]| (0..4).any(|k| m[k] & held.0[k] != 0);
     let mut seen = 0usize;
     for (s, row) in data25::SKILLS.iter().enumerate() {
-        if row.category == NO_CATEGORY || p.categories >> row.category & 1 == 0 || held.has(ffb_fast::enums::SkillId::from_u8(s as u8)) {
+        if row.category == NO_CATEGORY || categories >> row.category & 1 == 0 || held.has(ffb_fast::enums::SkillId::from_u8(s as u8)) {
             continue;
         }
         if if row.needs { meets(&row.need) } else { !meets(&row.conflicts) } {
@@ -318,6 +325,7 @@ pub fn raise_of(teams: [&TeamSpec; 2], protos: &[Vec<Proto>; 2], slots: &Slots, 
         for (i, p) in team.players.iter().enumerate() {
             let s = t * TEAM_SLOTS + i;
             r.hires.trainable_slots[s] = trainable(&protos[t][i]);
+            r.hires.categories_slots[s] = protos[t][i].categories;
             // `players::Raise::zap_plain`: nothing temporary on a player in the start.
             r.zap_plain |= 1u64 << s;
             let (kind, name) = match p.pos {
@@ -380,6 +388,7 @@ fn hires_of(teams: [&TeamSpec; 2], slots: &Slots, o: &Options, h: &mut Hires) {
             let ok = !custom(&row.hire);
             h.hireable[t][n] = ok;
             h.trainable[t][n] = row.hire_trainable;
+            h.categories[t][n] = row.hire.categories;
             h.data[t][n] = if ok { player_data(&row.hire, slots) } else { PlayerData::EMPTY };
             if kind == hire::MERCENARY && ok {
                 h.merc_drop[t][n] = ffb_fast::state::SkillSet(row.hire_merc_drop);
@@ -397,6 +406,7 @@ fn hires_of(teams: [&TeamSpec; 2], slots: &Slots, o: &Options, h: &mut Hires) {
             if rookies < ROOKIE_CANDIDATES && !custom(&row.rookie) {
                 h.rookie[t][rookies] = player_data(&row.rookie, slots);
                 h.rookie_trainable[t][rookies] = row.rookie_trainable;
+                h.rookie_categories[t][rookies] = row.rookie.categories;
                 rookies += 1;
             } else {
                 h.rookies_held[t] = false;
@@ -412,6 +422,7 @@ fn hires_of(teams: [&TeamSpec; 2], slots: &Slots, o: &Options, h: &mut Hires) {
             h.name[t] = [0; HIRE_CANDIDATES];
             h.cost[t] = [0; HIRE_CANDIDATES];
             h.trainable[t] = [0; HIRE_CANDIDATES];
+            h.categories[t] = [ffb_fast::players::CATEGORIES_UNKNOWN; HIRE_CANDIDATES];
             h.data[t] = [PlayerData::EMPTY; HIRE_CANDIDATES];
             h.hireable[t] = [false; HIRE_CANDIDATES];
             h.merc_drop[t] = [ffb_fast::state::SkillSet::EMPTY; HIRE_CANDIDATES];
@@ -454,6 +465,7 @@ pub fn shared_players(players: &Table, raise: &Raise) -> Result<Players, String>
         ffb_fast::players::set_remake(|t, r| shared_players(t, r).ok());
     }
     ffb_fast::players::set_keep(keep_table);
+    ffb_fast::players::set_trainable_count(trainable_count);
     let mut tables = TABLES.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((t, g)) = tables.iter().rev().find(|(t, _)| t.t == *players && t.raise == *raise && t.grant.is_none() && t.wisdom.is_none()) {
         return Ok(Players::with_grants(t, *g));

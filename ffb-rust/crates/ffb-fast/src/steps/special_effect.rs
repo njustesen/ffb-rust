@@ -614,13 +614,16 @@ mod tests {
         plain(&mut c);
         assert!(c.pos.g.overlay.add(MATE, crate::state::ov::HATRED, 1));
         assert_eq!(start(&mut c, &mut zap(MATE, false), &mut Fx::new()), Flow::Unported);
-        // A third zap (`ZAP_HELD`, the game's bound): refused at entry.
+        // A ninth zap (`ZAP_HELD`, 8, an option gate): refused at entry.
         let mut c = game(1);
         plain(&mut c);
         let mut r = *c.pos.players.raise();
-        r = r.with_zapped(20, c.pos.players[20]).unwrap().with_zapped(21, c.pos.players[21]).unwrap();
+        for s in 20..28 {
+            r = r.with_zapped(s, c.pos.players[s as usize]).unwrap();
+        }
+        assert!(r.with_zapped(28, c.pos.players[28]).is_none());
         c.pos.players.set_raise(r);
-        // Two entries and a wizard use left: three zaps possible, refused at entry.
+        // Eight entries and a wizard use left: nine zaps possible, refused at entry.
         assert_eq!(crate::entry::class_c(&c.pos), None);
         c.pos.turn[0].wizards = 1;
         assert!(crate::entry::class_c(&c.pos).is_some());
@@ -659,13 +662,14 @@ mod tests {
         }
         assert!(done);
         let r = *c.pos.players.raise();
-        assert_eq!((r.zap_slot, r.zap_orig), ([MATE, MATE], [orig, frog]));
+        assert_eq!((&r.zap_slot[..2], &r.zap_orig[..2]), (&[MATE, MATE][..], &[orig, frog][..]));
+        assert!(r.zap_slot[2..].iter().all(|s| *s == crate::board::NO_SLOT));
         assert_eq!(c.pos.players[MATE as usize], frog);
         // The first drive end: his own player back, still zapped (the frog's entry kept).
         crate::steps::end_turn::unzap_players(&mut c.pos);
         assert_eq!(c.pos.players[MATE as usize], orig);
         assert!(crate::injury::is_zapped(&c.pos, MATE));
-        assert_eq!(c.pos.players.raise().zap_slot, [MATE, crate::board::NO_SLOT]);
+        assert_eq!(c.pos.players.raise().zap_slot[..2], [MATE, crate::board::NO_SLOT]);
         // The second: the frog for good, nobody zapped.
         crate::steps::end_turn::unzap_players(&mut c.pos);
         assert_eq!(c.pos.players[MATE as usize], frog);

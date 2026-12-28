@@ -171,21 +171,36 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         roll::INTENSIVE_TRAINING => {
             let (picked, k) = draw(ctx, t, None, 1);
             if k == 1 {
-                let n = ctx.pos.players.raise().hires.trainable_slots[picked[0] as usize];
-                if n == TRAINABLE_UNKNOWN {
-                    return Flow::Unported;
-                }
-                // The count is exact for a player with nothing temporary (`Raise::zap_plain`:
-                // no prayer or other enhancement changed him since the count was made).
-                let plain = ctx.pos.players.raise().zap_plain >> picked[0] & 1 != 0;
-                if n >= TRAINABLE_SURE || (plain && n != 0) {
-                    // The skill dialog for the drawn player; the step keeps him.
-                    e.p[FIRST_RUN] = 0;
-                    e.p[PLAYER] = picked[0] as i16 + 1;
-                    return Flow::Continue;
-                }
-                if n != 0 {
-                    return Flow::Unported;
+                // (m37 round 10) The count made from the player as he is, where his categories
+                // are known: exact with temporary skills and for a mercenary hired with an
+                // extra skill. (Not with an overlay entry of his: a skill the table does not
+                // hold.)
+                let overlay = ctx.pos.g.overlay.entries().iter().any(|x| x.slot == picked[0]);
+                let live = if overlay { None } else { crate::players::trainable_count(&ctx.pos.players, picked[0]) };
+                if let Some(n) = live {
+                    if n != 0 {
+                        e.p[FIRST_RUN] = 0;
+                        e.p[PLAYER] = picked[0] as i16 + 1;
+                        return Flow::Continue;
+                    }
+                    // Nothing to learn: wasted (below).
+                } else {
+                    let n = ctx.pos.players.raise().hires.trainable_slots[picked[0] as usize];
+                    if n == TRAINABLE_UNKNOWN {
+                        return Flow::Unported;
+                    }
+                    // The count is exact for a player with nothing temporary (`Raise::zap_plain`:
+                    // no prayer or other enhancement changed him since the count was made).
+                    let plain = ctx.pos.players.raise().zap_plain >> picked[0] & 1 != 0;
+                    if n >= TRAINABLE_SURE || (plain && n != 0) {
+                        // The skill dialog for the drawn player; the step keeps him.
+                        e.p[FIRST_RUN] = 0;
+                        e.p[PLAYER] = picked[0] as i16 + 1;
+                        return Flow::Continue;
+                    }
+                    if n != 0 {
+                        return Flow::Unported;
+                    }
                 }
             }
             // Nobody drawn, or nothing to learn: wasted.
@@ -828,6 +843,59 @@ mod tests {
         // Mighty Blow learnt has its default value.
         assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_SKILL, SkillId::MightyBlow as i16, 0), &mut Fx::new()), Flow::Next);
         assert_eq!(c.pos.players[0].mighty_blow, 1);
+    }
+
+    /// m37 round 10: with the player's categories known and a count maker, the Intensive
+    /// Training count is made from him as he is (`eligible_skills` reads his temporary skills):
+    /// a short list with something temporary is the dialog, an empty one wastes the prayer; an
+    /// overlay entry of his or a temporary property is the stored count's path (unported).
+    #[test]
+    fn intensive_training_counts_the_player_as_he_is() {
+        use crate::players::CATEGORIES_UNKNOWN;
+        // (Only this test sets categories, so the maker reaches no other test's player.)
+        crate::players::set_trainable_count(|s, c| match c {
+            0x0A01 => 3,
+            0x0A02 => u8::from(!s.has(SkillId::Block)),
+            _ => 99,
+        });
+        let cats = |c: &mut Ctx<SeededDice>, v: u16| {
+            let mut r = *c.pos.players.raise();
+            r.hires.categories_slots = [v; SLOTS];
+            c.pos.players.set_raise(r);
+        };
+        // A short stored count with something temporary: unported; the live count 3: the dialog.
+        let mut c = pregame(1);
+        set_trainable(&mut c, 0, 3);
+        assert_eq!(run(&mut c, roll::INTENSIVE_TRAINING, true), Flow::Unported);
+        let mut c = pregame(1);
+        set_trainable(&mut c, 0, 3);
+        cats(&mut c, 0x0A01);
+        let mut e = entry(roll::INTENSIVE_TRAINING, true);
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(e.p[PLAYER], 1);
+        // The live count 0 (he holds Block now): wasted, whatever the stored count says.
+        let mut c = pregame(1);
+        set_trainable(&mut c, 0, 20);
+        cats(&mut c, 0x0A02);
+        let mut b = c.pos.players[0];
+        let mut ks = *b.skills();
+        ks.insert(SkillId::Block);
+        b.set_skills(ks);
+        c.pos.players[0] = b;
+        let mut e = entry(roll::INTENSIVE_TRAINING, true);
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        assert_eq!(e.p[PLAYER], 0);
+        // An overlay entry of his: the stored count (short, something temporary: unported).
+        let mut c = pregame(1);
+        set_trainable(&mut c, 0, 3);
+        cats(&mut c, 0x0A01);
+        assert!(c.pos.g.overlay.add(0, crate::state::ov::SNACK, 0));
+        assert_eq!(run(&mut c, roll::INTENSIVE_TRAINING, true), Flow::Unported);
+        // Categories not known: the stored count.
+        let mut c = pregame(1);
+        set_trainable(&mut c, 0, 3);
+        cats(&mut c, CATEGORIES_UNKNOWN);
+        assert_eq!(run(&mut c, roll::INTENSIVE_TRAINING, true), Flow::Unported);
     }
 
     /// `IntensiveTrainingHandler::apply_skill_selection` with Dirty Player (m37s_argue seeds
