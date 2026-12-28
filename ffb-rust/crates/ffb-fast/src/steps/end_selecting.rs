@@ -575,11 +575,13 @@ fn dispatch_player_action<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, fx: &mut Fx, act
             seqs::furious_outburst(fx);
             Flow::Next
         }
-        // (m37, class c) The Pass sequence of a HAIL_MARY_BOMB: its pass steps are not ported
-        // (pass_steps.rs). Gated by a player with Bombardier and Hail Mary Pass, which no bb2025
-        // roster or star fields (only an advance could make one): refused at entry.
+        // (m37 round 7, class a) The Pass sequence of a HAIL_MARY_BOMB: its pass steps are not
+        // ported (pass_steps.rs). A legal team can field the player (a goblin Bombardier or a
+        // snotling Fungus Flinga, Passing primary, learns Hail Mary Pass), but the action is
+        // declared only by the GUI's HailMaryBombDeclare: no agent sends it, the engine's legal
+        // actions never offer it, and no fast legal code names it (legal::DECLARABLE).
         PlayerAction::HailMaryBomb => {
-            debug_assert!(false, "Bombardier with Hail Mary Pass is refused at entry (entry::class_c)");
+            debug_assert!(false, "a HAIL_MARY_BOMB is declared only by the GUI (no legal code)");
             Flow::Unported
         }
         // (m37, class c) The Select and SquigRage sequences of SQUIG_RAGE: the skill is in no
@@ -1228,14 +1230,15 @@ mod tests {
             PlayerAction::MultipleBlock,
             PlayerAction::FuriousOutburst,
         ];
-        // (m37) The two the engine handles and the fast core refuses at entry (class c,
-        // asserted); the rest the engine panics on
+        // (m37) The two the engine handles and the fast core does not: SQUIG_RAGE refused at
+        // entry (class c), HAIL_MARY_BOMB declared only by the GUI (class a, round 7), both
+        // asserted; the rest the engine panics on
         // (`a_dispatch_the_engine_panics_on_is_a_debug_assertion`).
         assert!(!ported.contains(&PlayerAction::HailMaryBomb));
-        for a in [PlayerAction::HailMaryBomb, PlayerAction::SquigRage] {
-            let mut c = acting(a);
-            crate::entry::assert_refused_at_entry(Flow::Unported, || run(&mut c, &mut dispatching(a)).0);
-        }
+        let mut c = acting(PlayerAction::SquigRage);
+        crate::entry::assert_refused_at_entry(Flow::Unported, || run(&mut c, &mut dispatching(PlayerAction::SquigRage)).0);
+        let mut c = acting(PlayerAction::HailMaryBomb);
+        crate::entry::assert_impossible(Flow::Unported, || run(&mut c, &mut dispatching(PlayerAction::HailMaryBomb)).0);
         assert_eq!(PlayerAction::ALL.iter().filter(|a| !ported.contains(a)).count(), PlayerAction::COUNT - ported.len());
     }
 

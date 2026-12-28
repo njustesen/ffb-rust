@@ -15,12 +15,17 @@
 //!    context (CHAINSAW_KICKBACK_KNOCKS_DOWN: no armour break required; eligible for Safe
 //!    Pair of Hands) goes to the label on failure. Then the next step.
 //!
-//! Not carried: the chainsaw roll report, the sound. `modifiedInjuryEndsTurn` (true) is read
-//! only with a modified injury, which `handle_chainsaw` does not make.
+//! The fouler's Old Pro (m37 round 6): the kickback's alternate result
+//! (`injury::handle_chainsaw_modified`) waits in `Scalars::modified` for
+//! `StepHandleDropPlayerContext`, which asks the fouler (the acting player: no attacker) and,
+//! with the skill used, plays it with `modifiedInjuryEndsTurn` true.
+//!
+//! Not carried: the chainsaw roll report, the sound.
 //!
 //! Unported: a label on failure other than APOTHECARY_ATTACKER; an option CHAINSAW_TURNOVER
 //! the steps do not name; an offer `reroll::offer` does not decide; an injury
-//! `injury::handle_chainsaw` does not hold; a command other than the two re-roll answers.
+//! `injury::handle_chainsaw_modified` does not hold; a command other than the two re-roll
+//! answers.
 //!
 //! Payload: the label to go to on a failure, the chainsaw flag, the re-roll state ([`RR`],
 //! `reroll` convention, shift 0).
@@ -29,7 +34,7 @@ use crate::board::NO_SLOT;
 use crate::dice::{Dice, RollKind};
 use crate::enums::{ApothecaryMode, Label, ParamKey};
 use crate::geom::Coord;
-use crate::injury::{handle_chainsaw, kind, DropCtx};
+use crate::injury::{handle_chainsaw_modified, kind, DropCtx};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
 use crate::reroll::{self, action, Answered, Offer};
@@ -90,13 +95,30 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
         if !re_rolled {
             match reroll::ask(&ctx.pos, &mut e.p[RR], 0, action::CHAINSAW) {
-                Offer::Unknown => return Flow::Unported,
+                // (a) Not produced since m37 (`reroll::ask` decides every offer).
+                Offer::Unknown => {
+                    debug_assert!(false, "reroll::ask: Unknown");
+                    return Flow::Unported;
+                }
                 Offer::Asked => return Flow::Continue,
                 Offer::None => {}
             }
         }
     }
-    let Some(injury) = handle_chainsaw(ctx, NO_SLOT, slot, kind::CHAINSAW_FOUL_KICKBACK) else { return Flow::Unported };
+    // (m37 round 6) The fouler's Old Pro (Helmut Wulf) gives the kickback an alternate result
+    // (`handle_chainsaw_modified`, no attacker: the modification is the fouler's), which the
+    // drop-player context offers (`StepHandleDropPlayerContext`, `modifiedInjuryEndsTurn` true).
+    let Some((injury, alternate)) = handle_chainsaw_modified(ctx, NO_SLOT, slot, kind::CHAINSAW_FOUL_KICKBACK) else {
+        // (c) `handle_chainsaw_modified` refuses only Ghostly Flames and the defender properties
+        // that the entry refuses.
+        debug_assert!(false, "Ghostly Flames and the bb2016 properties are refused at entry (entry::class_c)");
+        return Flow::Unported;
+    };
+    if let Some(alt) = alternate {
+        #[cfg(not(test))]
+        debug_assert!(ctx.pos.g.modified[1] == 0, "FoulChainsaw: an alternate result of an earlier context is still held");
+        ctx.pos.g.modified[1] = alt.pack();
+    }
     let c = ctx.pos.board.coord(slot);
     let has_ball = c != Coord::NONE && ctx.pos.g.ball == c;
     let end_turn = has_ball || (injury.armor_broken && turnover != chainsaw_turnover::NEVER);
@@ -233,6 +255,36 @@ mod tests {
         let Some(Param { key: ParamKey::DropPlayerContext, v }) = fx.published(0) else { panic!("no context") };
         let d = DropCtx::unpack(v).unwrap();
         assert_eq!((d.injury.base, d.injury.armor_broken, d.end_turn), (STUNNED, true, true));
+    }
+
+    /// (m37 round 6) The fouler's Old Pro (Helmut Wulf: Chainsaw, Pro, Old Pro) on his kickback:
+    /// the failed roll's Pro offer declined, the armour broke (3 + 4 + 3 against 9) on a
+    /// self-inflicted injury, the higher die made a 1 would hold it, so it is rolled again (2:
+    /// held) into the alternate result, which waits in `Scalars::modified` (the mode ATTACKER)
+    /// for the drop-player context; the original's injury roll (3 + 3: stunned) goes out in the
+    /// context.
+    #[test]
+    fn the_fouler_s_old_pro_gives_the_kickback_an_alternate() {
+        let (mut c, mut e) = fixed(&[1, 3, 4, 2, 3, 3], 0);
+        let mut skills = SkillSet::EMPTY;
+        for k in [SkillId::Chainsaw, SkillId::Pro, SkillId::OldPro] {
+            skills.insert(k);
+        }
+        c.pos.players[FOULER as usize].set_skills(skills);
+        c.pos.g.turn_mode = crate::enums::TurnMode::Regular;
+        assert_eq!(crate::reroll::pro_available(&c.pos, FOULER), Some(true));
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
+        let Some(Param { key: ParamKey::DropPlayerContext, v }) = fx.published(0) else { panic!("no context") };
+        let d = DropCtx::unpack(v).unwrap();
+        assert_eq!((d.injury.kind, d.injury.base, d.injury.armor_broken, d.end_turn), (kind::CHAINSAW_FOUL_KICKBACK, STUNNED, true, true));
+        let alt = crate::injury::Injury::unpack(c.pos.g.modified[1]).unwrap();
+        assert_eq!((alt.defender, alt.attacker, alt.kind, alt.base, alt.armor_broken), (FOULER, NO_SLOT, kind::CHAINSAW_FOUL_KICKBACK, UNKNOWN, false));
+        assert_eq!(c.pos.g.modified[0], 0);
+        assert_eq!(c.dice.1, 6);
+        // The context's `modifiedInjuryEndsTurn` is true (`StepFoulChainsaw`).
+        assert!(crate::steps::handle_drop_player_context::modified_injury_ends_turn(&d, &alt));
     }
 
     /// `reroll_offered_after_failed_roll`, `declined_reroll_kicks_back`: a failed first roll

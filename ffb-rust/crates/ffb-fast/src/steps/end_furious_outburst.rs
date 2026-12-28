@@ -6,8 +6,9 @@
 //! allowed, the action ended, END_TURN and CHECK_FORGO as received), the next step. Any command
 //! runs it again.
 //!
-//! Unported: no target selection (JD-006: the engine waits forever), several skills of the
-//! property or the property through a temporary one.
+//! No target selection (JD-006): the step waits without a prompt, as the engine (m37 round 6).
+//!
+//! Unported (class a): several skills of the property or the property through a temporary one.
 //!
 //! Payload: END_TURN, CHECK_FORGO.
 
@@ -33,7 +34,10 @@ pub const UNSET: &[&str] = &[];
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
     if pos.target.is_none() {
-        return Flow::Unported;
+        // JD-006 (m37 round 6, ported as the engine's default): no target selection, the step
+        // waits without a prompt and touches nothing (Java's NullPointerException; the game
+        // stops, as JD-002's referee).
+        return Flow::Continue;
     }
     let slot = pos.acting.slot;
     let property = prop::CAN_TELEPORT_BEFORE_AND_AFTER_AV_ROLL_ATTACK;

@@ -110,6 +110,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     // listed only for the acting player (`is_pro_re_roll_available`): the acting player who is
     // hurt in his own activation (a Blitz, a both-down) is offered it, recorded as "TRR".
     if has_unused_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
+        // (m37 round 6, class c) Only stars have the single-die skills (Halfling Luck, Thinking
+        // Man's Troll), and a star returned above; the entry refuses them on a non-star.
+        debug_assert!(false, "a single-die re-roll skill on a non-star is refused at entry (entry::class_c)");
         return Flow::Unported;
     }
     let pro = pos.is_active_team(slot) && pos.acting.slot == slot && reroll::pro_held(pos, slot);
@@ -283,7 +286,7 @@ mod tests {
         let mut c = ctx(&[1]);
         let mut e = entry(3, HUMAN);
         assert_eq!(run(&mut c, &mut e), Flow::Next);
-        // A skill that re-rolls a single die is offered to either team's player (not held);
+        // A skill that re-rolls a single die on a non-star: refused at entry (m37 round 6);
         // Pro is listed only for the acting player (util_server_re_roll.rs `re_roll_offer`,
         // `pro_offer`), which the injured player is not: no offer, the next step.
         for (skill, want) in [(SkillId::ThinkingMansTroll, Flow::Unported), (SkillId::Pro, Flow::Next)] {
@@ -294,7 +297,11 @@ mod tests {
                     s.insert(skill);
                     s
                 }, crate::props::PropSet::EMPTY);
-                assert_eq!(run(&mut c, &mut entry(p, HUMAN)), want, "{skill:?} {p}");
+                if want == Flow::Unported {
+                    crate::entry::assert_refused_at_entry(want, || run(&mut c, &mut entry(p, HUMAN)));
+                } else {
+                    assert_eq!(run(&mut c, &mut entry(p, HUMAN)), want, "{skill:?} {p}");
+                }
             }
         }
     }

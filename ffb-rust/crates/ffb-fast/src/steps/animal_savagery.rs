@@ -398,7 +398,12 @@ fn lash_out<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, fx: &mut Fx, target: Slot
         fx.publish(ParamKey::GazeVictimId, ctx.pos.g.defender as i32);
     }
     ctx.pos.g.defender = target;
-    let Some(injury) = handle_savagery(ctx, slot, target) else { return Flow::Unported };
+    let Some(injury) = handle_savagery(ctx, slot, target) else {
+        // (m37 round 6, class c) `handle_savagery` refuses a block injury modification of the
+        // savage player, the bb2016 defender properties and Dwarfen Grit, all refused at entry.
+        debug_assert!(false, "a block injury modification with Animal Savagery is refused at entry (entry::class_c)");
+        return Flow::Unported;
+    };
     let pos = &mut ctx.pos;
     if !end_turn {
         cancel_action(pos);

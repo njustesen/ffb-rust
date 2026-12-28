@@ -69,9 +69,14 @@ pub const PH_PRO_OK: u8 = 2;
 /// alternate `alt`: for the block's kickback `causes_turn_over_chainsaw` of the alternate
 /// (`block_chainsaw::kickback_ends_turn`, read back from the context: the option "kickback"
 /// ends it always, else a broken alternate armour ends it when the original's broken armour
-/// did); false for every other context.
+/// did); true for the foul's kickback (`StepFoulChainsaw`, m37 round 6); false for every other
+/// context.
 pub fn modified_injury_ends_turn(c: &DropCtx, alt: &Injury) -> bool {
-    c.injury.kind == kind::CHAINSAW_KICKBACK && (c.end_turn_without_knockdown || (alt.armor_broken && c.injury.armor_broken && c.end_turn))
+    match c.injury.kind {
+        kind::CHAINSAW_KICKBACK => c.end_turn_without_knockdown || (alt.armor_broken && c.injury.armor_broken && c.end_turn),
+        kind::CHAINSAW_FOUL_KICKBACK => true,
+        _ => false,
+    }
 }
 
 pub const FIELDS: &[Field] = &[
@@ -161,7 +166,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             let Some(alt) = Injury::unpack(word & ALT_MASK) else { return Flow::Unported };
             if alt.defender == c.injury.defender && alt.kind == c.injury.kind {
                 ctx.pos.g.modified[i] = 0;
-                let asked: Slot = alt.attacker;
+                // INJURY_DIALOG_TO_ATTACKER: the attacker; without one (the foul's kickback, m37
+                // round 6) the acting player.
+                let asked: Slot = if alt.attacker != NO_SLOT { alt.attacker } else { ctx.pos.acting.slot };
                 if asked == NO_SLOT {
                     return Flow::Unported;
                 }
@@ -176,7 +183,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                     kind::FOUL_CHAINSAW => itype::FOUL_WITH_CHAINSAW,
                     kind::FOUL_FOR_SPP => itype::FOUL_FOR_SPP | itype::FOUL_FOR_SPP_WITH_CHAINSAW,
                     // Old Pro's on a chainsaw and its kickback (`handle_chainsaw_modified`).
-                    kind::CHAINSAW | kind::CHAINSAW_KICKBACK => itype::CHAINSAW,
+                    kind::CHAINSAW | kind::CHAINSAW_KICKBACK | kind::CHAINSAW_FOUL_KICKBACK => itype::CHAINSAW,
                     _ => return Flow::Unported,
                 };
                 // (`unused_modification` is always `Some` since m37; no skill: not this branch.)

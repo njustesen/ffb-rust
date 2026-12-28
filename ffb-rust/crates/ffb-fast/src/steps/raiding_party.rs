@@ -208,7 +208,13 @@ fn execute(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let p = &pos.players[acting as usize];
     if !p.has_skill(SkillId::RaidingParty) {
-        return if p.has_prop(prop::CAN_MOVE_OPEN_TEAM_MATE) { Flow::Unported } else { Flow::Next };
+        if p.has_prop(prop::CAN_MOVE_OPEN_TEAM_MATE) {
+            // (a, m37 round 6) Only Raiding Party carries `canMoveOpenTeamMate`, and the one
+            // temporary property the fast core grants is Incorporeal's.
+            debug_assert!(false, "canMoveOpenTeamMate without Raiding Party");
+            return Flow::Unported;
+        }
+        return Flow::Next;
     }
     if pos.used[acting as usize].has(SkillId::RaidingParty) {
         return Flow::Next;

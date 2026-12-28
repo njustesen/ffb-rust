@@ -117,6 +117,12 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             };
             if injury.mode == ApothecaryMode::Defender {
                 if !matches!(injury.kind, kind::FOUL | kind::FOUL_CHAINSAW | kind::FOUL_FOR_SPP) {
+                    // (a, m37 round 6) The Referee step stands only in the foul and pile-driver
+                    // sequences (seqs::foul_build, pile_driver_build), below FOUL_CHAINSAW and
+                    // FOUL with their HANDLE_DROP_PLAYER_CONTEXT steps: the chainsaw kickback's
+                    // result has the mode ATTACKER (CHAINSAW_FOUL_KICKBACK), so the only DEFENDER
+                    // result that reaches it is the foul's own (FOUL, FOUL_CHAINSAW, FOUL_FOR_SPP).
+                    debug_assert!(false, "a defender's injury result of no foul kind at the referee");
                     return Recv::Unknown;
                 }
                 e.p[FACTS] = e.p[FACTS] & !F_ARMOUR_BROKEN | F_HELD | if injury.armor_broken { F_ARMOUR_BROKEN } else { 0 };
@@ -265,7 +271,7 @@ mod tests {
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::InjuryResult, v: other.pack() }), Recv::Pass);
         assert_eq!(e, Entry::new(StepId::Referee));
         let fall = Injury { defender: 40, mode: ApothecaryMode::Defender, ..Injury::FALL };
-        assert_eq!(set_param(&mut e, &Param { key: ParamKey::InjuryResult, v: fall.pack() }), Recv::Unknown);
+        crate::entry::assert_impossible(Recv::Unknown, || set_param(&mut e, &Param { key: ParamKey::InjuryResult, v: fall.pack() }));
         let mut c = ctx(false);
         c.pos.g.foul_unheld = true;
         let mut e = entry(true, 0);

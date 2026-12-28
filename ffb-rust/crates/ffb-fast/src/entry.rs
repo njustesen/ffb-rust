@@ -8,8 +8,13 @@
 //! - Squig Rage (the skill, or `requiresRageRollBeforeDeclaringAction`);
 //! - Dwarfen Grit (dropped from every bb2025 star);
 //! - two skills with an injury modification on one player (`injury::modification_skills`);
-//! - Bombardier with Hail Mary Pass on one player (the Hail Mary bomb);
+//! - (m37 round 7: the gate "Bombardier with Hail Mary Pass" is gone: a goblin Bombardier can
+//!   learn Hail Mary Pass; the Hail Mary bomb is declared only by the GUI, class a);
 //! - Blood Lust with Throw Team-Mate or Kick Team-Mate on one player;
+//! - (m37 round 7) Strong Passing Game with Hail Mary Pass on one player (Skrull Halfheight's
+//!   Trait; he has no Hail Mary Pass and never advances);
+//! - (m37 round 7: the gate "Ball and Chain on a player who can be thrown" is gone; the drop of a
+//!   Ball and Chain player in the mode THROWN_PLAYER is ported);
 //! - a negative `swoopDistance` option;
 //! - Two for One (`reducesLonerRollIfPartnerIsHurt`), Ghostly Flames, Then I Started Blastin',
 //!   I'll Carry You (`canCarryPartner`), Consummate Professional (bb2020 skills, or dropped from
@@ -22,6 +27,14 @@
 //!   `keyword::CUSTOMS`; no bb2025 roster or star has a custom keyword);
 //! - a conceded or admin-mode game (`Scalars::end_unheld`): the fast core has no concede
 //!   command, so only a position entered from the engine can hold one;
+//! - (m37 round 6) an injury modification but Lone Fouler's on a non-star (each a bb2025 star's
+//!   own rule); Old Pro or Savage Mauling with Stab, Treacherous, a vomit skill or Ball and
+//!   Chain; Projectile Vomit with Putrid Regurgitation; Treacherous on a non-star, with Violent
+//!   Innovator or a stab modification, or with a chainsaw team-mate who can hold the ball; A
+//!   Sneaky Pair with Toxin Connoisseur, Master Assassin or a foul modification; a block
+//!   modification with Animal Savagery; a single-die re-roll skill (Halfling Luck, Thinking
+//!   Man's Troll) on a non-star; Quick Bite on a non-star or with Dirty Player, Lethal Flight or
+//!   A Sneaky Pair (no bb2025 star or roster has any of these combinations);
 //! - a CHAINSAW_TURNOVER option value the chainsaw steps do not name, and
 //!   `grantsSppFromSpecialActionsCas` as a temporary property (no bb2025 source grants it).
 
@@ -56,6 +69,18 @@ pub fn class_c(pos: &Position) -> Option<&'static str> {
         }
         s += 1;
     }
+    // (m37 round 6) Treacherous with a team-mate who has a chainsaw and can hold the ball: the
+    // stab's +3 of the defender's chainsaw (`InjuryTypeStab(true, true)`) is not made.
+    let team = crate::board::TEAM_SLOTS;
+    for t in 0..2 {
+        let players = &pos.players;
+        let any = |f: &dyn Fn(&PlayerData) -> bool| (t * team..(t + 1) * team).any(|s| f(&players[s]));
+        if any(&|p| p.has_skill(SkillId::Treacherous))
+            && any(&|p| p.has_prop(prop::BLOCKS_LIKE_CHAINSAW) && !p.has_prop(prop::PREVENT_HOLD_BALL))
+        {
+            return Some("Treacherous with a chainsaw team-mate who can hold the ball");
+        }
+    }
     None
 }
 
@@ -70,24 +95,90 @@ fn player_gate(p: &PlayerData) -> Option<&'static str> {
     if crate::injury::modification_skills(p) > 1 {
         return Some("two injury modification skills on one player");
     }
-    if p.has_skill(SkillId::Bombardier) && p.has_skill(SkillId::HailMaryPass) {
-        return Some("Bombardier with Hail Mary Pass");
-    }
     if p.has_skill(SkillId::BloodLust) && (p.has_skill(SkillId::ThrowTeamMate) || p.has_skill(SkillId::KickTeamMate)) {
         return Some("Blood Lust with Throw / Kick Team-Mate");
+    }
+    // (m37 round 7) Strong Passing Game (Skrull Halfheight's Trait; no Hail Mary Pass, never
+    // advances) with Hail Mary Pass: the Hail Mary pass's modifying skill is not made.
+    if p.has_prop(prop::CAN_ADD_STRENGTH_TO_PASS) && p.has_prop(prop::CAN_PASS_TO_ANY_SQUARE) {
+        return Some("Strong Passing Game with Hail Mary Pass");
     }
     if p.has_skill(SkillId::TwoForOne) || p.has_prop(prop::REDUCES_LONER_ROLL_IF_PARTNER_IS_HURT) {
         return Some("Two for One");
     }
-    // (m37 round 5) A Ball and Chain player who can be thrown: his drop in the mode
-    // THROWN_PLAYER (`handle_ball_and_chain`) has the fumbled kick's kind code.
-    if p.has_prop(prop::PLACED_PRONE_CAUSES_INJURY_ROLL)
-        && (p.has_prop(prop::CAN_BE_THROWN) || p.has_prop(prop::CAN_BE_THROWN_IF_STRENGTH_IS3OR_LESS))
-    {
-        return Some("Ball and Chain on a player who can be thrown");
-    }
     if p.has_skill(SkillId::GhostlyFlames) {
         return Some("Ghostly Flames");
+    }
+    // (m37 round 6) The injury modifications but Lone Fouler's (Old Pro, Savage Mauling, Crushing
+    // Blow, Ram, the Scourges, Brutal Block, Slayer, Krump and Smash, Master Assassin, Toxin
+    // Connoisseur: each a bb2025 star's own rule, never learnt) on a player who is no star.
+    {
+        use crate::injury::itype;
+        const NOT_FOULS: u16 = itype::BLOCK
+            | itype::BLOCK_PRONE
+            | itype::BLOCK_STUNNED
+            | itype::CHAINSAW
+            | itype::STAB
+            | itype::STAB_FOR_SPP
+            | itype::PROJECTILE_VOMIT;
+        if crate::injury::has_modification_for(p, NOT_FOULS) && !p.star {
+            return Some("an injury modification star rule on a non-star");
+        }
+        // Old Pro and Savage Mauling (Helmut Wulf, Wilhelm Chaney) with a stab (Stab, Treacherous),
+        // a vomit (Projectile Vomit, Putrid Regurgitation) or Ball and Chain (`movesRandomly`, who
+        // blocks prone players): the alternate results of those types with them are not made.
+        if (p.has_skill(SkillId::OldPro) || p.has_skill(SkillId::SavageMauling))
+            && (p.has_skill(SkillId::Stab)
+                || p.has_skill(SkillId::Treacherous)
+                || p.has_skill(SkillId::ProjectileVomit)
+                || p.has_skill(SkillId::PutridRegurgitation)
+                || p.has_prop(prop::MOVES_RANDOMLY))
+        {
+            return Some("Old Pro or Savage Mauling with a stab, a vomit or Ball and Chain");
+        }
+        // Both vomit skills on one player (Putrid Regurgitation is Bilerot Vomitflesh's star
+        // rule, never learnt): which one the vomit marks used is not made.
+        if p.has_skill(SkillId::ProjectileVomit) && p.has_skill(SkillId::PutridRegurgitation) {
+            return Some("Projectile Vomit with Putrid Regurgitation");
+        }
+        // Treacherous (Hakflem Skuttlespike's star rule) on a non-star, with Violent Innovator
+        // (the stab "for SPP" kind is not made) or with a stab modification.
+        if p.has_skill(SkillId::Treacherous)
+            && (!p.star
+                || p.has_prop(prop::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS)
+                || crate::injury::has_modification_for(p, itype::STAB | itype::STAB_FOR_SPP))
+        {
+            return Some("Treacherous on a non-star, with Violent Innovator or with a stab modification");
+        }
+        // A Sneaky Pair (Drull's and Dribl's star rule) with a foul modification (Old Pro, Savage
+        // Mauling, Lone Fouler): the foul's alternate result with the pair's +1 is not made.
+        if p.has_skill(SkillId::ASneakyPair)
+            && crate::injury::has_modification_for(p, itype::FOUL | itype::FOUL_FOR_SPP | itype::FOUL_WITH_CHAINSAW | itype::FOUL_FOR_SPP_WITH_CHAINSAW)
+        {
+            return Some("A Sneaky Pair with a foul injury modification");
+        }
+        // A block modification with Animal Savagery: the lash-out's alternate result is not made.
+        if crate::injury::has_modification_for(p, itype::BLOCK) && p.has_skill(SkillId::AnimalSavagery) {
+            return Some("a block injury modification with Animal Savagery");
+        }
+    }
+    // (m37 round 6) The single-die re-roll skills (Halfling Luck, Thinking Man's Troll: Puggy
+    // Baconbreath's and Ripper Bolgrot's star rules, never learnt) on a non-star: Getting Even's
+    // offer with them (the star does not roll, GETTING_EVEN_NOT_FOR_STARS) is not made.
+    if p.has_prop(prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) && !p.star {
+        return Some("a single-die re-roll skill on a non-star");
+    }
+    // (m37 round 6) Quick Bite (Guffle Pusmaw's star rule) on a non-star or with Dirty Player,
+    // Lethal Flight or A Sneaky Pair: the bite's injury modifiers with them are not made.
+    if p.has_skill(SkillId::QuickBite)
+        && (!p.star || p.has_skill(SkillId::DirtyPlayer) || p.has_skill(SkillId::LethalFlight) || p.has_skill(SkillId::ASneakyPair))
+    {
+        return Some("Quick Bite on a non-star or with Dirty Player, Lethal Flight or A Sneaky Pair");
+    }
+    // (m37 round 6) A Sneaky Pair with an alternate-result stab (Toxin Connoisseur, Master
+    // Assassin): their order on the stab is not made. Drull's A Sneaky Pair is not learnt.
+    if p.has_skill(SkillId::ASneakyPair) && (p.has_skill(SkillId::ToxinConnoisseur) || p.has_skill(SkillId::MasterAssassin)) {
+        return Some("A Sneaky Pair with Toxin Connoisseur or Master Assassin");
     }
     if p.has_skill(SkillId::ThenIStartedBlastin) {
         return Some("Then I Started Blastin'");
@@ -140,6 +231,15 @@ pub fn strip_unfielded(pos: &mut Position) {
             pos.players[s].set_temp_props(crate::props::PropSet::EMPTY);
         }
         s += 1;
+    }
+    if class_c(pos).is_some() {
+        // The team gate (Treacherous with a chainsaw team-mate): the Treacherous players lose
+        // their skills.
+        for s in 0..SLOTS {
+            if pos.players[s].has_skill(SkillId::Treacherous) {
+                pos.players[s].set_skills(crate::state::SkillSet::EMPTY);
+            }
+        }
     }
     debug_assert_eq!(class_c(pos), None);
 }
@@ -197,9 +297,9 @@ mod tests {
         for gate in [
             &[SkillId::SquigRage][..],
             &[SkillId::DwarfenGrit],
-            &[SkillId::Bombardier, SkillId::HailMaryPass],
             &[SkillId::BloodLust, SkillId::ThrowTeamMate],
             &[SkillId::BloodLust, SkillId::KickTeamMate],
+            &[SkillId::StrongPassingGame, SkillId::HailMaryPass],
             &[SkillId::TwoForOne],
             &[SkillId::GhostlyFlames],
             &[SkillId::ThenIStartedBlastin],
@@ -208,11 +308,43 @@ mod tests {
             &[SkillId::FuriousOutburst, SkillId::ToxinConnoisseur],
             &[SkillId::FuriousOutburst, SkillId::MasterAssassin],
             &[SkillId::ToxinConnoisseur, SkillId::MasterAssassin],
+            &[SkillId::OldPro],
+            &[SkillId::SavageMauling],
+            &[SkillId::ASneakyPair, SkillId::ToxinConnoisseur],
+            &[SkillId::ASneakyPair, SkillId::MasterAssassin],
         ] {
             assert!(one(gate).is_some(), "{gate:?}");
         }
-        for fine in [&[SkillId::Bombardier][..], &[SkillId::BloodLust], &[SkillId::ThrowTeamMate], &[SkillId::FuriousOutburst], &[SkillId::MasterAssassin]] {
+        // (m37 round 7) Bombardier with Hail Mary Pass (a goblin Bombardier's advance) and Ball and
+        // Chain with Right Stuff are fielded.
+        for fine in [&[SkillId::Bombardier, SkillId::HailMaryPass][..], &[SkillId::BallAndChain, SkillId::RightStuff], &[SkillId::Bombardier][..], &[SkillId::BloodLust], &[SkillId::ThrowTeamMate], &[SkillId::FuriousOutburst], &[SkillId::LoneFouler], &[SkillId::ASneakyPair, SkillId::Stab]] {
             assert_eq!(one(fine), None, "{fine:?}");
+        }
+        // (m37 round 6) Old Pro and Savage Mauling on a star: fielded (Helmut Wulf, Wilhelm
+        // Chaney); with Stab or Ball and Chain not.
+        let star = |skills: &[SkillId]| {
+            let mut p = pos.clone();
+            let mut set = crate::state::SkillSet::EMPTY;
+            for k in skills {
+                set.insert(*k);
+            }
+            p.players[3].set_skills(set);
+            p.players[3].star = true;
+            class_c(&p)
+        };
+        assert_eq!(star(&[SkillId::OldPro, SkillId::Chainsaw]), None);
+        assert_eq!(star(&[SkillId::SavageMauling, SkillId::Claw]), None);
+        assert_eq!(star(&[SkillId::MasterAssassin, SkillId::Stab]), None);
+        assert_eq!(star(&[SkillId::QuickBite]), None);
+        assert_eq!(star(&[SkillId::HalflingLuck]), None);
+        assert!(star(&[SkillId::OldPro, SkillId::Stab]).is_some());
+        assert!(star(&[SkillId::SavageMauling, SkillId::BallAndChain]).is_some());
+        assert!(star(&[SkillId::OldPro, SkillId::ProjectileVomit]).is_some());
+        assert!(star(&[SkillId::Ram, SkillId::AnimalSavagery]).is_some());
+        assert!(star(&[SkillId::QuickBite, SkillId::DirtyPlayer]).is_some());
+        // ... and on a non-star.
+        for gate in [&[SkillId::MasterAssassin][..], &[SkillId::QuickBite], &[SkillId::HalflingLuck], &[SkillId::ThinkingMansTroll]] {
+            assert!(one(gate).is_some(), "{gate:?}");
         }
     }
 }

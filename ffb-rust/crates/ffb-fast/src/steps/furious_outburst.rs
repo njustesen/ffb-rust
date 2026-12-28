@@ -494,12 +494,18 @@ mod tests {
         assert!(ctx.pos.active_turn().flag(crate::state::td::BLITZ_USED));
     }
 
-    /// No target selection: the engine waits forever (JD-006); unported.
+    /// jd006_end_furious_outburst.rs (the defect left in): no target selection, the step waits
+    /// without a prompt and changes nothing, whatever the command.
     #[test]
-    fn end_without_a_target_selection_is_unported() {
+    fn end_without_a_target_selection_waits() {
         let mut ctx = fo();
+        let blitz = ctx.pos.active_turn().flag(crate::state::td::BLITZ_USED);
         let mut fx = Box::new(Fx::new());
-        assert_eq!(end::start(&mut ctx, &mut Entry::new(StepId::EndFuriousOutburst), &mut fx), Flow::Unported);
+        let mut e = Entry::new(StepId::EndFuriousOutburst);
+        assert_eq!(end::start(&mut ctx, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(end::command(&mut ctx, &mut e, &crate::rules::Action::new(crate::rules::act::END_TURN, 0, 0), &mut fx), Flow::Continue);
+        assert_eq!(ctx.pos.active_turn().flag(crate::state::td::BLITZ_USED), blitz);
+        assert!(fx.published(0).is_none() && fx.pushed().is_empty());
     }
 
     /// `set_parameter_end_turn` and `set_parameter_check_forgo`.

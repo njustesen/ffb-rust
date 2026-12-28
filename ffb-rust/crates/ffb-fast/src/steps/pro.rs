@@ -95,6 +95,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     if !successful && !re_rolled {
         if pos.acting.slot == NO_SLOT {
+            // (a, m37 round 6) The step is pushed by StepHandleDropPlayerContext for a used Old
+            // Pro only, an attacker's modification of a block, a chainsaw or a foul (and their
+            // kickbacks): those run in the acting player's activation.
+            debug_assert!(false, "a failed Pro roll without an acting player");
             return Flow::Unported;
         }
         match reroll::offer_with(pos, false) {

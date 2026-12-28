@@ -102,6 +102,11 @@ pub(crate) fn remove_tracked_effects(pos: &mut Position) -> Result<(), Unported>
     }
     let has_acted = acted(pos);
     if !pos.players.ungrant() {
+        // (a, m37 round 6) Every table with a grant knows the table without it: the grant's own
+        // (`players::derive` Change::Tracked), a raise after it (`derive` Change::Raise derives
+        // the base with the same raise, or the raise is refused), the bridge's
+        // (`TableX::build_granted`, the base family with the same candidates raised).
+        debug_assert!(false, "a tracked skill enhancement whose table does not know its base");
         return Err(Unported("a tracked skill enhancement in a table a raise led to"));
     }
     if has_acted {

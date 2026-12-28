@@ -142,17 +142,8 @@ fn execute_step<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if thrower == NO_SLOT {
         return Flow::Continue;
     }
-    if !matches!(
-        action,
-        PlayerAction::Pass
-            | PlayerAction::HandOver
-            | PlayerAction::ThrowBomb
-            | PlayerAction::HailMaryBomb
-            | PlayerAction::DumpOff
-            | PlayerAction::HailMaryPass
-    ) {
-        return Flow::Unported;
-    }
+    // (m37 round 6) A thrower action of another kind takes no branch below: the engine's tail,
+    // the end of the turn (after the end flags and Blood Lust, as for a throw out of range).
     let label = Label::from_u8(e.p[GOTO_ON_END] as u8);
     let catcher = e.p[CATCHER];
     if catcher != 0 {
@@ -379,6 +370,19 @@ mod tests {
         let mut c = dumping();
         assert_eq!(run(&mut c, &mut step(Coord::new(12, 9))), (Flow::Next, vec![]));
         assert_eq!((c.pos.g.thrower, c.pos.g.pass_coordinate), (MATE, Coord::new(12, 9)));
+    }
+
+    /// step_init_passing.rs `execute_step` with a thrower action no branch takes (m37 round
+    /// 6): the catcher published, the tail ends the turn; nothing marked.
+    #[test]
+    fn a_thrower_action_of_no_throw_ends_the_turn() {
+        let mut c = game(PlayerAction::Move);
+        let mut e = step(Coord::new(11, 7));
+        let (flow, out) = run(&mut c, &mut e);
+        assert_eq!(flow, Flow::Goto(Label::END_PASSING));
+        assert_eq!(out, vec![(ParamKey::CatcherId, MATE as i32), (ParamKey::EndTurn, 1)]);
+        assert_eq!(c.pos.g.thrower_action, Some(PlayerAction::Move));
+        assert!(!c.pos.acting.flag(ap::HAS_PASSED));
     }
 
     /// `end_turn_set_goes_to_label`, `a_deselect_ends_the_player_action`.

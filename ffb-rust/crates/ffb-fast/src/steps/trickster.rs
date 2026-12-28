@@ -257,7 +257,13 @@ fn used<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         } else {
             match eligible(&ctx.pos, &mut squares) {
                 Some(n) => n,
-                None => return Flow::Unported,
+                None => {
+                    // (a, m37 round 6) F_SQUARES is set only where `eligible` found the acting
+                    // player's square (`start`), and nothing moves him while the step waits for
+                    // the defender's coach.
+                    debug_assert!(false, "a Trickster move while the acting player has no square");
+                    return Flow::Unported;
+                }
             }
         };
         let pos = &mut ctx.pos;

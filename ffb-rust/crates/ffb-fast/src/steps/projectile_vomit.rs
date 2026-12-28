@@ -89,7 +89,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         debug_assert!(false, "a vomit step without the defender or its labels");
         return Flow::Unported;
     }
-    let Some(skill) = vomit_skill(&ctx.pos.players[slot as usize]) else { return Flow::Unported };
+    let Some(skill) = vomit_skill(&ctx.pos.players[slot as usize]) else {
+        // (m37 round 6, class c) The prop above holds, so `vomit_skill` finds one; two (Projectile
+        // Vomit with Putrid Regurgitation) are refused at entry.
+        debug_assert!(false, "Projectile Vomit with Putrid Regurgitation is refused at entry (entry::class_c)");
+        return Flow::Unported;
+    };
     // The re-roll answer first (the skill mark below does not change what it reads), so that an
     // undecided source changes nothing.
     let re_rolled = match reroll::answered(&mut ctx.pos, &mut ctx.dice, e.p[RR], 0, action::PROJECTILE_VOMIT) {
@@ -108,6 +113,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             let roll = ctx.dice.d6(RollKind::Other);
             if roll >= MINIMUM_ROLL {
                 let Some(injury) = handle_vomit(ctx, slot, defender, ApothecaryMode::Defender) else {
+                    // (m37 round 6, class c) `handle_vomit` refuses a vomiter with an injury
+                    // modification (Old Pro, Savage Mauling: never with a vomit skill), the bb2016
+                    // defender properties and Dwarfen Grit, all refused at entry.
+                    debug_assert!(false, "a vomiter's injury modification is refused at entry (entry::class_c)");
                     return Flow::Unported;
                 };
                 publish(fx, injury);
@@ -127,7 +136,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
     };
     debug_assert!(drop_self);
-    let Some(injury) = handle_vomit(ctx, slot, slot, ApothecaryMode::Attacker) else { return Flow::Unported };
+    let Some(injury) = handle_vomit(ctx, slot, slot, ApothecaryMode::Attacker) else {
+        // (m37 round 6, class c) As above.
+        debug_assert!(false, "a vomiter's injury modification is refused at entry (entry::class_c)");
+        return Flow::Unported;
+    };
     publish(fx, injury);
     Flow::Next
 }
@@ -355,6 +368,6 @@ mod tests {
         skills.insert(SkillId::ProjectileVomit);
         skills.insert(SkillId::OldPro);
         c.pos.players[ATT as usize].set_skills(skills);
-        assert_eq!(start(&mut c, &mut step(true), &mut Box::new(Fx::new())), Flow::Unported);
+        crate::entry::assert_refused_at_entry(Flow::Unported, || start(&mut c, &mut step(true), &mut Box::new(Fx::new())));
     }
 }

@@ -52,6 +52,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Unported;
     }
     let Some((injury, doubles, alternate)) = handle_foul_modified(ctx, fouler, defender, e.p[USING_CHAINSAW] != 0) else {
+        // (m37 round 6, class c) `handle_foul_modified` refuses `foul_unheld` (a bb2016 card,
+        // cleared by `game_start`), a same-team foul (the foul targets an opponent), the bb2016
+        // defender properties, A Sneaky Pair with a foul modification and Dwarfen Grit: the
+        // reachable ones are refused at entry.
+        debug_assert!(false, "A Sneaky Pair with a foul modification, Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)");
         return Flow::Unported;
     };
     match alternate {

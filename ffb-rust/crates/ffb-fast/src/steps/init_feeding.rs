@@ -139,7 +139,13 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, nobody: bool, bite
         pos.g.defender = NO_SLOT;
         let bite_opponents = has_unused_skill_with(pos, slot, prop::CAN_BITE_OPPONENTS);
         match victim_adjacent(pos, bite_opponents) {
-            None => return Flow::Unported,
+            None => {
+                // (a, m37 round 6) A player with tackle zones stands on the pitch: a player who
+                // leaves it takes a box state (reserve, knocked out, injured), none with tackle
+                // zones.
+                debug_assert!(false, "an acting player with tackle zones off the pitch");
+                return Flow::Unported;
+            }
             // The FEED choice.
             Some(true) => return Flow::Continue,
             Some(false) => {}
