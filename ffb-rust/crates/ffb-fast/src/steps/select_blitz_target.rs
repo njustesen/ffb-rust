@@ -187,12 +187,15 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let mut players = pos.players;
     if let Some(skill) = used_skill(e) {
         target.used_skills.insert(skill);
-        // `add_skill_enhancement`: the tracked enhancements of Frenzied Rush and Slashing Nails
-        // (the table of the grant). Any other enhancement is not held.
-        if has_enhancements(skill) {
-            if !matches!(skill, SkillId::FrenziedRush | SkillId::SlashingNails)
+        // `add_skill_enhancement`: the tracked enhancements of Frenzied Rush, Slashing Nails and
+        // (m37 r12) Shot to Nothing (the table of the grant; a grant of the same skill the
+        // player already holds stays, as the engine's second add changes nothing). Any other
+        // enhancement is not held.
+        let grant = crate::players::Grant { slot: acting, skill };
+        if has_enhancements(skill) && players.grant() != Some(grant) {
+            if !matches!(skill, SkillId::FrenziedRush | SkillId::SlashingNails | SkillId::ShotToNothing)
                 || !players.grant_tracked(acting)
-                || players.grant() != Some(crate::players::Grant { slot: acting, skill })
+                || players.grant() != Some(grant)
             {
                 return Flow::Unported;
             }
@@ -371,6 +374,25 @@ mod tests {
         assert!(c.pos.target.unwrap().used_skills.has(SkillId::FrenziedRush));
         assert_eq!(c.pos.players.grant(), Some(crate::players::Grant { slot: ATT, skill: SkillId::FrenziedRush }));
         assert!(c.pos.players[ATT as usize].has_skill(SkillId::Frenzy));
+        // (m37 r12) Shot to Nothing: its Hail Mary Pass is granted the same way
+        // (`enhancement_skills`, step_select_blitz_target.rs :358-367). When the player already
+        // holds that grant (from InitSelecting), it stays.
+        for granted_before in [false, true] {
+            let mut c = game();
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::ShotToNothing);
+            c.pos.players[ATT as usize] = PlayerData::new([6, 3, 3, 4, 9], skills, crate::props::PropSet::EMPTY);
+            c.pos.players = c.pos.players.with_own_grants();
+            if granted_before {
+                assert!(c.pos.players.grant_tracked(ATT));
+            }
+            let mut e = step();
+            let a = Action::new(act::USE_SKILL, 1, SkillId::ShotToNothing as i16);
+            assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Continue);
+            assert_eq!(select(&mut c, &mut e, DEF), Flow::Next);
+            assert_eq!(c.pos.players.grant(), Some(crate::players::Grant { slot: ATT, skill: SkillId::ShotToNothing }));
+            assert!(c.pos.players[ATT as usize].has_skill(SkillId::HailMaryPass));
+        }
         // A special's skill (Raiding Party) pushes this step back under its sequence.
         let mut c = game();
         let a = Action::new(act::USE_SKILL, 1, SkillId::RaidingParty as i16);

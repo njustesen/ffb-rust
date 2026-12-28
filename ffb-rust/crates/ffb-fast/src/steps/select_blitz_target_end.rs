@@ -65,8 +65,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             let before = *pos;
             // (m37 r11) :74-90: the selection's used skills are marked used when the player has
             // acted, else the stalling mark is reset; their enhancements are taken off. The one
-            // enhancement a selection can leave is the tracked grant of Frenzied Rush or Slashing
-            // Nails (`select_blitz_target` refuses the others), taken off with `ungrant`.
+            // enhancement a selection can leave is the tracked grant of Frenzied Rush, Slashing
+            // Nails or Shot to Nothing (`select_blitz_target` refuses the others), taken off with
+            // `ungrant`.
             let has_acted = acted(pos);
             if !has_acted {
                 pos.g.stalling = false;
@@ -80,7 +81,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 if has_acted && slot != NO_SLOT {
                     crate::reroll::mark_skill_used(pos, slot, skill);
                 }
-                if matches!(skill, SkillId::FrenziedRush | SkillId::SlashingNails)
+                if matches!(skill, SkillId::FrenziedRush | SkillId::SlashingNails | SkillId::ShotToNothing)
                     && pos.players.grant() == Some(crate::players::Grant { slot, skill })
                     && !pos.players.ungrant()
                 {

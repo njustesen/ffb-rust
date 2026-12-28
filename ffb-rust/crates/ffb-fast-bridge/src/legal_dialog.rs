@@ -209,7 +209,18 @@ pub fn offer(gs: &GameState) -> Option<Offer> {
             k(&[act::INTERCEPT, act::SELECT_PLAYER, act::SELECT_NONE, act::USE_SKILL])
         }
         P::ApothecaryChoice { .. } | P::UseApothecary { .. } => k(&[act::USE_APOTHECARY]),
-        P::UseApothecaries { .. } => k(&[act::USE_APOTHECARY, act::ACKNOWLEDGE]),
+        // (m37 r12) A description that offers the Bretonnian Pastries (`inducementType`): the
+        // client's inducement button sends CLIENT_USE_INDUCEMENT for that player.
+        P::UseApothecaries { .. } => {
+            let pastries = json["injuryDescriptions"]
+                .as_array()
+                .is_some_and(|ds| ds.iter().any(|d| d.get("inducementType").is_some_and(|t| !t.is_null())));
+            if pastries {
+                k(&[act::USE_APOTHECARY, act::ACKNOWLEDGE, act::USE_INDUCEMENT])
+            } else {
+                k(&[act::USE_APOTHECARY, act::ACKNOWLEDGE])
+            }
+        }
         P::RegenerationReRolls { .. } => k(&[act::USE_INDUCEMENT, act::ACKNOWLEDGE]),
         P::SelectPosition { .. } => k(&[act::POSITION_SELECTION]),
         P::SelectKeyword { .. } => k(&[act::KEYWORD_SELECTION]),

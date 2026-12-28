@@ -1003,6 +1003,11 @@ fn argue_the_call<D: Dice>(ctx: &mut Ctx<D>, s: &mut State, home: bool, named: &
             }
             // The bonus and the re-roll of a team with several such inducements are not held.
             if ctx.pos.g.argue_unheld {
+                // (m37 r12, class a, as in bribes.rs) Only the converter sets it, for a team
+                // with two inducements of the usage ADD_TO_ARGUE_ROLL or REROLL_ARGUE. bb2025
+                // has one type of each (biasedRef, briberyAndCorruption: ffb-model bb2025
+                // inducement_collection.rs :65, :81), and a type is one inducement of the set.
+                debug_assert!(false, "argue inducements that are not held");
                 return Err(Unported("argue the call with several inducements of a usage"));
             }
             let roll = ctx.dice.d6(RollKind::Other);
