@@ -101,7 +101,7 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 | SpecialEffect | 4 | 189 |  |
 | Apothecary | 3 | 154 |  |
 | CatchScatterThrowIn | 3 | 252 | CatchScatterThrowIn |
-| Pass | 3 | 118 |  |
+| Pass | 3 | 117 |  |
 | BlockChainsaw | 2 | 134 |  |
 | SelectBlitzTargetEnd | 2 | 199 | Apothecary, CatchScatterThrowIn, EndFeeding, EndSelecting, InitSelecting |
 | WisdomOfTheWhiteDwarf | 2 | 66 |  |
@@ -337,7 +337,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | OldPlayerState | 1 | 2 | `s` |
 | PassBlockResume | 1 | 0 |  |
 | PassResultParam | 1 | 8 | `RESULT_COMPLETE`; `RESULT_FUMBLE`; `RESULT_INACCURATE`; `if stored == 0 { result_value(TtmResult::Fumble) } else { st`; `result_value(TtmResult::Fumble)`; `result_value(result)` |
-| PassingDistance | 1 | 6 | `d` |
+| PassingDistance | 1 | 7 | `d` |
 | PlayerEnteringSquare | 1 | 8 | `attacker as i32`; `defender as i32`; `player as i32`; `shadower as i32`; `slot as i32`; `thrown as i32` |
 | PlayerOnBallId | 1 | 0 |  |
 | PrayerRoll | 1 | 0 |  |
@@ -1012,34 +1012,34 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/pass_steps.rs | dispatch_passing::set_param | 641 | recv | post-die | own | a | `if !put_slot(e, CATCHER, p.v) { debug_assert!(false, "CATCHER_ID that is no slot"); return Recv::Unknown;` |  |
 | src/steps/pass_steps.rs | pass::run | 797 | flow | post-die | helper | a | `let Some(thrower_action) = pos.g.thrower_action else { debug_assert!(false, "a pass without a thrower action"); return Flow::Unported;` |  |
 | src/steps/pass_steps.rs | pass::run | 809 | flow | post-die | own | a | `{ debug_assert!(false, "a pass the fast core never starts"); return Flow::Unported;` |  |
-| src/steps/pass_steps.rs | pass::run | 814 | flow | post-die | own | d | `if dump_off && reroll::action_of(e.p[RR], 0) != action::NONE { return Flow::Unported;` | reached only by a skill-use command naming Pass / The Ballista at a dump-off question (the step never records a re-roll for a dump-off); the lists do not offer it |
-| src/steps/pass_steps.rs | pass::run | 819 | flow | post-die | own | d | `if dump_off && mod_state != SAFE_NONE { return Flow::Unported;` | reached only by a skill-use command naming Strong Passing Game at a dump-off question (the step never asks it for a dump-off); the lists do not offer it |
-| src/steps/pass_steps.rs | pass::run | 881 | flow | post-die | helper | a | `None => { debug_assert!(false, "a WILDLY_INACCURATE pass result"); return Flow::Unported;` |  |
-| src/steps/pass_steps.rs | pass::run | 937 | flow | post-die | helper | a | `None => { debug_assert!(false, "a WILDLY_INACCURATE pass result"); return Flow::Unported;` |  |
-| src/steps/pass_steps.rs | pass::run | 987 | flow | post-die | own | b | `{ return Flow::Unported;` | a failed dump-off whose thrower (the blocked defender, not the acting player) has Pass or an unused single-die skill: the engine asks him (pass_skill_offer / re_roll_offer) and spends the answer on him; not ported |
-| src/steps/pass_steps.rs | pass::set_param | 1125 | recv | post-die | own | a | `ParamKey::UsingModifyingSkill => { debug_assert!(false, "USING_MODIFYING_SKILL is never published to StepPass"); return Recv::Unknown;` |  |
-| src/steps/pass_steps.rs | hail_mary_pass::run | 1224 | flow | post-die | own | a | `if thrower == NO_SLOT { debug_assert!(false, "a Hail Mary pass without a thrower"); return Flow::Unported;` |  |
-| src/steps/pass_steps.rs | hail_mary_pass::run | 1230 | flow | post-die | own | a | `if pos.g.thrower_action != Some(PlayerAction::HailMaryPass) { debug_assert!(false, "a HAIL_MARY_BOMB is declared only by the GUI (no legal code)"); return Flow::Unported;` | m37 r7, debug assert: the same (StepDispatchPassing sends HAIL_MARY_PASS and HAIL_MARY_BOMB here only) |
-| src/steps/pass_steps.rs | hail_mary_pass::run | 1238 | flow | post-die | own | c (asserted) | `if pos.players[thrower as usize].has_prop(prop::CAN_ADD_STRENGTH_TO_PASS) { debug_assert!(false, "Strong Passing Game with Hail Mary Pass is refused at entry (entry::class_c)"); return Flow::Unported;` | m37 r7, debug assert: the Hail Mary thrower has Hail Mary Pass; Strong Passing Game is Skrull Halfheight's Trait only, he has no Hail Mary Pass and never advances (entry gate) |
-| src/steps/pass_steps.rs | hail_mary_pass::command | 1348 | flow | decision | own | a | `if a.b < 0 \|\| a.b as usize >= SkillId::COUNT { return Flow::Unported;` |  |
-| src/steps/pass_steps.rs | hail_mary_pass::command | 1353 | flow | decision | own | d | `if skill_props(skill).has(prop::CAN_ADD_STRENGTH_TO_PASS) { return Flow::Unported;` |  |
-| src/steps/pass_steps.rs | hail_mary_pass::command | 1363 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
-| src/steps/pass_steps.rs | hail_mary_pass::set_param | 1376 | recv | post-die | own | a | `if !(0..=3).contains(&p.v) { debug_assert!(false, "a PASS_RESULT out of range"); return Recv::Unknown;` |  |
-| src/steps/pass_steps.rs | hail_mary_pass::set_param | 1383 | recv | post-die | own | a | `ParamKey::UsingModifyingSkill => { debug_assert!(false, "USING_MODIFYING_SKILL is never published to StepHailMaryPass"); return Recv::Unknown;` |  |
-| src/steps/pass_steps.rs | missed_pass::start | 1458 | flow | post-die | helper | a | `let Some(w) = sq9_word(pos.g.pass_coordinate).filter(\|_\| pos.g.pass_coordinate.is_some()) else { debug_assert!(false, "a missed pass without a target on the pitch"); return Flow::Unported;` |  |
-| src/steps/pass_steps.rs | missed_pass::start | 1493 | flow | post-die | own | a | `if pos.g.thrower != acting { debug_assert!(false, "a Hail Mary pass thrown by another player"); return Flow::Unported;` |  |
-| src/steps/pass_steps.rs | missed_pass::start | 1498 | flow | post-die | own | a | `let (Some(to), Some(at)) = (sq9_word(end), sq9_word(last_valid)) else { debug_assert!(false, "a scatter square further than one step off the pitch"); return Flow::Unported;` |  |
-| src/steps/pass_steps.rs | missed_pass::start | 1516 | flow | post-die | helper | a | `if last_valid.is_none() { debug_assert!(false, "a missed pass that never scattered"); return Flow::Unported;` |  |
-| src/steps/pass_steps.rs | intercept::start | 1721 | flow | post-die | own | a | `{ debug_assert!(false, "an interception of a pass StepPass did not hold"); return Flow::Unported;` |  |
-| src/steps/pass_steps.rs | intercept::start | 1741 | flow | post-die | own | a | `_ => { debug_assert!(false, "intercept: a re-roll source the step never records"); return Flow::Unported;` |  |
-| src/steps/pass_steps.rs | intercept::start | 1782 | flow | post-die | helper | c (asserted) | `None => { debug_assert!(false, "Consummate Professional is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
-| src/steps/pass_steps.rs | intercept::command | 1892 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
-| src/steps/pass_steps.rs | intercept::command | 1895 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
-| src/steps/pass_steps.rs | intercept::command | 1904 | flow | decision | own | a | `if thrower == NO_SLOT \|\| pos.g.interceptor_chosen \|\| pos.g.turn_mode != TurnMode::Interception \|\| e.p[1..] != [0; 5] { return Flow::Unported;` |  |
-| src/steps/pass_steps.rs | intercept::command | 1922 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
-| src/steps/pass_steps.rs | resolve_pass::set_param | 2112 | recv | post-die | own | a | `} else { debug_assert!(false, "CATCHER_ID that is no slot"); return Recv::Unknown;` |  |
-| src/steps/pass_steps.rs | resolve_pass::set_param | 2124 | recv | post-die | own | a | `} else { debug_assert!(false, "INTERCEPTOR_ID that is no slot"); return Recv::Unknown;` |  |
-| src/steps/pass_steps.rs | hand_over::set_param | 2187 | recv | post-die | own | a | `if p.key == ParamKey::CatcherId && !put_slot(e, CATCHER, p.v) { debug_assert!(false, "CATCHER_ID that is no slot"); return Recv::Unknown;` |  |
+| src/steps/pass_steps.rs | pass::run | 815 | flow | post-die | own | d | `if dump_off && !matches!(reroll::action_of(e.p[RR], 0), action::NONE \| action::PASS) { return Flow::Unported;` | m37 round 9: a dump-off records the PASS action only (the thrower's Pass question); another recorded action is reached only by a command the lists do not offer |
+| src/steps/pass_steps.rs | pass::run | 820 | flow | post-die | own | d | `if dump_off && mod_state != SAFE_NONE { return Flow::Unported;` | reached only by a skill-use command naming Strong Passing Game at a dump-off question (the step never asks it for a dump-off); the lists do not offer it |
+| src/steps/pass_steps.rs | pass::run | 883 | flow | post-die | helper | a | `None => { debug_assert!(false, "a WILDLY_INACCURATE pass result"); return Flow::Unported;` |  |
+| src/steps/pass_steps.rs | pass::run | 939 | flow | post-die | helper | a | `None => { debug_assert!(false, "a WILDLY_INACCURATE pass result"); return Flow::Unported;` |  |
+| src/steps/pass_steps.rs | pass::run | 996 | flow | post-die | own | b | `if reroll::has_unused_skill_with(pos, thrower, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) { return Flow::Unported;` | m37 round 9 (the dump-off thrower's Pass question is ported, his coach answers): a failed dump-off whose thrower has an unused single-die re-roll skill (a star's): the engine offers it for him (ask_for_reroll_if_available_for(thrower)); the offer and its use go by the acting player in the fast core |
+| src/steps/pass_steps.rs | pass::set_param | 1134 | recv | post-die | own | a | `ParamKey::UsingModifyingSkill => { debug_assert!(false, "USING_MODIFYING_SKILL is never published to StepPass"); return Recv::Unknown;` |  |
+| src/steps/pass_steps.rs | hail_mary_pass::run | 1233 | flow | post-die | own | a | `if thrower == NO_SLOT { debug_assert!(false, "a Hail Mary pass without a thrower"); return Flow::Unported;` |  |
+| src/steps/pass_steps.rs | hail_mary_pass::run | 1239 | flow | post-die | own | a | `if pos.g.thrower_action != Some(PlayerAction::HailMaryPass) { debug_assert!(false, "a HAIL_MARY_BOMB is declared only by the GUI (no legal code)"); return Flow::Unported;` | m37 r7, debug assert: the same (StepDispatchPassing sends HAIL_MARY_PASS and HAIL_MARY_BOMB here only) |
+| src/steps/pass_steps.rs | hail_mary_pass::run | 1247 | flow | post-die | own | c (asserted) | `if pos.players[thrower as usize].has_prop(prop::CAN_ADD_STRENGTH_TO_PASS) { debug_assert!(false, "Strong Passing Game with Hail Mary Pass is refused at entry (entry::class_c)"); return Flow::Unported;` | m37 r7, debug assert: the Hail Mary thrower has Hail Mary Pass; Strong Passing Game is Skrull Halfheight's Trait only, he has no Hail Mary Pass and never advances (entry gate) |
+| src/steps/pass_steps.rs | hail_mary_pass::command | 1357 | flow | decision | own | a | `if a.b < 0 \|\| a.b as usize >= SkillId::COUNT { return Flow::Unported;` |  |
+| src/steps/pass_steps.rs | hail_mary_pass::command | 1362 | flow | decision | own | d | `if skill_props(skill).has(prop::CAN_ADD_STRENGTH_TO_PASS) { return Flow::Unported;` |  |
+| src/steps/pass_steps.rs | hail_mary_pass::command | 1372 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
+| src/steps/pass_steps.rs | hail_mary_pass::set_param | 1385 | recv | post-die | own | a | `if !(0..=3).contains(&p.v) { debug_assert!(false, "a PASS_RESULT out of range"); return Recv::Unknown;` |  |
+| src/steps/pass_steps.rs | hail_mary_pass::set_param | 1392 | recv | post-die | own | a | `ParamKey::UsingModifyingSkill => { debug_assert!(false, "USING_MODIFYING_SKILL is never published to StepHailMaryPass"); return Recv::Unknown;` |  |
+| src/steps/pass_steps.rs | missed_pass::start | 1467 | flow | post-die | helper | a | `let Some(w) = sq9_word(pos.g.pass_coordinate).filter(\|_\| pos.g.pass_coordinate.is_some()) else { debug_assert!(false, "a missed pass without a target on the pitch"); return Flow::Unported;` |  |
+| src/steps/pass_steps.rs | missed_pass::start | 1502 | flow | post-die | own | a | `if pos.g.thrower != acting { debug_assert!(false, "a Hail Mary pass thrown by another player"); return Flow::Unported;` |  |
+| src/steps/pass_steps.rs | missed_pass::start | 1507 | flow | post-die | own | a | `let (Some(to), Some(at)) = (sq9_word(end), sq9_word(last_valid)) else { debug_assert!(false, "a scatter square further than one step off the pitch"); return Flow::Unported;` |  |
+| src/steps/pass_steps.rs | missed_pass::start | 1525 | flow | post-die | helper | a | `if last_valid.is_none() { debug_assert!(false, "a missed pass that never scattered"); return Flow::Unported;` |  |
+| src/steps/pass_steps.rs | intercept::start | 1730 | flow | post-die | own | a | `{ debug_assert!(false, "an interception of a pass StepPass did not hold"); return Flow::Unported;` |  |
+| src/steps/pass_steps.rs | intercept::start | 1750 | flow | post-die | own | a | `_ => { debug_assert!(false, "intercept: a re-roll source the step never records"); return Flow::Unported;` |  |
+| src/steps/pass_steps.rs | intercept::start | 1791 | flow | post-die | helper | c (asserted) | `None => { debug_assert!(false, "Consummate Professional is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
+| src/steps/pass_steps.rs | intercept::command | 1901 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
+| src/steps/pass_steps.rs | intercept::command | 1904 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
+| src/steps/pass_steps.rs | intercept::command | 1913 | flow | decision | own | a | `if thrower == NO_SLOT \|\| pos.g.interceptor_chosen \|\| pos.g.turn_mode != TurnMode::Interception \|\| e.p[1..] != [0; 5] { return Flow::Unported;` |  |
+| src/steps/pass_steps.rs | intercept::command | 1931 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
+| src/steps/pass_steps.rs | resolve_pass::set_param | 2121 | recv | post-die | own | a | `} else { debug_assert!(false, "CATCHER_ID that is no slot"); return Recv::Unknown;` |  |
+| src/steps/pass_steps.rs | resolve_pass::set_param | 2133 | recv | post-die | own | a | `} else { debug_assert!(false, "INTERCEPTOR_ID that is no slot"); return Recv::Unknown;` |  |
+| src/steps/pass_steps.rs | hand_over::set_param | 2196 | recv | post-die | own | a | `if p.key == ParamKey::CatcherId && !put_slot(e, CATCHER, p.v) { debug_assert!(false, "CATCHER_ID that is no slot"); return Recv::Unknown;` |  |
 | src/steps/pick_up.rs | start | 178 | flow | post-die | helper | a | `None => { debug_assert!(false, "PickUp: a recorded re-roll source undecided"); return Flow::Unported;` |  |
 | src/steps/pick_up.rs | pick_up | 238 | flow | post-die | own | c (asserted) | `if pos.players[slot as usize].has_skill(SkillId::ConsummateProfessional) { debug_assert!(false, "Consummate Professional is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
 | src/steps/pick_up.rs | pick_up | 258 | flow | post-die | own | a | `Choice::Unknown => { #[cfg(not(test))] debug_assert!(false, "PickUp: a picker off the playing team"); return Flow::Unported;` | m37 r6, debug assert (not in unit tests): reroll::choice is Unknown only for an acting player off the playing team, which play never makes |
