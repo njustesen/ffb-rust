@@ -79,6 +79,8 @@ pub struct Routes {
     /// moves on, as the engine plays a path over it; the pick-up roll is in the route's
     /// probability). Off (the policy search's rule: the ball ends a route) unless set.
     pub through_ball: bool,
+    /// The inputs and first-step mask of the last search, when it had no jumps ([`Routes::run`]).
+    last: Option<(Inputs, [bool; 8])>,
 }
 
 impl Routes {
@@ -101,6 +103,7 @@ impl Routes {
             layers: 0,
             masked: false,
             through_ball: false,
+            last: None,
         }
     }
 
@@ -193,11 +196,29 @@ impl Routes {
 
     #[inline]
     fn run(&mut self, pos: &Position, first: [bool; 8], jumps: Option<&[(Coord, f64)]>) {
-        self.run_with::<true>(pos, first, jumps);
+        // (m37 r14) The table is a function of the search's inputs (`Inputs::of`) and of
+        // `first` and the jumps only: the search below reads the position through them alone,
+        // and every array it reads back is stamped with this search's epoch. So a search with
+        // the inputs and first-step mask of the last one (no jumps either time) is the last
+        // table, and is not run again: a declared player's list and the StepInitMoving list
+        // that follows it search the same board (`a_repeated_search_is_the_fresh_table`).
+        let inputs = Inputs::of(pos, self.through_ball);
+        if jumps.is_none() && self.last.is_some_and(|(i, f)| f == first && i == inputs) {
+            return;
+        }
+        self.run_inputs::<true>(&inputs, first, jumps);
+        self.last = if jumps.is_none() { Some((inputs, first)) } else { None };
     }
 
     /// The search; `PULL` false pushes every layer (the reference of the pulled layers).
+    #[cfg(test)]
     fn run_with<const PULL: bool>(&mut self, pos: &Position, first: [bool; 8], jumps: Option<&[(Coord, f64)]>) {
+        let inputs = Inputs::of(pos, self.through_ball);
+        self.run_inputs::<PULL>(&inputs, first, jumps);
+        self.last = None;
+    }
+
+    fn run_inputs<const PULL: bool>(&mut self, inputs: &Inputs, first: [bool; 8], jumps: Option<&[(Coord, f64)]>) {
         self.masked = false;
         self.epoch = self.epoch.wrapping_add(1);
         if self.epoch == 0 {
@@ -208,22 +229,13 @@ impl Routes {
         self.n = 0;
         self.overflow = false;
         self.layers = 0;
-        let slot = pos.acting.slot;
         self.start = Coord::NONE;
-        if slot == NO_SLOT || pos.board.state(slot).is_none() {
-            return;
-        }
-        let start = pos.board.coord(slot);
+        let Inputs { start, ma, current_move, extra, ignores_tz, ref dodge, occ, gfi_prob, loose_ball, pick_sq, pick_prob } = *inputs;
         if !start.is_on_pitch() {
             return;
         }
         self.start = start;
-        let p = &pos.players[slot as usize];
-        let ma = pos.ma(slot) as i32;
-        let current_move = pos.acting.current_move as i32;
-        // Two rushes, and the extra ones of Sprint and its once-a-game form (`moves::has_move_left`;
-        // the policy search stops at two: its table is the first `ma - move + 2` layers of this one).
-        let extra = p.has_prop(prop::CAN_MAKE_AN_EXTRA_GFI) as i32 + p.has_unused_prop(&pos.used[slot as usize], prop::CAN_MAKE_AN_EXTRA_GFI_ONCE) as i32;
+        let (ma, current_move, extra) = (ma as i32, current_move as i32, extra as i32);
         // A jump is one step of two squares.
         let jump_cost = jumps.is_some() as i32;
         let mut max_steps = (ma - current_move + 2 + extra - jump_cost).max(jump_cost) as usize;
@@ -231,32 +243,7 @@ impl Routes {
             max_steps = LAYERS - 1;
             self.overflow = true;
         }
-        let ignores_tz = p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_MOVING);
-        let dodge = DodgeTable::new(pos, slot);
-        let occ = *pos.board.occupied_squares();
-        let gfi_min = crate::moves::minimum_roll_gfi(pos) as f64;
-        let gfi_prob = java_max(1.0 / 6.0, (7.0 - gfi_min) / 6.0);
-        let loose = pos.g.ball_in_play && pos.g.ball_moving && pos.g.ball.is_on_pitch();
-        let loose_ball = if loose && !self.through_ball { pos.g.ball } else { Coord::NONE };
-        // Through the ball: the step onto it carries the pick-up roll (`pick_up::modifier_sum`,
-        // `minimum_roll`; Secure the Ball rolls against 2).
-        let (pick_sq, pick_prob) = if loose && self.through_ball {
-            let agility = if pos.acting.action == Some(crate::enums::PlayerAction::SecureTheBall) { 2 } else { p.stats[stat::AG] as i32 };
-            let mut sum = 0;
-            if pos.g.weather == crate::enums::Weather::PouringRain && !p.has_prop(prop::IGNORE_WEATHER_WHEN_PICKING_UP) {
-                sum += 1;
-            }
-            if !p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_PICKING_UP) {
-                sum += Board::count_next_to(&dodge.tz, pos.g.ball) as i32;
-            }
-            if p.has_skill(SkillId::ExtraArms) {
-                sum -= 1;
-            }
-            let min = crate::steps::pick_up::minimum_roll(agility, sum);
-            (pos.g.ball.index(), java_max(1.0 / 6.0, (7.0 - min as f64) / 6.0))
-        } else {
-            (usize::MAX, 1.0)
-        };
+        let pick_sq = if pick_sq == u16::MAX { usize::MAX } else { pick_sq as usize };
 
         let s0 = start.index();
         self.cells[0] = Cell { prob: 1.0, sq: s0 as u16, parent: s0 as u16, next: NONE, layer: 0 };
@@ -485,6 +472,85 @@ impl Default for Routes {
     }
 }
 
+/// What the search reads of the position (m37 r14): the mover's square, movement and the
+/// rush terms, the tackle-zone sets of the dodge table, the occupied squares and the loose
+/// ball's terms. Two searches with equal inputs (and equal first-step masks, no jumps) make the
+/// same table ([`Routes::run`]).
+#[derive(Clone, Copy, PartialEq)]
+struct Inputs {
+    /// `Coord::NONE` without a mover on the pitch (the table is then empty).
+    start: Coord,
+    ma: i16,
+    current_move: i16,
+    /// The rushes past two (Sprint and its once-a-game form).
+    extra: i16,
+    ignores_tz: bool,
+    dodge: DodgeTable,
+    occ: Columns,
+    gfi_prob: f64,
+    /// The loose ball's square when it ends a route, else `Coord::NONE`.
+    loose_ball: Coord,
+    /// The loose ball's square index when a route goes through it with the pick-up roll, else
+    /// `u16::MAX`; and that roll's probability (1 without).
+    pick_sq: u16,
+    pick_prob: f64,
+}
+
+impl Inputs {
+    fn of(pos: &Position, through_ball: bool) -> Inputs {
+        let slot = pos.acting.slot;
+        let start = if slot == NO_SLOT || pos.board.state(slot).is_none() { Coord::NONE } else { pos.board.coord(slot) };
+        if !start.is_on_pitch() {
+            return Inputs {
+                start: Coord::NONE,
+                ma: 0,
+                current_move: 0,
+                extra: 0,
+                ignores_tz: false,
+                dodge: DodgeTable::EMPTY,
+                occ: [0; COLS],
+                gfi_prob: 0.0,
+                loose_ball: Coord::NONE,
+                pick_sq: u16::MAX,
+                pick_prob: 1.0,
+            };
+        }
+        let p = &pos.players[slot as usize];
+        let ma = pos.ma(slot) as i16;
+        let current_move = pos.acting.current_move;
+        // Two rushes, and the extra ones of Sprint and its once-a-game form (`moves::has_move_left`;
+        // the policy search stops at two: its table is the first `ma - move + 2` layers of this one).
+        let extra = p.has_prop(prop::CAN_MAKE_AN_EXTRA_GFI) as i16 + p.has_unused_prop(&pos.used[slot as usize], prop::CAN_MAKE_AN_EXTRA_GFI_ONCE) as i16;
+        let ignores_tz = p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_MOVING);
+        let dodge = DodgeTable::new(pos, slot);
+        let occ = *pos.board.occupied_squares();
+        let gfi_min = crate::moves::minimum_roll_gfi(pos) as f64;
+        let gfi_prob = java_max(1.0 / 6.0, (7.0 - gfi_min) / 6.0);
+        let loose = pos.g.ball_in_play && pos.g.ball_moving && pos.g.ball.is_on_pitch();
+        let loose_ball = if loose && !through_ball { pos.g.ball } else { Coord::NONE };
+        // Through the ball: the step onto it carries the pick-up roll (`pick_up::modifier_sum`,
+        // `minimum_roll`; Secure the Ball rolls against 2).
+        let (pick_sq, pick_prob) = if loose && through_ball {
+            let agility = if pos.acting.action == Some(crate::enums::PlayerAction::SecureTheBall) { 2 } else { p.stats[stat::AG] as i32 };
+            let mut sum = 0;
+            if pos.g.weather == crate::enums::Weather::PouringRain && !p.has_prop(prop::IGNORE_WEATHER_WHEN_PICKING_UP) {
+                sum += 1;
+            }
+            if !p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_PICKING_UP) {
+                sum += Board::count_next_to(&dodge.tz, pos.g.ball) as i32;
+            }
+            if p.has_skill(SkillId::ExtraArms) {
+                sum -= 1;
+            }
+            let min = crate::steps::pick_up::minimum_roll(agility, sum);
+            (pos.g.ball.index() as u16, java_max(1.0 / 6.0, (7.0 - min as f64) / 6.0))
+        } else {
+            (u16::MAX, 1.0)
+        };
+        Inputs { start, ma, current_move, extra, ignores_tz, dodge, occ, gfi_prob, loose_ball, pick_sq, pick_prob }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -662,6 +728,78 @@ mod tests {
         assert!(searched > 10_000 && dodges > 5_000 && long > 1_000, "{searched} {dodges} {long}");
     }
 
+    /// (m37 r14) A search that reuses the last table (equal inputs and first-step mask) gives the
+    /// table a fresh search makes, on random positions searched one after another: half the time
+    /// the same position again, else a position changed in one input of the search (a player
+    /// moved, knocked down or added, the mover's movement, the ball, the weather, the first-step
+    /// mask, the through-ball rule) or in one it does not read; and jump searches between.
+    #[test]
+    fn a_repeated_search_is_the_fresh_table() {
+        let mut r = crate::moves::tests::Rng(0x0075_7E5E_A2C4_0003);
+        let (mut cached, mut fresh) = (Box::new(Routes::new()), Box::new(Routes::new()));
+        let (mut reused, mut searched) = (0u32, 0u32);
+        let mut pos = crate::moves::tests::random_position(&mut r);
+        let mut first = [true; 8];
+        for i in 0..40_000u32 {
+            match r.below(12) {
+                0..=5 => {}
+                6 => pos = crate::moves::tests::random_position(&mut r),
+                7 => {
+                    // A player moved (the mover too, sometimes).
+                    let s = r.below(crate::board::SLOTS as u64) as u8;
+                    let c =Coord::new(r.below(26) as i8, r.below(15) as i8);
+                    if pos.board.coord(s).is_on_pitch() && pos.board.player_at(c) == NO_SLOT {
+                        pos.board.set_coord(s, c);
+                    }
+                }
+                8 => {
+                    let s = r.below(crate::board::SLOTS as u64) as u8;
+                    if pos.board.state(s).is_some() {
+                        pos.board.set_state(s, crate::pstate::PState(crate::pstate::PRONE | crate::pstate::BIT_ACTIVE));
+                    }
+                }
+                9 => pos.acting.current_move = r.below(4) as i16,
+                10 => {
+                    pos.g.ball = Coord::new(r.below(26) as i8, r.below(15) as i8);
+                    pos.g.ball_in_play = r.below(4) != 0;
+                    pos.g.ball_moving = r.below(2) == 0;
+                    pos.g.weather = [crate::enums::Weather::Nice, crate::enums::Weather::PouringRain][r.below(2) as usize];
+                }
+                _ => {
+                    // Not of the position: the mask and the through-ball rule.
+                    if r.below(2) == 0 {
+                        first = [true; 8];
+                        for f in &mut first {
+                            *f = r.below(4) != 0;
+                        }
+                    }
+                    if r.below(3) == 0 {
+                        cached.through_ball = !cached.through_ball;
+                    }
+                }
+            }
+            fresh.through_ball = cached.through_ball;
+            if r.below(20) == 0 {
+                let jumps = [(Coord::new(r.below(26) as i8, r.below(15) as i8), 0.5)];
+                cached.jump_search(&pos, &jumps);
+                fresh.run_with::<true>(&pos, [true; 8], Some(&jumps));
+                assert!(same_table(&cached, &fresh), "case {i}: a jump search");
+                continue;
+            }
+            let before = cached.epoch;
+            cached.search_with(&pos, first);
+            fresh.run_with::<true>(&pos, first, None);
+            assert!(same_table(&cached, &fresh), "case {i}: the reused or searched table differs from a fresh one");
+            if cached.epoch == before {
+                reused += 1;
+            } else {
+                searched += 1;
+            }
+        }
+        println!("ROUTES reuse reused={reused} searched={searched}");
+        assert!(reused > 10_000 && searched > 5_000, "{reused} {searched}");
+    }
+
     /// The pulled layers against the push, timed in one process on the same boards (release
     /// build: `cargo test --release -- --ignored probe_pull_cost --nocapture`).
     #[test]
@@ -729,6 +867,7 @@ mod tests {
 /// The dodge terms of one search, from the board's tackle-zone sets: the squares of the
 /// opponents with a tackle zone (`marked`), of those whose zone counts for a dodge, and of those
 /// that make dodging harder; and the mover's minimum before the zones.
+#[derive(Clone, Copy, PartialEq)]
 struct DodgeTable {
     tz: Columns,
     dodge_tz: Columns,
@@ -741,6 +880,9 @@ struct DodgeTable {
 }
 
 impl DodgeTable {
+    /// The table of no search (no mover on the pitch).
+    const EMPTY: DodgeTable = DodgeTable { tz: [0; COLS], dodge_tz: [0; COLS], harder: [0; COLS], base: 0, count_zones: false, by_min: [0.0; 8] };
+
     fn new(pos: &Position, slot: crate::board::Slot) -> DodgeTable {
         let opp_home = !crate::board::is_home_slot(slot);
         let tz = *pos.board.tacklezone_squares(opp_home);

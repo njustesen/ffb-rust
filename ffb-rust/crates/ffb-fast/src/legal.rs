@@ -2837,8 +2837,10 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         // there skips the question and pushes to the square named); else the push squares.
         StepId::Pushback if {
             let mut probe = *e;
-            use crate::steps::pushback::{hooks, Outcome};
-            matches!(hooks(&ctx.pos, &mut probe), Outcome::AskStandFirm | Outcome::AskSideStep | Outcome::AskGrab)
+            use crate::steps::pushback::{hooks, Held, Outcome};
+            // (m37 r14) With the step's continuation entries (a long chain, a third answer).
+            let mut held = Held::of_stack(&m.stack);
+            matches!(hooks(&ctx.pos, &mut probe, &mut held), Outcome::AskStandFirm | Outcome::AskSideStep | Outcome::AskGrab)
         } => {
             if direct {
                 l.skill_uses_by(|_, _| true);
@@ -2849,7 +2851,7 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         StepId::Pushback => {
             // The squares within three of the attacker ([`Lister::squares_near`]'s order), the
             // free ones by class ([`Lister::push_square`]).
-            let waiting = crate::steps::pushback::waiting_player(&ctx.pos, e);
+            let waiting = crate::steps::pushback::waiting_player(&ctx.pos, e, &crate::steps::pushback::Held::of_stack(&m.stack));
             let from = waiting.map(|(_, at)| at);
             let mut class: [Option<Trial>; 2] = [None, None];
             if acting_at.is_on_pitch() {

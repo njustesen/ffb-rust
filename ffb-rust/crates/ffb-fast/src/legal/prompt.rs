@@ -325,7 +325,7 @@ pub fn decider(m: &Machine<Action>, pos: &Position) -> bool {
         }
         // The pushback: the pushed player's coach for his Stand Firm and Side Step questions
         // and for the square once he side-steps; the attacker's otherwise (Grab, the plain push).
-        StepId::Pushback => pushback_decider(pos, e).unwrap_or(home),
+        StepId::Pushback => pushback_decider(m, pos, e).unwrap_or(home),
         // The purchases: the team whose phase it is.
         StepId::BuyInducements => match e.p[crate::steps::buy_inducements::PHASE] {
             crate::steps::buy_inducements::HOME => true,
@@ -348,15 +348,18 @@ pub fn decider(m: &Machine<Action>, pos: &Position) -> bool {
 /// StepPushback's coach: the pushed player's for his Stand Firm and Side Step questions and for
 /// the square once he side-steps (`answer_of` true); `None` (the playing coach) otherwise: the
 /// Grab question and the plain push.
-fn pushback_decider(pos: &Position, e: &Entry) -> Option<bool> {
-    use crate::steps::pushback::{answer_of, waiting_player, SIDE_STEP, STAND_FIRM};
-    let (p, _) = waiting_player(pos, e)?;
-    let side = answer_of(e.p[SIDE_STEP], p);
+fn pushback_decider(m: &Machine<Action>, pos: &Position, e: &Entry) -> Option<bool> {
+    use crate::steps::pushback::{answer, chain_count, waiting_player, Held, SIDE_STEP, STAND_FIRM};
+    // (m37 r14) With the step's continuation entries (a long chain, a third answer).
+    let h = Held::of_stack(&m.stack);
+    let (p, _) = waiting_player(pos, e, &h)?;
+    let at = chain_count(e, &h);
+    let side = answer(e, &h, SIDE_STEP, p, at);
     if side == Some(true) {
         return owner(pos, p);
     }
     let pd = &pos.players[p as usize];
-    if pd.has_skill(SkillId::StandFirm) && answer_of(e.p[STAND_FIRM], p).is_none() {
+    if pd.has_skill(SkillId::StandFirm) && answer(e, &h, STAND_FIRM, p, at).is_none() {
         return owner(pos, p);
     }
     if pd.has_prop(crate::props::prop::CAN_CHOOSE_OWN_PUSHED_BACK_SQUARE) && side.is_none() {

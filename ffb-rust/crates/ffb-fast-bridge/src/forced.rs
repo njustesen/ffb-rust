@@ -50,6 +50,9 @@
 //! - `multiblock` (m37 r12): a player activated to block or blitz who is offered MULTIPLE_BLOCK
 //!   declares it instead (the agent then picks the two targets), so the multiple block's
 //!   apothecary step (ApothecaryMultiple) gets its injuries.
+//! - `pushchain` (m37 r14): at a pushback choice the first occupied square offered is taken (a
+//!   chain push), and Stand Firm / Side Step are answered "no", so chains grow and the answer
+//!   maps fill. A new name: the lines without it are unchanged, so [`VERSION`] stays.
 //!
 //! This file is not part of the cache keys: the games it changes are named by their option,
 //! whose [`VERSION`] moves when a rewrite changes.
@@ -83,6 +86,7 @@ pub mod force {
     pub const SWIFT: u32 = 16384;
     pub const MULTI_BLOCK: u32 = 32768;
     pub const REGEN_REROLL: u32 = 65536;
+    pub const PUSH_CHAIN: u32 = 524288;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -122,6 +126,7 @@ pub fn forces(spec: &GameSpec) -> u32 {
                 "swift" => force::SWIFT,
                 "multiblock" => force::MULTI_BLOCK,
                 "regenreroll" => force::REGEN_REROLL,
+                "pushchain" => force::PUSH_CHAIN,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
             };
         }
@@ -191,6 +196,28 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
             if let Some(t) = &d.knockout_reserve_inducement {
                 return EngineAction::UseInducement { inducement_type: Some(t.clone()), card_id: None, player_ids: vec![player_id.clone()] };
             }
+        }
+    }
+    // (m37 r14) The chain push: at the push dialog an occupied square, when one is offered
+    // (the chain goes on), and at the pushed player's Stand Firm or Side Step question "no",
+    // so chains grow long and their players' answers pile up.
+    if f & force::PUSH_CHAIN != 0 {
+        match gs.current_prompt() {
+            Some(AgentPrompt::Pushback { squares, .. }) => {
+                if let Some(c) = squares.iter().find(|c| gs.game.field_model.player_at(**c).is_some()) {
+                    return EngineAction::PushTo { coord: *c };
+                }
+            }
+            Some(AgentPrompt::SkillUse { skill_id, .. }) => {
+                use ffb_model::enums::SkillId;
+                let s = *skill_id;
+                if [SkillId::StandFirm, SkillId::SideStep, SkillId::Sidestep].iter().any(|k| *k as u16 == s) {
+                    if let EngineAction::UseSkill { skill_id, .. } = a {
+                        return EngineAction::UseSkill { skill_id, use_skill: false };
+                    }
+                }
+            }
+            _ => {}
         }
     }
     // (m37 r13) A failed Regeneration's inducement dialog (the agents decline the multiple

@@ -22,18 +22,18 @@ each early-stopped trial to its end and hold it to the same verdict.
 
 ## Totals
 
-742 sites; 87 class-c sites asserted at entry.
+741 sites; 87 class-c sites asserted at entry.
 
 | phase | a | b | c | d | unclassified | total |
 |---|---|---|---|---|---|---|
-| post-die | 304 | 16 | 88 | 8 | 0 | 416 |
-| decision | 47 | 4 | 7 | 227 | 40 | 325 |
+| post-die | 305 | 15 | 88 | 8 | 0 | 416 |
+| decision | 49 | 4 | 7 | 214 | 50 | 324 |
 | other | 1 | 0 | 0 | 0 | 0 | 1 |
-| all | 352 | 20 | 95 | 235 | 40 | 742 |
+| all | 355 | 19 | 95 | 222 | 50 | 741 |
 
 | kind | count |
 |---|---|
-| flow | 638 |
+| flow | 637 |
 | recv | 87 |
 | err | 17 |
 
@@ -43,14 +43,14 @@ goes when the helper's own sites go; `own`: the step's own condition):
 | phase | own | helper |
 |---|---|---|
 | post-die | 271 | 145 |
-| decision | 279 | 46 |
+| decision | 281 | 43 |
 | other | 1 | 0 |
 
 ## Blocking post-die sites
 
 (m37 r7) The post-die sites a release run of an entered game can reach (every class but a and
 c asserted). While any is left, `legal/early_stop.rs` `EARLY_STOP_ALL` is false: a trial's
-verdict is not settled at its first die. Left: 32.
+verdict is not settled at its first die. Left: 31.
 
 | file | blocking post-die sites |
 |---|---|
@@ -67,7 +67,6 @@ verdict is not settled at its first die. Left: 32.
 | src/steps/getting_even.rs | 1 |
 | src/steps/kickoff.rs | 1 |
 | src/steps/punt_steps.rs | 1 |
-| src/steps/pushback.rs | 1 |
 | src/steps/select_blitz_target.rs | 1 |
 | src/steps/stab.rs | 1 |
 | src/steps/swoop.rs | 1 |
@@ -76,193 +75,193 @@ verdict is not settled at its first die. Left: 32.
 
 ## Step kinds
 
-Clean start closure (no blocking site reachable from `start` / `set_param`): 159 of 178 kinds.
-Early-stop set (clean, and every kind they push is in the set): 127 kinds.
+Clean start closure (no blocking site reachable from `start` / `set_param`): 160 of 178 kinds.
+Early-stop set (clean, and every kind they push is in the set): 128 kinds.
 
-Early-stop set: AllYouCanEat, AlwaysHungry, AnimalSavagery, Animosity, AssignTouchdowns, AutoGazeZoat, BalefulHex, BlackInk, BlockBallAndChain, BlockChoice, BlockDodge, BlockRoll, BlockStatistics, BloodLust, Bombardier, BoneHead, BothDown, BreatheFire, Bribes, CatchOfTheDay, CatchScatterThrowIn, Chomp, CoinChoice, ConsumeParameter, Dauntless, DauntlessMultiple, DedicatedFans, DispatchPassing, DivingTackle, DoubleStrength, DropActingPlayer, DropDivingTackler, DwarfenWisdom, EatTeamMate, EjectPlayer, EndGame, FirstMoveFuriousOutburst, Followup, ForgoneStalling, Foul, FoulAppearance, FoulAppearanceMultiple, FoulChainsaw, GoForIt, GotoLabel, HailMaryPass, HandOver, HandleDropPlayerContext, HitAndRun, Horns, HypnoticGaze, InitActivation, InitBlocking, InitBomb, InitEndGame, InitFeeding, InitFouling, InitFuriousOutburst, InitInducement, InitLookIntoMyEyes, InitMoving, InitPassing, InitPunt, InitScatterPlayer, InitStartGame, InitThrowTeamMate, Intercept, Juggernaut, Jump, JumpUp, KickoffAnimation, KickoffResultRoll, KickoffScatterRoll, KickoffScatterRollAskAfter, MasterChef, MissedPass, Move, MoveBallAndChain, MoveDodge, Mvp, NextStep, NextStepAndRepeat, PenaltyShootout, PettyCash, PickMeUp, PickUp, PileDriver, PlaceBall, PlaceCarriedPlayer, PlayerLoss, Prayers, Pro, ProjectileVomit, PuntDistance, QuickBite, RaidingParty, ReallyStupid, ReceiveChoice, RecheckExplodeSkill, Referee, RemoveTargetSelectionState, ResetFumblerooskie, ResolvePass, RightStuff, RiotousRookies, SecondMoveFuriousOutburst, SetDefender, Shadowing, Spectators, StallingPlayer, StandUp, SteadyFooting, Swarming, TakeRoot, Tentacles, ThenIStartedBlastin, ThrowARock, ThrowKeg, ThrowTeamMate, Touchback, Treacherous, Trickster, UnchannelledFury, Weather, WeatherMage, Winnings, Wrestle.
+Early-stop set: AllYouCanEat, AlwaysHungry, AnimalSavagery, Animosity, AssignTouchdowns, AutoGazeZoat, BalefulHex, BlackInk, BlockBallAndChain, BlockChoice, BlockDodge, BlockRoll, BlockStatistics, BloodLust, Bombardier, BoneHead, BothDown, BreatheFire, Bribes, CatchOfTheDay, CatchScatterThrowIn, Chomp, CoinChoice, ConsumeParameter, Dauntless, DauntlessMultiple, DedicatedFans, DispatchPassing, DivingTackle, DoubleStrength, DropActingPlayer, DropDivingTackler, DwarfenWisdom, EatTeamMate, EjectPlayer, EndGame, FirstMoveFuriousOutburst, Followup, ForgoneStalling, Foul, FoulAppearance, FoulAppearanceMultiple, FoulChainsaw, GoForIt, GotoLabel, HailMaryPass, HandOver, HandleDropPlayerContext, HitAndRun, Horns, HypnoticGaze, InitActivation, InitBlocking, InitBomb, InitEndGame, InitFeeding, InitFouling, InitFuriousOutburst, InitInducement, InitLookIntoMyEyes, InitMoving, InitPassing, InitPunt, InitScatterPlayer, InitStartGame, InitThrowTeamMate, Intercept, Juggernaut, Jump, JumpUp, KickoffAnimation, KickoffResultRoll, KickoffScatterRoll, KickoffScatterRollAskAfter, MasterChef, MissedPass, Move, MoveBallAndChain, MoveDodge, Mvp, NextStep, NextStepAndRepeat, PenaltyShootout, PettyCash, PickMeUp, PickUp, PileDriver, PlaceBall, PlaceCarriedPlayer, PlayerLoss, Prayers, Pro, ProjectileVomit, PuntDistance, Pushback, QuickBite, RaidingParty, ReallyStupid, ReceiveChoice, RecheckExplodeSkill, Referee, RemoveTargetSelectionState, ResetFumblerooskie, ResolvePass, RightStuff, RiotousRookies, SecondMoveFuriousOutburst, SetDefender, Shadowing, Spectators, StallingPlayer, StandUp, SteadyFooting, Swarming, TakeRoot, Tentacles, ThenIStartedBlastin, ThrowARock, ThrowKeg, ThrowTeamMate, Touchback, Treacherous, Trickster, UnchannelledFury, Weather, WeatherMage, Winnings, Wrestle.
 
 Unported step kinds a ported kind's start closure can push (each would halt the machine with
 `Halt::Unported(kind)`): none.
 
 | step kind | sites in its start closure | functions | pushes kinds outside the early-stop set |
 |---|---|---|---|
-| Prayer | 5 | 86 |  |
-| ApothecaryMultiple | 4 | 168 |  |
-| DropFallingPlayers | 3 | 129 |  |
-| SpecialEffect | 3 | 196 |  |
-| BlockChainsaw | 2 | 134 |  |
-| Pass | 2 | 121 |  |
-| Apothecary | 1 | 154 |  |
-| ApplyKickoffResult | 1 | 193 |  |
-| EndTurn | 1 | 201 | Apothecary, ApplyKickoffResult, BlitzTurn, EndKickoff, InitKickoff, Kickoff, KickoffReturn, Setup |
-| FallDown | 1 | 74 |  |
-| GettingEven | 1 | 113 |  |
-| InitSelecting | 1 | 88 |  |
-| PuntDirection | 1 | 110 |  |
-| Pushback | 1 | 199 |  |
-| SelectBlitzTarget | 1 | 112 | Apothecary, EndFeeding |
-| Stab | 1 | 70 |  |
-| Swoop | 1 | 138 |  |
-| TrapDoor | 1 | 116 |  |
-| WisdomOfTheWhiteDwarf | 1 | 66 |  |
-| AllYouCanEat | 0 | 91 |  |
-| AlwaysHungry | 0 | 95 |  |
-| AnimalSavagery | 0 | 238 |  |
-| Animosity | 0 | 87 |  |
+| Prayer | 5 | 88 |  |
+| ApothecaryMultiple | 4 | 171 |  |
+| DropFallingPlayers | 3 | 130 |  |
+| SpecialEffect | 3 | 198 |  |
+| BlockChainsaw | 2 | 135 |  |
+| Pass | 2 | 122 |  |
+| Apothecary | 1 | 157 |  |
+| ApplyKickoffResult | 1 | 196 |  |
+| EndTurn | 1 | 203 | Apothecary, ApplyKickoffResult, BlitzTurn, EndKickoff, InitKickoff, Kickoff, KickoffReturn, Setup |
+| FallDown | 1 | 75 |  |
+| GettingEven | 1 | 115 |  |
+| InitSelecting | 1 | 90 |  |
+| PuntDirection | 1 | 111 |  |
+| SelectBlitzTarget | 1 | 114 | Apothecary, EndFeeding |
+| Stab | 1 | 71 |  |
+| Swoop | 1 | 140 |  |
+| TrapDoor | 1 | 117 |  |
+| WisdomOfTheWhiteDwarf | 1 | 68 |  |
+| AllYouCanEat | 0 | 92 |  |
+| AlwaysHungry | 0 | 96 |  |
+| AnimalSavagery | 0 | 240 |  |
+| Animosity | 0 | 88 |  |
 | AssignTouchdowns | 0 | 2 |  |
-| AutoGazeZoat | 0 | 167 |  |
-| BalefulHex | 0 | 194 |  |
-| BlackInk | 0 | 168 |  |
-| BlitzTurn | 0 | 113 | Apothecary, EndSelecting, InitSelecting |
-| BlockBallAndChain | 0 | 53 |  |
-| BlockChoice | 0 | 55 |  |
-| BlockDodge | 0 | 62 |  |
-| BlockRoll | 0 | 110 |  |
-| BlockRollMultiple | 0 | 142 | DropFallingPlayers, Pushback |
+| AutoGazeZoat | 0 | 169 |  |
+| BalefulHex | 0 | 196 |  |
+| BlackInk | 0 | 170 |  |
+| BlitzTurn | 0 | 115 | Apothecary, EndSelecting, InitSelecting |
+| BlockBallAndChain | 0 | 54 |  |
+| BlockChoice | 0 | 56 |  |
+| BlockDodge | 0 | 63 |  |
+| BlockRoll | 0 | 111 |  |
+| BlockRollMultiple | 0 | 144 | DropFallingPlayers |
 | BlockStatistics | 0 | 9 |  |
-| BloodLust | 0 | 92 |  |
+| BloodLust | 0 | 93 |  |
 | Bombardier | 0 | 11 |  |
-| BoneHead | 0 | 100 |  |
-| BothDown | 0 | 36 |  |
-| BreatheFire | 0 | 223 |  |
+| BoneHead | 0 | 101 |  |
+| BothDown | 0 | 37 |  |
+| BreatheFire | 0 | 225 |  |
 | Bribes | 0 | 30 |  |
-| BuyInducements | 0 | 73 | Apothecary, ApplyKickoffResult, BlitzTurn, EndKickoff, InitKickoff, Kickoff, KickoffReturn, Setup |
-| CatchOfTheDay | 0 | 99 |  |
-| CatchScatterThrowIn | 0 | 253 |  |
-| Chomp | 0 | 93 |  |
+| BuyInducements | 0 | 75 | Apothecary, ApplyKickoffResult, BlitzTurn, EndKickoff, InitKickoff, Kickoff, KickoffReturn, Setup |
+| CatchOfTheDay | 0 | 100 |  |
+| CatchScatterThrowIn | 0 | 255 |  |
+| Chomp | 0 | 94 |  |
 | CoinChoice | 0 | 5 |  |
 | ConsumeParameter | 0 | 2 |  |
-| Dauntless | 0 | 78 |  |
-| DauntlessMultiple | 0 | 74 |  |
+| Dauntless | 0 | 79 |  |
+| DauntlessMultiple | 0 | 75 |  |
 | DedicatedFans | 0 | 4 |  |
 | DispatchDumpOff | 0 | 31 | DumpOff |
 | DispatchPassing | 0 | 4 |  |
-| DispatchScatterPlayer | 0 | 94 | Apothecary, EndScatterPlayer, Swoop, TrapDoor |
-| DivingTackle | 0 | 45 |  |
-| DoubleStrength | 0 | 16 |  |
-| DropActingPlayer | 0 | 159 |  |
-| DropDivingTackler | 0 | 168 |  |
-| DumpOff | 0 | 85 | Apothecary, EndPassing, Pass, PassBlock, ResetToMove |
-| DwarfenWisdom | 0 | 72 |  |
+| DispatchScatterPlayer | 0 | 96 | Apothecary, EndScatterPlayer, Swoop, TrapDoor |
+| DivingTackle | 0 | 46 |  |
+| DoubleStrength | 0 | 17 |  |
+| DropActingPlayer | 0 | 161 |  |
+| DropDivingTackler | 0 | 170 |  |
+| DumpOff | 0 | 87 | Apothecary, EndPassing, Pass, PassBlock, ResetToMove |
+| DwarfenWisdom | 0 | 73 |  |
 | EatTeamMate | 0 | 12 |  |
-| EjectPlayer | 0 | 71 |  |
-| EndBlocking | 0 | 239 | Apothecary, BlockChainsaw, DropFallingPlayers, DumpOff, EndBlocking, EndFeeding, EndFouling, EndMoving ... |
-| EndBomb | 0 | 211 | Apothecary, DumpOff, EndFeeding, EndMoving, EndPassing, FallDown, Pass, PassBlock ... |
-| EndFeeding | 0 | 134 | Apothecary, EndPassing, EndSelecting, EndTurn, InitSelecting, Pass, PassBlock, ResetToMove |
-| EndFouling | 0 | 202 | Apothecary, DumpOff, EndFeeding, EndMoving, EndSelecting, FallDown, InitSelecting, TrapDoor |
-| EndFuriousOutburst | 0 | 107 | Apothecary, EndFeeding |
+| EjectPlayer | 0 | 72 |  |
+| EndBlocking | 0 | 241 | Apothecary, BlockChainsaw, DropFallingPlayers, DumpOff, EndBlocking, EndFeeding, EndFouling, EndMoving ... |
+| EndBomb | 0 | 213 | Apothecary, DumpOff, EndFeeding, EndMoving, EndPassing, FallDown, Pass, PassBlock ... |
+| EndFeeding | 0 | 137 | Apothecary, EndPassing, EndSelecting, EndTurn, InitSelecting, Pass, PassBlock, ResetToMove |
+| EndFouling | 0 | 204 | Apothecary, DumpOff, EndFeeding, EndMoving, EndSelecting, FallDown, InitSelecting, TrapDoor |
+| EndFuriousOutburst | 0 | 109 | Apothecary, EndFeeding |
 | EndGame | 0 | 2 |  |
-| EndInducement | 0 | 92 | Apothecary, EndSelecting, EndTurn, InitSelecting |
-| EndKickoff | 0 | 66 | Apothecary, EndTurn |
-| EndMoving | 0 | 240 | Apothecary, BlockChainsaw, DispatchScatterPlayer, DropFallingPlayers, DumpOff, EndBlocking, EndFeeding, EndFouling ... |
-| EndPassing | 0 | 211 | Apothecary, DumpOff, EndBomb, EndFeeding, EndMoving, EndPassing, FallDown, Pass ... |
-| EndPunt | 0 | 76 | Apothecary, EndFeeding |
-| EndScatterPlayer | 0 | 81 | Apothecary, EndScatterPlayer, Swoop, TrapDoor |
-| EndSelecting | 0 | 263 | Apothecary, ApothecaryMultiple, BlockChainsaw, DispatchDumpOff, DispatchScatterPlayer, DropFallingPlayers, DumpOff, EndBlocking ... |
-| EndThenIStartedBlastin | 0 | 149 | Apothecary, EndFeeding |
-| EndThrowKeg | 0 | 63 | Apothecary, EndFeeding |
-| EndThrowTeamMate | 0 | 109 | Apothecary, EndFeeding |
+| EndInducement | 0 | 94 | Apothecary, EndSelecting, EndTurn, InitSelecting |
+| EndKickoff | 0 | 68 | Apothecary, EndTurn |
+| EndMoving | 0 | 242 | Apothecary, BlockChainsaw, DispatchScatterPlayer, DropFallingPlayers, DumpOff, EndBlocking, EndFeeding, EndFouling ... |
+| EndPassing | 0 | 213 | Apothecary, DumpOff, EndBomb, EndFeeding, EndMoving, EndPassing, FallDown, Pass ... |
+| EndPunt | 0 | 78 | Apothecary, EndFeeding |
+| EndScatterPlayer | 0 | 83 | Apothecary, EndScatterPlayer, Swoop, TrapDoor |
+| EndSelecting | 0 | 265 | Apothecary, ApothecaryMultiple, BlockChainsaw, DispatchDumpOff, DispatchScatterPlayer, DropFallingPlayers, DumpOff, EndBlocking ... |
+| EndThenIStartedBlastin | 0 | 151 | Apothecary, EndFeeding |
+| EndThrowKeg | 0 | 65 | Apothecary, EndFeeding |
+| EndThrowTeamMate | 0 | 111 | Apothecary, EndFeeding |
 | FirstMoveFuriousOutburst | 0 | 73 |  |
-| Followup | 0 | 151 |  |
-| ForgoneStalling | 0 | 72 |  |
-| Foul | 0 | 98 |  |
-| FoulAppearance | 0 | 96 |  |
-| FoulAppearanceMultiple | 0 | 74 |  |
-| FoulChainsaw | 0 | 126 |  |
-| GoForIt | 0 | 125 |  |
+| Followup | 0 | 153 |  |
+| ForgoneStalling | 0 | 73 |  |
+| Foul | 0 | 99 |  |
+| FoulAppearance | 0 | 97 |  |
+| FoulAppearanceMultiple | 0 | 75 |  |
+| FoulChainsaw | 0 | 127 |  |
+| GoForIt | 0 | 126 |  |
 | GotoLabel | 0 | 3 |  |
-| HailMaryPass | 0 | 111 |  |
-| HandOver | 0 | 22 |  |
-| HandleDropPlayerContext | 0 | 173 |  |
-| HitAndRun | 0 | 163 |  |
-| Horns | 0 | 11 |  |
-| HypnoticGaze | 0 | 90 |  |
+| HailMaryPass | 0 | 112 |  |
+| HandOver | 0 | 23 |  |
+| HandleDropPlayerContext | 0 | 175 |  |
+| HitAndRun | 0 | 165 |  |
+| Horns | 0 | 12 |  |
+| HypnoticGaze | 0 | 91 |  |
 | InitActivation | 0 | 26 |  |
-| InitBlocking | 0 | 183 |  |
-| InitBomb | 0 | 42 |  |
+| InitBlocking | 0 | 185 |  |
+| InitBomb | 0 | 43 |  |
 | InitEndGame | 0 | 4 |  |
-| InitFeeding | 0 | 169 |  |
-| InitFouling | 0 | 19 |  |
-| InitFuriousOutburst | 0 | 39 |  |
+| InitFeeding | 0 | 171 |  |
+| InitFouling | 0 | 20 |  |
+| InitFuriousOutburst | 0 | 40 |  |
 | InitInducement | 0 | 20 |  |
-| InitKickoff | 0 | 99 | Apothecary |
+| InitKickoff | 0 | 101 | Apothecary |
 | InitLookIntoMyEyes | 0 | 23 |  |
-| InitMoving | 0 | 139 |  |
+| InitMoving | 0 | 141 |  |
 | InitPassing | 0 | 29 |  |
-| InitPunt | 0 | 59 |  |
-| InitScatterPlayer | 0 | 189 |  |
+| InitPunt | 0 | 61 |  |
+| InitScatterPlayer | 0 | 191 |  |
 | InitStartGame | 0 | 2 |  |
-| InitThrowTeamMate | 0 | 177 |  |
-| Intercept | 0 | 110 |  |
-| Juggernaut | 0 | 48 |  |
-| Jump | 0 | 231 |  |
-| JumpUp | 0 | 94 |  |
-| Kickoff | 0 | 87 | Apothecary |
+| InitThrowTeamMate | 0 | 179 |  |
+| Intercept | 0 | 111 |  |
+| Juggernaut | 0 | 49 |  |
+| Jump | 0 | 233 |  |
+| JumpUp | 0 | 95 |  |
+| Kickoff | 0 | 89 | Apothecary |
 | KickoffAnimation | 0 | 2 |  |
 | KickoffResultRoll | 0 | 2 |  |
-| KickoffReturn | 0 | 144 | Apothecary, EndSelecting, InitSelecting |
-| KickoffScatterRoll | 0 | 35 |  |
-| KickoffScatterRollAskAfter | 0 | 31 |  |
-| LookIntoMyEyes | 0 | 145 | Apothecary, EndFeeding |
-| MasterChef | 0 | 28 |  |
-| MissedPass | 0 | 22 |  |
-| Move | 0 | 147 |  |
-| MoveBallAndChain | 0 | 76 |  |
-| MoveDodge | 0 | 138 |  |
-| MultipleBlockFork | 0 | 72 | BlockRollMultiple |
+| KickoffReturn | 0 | 146 | Apothecary, EndSelecting, InitSelecting |
+| KickoffScatterRoll | 0 | 36 |  |
+| KickoffScatterRollAskAfter | 0 | 32 |  |
+| LookIntoMyEyes | 0 | 147 | Apothecary, EndFeeding |
+| MasterChef | 0 | 29 |  |
+| MissedPass | 0 | 23 |  |
+| Move | 0 | 149 |  |
+| MoveBallAndChain | 0 | 78 |  |
+| MoveDodge | 0 | 139 |  |
+| MultipleBlockFork | 0 | 74 | BlockRollMultiple |
 | Mvp | 0 | 20 |  |
 | NextStep | 0 | 2 |  |
-| PassBlock | 0 | 193 | Apothecary, EndSelecting, InitSelecting |
+| PassBlock | 0 | 195 | Apothecary, EndSelecting, InitSelecting |
 | PenaltyShootout | 0 | 2 |  |
 | PettyCash | 0 | 2 |  |
-| PickMeUp | 0 | 39 |  |
-| PickUp | 0 | 125 |  |
-| PileDriver | 0 | 12 |  |
-| PlaceBall | 0 | 70 |  |
+| PickMeUp | 0 | 40 |  |
+| PickUp | 0 | 126 |  |
+| PileDriver | 0 | 13 |  |
+| PlaceBall | 0 | 72 |  |
 | PlaceCarriedPlayer | 0 | 2 |  |
 | PlayerLoss | 0 | 2 |  |
 | Prayers | 0 | 17 |  |
-| Pro | 0 | 76 |  |
-| ProjectileVomit | 0 | 122 |  |
-| PuntDistance | 0 | 100 |  |
-| QuickBite | 0 | 73 |  |
-| RaidingParty | 0 | 173 |  |
-| ReallyStupid | 0 | 113 |  |
+| Pro | 0 | 77 |  |
+| ProjectileVomit | 0 | 123 |  |
+| PuntDistance | 0 | 101 |  |
+| Pushback | 0 | 211 |  |
+| QuickBite | 0 | 74 |  |
+| RaidingParty | 0 | 175 |  |
+| ReallyStupid | 0 | 114 |  |
 | ReceiveChoice | 0 | 3 |  |
-| RecheckExplodeSkill | 0 | 19 |  |
-| Referee | 0 | 14 |  |
+| RecheckExplodeSkill | 0 | 20 |  |
+| Referee | 0 | 15 |  |
 | RemoveTargetSelectionState | 0 | 42 |  |
-| ResetFumblerooskie | 0 | 40 |  |
-| ResetToMove | 0 | 194 | Apothecary, DumpOff, EndMoving, FallDown, TrapDoor |
-| ResolveBomb | 0 | 72 | Apothecary, SpecialEffect |
+| ResetFumblerooskie | 0 | 41 |  |
+| ResetToMove | 0 | 196 | Apothecary, DumpOff, EndMoving, FallDown, TrapDoor |
+| ResolveBomb | 0 | 74 | Apothecary, SpecialEffect |
 | ResolvePass | 0 | 21 |  |
-| RightStuff | 0 | 149 |  |
-| RiotousRookies | 0 | 94 |  |
+| RightStuff | 0 | 150 |  |
+| RiotousRookies | 0 | 96 |  |
 | SecondMoveFuriousOutburst | 0 | 74 |  |
-| SelectBlitzTargetEnd | 0 | 211 | Apothecary, DumpOff, EndFeeding, EndMoving, EndSelecting, FallDown, InitSelecting, TrapDoor |
+| SelectBlitzTargetEnd | 0 | 213 | Apothecary, DumpOff, EndFeeding, EndMoving, EndSelecting, FallDown, InitSelecting, TrapDoor |
 | SetDefender | 0 | 2 |  |
-| Setup | 0 | 109 | Apothecary |
-| Shadowing | 0 | 45 |  |
+| Setup | 0 | 111 | Apothecary |
+| Shadowing | 0 | 46 |  |
 | Spectators | 0 | 2 |  |
-| StallingPlayer | 0 | 56 |  |
-| StandUp | 0 | 122 |  |
-| SteadyFooting | 0 | 218 |  |
-| Swarming | 0 | 67 |  |
-| TakeRoot | 0 | 190 |  |
-| Tentacles | 0 | 39 |  |
-| ThenIStartedBlastin | 0 | 83 |  |
-| ThrowARock | 0 | 53 |  |
-| ThrowKeg | 0 | 118 |  |
-| ThrowTeamMate | 0 | 119 |  |
-| Touchback | 0 | 25 |  |
-| Treacherous | 0 | 93 |  |
-| Trickster | 0 | 170 |  |
-| UnchannelledFury | 0 | 102 |  |
+| StallingPlayer | 0 | 57 |  |
+| StandUp | 0 | 123 |  |
+| SteadyFooting | 0 | 220 |  |
+| Swarming | 0 | 68 |  |
+| TakeRoot | 0 | 192 |  |
+| Tentacles | 0 | 40 |  |
+| ThenIStartedBlastin | 0 | 84 |  |
+| ThrowARock | 0 | 54 |  |
+| ThrowKeg | 0 | 119 |  |
+| ThrowTeamMate | 0 | 120 |  |
+| Touchback | 0 | 26 |  |
+| Treacherous | 0 | 94 |  |
+| Trickster | 0 | 172 |  |
+| UnchannelledFury | 0 | 103 |  |
 | Weather | 0 | 3 |  |
 | WeatherMage | 0 | 6 |  |
 | Winnings | 0 | 2 |  |
-| Wizard | 0 | 76 | Apothecary, SpecialEffect |
-| Wrestle | 0 | 164 |  |
+| Wizard | 0 | 78 | Apothecary, SpecialEffect |
+| Wrestle | 0 | 166 |  |
 
 ## Undecided helpers
 
@@ -353,9 +352,9 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/mod.rs | 33 | 1 | 0 | 34 | 2 | 32 | 0 | 3 | 0 | 0 | 31 | 0 |
 | src/steps/kickoff.rs | 33 | 0 | 0 | 33 | 13 | 20 | 0 | 9 | 0 | 6 | 18 | 0 |
 | src/steps/apothecary.rs | 23 | 2 | 0 | 25 | 11 | 14 | 0 | 8 | 1 | 3 | 13 | 0 |
-| src/steps/pushback.rs | 17 | 2 | 0 | 19 | 5 | 14 | 0 | 3 | 1 | 1 | 14 | 0 |
 | src/steps/end_turn.rs | 14 | 0 | 4 | 18 | 8 | 10 | 0 | 8 | 0 | 4 | 6 | 0 |
 | src/steps/prayer.rs | 16 | 2 | 0 | 18 | 13 | 5 | 0 | 8 | 3 | 0 | 7 | 0 |
+| src/steps/pushback.rs | 16 | 2 | 0 | 18 | 5 | 13 | 0 | 6 | 0 | 1 | 1 | 10 |
 | src/steps/catch_scatter_throw_in.rs | 16 | 1 | 0 | 17 | 8 | 9 | 0 | 8 | 0 | 3 | 6 | 0 |
 | src/steps/jump.rs | 17 | 0 | 0 | 17 | 11 | 6 | 0 | 10 | 0 | 1 | 6 | 0 |
 | src/steps/handle_drop_player_context.rs | 12 | 1 | 0 | 13 | 9 | 4 | 0 | 9 | 0 | 0 | 4 | 0 |
@@ -470,19 +469,19 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | class | rule | sites |
 |---|---|---|
 | c | a gate the entry refuses (`entry::class_c`), debug-asserted at the site | 52 |
-| a | impossible by construction, debug-asserted in the refusal's branch | 164 |
+| a | impossible by construction, debug-asserted in the refusal's branch | 166 |
 | a | dispatch: unported step kind (machine checks `ported` first) | 2 |
 | d | dispatch: action kind another step reads | 31 |
 | a | argument out of range / bad slot / bad code | 42 |
 | a | `update_move_squares` never errs (moves.rs: nothing is unported) | 8 |
 | a | a buffer or capacity of the fast state (`is_err` of a capped store) | 2 |
 | c | other edition / not bb2025 / never fielded (said so at the site) | 1 |
-| d | command refused at the decision | 184 |
+| d | command refused at the decision | 171 |
 | b | a rule of the engine not ported (said so at the site) | 0 |
 | b | a skill's rule not ported (the skill or property the condition names) | 2 |
 | b | a re-roll offer or choice the fast core does not decide (`reroll.rs` `Offer::Unknown` / `Choice::Unknown`) | 0 |
 | (any) | by hand (`docs/fast/tools/unported_classes.tsv`) | 214 |
-| unclassified | (none matched) | 40 |
+| unclassified | (none matched) | 50 |
 
 ## Sites
 
@@ -557,7 +556,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/injury.rs | update_state_dependent_properties | 3573 | err | post-die | own | c (asserted) | `if !crate::steps::kickoff::update_player_state_dependent_properties(pos) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a knock-out or casualty"));` | m37: the partner of Two for One (reducesLonerRollIfPartnerIsHurt, a bb2020 star skill) when a player goes to a box: refused at entry |
 | src/injury.rs | apply | 3617 | err | post-die | own | c (asserted) | `if boxed && !state_dependent_properties_held(pos) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a knock-out or casualty"));` | m37: the same (Two for One), refused at entry |
 | src/injury.rs | regenerate | 3642 | err | post-die | own | c (asserted) | `if !state_dependent_properties_held(pos) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a regeneration"));` | m37: the same (Two for One) at a regeneration, refused at entry |
-| src/machine.rs | publish_walk | 684 | recv | other | own | a | `if let Recv::Unknown = Self::deliver::<R>(ctx, top, p) {` | no refusal of its own: it hands on the Recv::Unknown of a step's set_param, and each of those is a site classified where it is |
+| src/machine.rs | publish_walk | 763 | recv | other | own | a | `if let Recv::Unknown = Self::deliver::<R>(ctx, top, p) {` | no refusal of its own: it hands on the Recv::Unknown of a step's set_param, and each of those is a site classified where it is |
 | src/select.rs | is_considered_stalling | 107 | err | post-die | own | c (asserted) | `if p.has_prop(prop::REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION) { debug_assert!(false, "Squig Rage is refused at entry (entry::class_c)"); return Err(Unported("squig rage carrier stalling"));` | Squig Rage: no bb2025 position or star has it (ffb-fast-start data25.rs), so the entry refuses a team with it |
 | src/select.rs | is_considered_stalling | 118 | err | post-die | own | a | `if pos.g.turn_mode == TurnMode::KickoffReturn { debug_assert!(false, "a ball carrier in the Kick-Off Return window"); return Err(Unported("stalling route search in a kick-off return"));` | m37 r11, debug assert: the Kick-Off Return window opens between the kick-off scatter (ball_in_play false, ball_moving true) and the kick-off animation; nothing in it holds the ball, so has_ball answered first. Was:the stalling test's route search in a kick-off return (home half as the field) |
 | src/select.rs | staller_check | 258 | err | decision | own | c (asserted) | `if slot != NO_SLOT && pos.players[slot as usize].has_prop(prop::CAN_CARRY_PARTNER) { debug_assert!(false, "I'll Carry You is refused at entry (entry::class_c)"); return Err(Unported("pick-up partners"));` | m37: the stalling test of a player who can carry a partner (I'll Carry You / canCarryPartner, dropped from Grak in bb2025): refused at entry |
@@ -1089,25 +1088,24 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/punt_steps.rs | punt_distance::set_param | 569 | recv | post-die | own | a | `if !(0..8).contains(&p.v) { debug_assert!(false, "a DIRECTION out of range"); return Recv::Unknown;` |  |
 | src/steps/punt_steps.rs | end_punt::set_param | 643 | recv | post-die | own | a | `if !put_slot(e, CATCHER, p.v) { debug_assert!(false, "CATCHER_ID that is no slot"); return Recv::Unknown;` |  |
 | src/steps/punt_steps.rs | end_punt::set_param | 650 | recv | post-die | own | a | `if !put_slot(e, PLAYER, p.v) { debug_assert!(false, "PLAYER_ID that is no slot"); return Recv::Unknown;` |  |
-| src/steps/pushback.rs | execute | 696 | flow | post-die | own | b | `Outcome::Unported => { *e = before; Flow::Unported` | m37 r12, the hooks' refusals left: another player on the starting square (two players on one square) or a chain that does not fit (waiting_player); an attacker whose Grab / Eye Gouge skill and property differ, or a defender whose Stand Firm / Side Step skill and property differ; a third player in an answer map (two words of two). Ported: rooted and chomped (r11), no starting square (waits), no old defender state (tackle zones); class a: no attacker / the attacker on the square |
-| src/steps/pushback.rs | execute | 709 | flow | post-die | own | c (asserted) | `if let Some(s) = old_state { ctx.pos.board.set_state(defender, s); } Flow::Unported` | m37 r8: handle_crowd_push refuses only a defender property no bb2025 player has (injury::unfielded_props, the bb2016 cards: entry::class_c), debug-asserted; the waiting player and the chain squares are debug-asserted (a, r7) |
-| src/steps/pushback.rs | execute | 734 | flow | post-die | own | a | `if !pop_pushes(&mut ctx.pos, fx, &pushes, k, None) { debug_assert!(false, "Pushback: pop_pushes refused"); return Flow::Unported;` | m37 r7, debug assert: update_move_squares refuses nothing (moves.rs), so neither does pop_pushes |
-| src/steps/pushback.rs | command | 793 | flow | decision | helper | d | `let Some((pushed, _)) = waiting_player(&ctx.pos, e) else { return Flow::Unported };` |  |
-| src/steps/pushback.rs | command | 798 | flow | decision | helper | d | `None => return Flow::Unported,` |  |
-| src/steps/pushback.rs | command | 802 | flow | decision | helper | d | `None => return Flow::Unported,` |  |
-| src/steps/pushback.rs | command | 807 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
-| src/steps/pushback.rs | command | 812 | flow | decision | own | d | `if a.kind != act::PUSH_TO { return Flow::Unported;` |  |
-| src/steps/pushback.rs | command | 818 | flow | decision | helper | d | `let Some((player, from)) = waiting_player(&ctx.pos, e) else { return Flow::Unported };` |  |
-| src/steps/pushback.rs | command | 820 | flow | decision | own | d | `if !to.is_on_pitch() \|\| to == from { return Flow::Unported;` |  |
-| src/steps/pushback.rs | command | 828 | flow | decision | own | d | `if word == 0 { return Flow::Unported;` |  |
-| src/steps/pushback.rs | command | 832 | flow | decision | own | d | `if squares(&ctx.pos, square, dir) != Squares::Chain { return Flow::Unported;` |  |
-| src/steps/pushback.rs | command | 834 | flow | decision | helper | d | `let Some((_, side)) = behind(square, dir).into_iter().find(\|(c, _)\| *c == to) else { return Flow::Unported };` |  |
-| src/steps/pushback.rs | command | 835 | flow | decision | helper | d | `let Some(chain) = chain_with(e.p[CHAIN], side) else { return Flow::Unported };` |  |
-| src/steps/pushback.rs | command | 847 | flow | decision | helper | d | `let Some((pushes, k)) = chain_pushes(&ctx.pos, e.p[CHAIN]) else { return Flow::Unported };` |  |
-| src/steps/pushback.rs | command | 849 | flow | decision | helper | d | `let Ok(on_ball) = push_player(pos, player, to) else { return Flow::Unported };` |  |
-| src/steps/pushback.rs | command | 856 | flow | decision | own | d | `if !pop_pushes(pos, fx, &pushes, k, Some((player, on_ball))) { return Flow::Unported;` |  |
-| src/steps/pushback.rs | set_param | 871 | recv | post-die | helper | a | `None => return Recv::Unknown,` | OLD_DEFENDER_STATE is published by the fast core only, a held state |
-| src/steps/pushback.rs | set_param | 875 | recv | post-die | own | a | `if p.v < 0 \|\| p.v > i16::MAX as i32 { return Recv::Unknown;` | STARTING_PUSHBACK_SQUARE is published by the fast core only, a packed square |
+| src/steps/pushback.rs | execute | 1015 | flow | post-die | own | a | `Outcome::Unported => { *e = before; Flow::Unported` | m37 r14: every source of Outcome::Unported in hooks is debug-asserted: a starting square and chain that do not fit the position (the step's own state), no attacker / the attacker on the square (r7), a hook's skill without its property (r13), a chain position past CHAIN_CAP (r14). Ported in r14: the chain past 4 pushes, the third answer and the root held in F_CONT continuation entries (stack::F_CONT, pushback::Held), another player on the starting square pushed (the multiple block); r11: rooted and chomped |
+| src/steps/pushback.rs | execute | 1028 | flow | post-die | own | c (asserted) | `if let Some(s) = old_state { ctx.pos.board.set_state(defender, s); } Flow::Unported` | m37 r8: handle_crowd_push refuses only a defender property no bb2025 player has (injury::unfielded_props, the bb2016 cards: entry::class_c), debug-asserted; the waiting player and the chain squares are debug-asserted (a, r7) |
+| src/steps/pushback.rs | execute | 1053 | flow | post-die | own | a | `if !pop_pushes(&mut ctx.pos, fx, &pushes, k, None) { debug_assert!(false, "Pushback: pop_pushes refused"); return Flow::Unported;` | m37 r7, debug assert: update_move_squares refuses nothing (moves.rs), so neither does pop_pushes |
+| src/steps/pushback.rs | command_held | 1129 | flow | decision | helper | unclassified | `let Some((pushed, _)) = waiting_player(&ctx.pos, e, h) else { return Flow::Unported };` |  |
+| src/steps/pushback.rs | command_held | 1138 | flow | decision | own | unclassified | `_ => return Flow::Unported,` |  |
+| src/steps/pushback.rs | command_held | 1145 | flow | decision | own | a | `} else if !set_answer(e, h, map, pushed, at, yes) { debug_assert!(false, "Pushback: a chain position past CHAIN_CAP"); return Flow::Unported;` |  |
+| src/steps/pushback.rs | command_held | 1150 | flow | decision | own | d | `if a.kind != act::PUSH_TO { return Flow::Unported;` |  |
+| src/steps/pushback.rs | command_held | 1156 | flow | decision | helper | unclassified | `let Some((player, from)) = waiting_player(&ctx.pos, e, h) else { return Flow::Unported };` |  |
+| src/steps/pushback.rs | command_held | 1158 | flow | decision | own | unclassified | `if !to.is_on_pitch() \|\| to == from { return Flow::Unported;` |  |
+| src/steps/pushback.rs | command_held | 1166 | flow | decision | own | unclassified | `if word == 0 { return Flow::Unported;` |  |
+| src/steps/pushback.rs | command_held | 1170 | flow | decision | own | unclassified | `if squares(&ctx.pos, square, dir) != Squares::Chain { return Flow::Unported;` |  |
+| src/steps/pushback.rs | command_held | 1172 | flow | decision | helper | unclassified | `let Some((_, side)) = behind(square, dir).into_iter().find(\|(c, _)\| *c == to) else { return Flow::Unported };` |  |
+| src/steps/pushback.rs | command_held | 1182 | flow | decision | own | a | `if !chain_append(e, h, side) { debug_assert!(false, "Pushback: a chain past CHAIN_CAP"); *h = before_h; return Flow::Unported;` |  |
+| src/steps/pushback.rs | command_held | 1194 | flow | decision | helper | unclassified | `let Some((pushes, k)) = chain_pushes(&ctx.pos, e, h) else { return Flow::Unported };` |  |
+| src/steps/pushback.rs | command_held | 1196 | flow | decision | helper | unclassified | `let Ok(on_ball) = push_player(pos, player, to) else { return Flow::Unported };` |  |
+| src/steps/pushback.rs | command_held | 1203 | flow | decision | own | unclassified | `if !pop_pushes(pos, fx, &pushes, k, Some((player, on_ball))) { return Flow::Unported;` |  |
+| src/steps/pushback.rs | set_param | 1218 | recv | post-die | helper | a | `None => return Recv::Unknown,` | OLD_DEFENDER_STATE is published by the fast core only, a held state |
+| src/steps/pushback.rs | set_param | 1222 | recv | post-die | own | a | `if p.v < 0 \|\| p.v > i16::MAX as i32 { return Recv::Unknown;` | STARTING_PUSHBACK_SQUARE is published by the fast core only, a packed square |
 | src/steps/quick_bite.rs | execute | 127 | flow | post-die | own | a | `if n > 2 { return Flow::Unported;` | a capacity of the fast state: the payload holds two biters (three Quick Bite opponents next to one catcher) |
 | src/steps/quick_bite.rs | execute | 133 | flow | post-die | own | a | `if e.p[IDS] != 0 { debug_assert!(false, "Quick Bite: biters stored before the decision"); return Flow::Unported;` |  |
 | src/steps/quick_bite.rs | execute | 152 | flow | post-die | helper | c (asserted) | `let Some(injury) = handle_quick_bite(ctx, biter, catcher) else { debug_assert!(false, "Quick Bite with Dirty Player, Lethal Flight or A Sneaky Pair is refused at entry (entry::class_c)"); return Flow::Unported;` | m37 r6, debug assert: Quick Bite is Guffle Pusmaw's star rule (he has none of Dirty Player, Lethal Flight, A Sneaky Pair; stars get no advancement); a biter with one of them, or Quick Bite on a non-star, is refused at entry; the rest is Grit and bb2016 properties |
