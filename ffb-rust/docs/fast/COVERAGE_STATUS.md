@@ -768,11 +768,23 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
   - `--verify-fastpath` lineman 1-20: 0 mismatches, position 3,496 bytes (unchanged).
   - Unit tests: ffb-fast 1,567 and bridge 110 on the round's commit, and 1,571 and 110 on
     the merged tree: all pass.
+  - Cache-only full oracle (`m37s_r10d_or_full`, full.txt, 13,612 games, 100 % hits):
+    agent_miss 0, sound_refused 0, oracle_equal 10,290,455 of 10,290,455, 0 differences,
+    0 OUTs. Its 123 STOPs are the same as round 8's (115 Juggernaut, 8 Safe Pass).
+- **Merged origin/fast-core-legal 236d1fd2f** (Baleful Hex on a table player is class a,
+  unzap rebuilt from the table, the double zap). Two edits on this side:
+  - The decider asks a dump-off thrower his own Pass question (legal/prompt.rs, the hunk
+    from the other lane, with a check in `the_defenders_block_skills_go_to_his_coach`).
+  - forced.rs: both lanes had taken force bit 1024 (`leapdt` and `foendturn`), so
+    `foendturn` moves to 8192. The option names, not the bits, name the games.
+
+  On that tree: m37s_r5 160 games and m37s_blockgate 240, 0 differences, 0 OUTs; fast
+  self-play f1 719 over and 1 JD-002; unit tests ffb-fast 1,572 and bridge 110, all pass.
 - Blocking post-die sites (`unported_sites.py --blocking`): 62 → 59 on this lane's commit,
-  57 after the merge (the other lane's end_game sites; 738 sites in all): multi_block 10;
-  prayer 5; drop_falling_players, end_turn, jump, special_effect 4; pass_steps 3;
-  init_selecting, apothecary, block_chainsaw, catch_scatter_throw_in,
-  select_blitz_target_end, wisdom_of_the_white_dwarf 2; 11 other files 1.
+  57 after the first merge, 53 after the second (the other lane's end_game, end_turn,
+  special_effect and wisdom sites): multi_block 10; prayer 5; drop_falling_players, jump 4;
+  pass_steps, special_effect 3; init_selecting, apothecary, block_chainsaw,
+  catch_scatter_throw_in, end_turn, select_blitz_target_end 2; 12 other files 1.
 
 ## 12-27 The certification build (m36)
 
