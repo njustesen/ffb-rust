@@ -792,6 +792,14 @@ pub fn start_game(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], se
 mod tests {
     use super::*;
 
+    /// (m37 r12) `RAISE_CANDIDATES` is the most raise positions of any bb2025 roster (renegades,
+    /// 5): every roster's raise is held, and the constant is no larger than it needs to be.
+    #[test]
+    fn the_raise_candidates_hold_every_roster() {
+        let most = data25::ROSTERS.iter().map(|r| r.raise.len()).max().unwrap();
+        assert_eq!(most, RAISE_CANDIDATES);
+    }
+
     /// `new_full_pregame` of the lineman teams: the players boxed home then away in list order
     /// (`util_box.rs` `box_all_players_at_game_start`), the start sequence rolls two d3 and two
     /// d6 and stops at the coin toss with the game ACTIVE.

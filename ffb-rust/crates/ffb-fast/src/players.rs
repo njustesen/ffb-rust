@@ -33,8 +33,12 @@ use core::ops::Deref;
 pub type Table = [PlayerData; SLOTS];
 
 /// The most raise positions a team's roster may have for its raise to be held
-/// (`InjuryMechanic::raise_positions`; no roster of the matrix has more than two).
-pub const RAISE_CANDIDATES: usize = 3;
+/// (`InjuryMechanic::raise_positions`, the roster's Lineman-keyword positions that are not
+/// stars, irregulars or staff). (m37 r12) The most any bb2025 roster has: renegades, 5
+/// (`data25::ROSTERS`; a hired star is no position of the roster). Asserted against the data
+/// in `ffb-fast-start` (`the_raise_candidates_hold_every_roster`) and against the engine's
+/// rosters in the bridge.
+pub const RAISE_CANDIDATES: usize = 5;
 
 /// What a raise adds, per team (index 0 home, 1 away: the raising team, the dead player's
 /// opponent). Fixed for a table: the bridge builds it from the engine's game
