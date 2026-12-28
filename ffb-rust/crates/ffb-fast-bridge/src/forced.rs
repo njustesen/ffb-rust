@@ -36,6 +36,9 @@
 //! - `feed` (m37): a Blood Lust player offered the FEED choice (the agents decline it) names the
 //!   first victim offered, so StepInitFeeding's bite is reached (and, after a pass that leaves
 //!   the action open, StepEndFeeding's pass continuation).
+//! - `foendturn` (m37 round 9): Furious Outburst's target dialog is answered with END_TURN, so
+//!   EndFuriousOutburst runs without a target selection state (JD-006: the engine and the fast
+//!   core wait there without a prompt, Java throws).
 //!
 //! This file is not part of the cache keys: the games it changes are named by their option,
 //! whose [`VERSION`] moves when a rewrite changes.
@@ -62,6 +65,7 @@ pub mod force {
     pub const KICKEM_BLITZ: u32 = 128;
     pub const TARGET_BNC: u32 = 256;
     pub const FEED: u32 = 512;
+    pub const FO_END_TURN: u32 = 1024;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -94,6 +98,7 @@ pub fn forces(spec: &GameSpec) -> u32 {
                 "kickemblitz" => force::KICKEM_BLITZ,
                 "targetbnc" => force::TARGET_BNC,
                 "feed" => force::FEED,
+                "foendturn" => force::FO_END_TURN,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
             };
         }
@@ -109,6 +114,16 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
     // Josef Bugman's Dwarfen Wisdom: the agents answer its player choice with an empty
     // SelectPlayer, which `StepDwarfenWisdom::handle_command` does not take (the game stalls);
     // the first eligible player is chosen.
+    // (m37 round 9) Furious Outburst's target dialog answered with CLIENT_END_TURN (a real
+    // client can; the agents pick a target or decline): StepInitFuriousOutburst goes to the end
+    // label without a target selection state, so EndFuriousOutburst reads none (JD-006).
+    if f & force::FO_END_TURN != 0 {
+        if let Some(AgentPrompt::PlayerChoice { reason, .. }) = gs.current_prompt() {
+            if reason == "FURIOUS_OUTBURST" {
+                return EngineAction::EndTurn;
+            }
+        }
+    }
     if f & force::BUGMAN != 0 {
         if let Some(AgentPrompt::PlayerChoice { eligible_players, reason, .. }) = gs.current_prompt() {
             if reason == "DWARFEN_WISDOM" && !eligible_players.is_empty() {
