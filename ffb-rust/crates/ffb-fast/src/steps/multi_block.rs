@@ -2358,6 +2358,7 @@ pub mod apothecary_multiple {
                 // RAISE_CANDIDATES 5 every roster's positions fit; left: a candidate's custom
                 // keyword no player of the match carries (the slot map holds the match's only;
                 // `runner::tests::some_raise_candidates_have_custom_keywords`), or a full team.
+                debug_assert!(false, "a team that can raise without held candidates is refused at entry (entry::class_c)");
                 return Flow::Unported;
             }
             match r.n[raising] {

@@ -706,15 +706,19 @@ pub const WISDOM_SOURCE: &str = "Granted by Wisdom of the White Dwarf";
 /// The skills whose enhancement is a tracked skill enhancement the fast core grants (the skill,
 /// what it grants): Frenzied Rush Frenzy, Slashing Nails Claws, Shot to Nothing Hail Mary Pass
 /// (`SkillId::enhancement_skills`), Incorporeal the property `ignoreTacklezonesWhenMoving`
-/// (`apply_avoid_dodging`).
+/// (`apply_avoid_dodging`), (m37 r17) Excuse Me, Are You a Zoat? Hypnotic Gaze (once a game:
+/// tracked outside the activation, removed at its end like the others).
 pub fn tracked_enhancement(p: &PlayerData, skill: crate::enums::SkillId) -> Option<PlayerData> {
     use crate::enums::SkillId;
     let mut d = *p;
     match skill {
-        SkillId::FrenziedRush | SkillId::SlashingNails | SkillId::ShotToNothing => {
+        SkillId::FrenziedRush | SkillId::SlashingNails | SkillId::ShotToNothing | SkillId::ExcuseMeAreYouAZoat => {
             let gained = match skill {
                 SkillId::FrenziedRush => SkillId::Frenzy,
                 SkillId::SlashingNails => SkillId::Claw,
+                // (m37 r17) `SkillId::enhancement_skills` (edition-blind in the engine): a
+                // Zoat's skill used at StepSelectBlitzTarget grants Hypnotic Gaze.
+                SkillId::ExcuseMeAreYouAZoat => SkillId::HypnoticGaze,
                 _ => SkillId::HailMaryPass,
             };
             let mut s = *p.skills();
@@ -733,11 +737,12 @@ pub fn tracked_enhancement(p: &PlayerData, skill: crate::enums::SkillId) -> Opti
 }
 
 /// The tracked skills of [`tracked_enhancement`], in the order a player's is looked for.
-pub const TRACKED: [crate::enums::SkillId; 4] = [
+pub const TRACKED: [crate::enums::SkillId; 5] = [
     crate::enums::SkillId::FrenziedRush,
     crate::enums::SkillId::SlashingNails,
     crate::enums::SkillId::ShotToNothing,
     crate::enums::SkillId::Incorporeal,
+    crate::enums::SkillId::ExcuseMeAreYouAZoat,
 ];
 
 /// The player `p` with the Wisdom grant of `skill` (`add_prayer_skill(WISDOM_SOURCE, skill,

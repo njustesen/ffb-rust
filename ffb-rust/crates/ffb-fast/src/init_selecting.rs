@@ -622,6 +622,10 @@ fn deselect(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     // Incorporeal is unused again.
     if avoid_dodge && unmoved {
         if !pos.players.ungrant() {
+            // (m37 r17, class a) Every table with a grant knows the table without it
+            // (`players::derive`: a raise after the grant derives the base with the same raise,
+            // or is refused; the bridge's `TableX::build_granted`), as end_feeding.rs asserts.
+            debug_assert!(false, "InitSelecting: a tracked grant whose table does not know its base");
             return Flow::Unported;
         }
         pos.acting.used_skills.remove(SkillId::Incorporeal);

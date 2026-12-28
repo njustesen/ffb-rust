@@ -188,12 +188,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if let Some(skill) = used_skill(e) {
         target.used_skills.insert(skill);
         // `add_skill_enhancement`: the tracked enhancements of Frenzied Rush, Slashing Nails and
-        // (m37 r12) Shot to Nothing (the table of the grant; a grant of the same skill the
-        // player already holds stays, as the engine's second add changes nothing). Any other
-        // enhancement is not held.
+        // (m37 r12) Shot to Nothing and (m37 r17) Excuse Me, Are You a Zoat?'s Hypnotic Gaze
+        // (the table of the grant; a grant of the same skill the player already holds stays,
+        // as the engine's second add changes nothing). Left: another grant held, or a skill
+        // the player lacks (I'll Carry You is a special: refused above).
         let grant = crate::players::Grant { slot: acting, skill };
         if has_enhancements(skill) && players.grant() != Some(grant) {
-            if !matches!(skill, SkillId::FrenziedRush | SkillId::SlashingNails | SkillId::ShotToNothing)
+            if !matches!(skill, SkillId::FrenziedRush | SkillId::SlashingNails | SkillId::ShotToNothing | SkillId::ExcuseMeAreYouAZoat)
                 || !players.grant_tracked(acting)
                 || players.grant() != Some(grant)
             {
@@ -393,6 +394,21 @@ mod tests {
             assert_eq!(c.pos.players.grant(), Some(crate::players::Grant { slot: ATT, skill: SkillId::ShotToNothing }));
             assert!(c.pos.players[ATT as usize].has_skill(SkillId::HailMaryPass));
         }
+        // (m37 r17) The Zoat's skill (no special in bb2025: canGazeAutomaticallyThreeSquaresAway)
+        // grants Hypnotic Gaze the same way (the engine's `enhancement_skills` is edition-blind).
+        let mut c = game();
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::ExcuseMeAreYouAZoat);
+        c.pos.players[ATT as usize] = PlayerData::new([5, 5, 3, 4, 10], skills, crate::props::PropSet::EMPTY);
+        c.pos.players = c.pos.players.with_own_grants();
+        let mut e = step();
+        let a = Action::new(act::USE_SKILL, 1, SkillId::ExcuseMeAreYouAZoat as i16);
+        assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Continue);
+        assert_eq!(select(&mut c, &mut e, DEF), Flow::Next);
+        assert_eq!(c.pos.players.grant(), Some(crate::players::Grant { slot: ATT, skill: SkillId::ExcuseMeAreYouAZoat }));
+        assert!(c.pos.players[ATT as usize].has_skill(SkillId::HypnoticGaze));
+        assert!(c.pos.players.ungrant());
+        assert!(!c.pos.players[ATT as usize].has_skill(SkillId::HypnoticGaze));
         // A special's skill (Raiding Party) pushes this step back under its sequence.
         let mut c = game();
         let a = Action::new(act::USE_SKILL, 1, SkillId::RaidingParty as i16);
