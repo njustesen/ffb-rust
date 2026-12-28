@@ -582,7 +582,16 @@ pub(crate) fn table_bytes(p: &Players) -> Vec<u8> {
     // The tracked skill enhancement: 0 none; 1, the slot, the skill and the player without it;
     // 2 one whose base is not known (a table a raise led to: not read back).
     // 3: a Wisdom of the White Dwarf grant, the slot, the skill and the player without it.
+    // (m37 r18) 4: both, the tracked one first (each with the player without it).
     match (p.grant(), p.base_player(), p.wisdom(), p.wisdom_base_player()) {
+        (Some(g), Some(b), Some(w), Some(wb)) => {
+            o.push(4);
+            for (g, b) in [(g, b), (w, wb)] {
+                o.push(g.slot);
+                o.push(g.skill as u8);
+                b.put(&mut o);
+            }
+        }
         (Some(g), Some(b), _, _) => {
             o.push(1);
             o.push(g.slot);
@@ -612,23 +621,26 @@ pub(crate) fn table_of_bytes(b: &[u8]) -> Result<(Table, Raise, TableGrant, Tabl
     let t = Table::get(&mut i)?;
     let r = Raise::get(&mut i)?;
     let tag = i.take::<1>()?[0];
-    let g = match tag {
-        0 => None,
-        1 | 3 => {
-            let [slot, skill] = i.take::<2>()?;
-            if slot as usize >= SLOTS || skill as usize >= ffb_fast::enums::SkillId::COUNT {
-                return Err("a tracked skill enhancement out of range".into());
-            }
-            let skill = ffb_fast::enums::SkillId::from_u8(skill);
-            Some((ffb_fast::players::Grant { slot, skill }, PlayerData::get(&mut i)?))
+    let entry = |i: &mut In| -> Result<TableGrant, String> {
+        let [slot, skill] = i.take::<2>()?;
+        if slot as usize >= SLOTS || skill as usize >= ffb_fast::enums::SkillId::COUNT {
+            return Err("a tracked skill enhancement out of range".into());
         }
+        let skill = ffb_fast::enums::SkillId::from_u8(skill);
+        Ok(Some((ffb_fast::players::Grant { slot, skill }, PlayerData::get(i)?)))
+    };
+    let (g, w) = match tag {
+        0 => (None, None),
+        1 => (entry(&mut i)?, None),
+        3 => (None, entry(&mut i)?),
+        4 => (entry(&mut i)?, entry(&mut i)?),
         n => return Err(format!("bad tracked skill enhancement tag {n}")),
     };
     i.end()?;
     if !r.valid() {
         return Err("raise candidates out of range".into());
     }
-    Ok(if tag == 3 { (t, r, None, g) } else { (t, r, g, None) })
+    Ok((t, r, g, w))
 }
 
 #[cfg(test)]
@@ -720,6 +732,55 @@ mod tests {
             }
         }
         out
+    }
+
+    /// (m37 r18) A table with both entries of the grant list (an Incorporeal grant and a Wisdom
+    /// grant, on two players and on one) comes back from its bytes with both, and its players
+    /// read back the same table.
+    #[test]
+    fn a_table_with_both_grants_comes_back() {
+        use ffb_fast::enums::SkillId;
+        use ffb_fast::players::{tracked_enhancement, wisdom_enhancement, Grant};
+        let player = |skills: &[SkillId]| {
+            let mut p = PlayerData::EMPTY;
+            p.stats = [6, 3, 3, 4, 8];
+            let mut s = *p.skills();
+            for k in skills {
+                s.insert(*k);
+            }
+            p.set_skills(s);
+            p
+        };
+        for (gs, ws) in [(0u8, 1u8), (0, 0)] {
+            let mut t0 = [PlayerData::EMPTY; SLOTS];
+            t0[0] = player(&[SkillId::Incorporeal]);
+            t0[1] = player(&[]);
+            let mut t = t0;
+            let tracked = tracked_enhancement(&t[gs as usize], SkillId::Incorporeal).unwrap();
+            t[gs as usize] = tracked;
+            t[ws as usize] = wisdom_enhancement(&t[ws as usize], SkillId::Dauntless);
+            // Each without its own entry.
+            let dg = if gs == ws { wisdom_enhancement(&t0[gs as usize], SkillId::Dauntless) } else { t0[gs as usize] };
+            let dw = if gs == ws { tracked } else { t0[ws as usize] };
+            let g = Grant { slot: gs, skill: SkillId::Incorporeal };
+            let w = Grant { slot: ws, skill: SkillId::Dauntless };
+            let table = crate::convert::keep_both_table(&t, &Raise::NONE, (g, dg), (w, dw)).unwrap();
+            let p = Players::shared(table);
+            assert_eq!((p.grant(), p.base_player().copied()), (Some(g), Some(dg)));
+            assert_eq!((p.wisdom(), p.wisdom_base_player().copied()), (Some(w), Some(dw)));
+            let tb = table_bytes(&p);
+            assert_eq!(table_of_bytes(&tb).unwrap(), (t, Raise::NONE, Some((g, dg)), Some((w, dw))));
+            // Either entry goes alone: the table without it holds the other.
+            let mut a = p;
+            assert!(a.ungrant());
+            assert_eq!((a.grant(), a.wisdom(), a[gs as usize]), (None, Some(w), dg));
+            let mut b = p;
+            assert!(b.unwisdom());
+            assert_eq!((b.grant(), b.wisdom(), b[ws as usize]), (Some(g), None, dw));
+            assert!(a.unwisdom() && b.ungrant());
+            assert_eq!(*a, t0);
+            assert_eq!(*b, t0);
+        }
     }
 
     fn leak(t: Table, r: Raise, g: TableGrant) -> &'static TableX {

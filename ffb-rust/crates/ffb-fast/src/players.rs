@@ -756,6 +756,17 @@ pub fn wisdom_enhancement(p: &PlayerData, skill: crate::enums::SkillId) -> Playe
     d
 }
 
+/// (m37 r18) [`wisdom_enhancement`] undone: the skill and the Wisdom mark taken away (the grant
+/// is made only to a player without the skill, so this is the player it was made to).
+pub fn without_wisdom(p: &PlayerData, skill: crate::enums::SkillId) -> PlayerData {
+    let mut d = *p;
+    let mut s = *p.skills();
+    s.remove(skill);
+    d.set_skills(s);
+    d.wisdom_granted = false;
+    d
+}
+
 /// The one tracked skill of [`TRACKED`] the player holds; `None` with none or several.
 fn only_tracked(p: &PlayerData) -> Option<crate::enums::SkillId> {
     let mut held = None;
@@ -805,17 +816,23 @@ pub fn derive(from: &'static TableX, change: Change, keep: &mut dyn FnMut(TableX
     match change {
         Change::Tracked(slot) => {
             let s = slot as usize;
-            if s >= SLOTS || from.grant.is_some() || from.wisdom.is_some() {
+            if s >= SLOTS || from.grant.is_some() {
                 return None;
             }
             let k = only_tracked(&from.t[s])?;
             x.t[s] = tracked_enhancement(&from.t[s], k)?;
             x.grant = Some(Grant { slot, skill: k });
             x.base = Some(from);
+            // (m37 r18) Next to a Wisdom grant: the table without the Wisdom grant is the one
+            // without it with this grant made (the same table either order reaches).
+            x.wisdom = from.wisdom;
+            if from.wisdom.is_some() {
+                x.wbase = Some(derive(from.wbase?, change, keep)?);
+            }
         }
         Change::Wisdom(slot, k) | Change::WisdomKept(slot, k) => {
             let (s, k) = (slot as usize, k as usize);
-            if s >= SLOTS || k >= 4 || from.grant.is_some() || from.wisdom.is_some() {
+            if s >= SLOTS || k >= 4 || from.wisdom.is_some() {
                 return None;
             }
             let p = &from.t[s];
@@ -828,7 +845,13 @@ pub fn derive(from: &'static TableX, change: Change, keep: &mut dyn FnMut(TableX
             }
             x.t[s] = wisdom_enhancement(p, WISDOM_SKILLS[k]);
             x.wisdom = Some(Grant { slot, skill: WISDOM_SKILLS[k] });
-            x.base = Some(from);
+            x.wbase = Some(from);
+            // (m37 r18) Next to a tracked grant: the table without it is the one without it
+            // with this Wisdom grant kept (no granter asked again: it was asked here).
+            x.grant = from.grant;
+            if from.grant.is_some() {
+                x.base = Some(derive(from.base?, Change::WisdomKept(slot, k as u8), keep)?);
+            }
         }
         Change::Raise(team, choice) => {
             let (t, c) = (team as usize, choice as usize);
@@ -840,7 +863,7 @@ pub fn derive(from: &'static TableX, change: Change, keep: &mut dyn FnMut(TableX
                 return Some(n);
             }
             let slot = r.slot[t];
-            if (slot as usize) >= SLOTS || from.grant.or(from.wisdom).is_some_and(|g| g.slot == slot) {
+            if (slot as usize) >= SLOTS || [from.grant, from.wisdom].iter().flatten().any(|g| g.slot == slot) {
                 return None;
             }
             x.t[slot as usize] = r.cands[t][c];
@@ -848,6 +871,10 @@ pub fn derive(from: &'static TableX, change: Change, keep: &mut dyn FnMut(TableX
             x.grant = from.grant;
             x.wisdom = from.wisdom;
             x.base = match from.base {
+                Some(b) => Some(derive(b, change, keep)?),
+                None => None,
+            };
+            x.wbase = match from.wbase {
                 Some(b) => Some(derive(b, change, keep)?),
                 None => None,
             };
@@ -915,6 +942,16 @@ pub fn build_grants(root: &'static TableX, keep: &mut dyn FnMut(TableX) -> &'sta
     }
 }
 
+/// Two optional table references to the same table (by address) or both none.
+#[inline]
+fn same_ref(a: Option<&'static TableX>, b: Option<&'static TableX>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => core::ptr::eq(a, b),
+        _ => false,
+    }
+}
+
 /// A players' table with the raise candidates of its match and the tables a raise leads to.
 /// The table is the first field (`repr(C)`): a reference to a `TableX` reads its players with
 /// no offset.
@@ -928,14 +965,19 @@ pub struct TableX {
     /// Per team and candidate: the table with the candidate added (`None`: the team raised
     /// already in this table, or holds no such candidate).
     next: [[Option<&'static TableX>; RAISE_CANDIDATES]; 2],
-    /// The tracked skill enhancement a player of this table holds (at most one).
+    /// The grant list (m37 r18): one entry per source, in a fixed order — the tracked skill
+    /// enhancement a player of this table holds (`grant`, at most one: it ends with its
+    /// activation), then the Wisdom of the White Dwarf grant (`wisdom`, at most one: it ends with
+    /// the turn). Both may be held at once, by two players or by one. Each entry's enhancement
+    /// is applied to its player in `t` (the table is what the position reads); taking an entry
+    /// away is the table with the entry cleared (`base`, `wbase`).
     pub grant: Option<Grant>,
-    /// The Wisdom of the White Dwarf grant a player of this table holds: his slot and the
-    /// granted skill (at most one; never with `grant`).
     pub wisdom: Option<Grant>,
-    /// With `grant` or `wisdom`: the table without it (`None` when it is not known: the removal
-    /// is then unported).
+    /// With `grant`: the table without it, `wisdom` still held (`None` when it is not known: the
+    /// removal is then unported).
     base: Option<&'static TableX>,
+    /// With `wisdom`: the table without it, `grant` still held.
+    wbase: Option<&'static TableX>,
 }
 
 impl TableX {
@@ -948,11 +990,8 @@ impl TableX {
             && self.cell == o.cell
             && self.grant == o.grant
             && self.wisdom == o.wisdom
-            && match (self.base, o.base) {
-                (None, None) => true,
-                (Some(a), Some(b)) => core::ptr::eq(a, b),
-                _ => false,
-            }
+            && same_ref(self.base, o.base)
+            && same_ref(self.wbase, o.wbase)
     }
 
     /// A hash of what [`TableX::same`] compares (the players' stats and skills, the cell, the
@@ -975,12 +1014,30 @@ impl TableX {
             mix(g.map_or(u64::MAX, |g| g.slot as u64 | (g.skill as u64) << 8));
         }
         mix(self.base.map_or(0, |b| b as *const TableX as usize as u64));
+        mix(self.wbase.map_or(0, |b| b as *const TableX as usize as u64));
         h
     }
 
     /// A table whose match raises nobody.
     pub const fn plain(t: Table) -> TableX {
-        TableX { t, raise: Raise::NONE, cell: [0; 2], next: [[None; RAISE_CANDIDATES]; 2], grant: None, wisdom: None, base: None }
+        TableX { t, raise: Raise::NONE, cell: [0; 2], next: [[None; RAISE_CANDIDATES]; 2], grant: None, wisdom: None, base: None, wbase: None }
+    }
+
+    /// (m37 r18) The table with every grant entry cleared (`self` when it holds none); `None`
+    /// when a table without one is not known.
+    pub fn root(&'static self) -> Option<&'static TableX> {
+        let t = if self.grant.is_some() { self.base? } else { self };
+        if t.wisdom.is_some() {
+            t.wbase
+        } else {
+            Some(t)
+        }
+    }
+
+    /// The table without the Wisdom grant, `grant` still held, when it is known.
+    #[inline]
+    pub fn wbase(&self) -> Option<&'static TableX> {
+        self.wbase
     }
 
     /// As [`TableX::build_granted`] for a table in which a player holds the Wisdom grant
@@ -1007,7 +1064,7 @@ impl TableX {
         let mut x = TableX::plain(*t);
         x.raise = base.raise;
         x.wisdom = Some(wisdom);
-        x.base = Some(base);
+        x.wbase = Some(base);
         Some(keep(x))
     }
 
@@ -1224,7 +1281,7 @@ impl Players {
     /// The Wisdom grant is taken away (`remove_enhancements(WISDOM_SOURCE)`): the table without
     /// it. `false`: there is none, or the table does not know the player without it.
     pub fn unwisdom(&mut self) -> bool {
-        match (self.0.wisdom, self.0.base) {
+        match (self.0.wisdom, self.0.wbase) {
             (Some(_), Some(b)) => {
                 self.0 = b;
                 true
@@ -1236,7 +1293,7 @@ impl Players {
     /// The player of the Wisdom grant's slot without it, when the table knows him.
     #[inline]
     pub fn wisdom_base_player(&self) -> Option<&PlayerData> {
-        match (self.0.wisdom, self.0.base) {
+        match (self.0.wisdom, self.0.wbase) {
             (Some(g), Some(b)) => Some(&b.t[g.slot as usize]),
             _ => None,
         }
@@ -1273,15 +1330,19 @@ impl Players {
     /// the changed players' are cleared: a frog's temporaries are his original's
     /// ([`Raise::temps`], known), so his bit says they are known.
     pub fn remade_plain(&self, t: &Table, raise: &Raise, plain: u64) -> Option<Players> {
-        if let Some(g) = self.0.grant.or(self.0.wisdom) {
-            let s = g.slot as usize;
-            let base = self.0.base?;
-            if s >= SLOTS || t[s] != self.0.t[s] {
-                return None;
-            }
+        if self.0.grant.is_some() || self.0.wisdom.is_some() {
+            // (m37 r18) Every entry of the grant list cleared (the root), remade, and the
+            // entries made again in the new table.
+            let root = self.0.root()?;
             let mut tb = *t;
-            tb[s] = base.t[s];
-            let b = Players(base, None).remade_plain(&tb, raise, plain)?;
+            for g in [self.0.grant, self.0.wisdom].into_iter().flatten() {
+                let s = g.slot as usize;
+                if s >= SLOTS || t[s] != self.0.t[s] {
+                    return None;
+                }
+                tb[s] = root.t[s];
+            }
+            let b = Players(root, None).remade_plain(&tb, raise, plain)?;
             return b.regranted(self.0.grant, self.0.wisdom, t);
         }
         let f = REMAKE.get()?;
@@ -1296,11 +1357,11 @@ impl Players {
     /// and for a grant whose player is zapped.
     pub fn unzapped(&self) -> Option<Players> {
         let (t, r) = self.0.raise.unzap(&self.0.t);
-        if let Some(g) = self.0.grant.or(self.0.wisdom) {
-            if self.0.raise.zap_slot.contains(&g.slot) {
+        if self.0.grant.is_some() || self.0.wisdom.is_some() {
+            if [self.0.grant, self.0.wisdom].iter().flatten().any(|g| self.0.raise.zap_slot.contains(&g.slot)) {
                 return None;
             }
-            let b = Players(self.0.base?, None).unzapped()?;
+            let b = Players(self.0.root()?, None).unzapped()?;
             return b.regranted(self.0.grant, self.0.wisdom, &t);
         }
         let f = REMAKE.get()?;
@@ -1311,11 +1372,7 @@ impl Players {
     /// table that leads to holds `want`.
     fn regranted(self, grant: Option<Grant>, wisdom: Option<Grant>, want: &Table) -> Option<Players> {
         let mut p = self;
-        let ok = match (grant, wisdom) {
-            (Some(g), _) => p.grant_tracked(g.slot),
-            (None, Some(w)) => p.keep_wisdom(w),
-            (None, None) => true,
-        };
+        let ok = grant.is_none_or(|g| p.grant_tracked(g.slot)) && wisdom.is_none_or(|w| p.keep_wisdom(w));
         if ok && p.0.t == *want && p.0.grant == grant && p.0.wisdom == wisdom {
             Some(p)
         } else {
@@ -1448,8 +1505,10 @@ pub struct Players {
     cell: [u8; 2],
     grant: Option<Grant>,
     wisdom: Option<Grant>,
-    /// With `grant` or `wisdom`: the player of its slot without it.
+    /// With `grant`: the player of its slot without it.
     base: Option<PlayerData>,
+    /// With `wisdom`: the player of its slot without it.
+    wbase: Option<PlayerData>,
     grants: Option<&'static Grants>,
 }
 
@@ -1462,11 +1521,15 @@ impl Players {
 
     #[inline]
     pub const fn with_grants(table: &'static TableX, grants: Option<&'static Grants>) -> Players {
-        let base = match (table.grant, table.wisdom, table.base) {
-            (Some(g), _, Some(b)) | (None, Some(g), Some(b)) => Some(b.t[g.slot as usize]),
+        let base = match (table.grant, table.base) {
+            (Some(g), Some(b)) => Some(b.t[g.slot as usize]),
             _ => None,
         };
-        Players { t: table.t, raise: table.raise, cell: table.cell, grant: table.grant, wisdom: table.wisdom, base, grants }
+        let wbase = match (table.wisdom, table.wbase) {
+            (Some(g), Some(b)) => Some(b.t[g.slot as usize]),
+            _ => None,
+        };
+        Players { t: table.t, raise: table.raise, cell: table.cell, grant: table.grant, wisdom: table.wisdom, base, wbase, grants }
     }
 
     /// A test position's players as the shared table of their own: its grants made
@@ -1484,44 +1547,49 @@ impl Players {
         self.grants
     }
 
-    /// As the shared table's: the granted player of the granted table is taken (the test build
-    /// has no pointer to compare, so it asks that no grant is held; a raised candidate stays).
-    fn take(&mut self, t: Option<&'static TableX>) -> bool {
-        match t {
-            Some(t) if self.grant.is_none() && self.wisdom.is_none() => {
-                let g = t.grant.or(t.wisdom).expect("a granted table");
-                let s = g.slot as usize;
-                self.base = Some(self.t[s]);
-                self.t[s] = t.t[s];
-                self.grant = t.grant;
-                self.wisdom = t.wisdom;
-                true
-            }
-            _ => false,
-        }
-    }
-
+    /// As the shared table's (`Change::Tracked`), made in place: the grants of the test's table
+    /// must hold the slot's grant (as the prepared tables do); a Wisdom grant may be held.
     pub fn grant_tracked(&mut self, slot: Slot) -> bool {
-        let t = self.grants.and_then(|g| g.tracked.get(slot as usize).copied().flatten());
-        self.take(t)
+        let s = slot as usize;
+        let Some(t) = self.grants.and_then(|g| g.tracked.get(s).copied().flatten()) else { return false };
+        let (Some(g), None) = (t.grant, self.grant) else { return false };
+        let Some(p) = tracked_enhancement(&self.t[s], g.skill) else { return false };
+        self.base = Some(self.t[s]);
+        if let (Some(w), Some(wb)) = (self.wisdom, self.wbase) {
+            if w.slot == slot {
+                let Some(q) = tracked_enhancement(&wb, g.skill) else { return false };
+                self.wbase = Some(q);
+            }
+        }
+        self.t[s] = p;
+        self.grant = Some(g);
+        true
     }
 
     pub fn grant_wisdom(&mut self, slot: Slot, k: usize) -> bool {
         let t = self.grants.and_then(|g| g.wisdom.get(slot as usize).and_then(|w| w.get(k)).copied().flatten());
-        self.take(t)
+        match t.and_then(|t| t.wisdom) {
+            Some(w) => self.keep_wisdom(w),
+            None => false,
+        }
     }
 
-    /// As the shared table's (`Change::WisdomKept`), made in place.
+    /// As the shared table's (`Change::WisdomKept`), made in place; a tracked grant may be held.
     pub fn keep_wisdom(&mut self, w: Grant) -> bool {
         let s = w.slot as usize;
-        if s >= SLOTS || self.grant.is_some() || self.wisdom.is_some() || !WISDOM_SKILLS.contains(&w.skill) {
+        if s >= SLOTS || self.wisdom.is_some() || !WISDOM_SKILLS.contains(&w.skill) {
             return false;
         }
         let p = self.t[s];
         if p == PlayerData::EMPTY || p.has_skill(w.skill) {
             return false;
         }
-        self.base = Some(p);
+        self.wbase = Some(p);
+        if let (Some(g), Some(b)) = (self.grant, self.base) {
+            if g.slot == w.slot {
+                self.base = Some(wisdom_enhancement(&b, w.skill));
+            }
+        }
         self.t[s] = wisdom_enhancement(&p, w.skill);
         self.wisdom = Some(w);
         true
@@ -1533,11 +1601,16 @@ impl Players {
     }
 
     pub fn unwisdom(&mut self) -> bool {
-        match (self.wisdom, self.base) {
-            (Some(g), Some(b)) => {
-                self.t[g.slot as usize] = b;
+        match (self.wisdom, self.wbase) {
+            (Some(w), Some(b)) => {
+                self.t[w.slot as usize] = b;
+                if let (Some(g), Some(gb)) = (self.grant, self.base) {
+                    if g.slot == w.slot {
+                        self.base = Some(without_wisdom(&gb, w.skill));
+                    }
+                }
                 self.wisdom = None;
-                self.base = None;
+                self.wbase = None;
                 true
             }
             _ => false,
@@ -1547,7 +1620,7 @@ impl Players {
     #[inline]
     pub fn wisdom_base_player(&self) -> Option<&PlayerData> {
         if self.wisdom.is_some() {
-            self.base.as_ref()
+            self.wbase.as_ref()
         } else {
             None
         }
@@ -1579,6 +1652,11 @@ impl Players {
         match (self.grant, self.base) {
             (Some(g), Some(b)) => {
                 self.t[g.slot as usize] = b;
+                // The Wisdom grant on the same player: without it he is now the player
+                // without both.
+                if let Some(w) = self.wisdom.filter(|w| w.slot == g.slot) {
+                    self.wbase = Some(without_wisdom(&b, w.skill));
+                }
                 self.grant = None;
                 self.base = None;
                 true
@@ -1611,10 +1689,10 @@ impl Players {
         if !raise.valid() {
             return None;
         }
-        if let Some(g) = self.grant.or(self.wisdom) {
-            if self.base.is_none() || t[g.slot as usize] != self.t[g.slot as usize] {
-                return None;
-            }
+        if self.grant.is_some_and(|g| self.base.is_none() || t[g.slot as usize] != self.t[g.slot as usize])
+            || self.wisdom.is_some_and(|g| self.wbase.is_none() || t[g.slot as usize] != self.t[g.slot as usize])
+        {
+            return None;
         }
         let mut p = *self;
         p.raise = raise.changed(&self.t, t).raised_away(self.cell);
@@ -1627,10 +1705,10 @@ impl Players {
 
     /// As the shared table's.
     pub fn unzapped(&self) -> Option<Players> {
-        if let Some(g) = self.grant.or(self.wisdom) {
-            if self.base.is_none() || self.raise.zap_slot.contains(&g.slot) {
-                return None;
-            }
+        if self.grant.is_some_and(|g| self.base.is_none() || self.raise.zap_slot.contains(&g.slot))
+            || self.wisdom.is_some_and(|g| self.wbase.is_none() || self.raise.zap_slot.contains(&g.slot))
+        {
+            return None;
         }
         let (t, r) = self.raise.unzap(&self.t);
         let mut p = *self;

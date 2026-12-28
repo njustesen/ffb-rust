@@ -194,10 +194,16 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // the player lacks (I'll Carry You is a special: refused above).
         let grant = crate::players::Grant { slot: acting, skill };
         if has_enhancements(skill) && players.grant() != Some(grant) {
+            // (m37 r18, class a) I'll Carry You is refused above; a Wisdom grant is held next to
+            // the tracked one (players.rs grant list); no other tracked grant is held (each is
+            // the acting player's and goes when he stops acting: special_effect.rs `zap_player`);
+            // the player holds the skill he used and no other tracked skill (one star special
+            // rule each); every table makes the grant (`players::derive`, the bridge's keep).
             if !matches!(skill, SkillId::FrenziedRush | SkillId::SlashingNails | SkillId::ShotToNothing | SkillId::ExcuseMeAreYouAZoat)
                 || !players.grant_tracked(acting)
                 || players.grant() != Some(grant)
             {
+                debug_assert!(false, "SelectBlitzTarget: a tracked grant the table cannot make");
                 return Flow::Unported;
             }
         }

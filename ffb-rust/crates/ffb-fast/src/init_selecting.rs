@@ -994,6 +994,11 @@ fn grant_enhancement(pos: &mut Position, slot: Slot, skill: SkillId) -> Result<(
     }
     let mut players = pos.players;
     if !players.grant_tracked(slot) || players.grant() != Some(g) {
+        // (m37 r18, class a) A Wisdom grant is held next to the tracked one (players.rs grant
+        // list); no other tracked grant is held (each is the acting player's and goes when he
+        // stops acting: special_effect.rs `zap_player`); the player holds this one tracked skill
+        // (one star special rule each); every table makes the grant (`players::derive`).
+        debug_assert!(false, "InitSelecting: a tracked grant the table cannot make");
         return Err(Unported("a tracked skill enhancement the table does not hold"));
     }
     pos.players = players;

@@ -221,9 +221,30 @@ fn zap_player<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, is_standing: bool, fx: &mut
     };
     t[s] = frog;
     // The frog carries his original's code, known (`Raise::zap_plain` of a frog).
-    // A tracked grant's holder (the engine's frog keeps the enhancement as a temporary, which
-    // the table cannot hold): unported.
-    let Some(mut players) = from.remade_plain(&t, &raise, 1u64 << s) else { return Flow::Unported };
+    // (m37 r18, class a) No tracked skill enhancement is held at a zap. The zap is the wizard's
+    // spell, cast only in the END_OF_OWN_TURN and END_OF_OPPONENT_TURN inducement windows
+    // (init_inducement.rs: SPELL is offered there only), which StepEndFeeding pushes after
+    // `mark_skills_tracked_outside_of_activation_and_remove_effects` took the acting player's
+    // enhancement away (end_feeding.rs `remove_tracked_effects`). Every tracked grant is made to
+    // the acting player (select_blitz_target, the Incorporeal and Hail Mary arms of
+    // init_selecting) and taken away before he stops acting: at his EndFeeding, at the blitz
+    // target's removal (select_blitz_target_end, remove_target_selection_state) or at the
+    // deselect of an unmoved player (init_selecting `deselect`); a player who acted and is left
+    // for another ends his action through EndFeeding. The one other change of the acting player
+    // inside an activation is the Swoop of a thrown team-mate (swoop.rs), and its thrower holds
+    // no tracked grant: the grants come with a Blitz, a Gaze selection, a Hail Mary pass or
+    // Incorporeal, and the one Incorporeal player (the star Gretchen Wächter) has no Throw
+    // Team-Mate and cannot learn it (a star has no skill categories: Intensive Training offers
+    // him nothing). So the zapped table has no tracked grant to keep; the Wisdom grant is kept
+    // above. The table maker makes every table with valid raise candidates (`with_zapped`'s).
+    if from.grant().is_some() {
+        debug_assert!(false, "a zap while a tracked skill enhancement is held");
+        return Flow::Unported;
+    }
+    let Some(mut players) = from.remade_plain(&t, &raise, 1u64 << s) else {
+        debug_assert!(false, "a zapped table the table maker cannot make");
+        return Flow::Unported;
+    };
     if let Some(w) = regrant {
         if !players.keep_wisdom(w) {
             debug_assert!(false, "a frog who cannot keep the Wisdom grant");
