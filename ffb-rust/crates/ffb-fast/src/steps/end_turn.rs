@@ -91,9 +91,7 @@
 //! in place of the first send-off; then the weapons still marked are BANNED and boxed.
 //!
 //! Unported, where it is met (see `start`, `command`, `drive_end_unzap_is_held` and
-//! `drive_end_is_fielded`, the latter class c: not fielded in bb2025): an accepted Star
-//! of the Show at a drive end whose secret-weapon gates wait (the second pass does not know the
-//! team whose turn ended; the prompt and its answer are ported, 12-26); a zapped player at a drive end whose original the table does not
+//! `drive_end_is_fielded`, the latter class c: not fielded in bb2025): a zapped player at a drive end whose original the table does not
 //! hold (`unzap_is_held`; the held ones are put back by `unzap_players`, 12-26); an end of the game in a
 //! conceded game or in admin mode; an argued player or a failed bribe in team slot 17 or up
 //! (a team of more than 17 players; a bb2025 team has at most 16), or a player of the other
@@ -114,6 +112,10 @@
 //!   empties it when a team's bribe question closes with an answer, not when it closes because
 //!   the team has no bribe left. (Payload change of 12-27: the two sets were three players a
 //!   team each, a word a team and set.)
+//! - (m37 r9) `isHomeTurnEnding`, which the engine keeps outside its JSON: `Entry::phase` bits
+//!   [`PH_ENDING_SET`] and [`PH_ENDING_HOME`] (loaded from the step's unsaved fields and
+//!   compared), so an accepted Star of the Show at a drive end whose secret-weapon gates wait is
+//!   granted at the last pass to the team whose turn ended.
 //! Not held: `playerIdsNaturalOnes` (always empty on the newest revision: a natural 1 bans the
 //! coach, so it is re-rolled at once or not at all).
 
@@ -181,6 +183,25 @@ pub const PH_BRIBES_AWAY: u8 = 1 << 4;
 pub const PH_STAR: u8 = 1 << 5;
 /// The `Entry::phase` bits the engine step's JSON carries (the bridge compares them).
 pub const PH_LOADED: u8 = PH_TOUCHDOWN | PH_ARGUE_HOME | PH_ARGUE_AWAY | PH_BRIBES_HOME | PH_BRIBES_AWAY | PH_STAR;
+/// (m37 r9) `isHomeTurnEnding`, which the engine holds outside its JSON (the bridge loads it
+/// from the step's unsaved fields and compares it): set, and its value (the home team's turn
+/// ends). Captured with the turn number (`execute_step` while `turnNr` is 0).
+pub const PH_ENDING_SET: u8 = 1 << 6;
+pub const PH_ENDING_HOME: u8 = 1 << 7;
+
+/// The held `isHomeTurnEnding`.
+#[inline]
+pub const fn ending_home(e: &Entry) -> Option<bool> {
+    if e.phase & PH_ENDING_SET != 0 {
+        Some(e.phase & PH_ENDING_HOME != 0)
+    } else {
+        None
+    }
+}
+
+fn set_ending_home(e: &mut Entry, home: bool) {
+    e.phase = (e.phase & !(PH_ENDING_SET | PH_ENDING_HOME)) | PH_ENDING_SET | if home { PH_ENDING_HOME } else { 0 };
+}
 
 /// The 70-bit field of the two player sets (see [`ARGUED`]).
 pub const fn sets_of(e: &Entry) -> u128 {
@@ -539,6 +560,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     s.half = pos.g.half as i16;
     let stored = store(e, &s);
     debug_assert!(stored, "EndTurn: half {} turn {}", s.half, s.turn_nr);
+    set_ending_home(e, pos.g.home_playing);
     if matches!(
         pos.g.turn_mode,
         TurnMode::Blitz
@@ -599,8 +621,9 @@ pub fn star_waiting(pos: &Position, e: &Entry) -> Option<Slot> {
 /// `execute_step` after the Star of the Show question: the turn ends, the next sequence.
 fn rest<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, mut s: State, touchdown: bool, scorer: Slot) -> Flow {
     let pos = &mut ctx.pos;
-    // `isHomeTurnEnding`: the team whose turn ends (the Star of the Show re-roll is its own).
-    let ending_home = pos.g.home_playing;
+    // `isHomeTurnEnding`: the team whose turn ends (the Star of the Show re-roll is its own),
+    // captured at the start (`start`); the play has not changed since.
+    let ending_home = ending_home(e).unwrap_or(pos.g.home_playing);
     mark_played_and_secret_weapons(pos);
     let mut new_half = pos.turn[0].turn_nr >= 8 && pos.turn[1].turn_nr >= 8;
     let scorer_home = touchdown && is_home_slot(scorer);
@@ -747,8 +770,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
     // The gates wait after the first pass at a drive end that is not the end of the game. (A
     // step waiting for the Star of the Show answer has pushed nothing yet.)
+    // (m37 r9) With the Star of the Show re-roll to grant too: the team it goes to is the held
+    // `isHomeTurnEnding`.
     if !s.next_sequence_pushed
-        || s.star != Some(false)
+        || s.star.is_none()
         || s.end_game
         || !(s.new_half || s.touchdown == Some(true))
         || s.touchdown.is_none()
@@ -802,10 +827,11 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             return Flow::Unported;
         }
     }
-    // `execute_step`: the turn number is captured again while it is 0.
+    // `execute_step`: the turn number (and `isHomeTurnEnding`) is captured again while it is 0.
     if s.turn_nr == 0 {
         s.turn_nr = ctx.pos.turn[!ctx.pos.g.home_playing as usize].turn_nr;
         s.half = ctx.pos.g.half as i16;
+        set_ending_home(e, ctx.pos.g.home_playing);
     }
     let answered = if bribe {
         // The answer counts when the team's set holds the named inducement "bribes" with the
@@ -824,7 +850,8 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if answered.is_err() {
         return Flow::Unported;
     }
-    finish(ctx, e, &mut s, None)
+    let ending = ending_home(e);
+    finish(ctx, e, &mut s, ending)
 }
 
 /// The uses the team's bribes have left (`Inducement::get_uses_left`); `None` while the set
@@ -1085,14 +1112,12 @@ fn finish<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, s: &mut State, ending_home: 
     let touchdown = s.touchdown == Some(true);
     let (new_half, end_game) = (s.new_half, s.end_game);
     let drive_end = touchdown || new_half;
-    // The Star of the Show re-roll goes to the team whose turn ended (`isHomeTurnEnding`, which
-    // only the first pass knows).
+    // The Star of the Show re-roll goes to the team whose turn ended (`isHomeTurnEnding`, held
+    // in the entry since m37 r9; unset, the playing team, as the engine reads it).
     let star = drive_end && s.star == Some(true);
-    if star && ending_home.is_none() {
-        return Flow::Unported;
-    }
+    let star_home = ending_home.unwrap_or(ctx.pos.g.home_playing);
     let grant = |pos: &mut Position| {
-        let t = &mut pos.turn[!ending_home.unwrap_or(true) as usize];
+        let t = &mut pos.turn[!star_home as usize];
         t.rerolls += 1;
         t.reroll_show_star_one_drive += 1;
     };
@@ -2429,6 +2454,52 @@ mod tests {
             assert_eq!(c.pos.board.coord(6).x, crate::geom::BAN_HOME_X);
             assert_eq!(c.pos.board.state(46).unwrap().base(), if roll < 6 { BANNED } else { RESERVE });
             assert_eq!((c.pos.g.turn_mode, c.pos.g.score), (TurnMode::Setup, [1, 0]));
+        }
+    }
+
+    /// (m37 r9) step_end_turn.rs `star_of_the_show_is_offered_on_a_touchdown_and_grants_a_drive_
+    /// reroll` with the argue gates after it: the re-roll goes, at the last pass, to the team
+    /// whose turn ended (`isHomeTurnEnding`, captured at the start), also after an off-turn
+    /// touchdown, where the play has gone to the scorer's team.
+    #[test]
+    fn star_of_the_show_after_the_argue_gates_goes_to_the_team_whose_turn_ended() {
+        for off_turn in [false, true] {
+            let mut c = ctx();
+            let scorer: Slot = if off_turn { 40 } else { 5 };
+            if off_turn {
+                place(&mut c.pos, 40, 0, 7, STANDING);
+                c.pos.g.ball = Coord::new(0, 7);
+                c.pos.g.ball_in_play = true;
+            } else {
+                touchdown(&mut c);
+            }
+            let mut props = PropSet::EMPTY;
+            let p = prop::CAN_GRANT_RE_ROLL_AFTER_TOUCHDOWN;
+            props.0[(p.0 >> 6) as usize] |= 1 << (p.0 & 63);
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::StarOfTheShow);
+            c.pos.players[scorer as usize] = PlayerData::new([6, 3, 3, 4, 8], skills, props);
+            c.pos.g.options |= opt::ARGUE_THE_CALL;
+            c.pos.players[6] = weapon(0, &[]);
+            c.pos.players[46] = weapon(0, &[]);
+            place(&mut c.pos, 6, 5, 5, STANDING);
+            place(&mut c.pos, 46, 6, 5, PRONE);
+            c.pos.turn[0].rerolls = 2;
+            c.pos.turn[1].rerolls = 2;
+            let (flow, mut e, mut fx) = run(&mut c);
+            assert_eq!(flow, Flow::Continue);
+            assert_eq!(ending_home(&e), Some(true));
+            let a = Action::new(act::USE_SKILL, 1, SkillId::StarOfTheShow as i16);
+            assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Continue, "{off_turn}");
+            let s = state_of(&e);
+            assert_eq!((s.star, s.argue, s.next_sequence_pushed), (Some(true), [None, None], true));
+            assert_eq!(c.pos.g.home_playing, !off_turn);
+            assert_eq!((c.pos.turn[0].rerolls, c.pos.turn[1].rerolls), (2, 2));
+            assert_eq!(argue(&mut c, &mut e, None), Flow::Continue);
+            assert_eq!(argue(&mut c, &mut e, None), Flow::Next);
+            // The home team's turn ended: its re-roll, whoever scored.
+            let (home, away) = (&c.pos.turn[0], &c.pos.turn[1]);
+            assert_eq!((home.rerolls, home.reroll_show_star_one_drive, away.rerolls, away.reroll_show_star_one_drive), (3, 1, 2, 0), "{off_turn}");
         }
     }
 

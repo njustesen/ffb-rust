@@ -454,6 +454,16 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 if failed_regeneration_asks(&ctx.pos, defender) {
                     return Flow::Continue;
                 }
+                // (a, m37 r9) Not passing means the inducement (offered above), a single-die
+                // skill or an `Asked` team offer, and `failed_regeneration_asks` answers true for
+                // the last two: `reroll::unused_single_die_skill` is never `Err` (no player
+                // holds Halfling Luck and Thinking Man's Troll) and `team_offer_any` never
+                // answers `Unknown` (since m37). The REGENERATION bit is held only with a use
+                // left (`igor_answer` clears it with the last; the bridge enters no other), so
+                // `regeneration_inducement` above took it. (The unit test builds the bit
+                // without a use: no assertion there.)
+                #[cfg(not(test))]
+                debug_assert!(false, "Apothecary: a failed Regeneration offer not decided");
                 return Flow::Unported;
             }
         }

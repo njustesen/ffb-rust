@@ -12,7 +12,7 @@ use crate::enums::StepId;
 
 /// (m37 r7) The post-die sites of the whole table a release run of an entered game can reach
 /// (every class but a and c asserted; docs/fast/UNPORTED_SITES.md, "Blocking post-die sites").
-pub const BLOCKING_POST_DIE_SITES: u32 = 92;
+pub const BLOCKING_POST_DIE_SITES: u32 = 85;
 
 /// (m37 r7) No blocking post-die site is left anywhere: a trial that has drawn a die is
 /// accepted whatever runs after it, so `legal::trial` may stop at its first die.
@@ -45,6 +45,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::CoinChoice
         | StepId::ConsumeParameter
         | StepId::Dauntless
+        | StepId::DauntlessMultiple
         | StepId::DedicatedFans
         | StepId::DispatchPassing
         | StepId::DivingTackle
@@ -57,6 +58,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::FirstMoveFuriousOutburst
         | StepId::Followup
         | StepId::FoulAppearance
+        | StepId::FoulAppearanceMultiple
         | StepId::GoForIt
         | StepId::GotoLabel
         | StepId::HailMaryPass

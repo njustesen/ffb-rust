@@ -43,7 +43,6 @@ src/steps/apothecary.rs	execute	if ty == 0	a	command sets the apothecary type wi
 src/steps/apothecary.rs	execute	regenerate(&mut ctx.pos	c	the partner refusal of injury::regenerate (Two for One, a bb2020 star skill): refuse at entry
 src/steps/apothecary.rs	execute	apply(&mut ctx.pos, injury)	c	the partner refusal of injury::apply (Two for One): refuse at entry
 src/steps/apothecary.rs	execute	Apothecary: a poisoned flag in bb2025	a	m37 r7, debug assert (not in unit tests): bb2025 never sets the poisoned flags (the engine's bb2025 StepDropFallingPlayers keeps defender_poisoned false: it comes from Piling On's Weeping Dagger roll, no bb2025 skill; nothing else publishes them; no fast-core step publishes them)
-src/steps/apothecary.rs	execute	failed_regeneration_asks	b	the failed Regeneration re-roll offer with two single-die skills, or one the reroll helpers do not decide
 src/steps/apothecary.rs	execute	Tail::Unheld	b	Getting Even with a keyword the keyword table does not hold, or a raise whose candidates the raise table does not hold (the tables' representation)
 src/steps/apothecary.rs	execute	raise_player(&mut ctx.pos, t, 0)	b	a raise whose slot is not free (the players table's representation)
 src/steps/apothecary.rs	set_param	Injury::unpack(p.v	a	INJURY_RESULT / INJURY_RESULT_SHARED are published by the fast core only, always packed (Injury::pack)
@@ -67,15 +66,16 @@ src/steps/drop_falling_players.rs	start	FELL_FROM_RUSH	b	a Ball and Chain fall f
 src/steps/drop_falling_players.rs	start	{ return Flow::Unported;	b	a Ball and Chain with grantsSppFromSpecialActionsCas (Violent Innovator) hitting a prone / stunned opponent: the BlockProneForSpp / BlockStunnedForSpp types (injury.rs lane)
 src/steps/drop_falling_players.rs	set_param	None => return Recv::Unknown,	a	OLD_DEFENDER_STATE is published by the fast core only, a held state
 # m37 lane S round 3 (12-27): the move family.
-src/steps/jump.rs	leap	if to == Coord::NONE	a	the jumper stands on the pitch (start: JUMPING and can_still_jump)
-src/steps/jump.rs	leap	free_optional(pos, e) else	a	m37 r7, debug assert: move_dodge::stalling_roll_at_end_of_turn is total (its only refusal is a Squig Rage carrier, refused at entry; the kick-off return branch needs a KickoffReturn turn, the helper answers false outside a regular turn)
-src/steps/jump.rs	leap	e.p[SELECTED] != 0 || e.p[DECLINED] != 0 || pending(e).is_some()	a	a selected, declined or pending free skill only exists while the free modifiers are optional and no Bounding Leap is in use (set only on that path)
-src/steps/jump.rs	leap	Jump: free_skills undecided	a	m37 r7, debug assert: free_skills is total (only_skill_with always answers; Pogo, Very Long Legs, Leap are of REGULAR usage: the_free_jump_skills_are_of_regular_usage), and the selected skill is the pending candidate, one of free_skills
-src/steps/jump.rs	leap	Jump: the selected skill is not a free skill	a	m37 r7, debug assert: the selected skill is the pending candidate (command), one of free_skills, which do not change during the step
-src/steps/jump.rs	leap	jump_tackle_pending	b	a Diving Tackle an opponent could declare on the jump (the opposing coach's player choice)
-src/steps/jump.rs	leap	_ => return Flow::Unported,	b	the rescue option of the after-roll modifier-ignoring skill (Swift as the Breeze), or several such skills
-src/steps/jump.rs	leap	Err(()) => return Flow::Unported,	b	two free modifier skills to ask about (their order in the player's list is not held)
-src/steps/jump.rs	leap	CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD	b	a jump re-roll offer that a single-die re-roll skill raises (the offered skill is not held)
+src/steps/jump.rs	leap_body	if to == Coord::NONE	a	the jumper stands on the pitch (start: JUMPING and can_still_jump)
+src/steps/jump.rs	leap_body	free_optional(pos, e) else	a	m37 r7, debug assert: move_dodge::stalling_roll_at_end_of_turn is total (its only refusal is a Squig Rage carrier, refused at entry; the kick-off return branch needs a KickoffReturn turn, the helper answers false outside a regular turn)
+src/steps/jump.rs	leap_body	e.p[SELECTED] != 0 || e.p[DECLINED] != 0 || pending(e).is_some()	a	a selected, declined or pending free skill only exists while the free modifiers are optional and no Bounding Leap is in use (set only on that path)
+src/steps/jump.rs	leap_body	Jump: free_skills undecided	a	m37 r7, debug assert: free_skills is total (only_skill_with always answers; Pogo, Very Long Legs, Leap are of REGULAR usage: the_free_jump_skills_are_of_regular_usage), and the selected skill is the pending candidate, one of free_skills
+src/steps/jump.rs	leap_body	Jump: the selected skill is not a free skill	a	m37 r7, debug assert: the selected skill is the pending candidate (command), one of free_skills, which do not change during the step
+src/steps/jump.rs	leap_body	_ => return Flow::Unported,	b	the rescue option of the after-roll modifier-ignoring skill (Swift as the Breeze, answered with the re-roll modifier choice, which has no fast action kind), or several such skills
+src/steps/jump.rs	leap_body	Err(()) => return Flow::Unported,	b	two free modifier skills to ask about (their order in the player's list is not held: the position keeps the skills as a set; a gained or team-file skill can come before or after the roster's)
+src/steps/jump.rs	check_diving_tackle	_ => return Some(Flow::Unported),	b	m37 r9: the rescue option of Swift as the Breeze against Diving Tackle's +2 (the re-roll modifier choice has no fast action kind)
+src/steps/jump.rs	check_diving_tackle	Err(()) => return Some(Flow::Unported),	b	m37 r9: two free modifier skills to ask about with Diving Tackle's +2 (their order is not held)
+# m37 r9 ported (b): Jump's Diving Tackle on a leap (the opposing coach's player choice, the re-roll asked before it) and the single-die skill's jump re-roll offer (the "TRR" offer).
 # m37 r4 closed (a), debug assert in the source: jump.rs set_param USING_DIVING_TACKLE true (published only below the Jump of its sequence)
 src/steps/jump.rs	start	None => return Flow::Unported,	b	helper: reroll::use_source undecided (reroll.rs lane)
 src/steps/jump.rs	handle_failure	update_move_squares	b	helper: moves::update_move_squares refusals (moves.rs lane)
@@ -261,7 +261,6 @@ src/steps/special_effect.rs	zap_player	{ return Flow::Unported;	b	a zap on a pla
 src/steps/trickster.rs	used	None => return Flow::Unported,	b	a Trickster move while the acting player has no square (eligible): not ported
 src/steps/buy_inducements.rs	start	!set_gold(	a	a capacity of the fast state: available gold that is no whole thousand or beyond i16 thousands
 src/steps/buy_inducements.rs	start	!swap_team(	a	a capacity of the fast state: available gold that is no whole thousand or beyond i16 thousands
-src/steps/end_turn.rs	finish	star && ending_home.is_none()	b	a drive end with Star of the Show whose secret-weapon question was answered: the team whose turn ended is not kept past the first pass
 src/steps/first_move_furious_outburst.rs	execute	!insert_squares(	a	a capacity of the fast state: more Furious Outburst squares than MoveSquares::CAP
 src/steps/second_move_furious_outburst.rs	execute	!insert_derived(	a	a capacity of the fast state: more Furious Outburst squares than MoveSquares::CAP
 src/steps/then_i_started_blastin.rs	blastin::handle	Answered::First | Answered::Unknown	d	a re-roll answer while no re-roll is pending: the legal list offers none then
@@ -283,13 +282,11 @@ src/steps/select_blitz_target_end.rs	start	e.p[BLOODLUST_ACTION] != 0	b	a select
 src/steps/spectators.rs	start	fan_home > i8::MAX	a	a capacity of the fast state: fan factors beyond i8
 src/machine.rs	publish_walk	if let Recv::Unknown = Self::deliver::<R>(ctx, top, p)	a	no refusal of its own: it hands on the Recv::Unknown of a step's set_param, and each of those is a site classified where it is
 src/init_selecting.rs	execute_step	if !at.is_on_pitch() { return Flow::Unported;	d	a pass, hand-off or bomb at a receiver without a square: the legal list offers receivers on the pitch only
-src/init_selecting.rs	execute_step	dispatch_word(PlayerAction::ThrowTeamMate) { return Flow::Unported;	b	a throw dispatch of an action that is no pass, hand-off, bomb, Hail Mary or team-mate throw / kick: not ported
 src/init_selecting.rs	execute_step	if target == NO_PLAYER { return Flow::Unported;	b	a foul dispatched without the player to foul (the engine waits at InitFouling for a command that is not mapped)
 src/init_selecting.rs	execute_step	dispatch_word(PlayerAction::Move) { return Flow::Unported;	b	a dispatch of an action the step does not hand on: not ported
 src/steps/end_turn.rs	rest	refresh_players_for_turn_start(	b	a player whose table (not the overlay) holds hasToMissTurn at the turn start: the removal of that enhancement is not held
 src/steps/special_effect.rs	zap_player	pos.players.remade(	b	a zap while the players' table holds a grant or a raised player (Players::remade makes no table then)
 # m37 lane S round 8 (12-28): the multiple block. The parameter receivers, the helper arms and the result reads are debug-asserted class a in the source; StepDoubleStrength's one-player Indomitable dialog is ported.
-src/steps/multi_block.rs	run_hook	set_minimum(	b	a Dauntless minimum roll below 1 (the target's strength with modifiers 2 or more above his base strength: the minimum reads the base, the roll test the modified one); the hook's 3-bit minimum holds 1 to 7
 src/steps/multi_block.rs	double_strength::start	Flow::Unported	b	the INDOMITABLE player choice (two Dauntless successes): its command (IndomitableChoice) is not mapped by the bridge; the one-player skill-use dialog is ported (m37 r8)
 src/steps/multi_block.rs	apothecary_multiple::set_param	!add(e, injury)	b	a fourth injury result (both targets and the attacker twice: two Both Downs); the payload holds three
 src/steps/multi_block.rs	apothecary_multiple::set_param	r.defender == shared.defender	b	a single Apothecary step's shared result of a player whose result the multiple step holds (the engine's sync by uid is not followed here)

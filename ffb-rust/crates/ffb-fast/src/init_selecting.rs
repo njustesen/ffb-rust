@@ -269,10 +269,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // (`blitz_block_skill_pending`, see `blitz_block_skill`); either way the step waits.
         return Flow::Continue;
     }
-    // BLITZ_MOVE without a target selection: the continuation after the blitz is not ported.
-    if pos.acting.action == Some(PlayerAction::BlitzMove) {
-        return Flow::Unported;
-    }
+    // (m37 r9) BLITZ_MOVE without a target selection is no continuation: the engine falls through
+    // to `start_after_blitz_continuation`, where no arm names BLITZ_MOVE (the acting player is
+    // retired, marked acted if he did anything).
     // `start_after_blitz_continuation`
     let acted = pos.acting.flag(ap::ACTED);
     let has_player = pos.acting.slot != NO_SLOT;
@@ -1168,6 +1167,9 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
             }
             let kicked = e.p[DISPATCH] == dispatch_word(PlayerAction::KickTeamMate);
             if !kicked && e.p[DISPATCH] != dispatch_word(PlayerAction::ThrowTeamMate) {
+                // (a) The six throws of the list: the four ball throws returned above, the
+                // kick is `kicked`, what is left is the team-mate throw.
+                debug_assert!(false, "a throw dispatch outside the list");
                 return Flow::Unported;
             }
             let a = if kicked { PlayerAction::KickTeamMate } else { PlayerAction::ThrowTeamMate };
@@ -1294,10 +1296,17 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx, target: i16, blo
         if e.p[DISPATCH] != dispatch_word(PlayerAction::Move) {
             return Flow::Unported;
         }
-        // A pinned player that can gaze is turned back into the Select wait by EndSelecting.
-        let pinned = pos.board.state(slot).is_some_and(|ps| ps.is_pinned());
-        if pinned && pos.players[slot as usize].has_prop(prop::INFLICTS_CONFUSION) {
-            return Flow::Unported;
+        // (m37 r9) A pinned player that can gaze (`UtilPlayer::can_gaze`: his Hypnotic Gaze, the
+        // only bb2025 skill with `inflictsConfusion`, unused, and he is active): EndSelecting
+        // would turn the MOVE back into the Select wait, so the engine ends the action here
+        // (`pinned_gazer`), as for a standing player with no square to step into.
+        let ps = pos.board.state(slot);
+        let pinned_gazer = ps.is_some_and(|ps| ps.is_pinned() && ps.is_active())
+            && pos.players[slot as usize].has_skill(SkillId::HypnoticGaze)
+            && !pos.used[slot as usize].has(SkillId::HypnoticGaze);
+        if pinned_gazer {
+            fx.publish(ParamKey::EndPlayerAction, 1);
+            return Flow::Goto(label);
         }
         if standing_up {
             match no_step(pos, slot) {
@@ -1609,6 +1618,48 @@ mod tests {
         c.pos.target = Some(TargetSel { status: ts::SELECTED, selected: DEF, ..TargetSel::NEW });
         c.pos.folded_blitz_target = DEF;
         c
+    }
+
+    /// (m37 r9) step_init_selecting.rs `start` :141 / `start_after_blitz_continuation`: BLITZ_MOVE
+    /// without a target selection is no second pass; no arm names it, so the acting player is
+    /// retired (marked acted only if he did something) and the step waits for an activation.
+    #[test]
+    fn a_blitz_move_without_a_target_retires_the_player() {
+        for moved in [false, true] {
+            let mut c = game();
+            c.pos.acting.slot = ATT;
+            c.pos.acting.action = Some(PlayerAction::BlitzMove);
+            c.pos.acting.set_flag(ap::HAS_MOVED, moved);
+            assert_eq!(start(&mut c, &mut step(), &mut Box::new(Fx::new())), Flow::Continue);
+            assert_eq!(c.pos.acting.slot, NO_SLOT);
+            assert_eq!(c.pos.active_turn().has_acted(ATT), moved);
+        }
+    }
+
+    /// (m37 r9) `execute_step` :1794-1804 (`pinned_gazer`): a MOVE dispatch of a pinned (rooted or
+    /// chomped) active player with an unused Hypnotic Gaze ends the action at once (EndSelecting
+    /// would turn it back into the Select wait); a used gaze, or no pin, dispatches the MOVE.
+    #[test]
+    fn a_pinned_gazer_ends_the_action() {
+        use crate::pstate::{BIT_CHOMPED, BIT_ROOTED};
+        for (pin, used, want_end) in [(BIT_ROOTED, false, true), (BIT_CHOMPED, false, true), (BIT_ROOTED, true, false), (0, false, false)] {
+            let mut c = game();
+            let mut skills = crate::state::SkillSet::EMPTY;
+            skills.insert(SkillId::HypnoticGaze);
+            c.pos.players[ATT as usize].set_skills(skills);
+            c.pos.board.set_state(ATT, PState(STANDING | BIT_ACTIVE | pin));
+            if used {
+                c.pos.used[ATT as usize].insert(SkillId::HypnoticGaze);
+            }
+            c.pos.acting.slot = ATT;
+            c.pos.acting.action = Some(PlayerAction::Move);
+            let mut e = step();
+            e.p[DISPATCH] = dispatch_word(PlayerAction::Move);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(execute_step(&mut c.pos, &mut e, &mut fx, NO_PLAYER, false), Flow::Goto(Label::END_SELECTING));
+            let want = if want_end { (ParamKey::EndPlayerAction, 1) } else { (ParamKey::DispatchPlayerAction, PlayerAction::Move as i32) };
+            assert_eq!(published(&fx), vec![want], "{pin:#x} {used}");
+        }
     }
 
     /// `activate_player_blitz_without_target_dispatches_blitz_select`: the action is BLITZ_MOVE,

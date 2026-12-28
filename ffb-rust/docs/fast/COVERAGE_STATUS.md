@@ -554,6 +554,108 @@ Plan for the rest of m37:
   D:/ffb_fast/runs_start/matchups/m37s_r8_bc.txt --threads 1`. The debug build's cache key
   differs from the fast profile's, so every cached oracle run uses the fast-profile exe.
 
+### Lane S, round 9 (the hard core: Jump's Diving Tackle, InitSelecting, EndTurn, the catch)
+
+Each item: ported from the engine step, unit-tested from its tests, reached in a comparison
+(a harness force where play does not reach it, counted with a probe that was removed after),
+0 differences.
+
+- **Jump: Diving Tackle on a leap** (`steps/jump.rs`, `check_diving_tackle_1121`). After a
+  successful leap with an eligible tackler next to the take-off square, the opposing coach is
+  always asked (PlayerChoice DIVING_TACKLE: none or one of `eligible_jump_tacklers`; the legal
+  list and the decider/kind in `legal.rs` / `legal/prompt.rs`). When Diving Tackle's +2 would
+  trip the jumper, the free modifier skill is asked first, then the re-roll offer
+  (`dtRerollAsked`, `modifierChoiceOffered`); the re-roll answered there makes JUMP the
+  re-rolled action without spending anything, and the kept roll is judged again after the
+  answer. An accepted Diving Tackle adds +2, is reported once (`alreadyReported`) and
+  USING_DIVING_TACKLE goes out after the leap. Every rolled die clears
+  `modifierChoiceOffered`. The payload holds `usingDivingTackle` (+1, two bits),
+  `alreadyReported`, `dtRerollAsked` in the ROLL word and `modifierChoiceOffered` in the RR
+  word; the Jump's `set_param` takes USING_DIVING_TACKLE (its own publication reaches it while
+  it waits). **The single-die offer** is ported with it: an offer only Halfling Luck / Thinking
+  Man's Troll raise is the bb2025 "TRR" offer. Tests `diving_tackle_is_always_asked`,
+  `diving_tackle_can_stop_a_leap`, `a_single_die_skill_raises_the_jump_re_roll_offer`,
+  `the_re_roll_is_offered_before_a_tripping_diving_tackle`, and the set_param test.
+  Reached with the new force `leapdt` (`forced.rs`: a Leap player next to a standing opposing
+  Diving Tackle player declares a jump and lands two squares away): `m37s_r9_jump.txt` (slann
+  v slann, wood elf v slann, goblin v dwarf, 160 games), 103 Diving Tackle answers, 39 re-roll
+  offers before the answer; 0 differences, 0 panics. Two OUTs in one game (heuristic 78577):
+  a "Drive Bonus ReRoll" named at the jump's re-roll offer, then the Diving Tackle question
+  makes the step wait again. The fast core refuses a named source at a step that records the
+  command's source and waits again (`steps::command`, "records"), and the payload's three
+  source bits cannot hold the twelve composed names: a representation limit, not new (it was
+  hidden behind the unported Diving Tackle).
+  Left (b): Swift as the Breeze's option against the +2 and two free skills with the +2 (the
+  same two limits as without Diving Tackle: the re-roll modifier choice has no fast action
+  kind, and the skills' order is not held).
+- **InitSelecting**: BLITZ_MOVE without a target selection is no continuation: it falls
+  through to `start_after_blitz_continuation` and retires the player (test
+  `a_blitz_move_without_a_target_retires_the_player`; not met in play). The pinned gazer: a
+  rooted or chomped player with an unused Hypnotic Gaze activated to MOVE ends the action at
+  once (EndPlayerAction, the goto label), as the engine's `pinned_gazer` does (test
+  `a_pinned_gazer_ends_the_action`). Reached with the new force `pinnedgazer` on
+  `m37s_r9_init.txt` (vampire v underworld_sk, 120 games): 5 pinned gazers, 0 differences.
+  The TTM/KTM leftover dispatch is class a (debug-asserted).
+- **EndTurn: Star of the Show with the secret-weapon gates.** `isHomeTurnEnding`, which the
+  engine keeps outside its JSON, is held in two `Entry::phase` bits (`PH_ENDING_SET`,
+  `PH_ENDING_HOME`, captured with the turn number), loaded from the step's unsaved fields
+  (`runner::load_unsaved`) and compared (`decided`). The gates now answer with an accepted
+  Star of the Show, and the last pass grants the re-roll to the team whose turn ended (unset:
+  the playing team, as the engine reads it). Test
+  `star_of_the_show_after_the_argue_gates_goes_to_the_team_whose_turn_ended` (also after an
+  off-turn touchdown) and the bridge's `the_unsaved_fields_load`. Set `m37s_r9_star.txt`
+  (vampire with Count Luthor v goblin, 200 games, `m37s_r9_star_probe8`): an accepted Star of
+  the Show answered after the gates 7 times, 0 differences, 0 OUTs (3 STOPs: the random agent's
+  known loop at a Juggernaut SkillUse prompt).
+  EndTurn's other five stay (b): the Baleful Hex removal at the turn start (twice) and the
+  unzap at the drive end need the players' table (`players.rs`, not this lane's), the bribes
+  held other than as the one inducement need the inducement set's representation; the fifth is
+  the drive end of a game no bb2025 comparison fields (class c, refused at entry).
+- **The diving catch**: the refusal of a held catcher who is not under the ball
+  (`regular_catch`, `handle_bomb`) is gone; such a catcher catches as anyone does, as the
+  engine's `handle_regular_catch` calls `catch_ball` for whoever the catcher is. In play the
+  refusal was never met: the catch choice moves the ball to the chosen diver first
+  (`player_choice`, as the engine's `handle_player_choice`). Forced with the new force
+  `divingcatch` (the last diver offered is chosen) on `m37s_r9_catch.txt` (elf_sk v elf,
+  slann v elf_sk, and an all-Diving-Catch elf mirror `elf_dc`, 200 games): 0 differences.
+- **Apothecary**: the failed-Regeneration offer is class a (the inducement takes the
+  REGENERATION bit only with a use left; the single-die skill and the team offer are decided),
+  debug-asserted outside the unit tests. The raise tails, Getting Even tails, the shared result,
+  the fourth injury result and the multiple block's Pastries stay (b): table representations.
+- **Multiple block**: the Dauntless minimum below 1 cannot be: bb2025 has no temporary strength
+  modifier (its temporary stat modifiers are the prayers' MA -1 / AV +1 and Dodgy Snack's
+  MA -1 / AV -1), so the target's strength is his base strength, and the roll is required only
+  for eff < ST < eff + 6: the minimum is 2 to 6 (test `a_required_dauntless_minimum_is_2_to_6`;
+  class a, debug-asserted). Indomitable's player choice for two successes (the command is not
+  mapped), the fourth injury result, two Getting Even results / pushes stay (b).
+- **PickUp's Secure the Ball for a non-acting picker** stays (b): the engine asks
+  `ask_for_reroll_if_available_request` for him, which does NOT ignore his Sure Hands
+  (`find_player_reroll_source` for a non-acting player), with the team re-roll gated on his
+  team: a re-roll offer for another player that `reroll.rs` does not have; met only after a
+  Trickster jumps onto the ball during a Secure the Ball action.
+- **Item 8 (EndBlocking slot 20 or up)**: no bound holds (see round 8); nothing grows, the site
+  stays (b).
+- Blocking post-die sites (`unported_sites.py --blocking`): 86 → 85 (743 sites in all):
+  multi_block 10; end_turn, prayer 5; drop_falling_players, jump, special_effect 4;
+  init_selecting, pass_steps, projectile_vomit 3; apothecary, block_chainsaw,
+  catch_scatter_throw_in, end_feeding, end_game, foul_chainsaw, select_blitz_target_end,
+  treacherous, wisdom_of_the_white_dwarf 2; 26 other files 1.
+- The full oracle of round 8 (`m37s_r8_or_full`, full.txt, 13,612 games, cache-only):
+  TOTAL decisions 10,310,090, listed 10,290,455, unsupported 19,616, overflow 19,
+  agent_miss 0, sound_refused 0, oracle_equal 10,290,455 of 10,290,455, missing 0, extra 0;
+  0 differences, 0 OUTs, 123 STOPs (the random agent's loops at Juggernaut / Safe Pass
+  SkillUse prompts).
+- Gates (debug `m37s_r9c_debug.exe`, fast `m37s_r9.exe`, unit tests ffb-fast 1558 + bridge
+  110 and the rest, all pass): debug live m37s_r5 160 games (r9b), forced2 `--agent both` 760,
+  m37s_r9 jump 160 / init 120 / catch 200 / star 200, m37s_blockgate 240: 0 differences, 0 panics; the
+  only OUTs the jump set's two named-re-roll OUTs above. Debug self-play k1_scope 200: 0
+  differences; f1_matchups18 720: 6 differences, all the injury.rs Ball and Chain class-c
+  assertion (goblin v snotling, `injury.rs:3368`), the other lane's red, not this round's.
+  Cache-only oracle star.txt (6,560 games, 100 % hits): 0 differences, 0 OUTs, the same TOTAL as
+  round 8's (27 agent misses and 4 "no prompt" STOPs, both already there). `--speed
+  --verify-fastpath` lineman: 0 mismatches, position 3,496 bytes (unchanged). forced2 is not in
+  the cache (760 misses), so it ran live.
+
 ## 12-27 The certification build (m36)
 
 The frozen build for sign-off: `D:/ffb_fast/m36.exe` (sha256 `0401dda0…25ee7e3`), source commit

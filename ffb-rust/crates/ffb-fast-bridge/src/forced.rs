@@ -36,6 +36,14 @@
 //! - `feed` (m37): a Blood Lust player offered the FEED choice (the agents decline it) names the
 //!   first victim offered, so StepInitFeeding's bite is reached (and, after a pass that leaves
 //!   the action open, StepEndFeeding's pass continuation).
+//! - `leapdt` (m37 r9): a Leap player at his move prompt next to a standing opposing Diving
+//!   Tackle player declares a jump and lands two squares away (the agents seldom leap there), so
+//!   StepJump's Diving Tackle question to the opposing coach is reached.
+//! - `pinnedgazer` (m37 r9): a rooted or chomped player with an unused Hypnotic Gaze offered a
+//!   MOVE at the activation prompt is activated to move, so StepInitSelecting's pinned-gazer end
+//!   of the action is reached.
+//! - `divingcatch` (m37 r9): at StepCatchScatterThrowIn's Diving Catch choice the last diver
+//!   offered is chosen, so a diving catcher catches.
 //!
 //! This file is not part of the cache keys: the games it changes are named by their option,
 //! whose [`VERSION`] moves when a rewrite changes.
@@ -62,6 +70,9 @@ pub mod force {
     pub const KICKEM_BLITZ: u32 = 128;
     pub const TARGET_BNC: u32 = 256;
     pub const FEED: u32 = 512;
+    pub const LEAP_DT: u32 = 1024;
+    pub const PINNED_GAZER: u32 = 2048;
+    pub const DIVING_CATCH: u32 = 4096;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -94,6 +105,9 @@ pub fn forces(spec: &GameSpec) -> u32 {
                 "kickemblitz" => force::KICKEM_BLITZ,
                 "targetbnc" => force::TARGET_BNC,
                 "feed" => force::FEED,
+                "leapdt" => force::LEAP_DT,
+                "pinnedgazer" => force::PINNED_GAZER,
+                "divingcatch" => force::DIVING_CATCH,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
             };
         }
@@ -145,6 +159,43 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
             // (`StepInitFeeding::handle_command` reads `SelectPlayer` only.)
             if reason == "FEED" && !eligible_players.is_empty() {
                 return EngineAction::SelectPlayer { player_id: eligible_players[0].clone() };
+            }
+        }
+    }
+    // The Diving Catch choice (the agents seldom dive): the last diver offered (the direct
+    // catcher, when of the asked team, comes first with his own description).
+    if f & force::DIVING_CATCH != 0 {
+        if let Some(AgentPrompt::PlayerChoice { eligible_players, reason, descriptions }) = gs.current_prompt() {
+            if reason == "catch" {
+                let diver = eligible_players.iter().zip(descriptions.iter()).rev().find(|(_, d)| d.as_str() == " ");
+                if let Some((id, _)) = diver {
+                    return EngineAction::SelectPlayer { player_id: id.clone() };
+                }
+            }
+        }
+    }
+    // A pinned (rooted or chomped) player with an unused Hypnotic Gaze offered a MOVE: he is
+    // activated to move, whatever the agent picked.
+    if f & force::PINNED_GAZER != 0 {
+        if let (Some(AgentPrompt::ActivatePlayer { eligible_players }), EngineAction::ActivatePlayer { .. }) = (gs.current_prompt(), &a) {
+            let g = &gs.game;
+            let pinned_gazer = eligible_players.iter().find(|(id, actions)| {
+                actions.contains(&ffb_model::enums::PlayerAction::Move)
+                    && g.field_model.player_state(id).is_some_and(|s| s.is_pinned())
+                    && g.player(id).is_some_and(|p| p.has_skill(ffb_model::enums::SkillId::HypnoticGaze) && !p.used_skills.contains(&ffb_model::enums::SkillId::HypnoticGaze))
+            });
+            if let Some((id, _)) = pinned_gazer {
+                return EngineAction::ActivatePlayer { player_id: id.clone(), player_action: PlayerActionChoice::Move, block_defender_id: None };
+            }
+        }
+    }
+    if f & force::LEAP_DT != 0 {
+        // Before the jump the agent's move is rewritten; once jumping (the Random agent then
+        // often ends the action) whatever it answers.
+        let moving = matches!(a, EngineAction::Move { .. }) || gs.game.acting_player.jumping;
+        if let (Some(AgentPrompt::Move { player_id, squares }), true) = (gs.current_prompt(), moving) {
+            if let Some(forced) = leap_away_from_a_tackler(gs, player_id, squares) {
+                return forced;
             }
         }
     }
@@ -270,6 +321,46 @@ fn target_ball_and_chain(gs: &GameState, player_id: &str) -> Option<EngineAction
     .find(|(pa, _)| offered.contains(pa))?
     .1;
     Some(EngineAction::ActivatePlayer { player_id: player_id.to_string(), player_action: choice, block_defender_id: Some(target) })
+}
+
+/// `leapdt`: a player with `canLeap` at his move prompt, next to a standing opposing Diving
+/// Tackle player, jumps: DeclareJump while he is not jumping and the engine would take it (the
+/// heuristic agent's gates, `jump_over_first_step`: `can_still_jump`, the movement budget, a
+/// valid jump square two steps away), then the first square two steps away the move prompt
+/// offers.
+fn leap_away_from_a_tackler(gs: &GameState, player_id: &str, squares: &[ffb_model::types::FieldCoordinate]) -> Option<EngineAction> {
+    use ffb_model::model::property::named_properties::NamedProperties;
+    use ffb_model::util::util_player::UtilPlayer;
+    let g = &gs.game;
+    let here = g.field_model.player_coordinate(player_id)?;
+    let player = g.player(player_id)?;
+    if !player.has_skill_property(NamedProperties::CAN_LEAP) {
+        return None;
+    }
+    let home = g.team_home.has_player(player_id);
+    let tackler_next = here.neighbours().into_iter().any(|c| {
+        g.field_model.player_at(c).is_some_and(|o| {
+            g.team_home.has_player(o) != home
+                && g.player(o).is_some_and(|p| p.has_skill(ffb_model::enums::SkillId::DivingTackle))
+                && g.field_model.player_state(o).is_some_and(|s| s.is_standing())
+        })
+    });
+    if !tackler_next {
+        return None;
+    }
+    if g.acting_player.jumping {
+        let dest = squares.iter().find(|c| here.distance_in_steps(**c) == 2)?;
+        return Some(EngineAction::Move { path: vec![*dest] });
+    }
+    let mechanic = ffb_engine::mechanic::jump_mechanic_for(g.rules);
+    if !mechanic.can_still_jump(g, &g.acting_player) || !UtilPlayer::is_next_move_possible(g, true) {
+        return None;
+    }
+    let valid = (-2i32..=2).flat_map(|dx| (-2i32..=2).map(move |dy| (dx, dy))).any(|(dx, dy)| {
+        let c = ffb_model::types::FieldCoordinate::new(here.x + dx, here.y + dy);
+        here.distance_in_steps(c) == 2 && c.is_on_pitch() && g.field_model.player_at(c).is_none() && mechanic.is_valid_jump(g, player, here, c)
+    });
+    valid.then_some(EngineAction::DeclareJump)
 }
 
 /// The first player Dwarfen Wisdom took off the pitch who is not back on his square: the

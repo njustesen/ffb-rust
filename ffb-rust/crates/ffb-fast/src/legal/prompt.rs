@@ -267,6 +267,9 @@ pub fn decider(m: &Machine<Action>, pos: &Position) -> bool {
         // tackler, Pick-me-up's players, and the Trickster question (the blocked player's
         // skill; his move and the pick-up choice after it are the playing coach's).
         StepId::Shadowing | StepId::Tentacles | StepId::DivingTackle | StepId::PickMeUp => !home,
+        // (m37 r9) A leap's Diving Tackle player choice (`check_diving_tackle_1121`: the dialog
+        // to the team that does not play).
+        StepId::Jump if crate::steps::jump::waiting_for_diving_tackle(e) => !home,
         StepId::Trickster if (e.p[crate::steps::trickster::FLAGS] >> crate::steps::trickster::USING_SHIFT) & 3 == 0 => !home,
         // The defender's skills in a block: Fend and Taunt at the follow-up (asked before the
         // attacker's choice), Dodge, the dump-off.
@@ -401,6 +404,8 @@ fn kind_of(e: &Entry, pos: &Position) -> PromptKind {
         S::EndTurn if crate::steps::end_turn::star_waiting(pos, e).is_some() => PromptKind::SkillUse,
         S::Bribes | S::EndTurn => PromptKind::Bribe,
         S::Mvp => PromptKind::Mvp,
+        // (m37 r9) A leap's Diving Tackle player choice: the Diving Tackle step's kind.
+        S::Jump if crate::steps::jump::waiting_for_diving_tackle(e) => PromptKind::SkillUse,
         S::GoForIt
         | S::MoveDodge
         | S::PickUp

@@ -4070,6 +4070,19 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 l.rerolls();
             }
         }
+        // (m37 r9) StepJump waiting for the opposing coach's Diving Tackle player choice (the
+        // dialog rule): the eligible jump tacklers (`find_eligible_jump_tacklers`) or nobody.
+        // Its other waits keep the catch-all below.
+        StepId::Jump if crate::steps::jump::waiting_for_diving_tackle(e) => {
+            l.try_kind(act::SELECT_NONE, 0, 0);
+            let (from, to) = crate::steps::jump::jump_squares(&ctx.pos, e);
+            let set = crate::steps::jump::eligible_jump_tacklers(&ctx.pos, from, to);
+            for slot in 0..SLOTS as u8 {
+                if set >> slot & 1 != 0 {
+                    l.try_kind(act::SELECT_PLAYER, slot as i16, 0);
+                }
+            }
+        }
         // The re-roll and skill-use prompts and every other waiting step: the answers their
         // commands read.
         _ => {

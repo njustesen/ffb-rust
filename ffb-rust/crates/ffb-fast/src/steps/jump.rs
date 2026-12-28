@@ -37,22 +37,33 @@
 //! With the free modifiers optional the skill that cancels Prehensile Tail (Pogo) cancels it
 //! only when selected (m37 r5, `minimum_with`).
 //!
+//! (m37 r9) Diving Tackle on a leap (`check_diving_tackle_1121`): after a successful roll with
+//! an eligible tackler next to the move start ([`eligible_jump_tacklers`]; not for a jumper who
+//! cancels it) the opposing coach is always asked (the DIVING_TACKLE player choice, status
+//! WAITING_FOR_SKILL_USE with no skill pending). When the +2 would trip the jumper and nothing
+//! was offered for it yet, first the free skill question with the +2, else the re-roll offer
+//! (`dtRerollAsked`; its accept rolls again without spending a re-roll, its decline keeps the
+//! roll). The answer makes the chosen player the defender; an accepted tackle re-reads the kept
+//! roll with the +2 (USING_DIVING_TACKLE published once). On a failed roll the modifiers of the
+//! free skill question and the options count a Diving Tackle still pending. A single-die skill's
+//! offer is the "TRR" offer (a bare accept the team re-roll, an accept naming the skill spends
+//! it).
+//!
 //! Unported, with the free modifiers optional: two free skills to ask about (their order in the
 //! player's list is not held), several skills with Pogo's property or that cancel Prehensile
-//! Tail, a Diving Tackle an opponent could declare on a failed roll. Always: a failed roll of a player with Consummate Professional, or one the
-//! unused skill that ignores the jump modifiers after the roll (Swift as the Breeze) would save
-//! (the rescue options; without an option that skill changes nothing), a successful roll an eligible Diving Tackle player could answer (the
-//! opposing coach's choice), an offer `reroll::offer_with` does not decide or that only a
-//! single-die skill raises (the offered skill is not held), a player choice, and a re-roll
-//! answer while no jump re-roll is under way. A skill answer that does not name the pending
-//! free skill, and any other command, wait on with nothing changed, whatever the step waits
-//! for (the engine's `_ => cont()`).
+//! Tail. Always: a failed roll of a player with Consummate Professional (refused at entry), or
+//! one the unused skill that ignores the jump modifiers after the roll (Swift as the Breeze)
+//! would save (the rescue options, answered with the re-roll modifier choice, which has no fast
+//! action kind; without an option that skill changes nothing), a player choice outside the
+//! Diving Tackle wait, and a re-roll answer while no jump re-roll is under way (both refused at
+//! the decision). A skill answer that does not name the pending free skill, and any other
+//! command, wait on with nothing changed, whatever the step waits for (the engine's
+//! `_ => cont()`).
 //!
 //! Payload: the failure label, the move start (`steps::sq_word`, 0 = none), the roll with the
-//! pending free skill, the re-roll state with the status, `freeModifiersOptional` and the
-//! Bounding Leap in use ([`RR`]),
-//! the selected and the declined free skill. The flags of Diving Tackle and the modifier choice
-//! are never set on a ported path: `UNSET`.
+//! pending free skill, `usingDivingTackle`, `alreadyReported` and `dtRerollAsked` ([`ROLL`]), the
+//! re-roll state with the status, `freeModifiersOptional`, the Bounding Leap in use and
+//! `modifierChoiceOffered` ([`RR`]), the selected and the declined free skill.
 
 use crate::board::NO_SLOT;
 use crate::dice::{Dice, RollKind};
@@ -83,6 +94,18 @@ const STATUS_SHIFT: u8 = reroll::BITS;
 const FMO_SHIFT: u8 = STATUS_SHIFT + 3;
 /// `usingModifierIgnoringSkillBeforeRoll` (the declared Bounding Leap in use), one bit in [`RR`].
 const IGNORE_SHIFT: u8 = FMO_SHIFT + 2;
+/// (m37 r9) `modifierChoiceOffered`, one bit in [`RR`].
+const MCO_SHIFT: u8 = IGNORE_SHIFT + 1;
+/// (m37 r9) `usingDivingTackle` + 1 (0 = none, 1 = false, 2 = true), two bits of [`ROLL`] above
+/// the pending skill.
+const DT_SHIFT: u8 = PENDING_SHIFT + 8;
+/// (m37 r9) `alreadyReported` (the Diving Tackle's use reported and USING_DIVING_TACKLE
+/// published), a bit of [`ROLL`].
+const REPORTED_SHIFT: u8 = DT_SHIFT + 2;
+/// (m37 r9) `dtRerollAsked`, a bit of [`ROLL`].
+const DT_ASKED_SHIFT: u8 = REPORTED_SHIFT + 1;
+/// The pending free skill's bits in [`ROLL`].
+const PENDING_MASK: i16 = 0xff << PENDING_SHIFT;
 /// The selected free modifier skill + 1 (the engine's list holds one at most here).
 pub const SELECTED: usize = 4;
 /// The declined free modifier skill + 1.
@@ -106,19 +129,89 @@ pub const FIELDS: &[Field] = &[
     Field::new("status", RR, FieldKind::Names(STATUS_NAMES), 0).plus_one().packed(STATUS_SHIFT, 3),
     Field::new("freeModifiersOptional", RR, FieldKind::Bool, 0).plus_one().packed(FMO_SHIFT, 2),
     Field::flag("usingModifierIgnoringSkillBeforeRoll", RR).packed(IGNORE_SHIFT, 1),
+    Field::flag("modifierChoiceOffered", RR).packed(MCO_SHIFT, 1),
+    Field::new("usingDivingTackle", ROLL, FieldKind::Bool, 0).plus_one().packed(DT_SHIFT, 2),
+    Field::flag("alreadyReported", ROLL).packed(REPORTED_SHIFT, 1),
+    Field::flag("dtRerollAsked", ROLL).packed(DT_ASKED_SHIFT, 1),
     Field::new("selectedAgilityModifierSkills", SELECTED, FieldKind::SkillList, 0).plus_one(),
     Field::new("declinedAgilityModifierSkills", DECLINED, FieldKind::SkillList, 0).plus_one(),
 ];
 /// The keys of both JSON forms of the engine step (before and after its first run) that no
-/// ported path sets.
-pub const UNSET: &[&str] = &[
-    "playerIdSingleUseReRoll",
-    "usingDivingTackle",
-    "alreadyReported",
-    "usingModifierIgnoringSkill",
-    "dtRerollAsked",
-    "modifierChoiceOffered",
-];
+/// ported path sets: the single-use re-roll's player and the after-roll modifier-ignoring skill
+/// in use (Swift as the Breeze, chosen with the re-roll modifier choice, which has no fast
+/// action kind).
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "usingModifierIgnoringSkill"];
+
+/// (m37 r9) `usingDivingTackle`: `None` before the opposing coach answered.
+pub fn using_dt(e: &Entry) -> Option<bool> {
+    match (e.p[ROLL] >> DT_SHIFT) & 3 {
+        0 => None,
+        1 => Some(false),
+        _ => Some(true),
+    }
+}
+
+fn set_using_dt(e: &mut Entry, v: bool) {
+    e.p[ROLL] = (e.p[ROLL] & !(3 << DT_SHIFT)) | ((1 + v as i16) << DT_SHIFT);
+}
+
+#[inline]
+fn bit(w: i16, shift: u8) -> bool {
+    (w >> shift) & 1 == 1
+}
+
+fn status(e: &Entry) -> i16 {
+    (e.p[RR] >> STATUS_SHIFT) & 7
+}
+
+/// (m37 r9) The step waits for the opposing coach's Diving Tackle player choice
+/// (`waiting_for_diving_tackle`, as the engine's `init_from` derives it: no answer yet, the status
+/// WAITING_FOR_SKILL_USE and no free skill pending).
+pub fn waiting_for_diving_tackle(e: &Entry) -> bool {
+    using_dt(e).is_none() && status(e) == WAITING_FOR_SKILL_USE && pending(e).is_none()
+}
+
+/// (m37 r9) The players `find_eligible_jump_tacklers(from, to)` names for the acting player, as
+/// a set of slots (the Diving Tackle player choice of a leap): opponents next to `from` with
+/// tackle zones and `canAttemptToTackleJumpingPlayer`, not the thrower (nor, during a dump-off,
+/// the defender), not pinned, and under `divingTackleLeavingTzOnly` not next to `to`.
+pub fn eligible_jump_tacklers(pos: &Position, from: Coord, to: Coord) -> u64 {
+    let a = pos.acting.slot;
+    let mut set = 0u64;
+    if a == NO_SLOT || from == Coord::NONE {
+        return set;
+    }
+    let leaving_only = pos.g.options & crate::state::opt::DIVING_TACKLE_LEAVING_TZ_ONLY != 0;
+    for c in from.neighbours() {
+        if !c.is_on_pitch() {
+            continue;
+        }
+        let s = pos.board.player_at(c);
+        if s == NO_SLOT || crate::board::is_home_slot(s) == crate::board::is_home_slot(a) {
+            continue;
+        }
+        let Some(st) = pos.board.state(s) else { continue };
+        if !st.has_tacklezones() || !pos.players[s as usize].has_prop(prop::CAN_ATTEMPT_TO_TACKLE_JUMPING_PLAYER) {
+            continue;
+        }
+        if s == pos.g.thrower || (pos.g.turn_mode == crate::enums::TurnMode::DumpOff && s == pos.g.defender) {
+            continue;
+        }
+        if st.is_pinned() || (leaving_only && c.is_adjacent(to)) {
+            continue;
+        }
+        set |= 1 << s;
+    }
+    set
+}
+
+/// (m37 r9) The squares of the leap: the move start (the player's square when none) and his
+/// square.
+pub fn jump_squares(pos: &Position, e: &Entry) -> (Coord, Coord) {
+    let to = if pos.acting.slot == NO_SLOT { Coord::NONE } else { pos.board.coord(pos.acting.slot) };
+    let start = crate::steps::word_sq(e.p[MOVE_START]);
+    (if start == Coord::NONE { to } else { start }, to)
+}
 
 fn set_status(e: &mut Entry, s: i16) {
     let mask = 7 << STATUS_SHIFT;
@@ -132,7 +225,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     // The answer to the offer: no source (declined) or a source that does not work fails.
-    if reroll::action_of(e.p[RR], 0) == action::JUMP {
+    // (m37 r9) Not after the opposing coach's Diving Tackle answer, nor after the re-roll asked
+    // before it (`dtRerollAsked`): the engine uses no re-roll there (`execute_step_1121`
+    // :285-293), and a decline judges the kept roll again.
+    let rerolled = reroll::action_of(e.p[RR], 0) == action::JUMP;
+    if rerolled && using_dt(e).is_none() && !bit(e.p[ROLL], DT_ASKED_SHIFT) {
         let src = reroll::source_of(e.p[RR], 0);
         let used = if src == source::NONE {
             false
@@ -152,7 +249,14 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     {
         e.p[RR] |= 1 << IGNORE_SHIFT;
     }
-    leap(ctx, e, fx, true)
+    // `leap_1121` :386-394: the die is rolled before the Diving Tackle answer (or with the
+    // declared Bounding Leap in use), on a re-roll with a source, or at the first leap and after
+    // the re-roll offer while no re-roll was asked before the Diving Tackle.
+    let re_rolled = rerolled && reroll::source_of(e.p[RR], 0) != source::NONE;
+    let st = status(e);
+    let roll = (using_dt(e).is_none() || ignoring(e))
+        && (re_rolled || ((st == 0 || st == WAITING_FOR_RE_ROLL) && !bit(e.p[ROLL], DT_ASKED_SHIFT)));
+    leap(ctx, e, fx, roll)
 }
 
 /// The declared Bounding Leap is in use (`use_ignore_modifier_skill`).
@@ -196,7 +300,7 @@ fn pending(e: &Entry) -> Option<SkillId> {
 }
 
 fn set_pending(e: &mut Entry, s: Option<SkillId>) {
-    e.p[ROLL] = (e.p[ROLL] & ROLL_MASK) | (skill_word(s) << PENDING_SHIFT);
+    e.p[ROLL] = (e.p[ROLL] & !PENDING_MASK) | (skill_word(s) << PENDING_SHIFT);
 }
 
 /// The jumper's free modifier skills (`is_free_skill`: of REGULAR usage, and a candidate of
@@ -224,33 +328,40 @@ fn free_skills(pos: &Position) -> Option<[Option<SkillId>; 3]> {
 /// The jump minimum of the acting player from the move start to his square, without a declared
 /// Diving Tackle. With the free modifiers optional (`fo`), the free skills apply only when in
 /// `selected` (a bit a slot of [`free_skills`]); else all of them apply.
-fn minimum_with(pos: &Position, from: Coord, to: Coord, fo: bool, free: &[Option<SkillId>; 3], selected: u8) -> i32 {
+fn minimum_with(pos: &Position, from: Coord, to: Coord, fo: bool, free: &[Option<SkillId>; 3], selected: u8, dt: bool) -> i32 {
     let p = &pos.players[pos.acting.slot as usize];
     let on = |i: usize| free[i].is_some() && (!fo || selected & (1 << i) != 0);
-    let sum = if fo && p.has_prop(prop::CANCELS_MAKES_JUMPING_HARDER) {
+    // (m37 r9) Diving Tackle's +2 (`JumpMod::diving_tackle`), accumulated before the declared
+    // modifiers (`find_declared`'s prior value and count) and added after them.
+    let (prior, prior_count) = if dt { (DT_VALUE, 1) } else { (0, 0) };
+    let sum = prior + if fo && p.has_prop(prop::CANCELS_MAKES_JUMPING_HARDER) {
         // `prevents_free_skill_effect(skill_to_cancel_property(makesJumpingHarder))`: with the
         // free modifiers optional the skill that cancels Prehensile Tail (bb2025: Pogo, one
         // skill, checked at the leap) cancels it only when selected, which only a free skill
         // can be.
         let cancel = reroll::only_skill_with(pos, pos.acting.slot, prop::CANCELS_MAKES_JUMPING_HARDER).flatten();
         let cancelled = cancel.is_some() && (0..3).any(|i| free[i] == cancel && selected & (1 << i) != 0);
-        optional_sum(pos, from, to, on(0), on(1), on(2), cancelled)
+        optional_sum(pos, from, to, on(0), on(1), on(2), cancelled, prior, prior_count)
     } else {
-        jump_modifier_sum(pos, from, to, on(0), on(1), false, on(2), 0, 0)
+        jump_modifier_sum(pos, from, to, on(0), on(1), false, on(2), prior, prior_count)
     };
     (p.stats[stat::AG] as i16 + sum).max(2) as i32
 }
+
+/// Diving Tackle's jump modifier (`JumpModifier("Diving Tackle", 2)`).
+const DT_VALUE: i16 = 2;
 
 /// `find_declared`'s sum (`moves::jump_modifier_sum`, no Consummate Professional, nothing
 /// before it) with Prehensile Tail cancelled only when `cancelled`: the tackle zones
 /// (`max(from, to)`, unless `pogo`), Prehensile Tail (+1 for any number of opposing players
 /// with it and tackle zones next to `from`), Very Long Legs (-1, `vll`), Leap (-1, `leap`) by
 /// the sum and the count.
-fn optional_sum(pos: &Position, from: Coord, to: Coord, pogo: bool, vll: bool, leap: bool, cancelled: bool) -> i16 {
+#[allow(clippy::too_many_arguments)]
+fn optional_sum(pos: &Position, from: Coord, to: Coord, pogo: bool, vll: bool, leap: bool, cancelled: bool, prior: i16, prior_count: i16) -> i16 {
     let slot = pos.acting.slot;
     let opp_home = !crate::board::is_home_slot(slot);
     let mut sum = 0i16;
-    let mut count = 0i16;
+    let mut count = prior_count;
     if !pogo {
         let n = adjacent_with_tacklezones(pos, opp_home, from).max(adjacent_with_tacklezones(pos, opp_home, to)) as i16;
         if n > 0 {
@@ -266,7 +377,8 @@ fn optional_sum(pos: &Position, from: Coord, to: Coord, pogo: bool, vll: bool, l
         sum -= 1;
         count += 1;
     }
-    if leap && (sum > 1 || (sum > 0 && count > 1)) {
+    let acc = prior + sum;
+    if leap && (acc > 1 || (acc > 0 && count > 1)) {
         sum -= 1;
     }
     sum
@@ -286,20 +398,23 @@ fn tail_next_to(pos: &Position, home_team: bool, coord: Coord) -> bool {
     })
 }
 
-/// The jump minimum with every free skill applying (the free modifiers not optional).
-fn minimum_roll(pos: &Position, from: Coord, to: Coord) -> i32 {
+/// The jump minimum with every free skill applying (the free modifiers not optional); `dt`:
+/// with Diving Tackle's modifier.
+fn minimum_roll(pos: &Position, from: Coord, to: Coord, dt: bool) -> i32 {
     let p = &pos.players[pos.acting.slot as usize];
-    let sum = jump_modifier_sum(
-        pos,
-        from,
-        to,
-        p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_JUMPING),
-        p.has_skill(SkillId::VeryLongLegs),
-        false,
-        p.has_skill(SkillId::Leap),
-        0,
-        0,
-    );
+    let (prior, prior_count) = if dt { (DT_VALUE, 1) } else { (0, 0) };
+    let sum = prior
+        + jump_modifier_sum(
+            pos,
+            from,
+            to,
+            p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_JUMPING),
+            p.has_skill(SkillId::VeryLongLegs),
+            false,
+            p.has_skill(SkillId::Leap),
+            prior,
+            prior_count,
+        );
     (p.stats[stat::AG] as i16 + sum).max(2) as i32
 }
 
@@ -315,21 +430,22 @@ fn selected_bits(e: &Entry, free: &[Option<SkillId>; 3]) -> Option<u8> {
 /// unused free skills whose addition lowers the minimum, when the roll succeeds with every one
 /// of them; the first of them (`Ok(None)`: none). `Err`: not decided here (two or more, whose
 /// order in the player's list is not held).
-fn free_candidate(pos: &Position, e: &Entry, from: Coord, to: Coord, free: &[Option<SkillId>; 3], selected: u8) -> Result<Option<SkillId>, ()> {
+#[allow(clippy::too_many_arguments)]
+fn free_candidate(pos: &Position, e: &Entry, from: Coord, to: Coord, free: &[Option<SkillId>; 3], selected: u8, dt: bool) -> Result<Option<SkillId>, ()> {
     let slot = pos.acting.slot as usize;
     let roll = (e.p[ROLL] & ROLL_MASK) as i32;
-    let base = minimum_with(pos, from, to, true, free, selected);
+    let base = minimum_with(pos, from, to, true, free, selected, dt);
     let mut available = 0u8;
     for i in 0..3 {
         let Some(s) = free[i] else { continue };
         if pos.used[slot].has(s) || pos.acting.used_skills.has(s) {
             continue;
         }
-        if minimum_with(pos, from, to, true, free, selected | 1 << i) < base {
+        if minimum_with(pos, from, to, true, free, selected | 1 << i, dt) < base {
             available |= 1 << i;
         }
     }
-    if available == 0 || roll <= 0 || !reroll::skill_roll_successful(roll, minimum_with(pos, from, to, true, free, selected | available)) {
+    if available == 0 || roll <= 0 || !reroll::skill_roll_successful(roll, minimum_with(pos, from, to, true, free, selected | available, dt)) {
         return Ok(None);
     }
     let declined = word_skill(e.p[DECLINED]);
@@ -345,9 +461,34 @@ fn free_candidate(pos: &Position, e: &Entry, from: Coord, to: Coord, free: &[Opt
     Ok(found)
 }
 
-/// `leap_1121` for the ported paths; `roll`: the die is rolled (else the kept roll is judged
-/// again, after a free modifier skill was answered).
+/// `leap_1121` and the end of `execute_step_1121`; `roll`: the die is rolled (else the kept roll
+/// is judged again: after a free modifier skill was answered, after the Diving Tackle answer, or
+/// after a re-roll asked before it was declined).
+///
+/// (m37 r9) An accepted Diving Tackle (the opposing coach chose a player who has
+/// `canAttemptToTackleJumpingPlayer`, the game's defender) adds its +2 to the modifiers; its use
+/// is reported once (`alreadyReported`) and USING_DIVING_TACKLE goes out after the leap's other
+/// parameters. The declared Bounding Leap is marked used at the end of every leap.
 fn leap<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool) -> Flow {
+    let dt_on = using_dt(e) == Some(true) && {
+        let d = ctx.pos.g.defender;
+        (d as usize) < crate::board::SLOTS && ctx.pos.players[d as usize].has_prop(prop::CAN_ATTEMPT_TO_TACKLE_JUMPING_PLAYER)
+    };
+    let report = dt_on && !bit(e.p[ROLL], REPORTED_SHIFT);
+    if report {
+        e.p[ROLL] |= 1 << REPORTED_SHIFT;
+    }
+    let flow = leap_body(ctx, e, fx, roll, dt_on);
+    if flow != Flow::Unported {
+        spend_bounding_leap(&mut ctx.pos, e);
+    }
+    if report {
+        fx.publish(ParamKey::UsingDivingTackle, 1);
+    }
+    flow
+}
+
+fn leap_body<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool, dt_on: bool) -> Flow {
     let pos = &mut ctx.pos;
     let slot = pos.acting.slot;
     let to = pos.board.coord(slot);
@@ -394,29 +535,35 @@ fn leap<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool) -> Fl
                 return Flow::Unported;
             }
         };
-        minimum_with(pos, from, to, true, &free, selected)
+        minimum_with(pos, from, to, true, &free, selected, dt_on)
     } else {
         // (A selected or declined free skill only exists while they are optional.)
         if e.p[SELECTED] != 0 || e.p[DECLINED] != 0 || pending(e).is_some() {
             return Flow::Unported;
         }
-        minimum_roll(pos, from, to)
+        minimum_roll(pos, from, to, dt_on)
     };
     if roll {
         e.p[ROLL] = (e.p[ROLL] & !ROLL_MASK) | ctx.dice.d6(RollKind::Other) as i16;
+        // (m37 r9) Every rolled die clears `modifierChoiceOffered` (leap_1121 :963-966).
+        e.p[RR] &= !(1 << MCO_SHIFT);
     }
     let pos = &mut ctx.pos;
     if reroll::skill_roll_successful((e.p[ROLL] & ROLL_MASK) as i32, minimum) {
-        // `check_diving_tackle_1121`: an eligible tackler is always asked.
-        if jump_tackle_pending(pos, from, to) {
-            return Flow::Unported;
+        // `check_diving_tackle_1121` before the opposing coach answered.
+        if using_dt(e).is_none() {
+            if let Some(flow) = check_diving_tackle(pos, e, from, to, fo, &free, selected) {
+                return flow;
+            }
         }
         set_status(e, SUCCESS);
-        spend_bounding_leap(pos, e);
         crate::acting::set_jumping(pos, false);
         fx.publish(ParamKey::Jumped, 1);
         return Flow::Next;
     }
+    // The Diving Tackle modifiers of the failure (`pending_diving_tackle`): the one an opponent
+    // could still declare before the answer, the accepted one after it.
+    let pending_dt = if using_dt(e).is_none() { jump_tackle_pending(pos, from, to) } else { dt_on };
     // The rescue options (`find_options_1121`) are not held: Consummate Professional, or an
     // option of the after-roll modifier-ignoring skill (Swift as the Breeze).
     let p = &pos.players[slot as usize];
@@ -424,7 +571,15 @@ fn leap<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool) -> Fl
         debug_assert!(false, "Consummate Professional is refused at entry (entry::class_c)");
         return Flow::Unported;
     }
-    match ignore_after_roll_option(pos, e, ignore, minimum) {
+    // The options are judged against the minimum with the pending Diving Tackle.
+    let options_minimum = if pending_dt == dt_on || ignore {
+        minimum
+    } else if fo {
+        minimum_with(pos, from, to, true, &free, selected, pending_dt)
+    } else {
+        minimum_roll(pos, from, to, pending_dt)
+    };
+    match ignore_after_roll_option(pos, e, ignore, options_minimum) {
         Some(false) => {}
         _ => return Flow::Unported,
     }
@@ -438,17 +593,13 @@ fn leap<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool) -> Fl
             set_status(e, WAITING_FOR_RE_ROLL);
             return leap(ctx, e, fx, true);
         }
-        spend_bounding_leap(pos, e);
         return handle_failure(pos, e, fx);
     }
     if fo {
-        // `ask_for_free_modifier_skill` (the Diving Tackle an opponent could still declare
-        // would join its modifiers: not held), then a declined free skill fails on purpose.
-        if jump_tackle_pending(pos, from, to) {
-            return Flow::Unported;
-        }
+        // `ask_for_free_modifier_skill` (with the pending Diving Tackle among its modifiers),
+        // then a declined free skill fails on purpose.
         if pending(e).is_none() {
-            match free_candidate(pos, e, from, to, &free, selected) {
+            match free_candidate(pos, e, from, to, &free, selected, pending_dt) {
                 Err(()) => return Flow::Unported,
                 Ok(Some(skill)) => {
                     set_pending(e, Some(skill));
@@ -464,22 +615,83 @@ fn leap<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool) -> Fl
     }
     if reroll::action_of(e.p[RR], 0) != action::JUMP {
         reroll::set_action(&mut e.p[RR], 0, action::JUMP);
-        match reroll::offer_with(pos, false) {
-            // (m37 r6, class a) `reroll::offer_with` decides every offer since m37: no offer.
-            Offer::Unknown => debug_assert!(false, "reroll::offer_with undecided"),
-            Offer::Asked => {
-                // An offer only a single-die skill raises names that skill, which is not held.
-                if reroll::has_unused_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD) {
-                    return Flow::Unported;
-                }
-                // (The source is the answer's: none while the step waits.)
-                set_status(e, WAITING_FOR_RE_ROLL);
-                return Flow::Continue;
-            }
-            Offer::None => {}
+        // `ask_for_rescue` with no option: `modifierChoiceOffered` becomes false.
+        e.p[RR] &= !(1 << MCO_SHIFT);
+        if rescue_offered(pos) {
+            set_status(e, WAITING_FOR_RE_ROLL);
+            return Flow::Continue;
         }
     }
     handle_failure(pos, e, fx)
+}
+
+/// `ask_for_rescue` with no modifier option and the re-roll possible
+/// (`ask_for_reroll_if_available_request_with_messages`, the declared Bounding Leap ignored,
+/// the jump's only re-roll skill): the offer of `reroll::offer_with` with no action skill.
+/// (m37 r9) An offer only a single-die skill raises (Halfling Luck, Thinking Man's Troll) is the
+/// bb2025 "TRR" offer with `team_re_roll_option` true: a bare accept is the team re-roll, an
+/// accept naming the skill spends it (`reroll::use_source`, the command's source first).
+fn rescue_offered(pos: &Position) -> bool {
+    match reroll::offer_with(pos, false) {
+        // (m37 r6, class a) `reroll::offer_with` decides every offer since m37: no offer.
+        Offer::Unknown => {
+            debug_assert!(false, "reroll::offer_with undecided");
+            false
+        }
+        Offer::Asked => true,
+        Offer::None => false,
+    }
+}
+
+/// (m37 r9) `check_diving_tackle_1121` after a successful roll before the opposing coach's
+/// answer: `None` when no tackler is eligible (the jump succeeds). Else, when Diving Tackle's +2
+/// would trip the jumper (not with the declared Bounding Leap in use) and no re-roll or option was
+/// offered for it yet: the free modifier skill question with its modifier (WAITING_FOR_SKILL_USE),
+/// else (no free skill declined) the re-roll offer while the jump was not re-rolled
+/// (`dtRerollAsked` and `modifierChoiceOffered` set, WAITING_FOR_RE_ROLL). Otherwise the opposing
+/// coach's player choice (DIVING_TACKLE): WAITING_FOR_SKILL_USE with no skill pending.
+#[allow(clippy::too_many_arguments)]
+fn check_diving_tackle(pos: &Position, e: &mut Entry, from: Coord, to: Coord, fo: bool, free: &[Option<SkillId>; 3], selected: u8) -> Option<Flow> {
+    if !jump_tackle_pending(pos, from, to) {
+        return None;
+    }
+    let ignore = ignoring(e);
+    let minimum = if ignore {
+        0
+    } else if fo {
+        minimum_with(pos, from, to, true, free, selected, true)
+    } else {
+        minimum_roll(pos, from, to, true)
+    };
+    let trips = !ignore && !reroll::skill_roll_successful((e.p[ROLL] & ROLL_MASK) as i32, minimum);
+    if trips && !bit(e.p[ROLL], DT_ASKED_SHIFT) && !bit(e.p[RR], MCO_SHIFT) {
+        if fo && pending(e).is_none() {
+            match free_candidate(pos, e, from, to, free, selected, true) {
+                Err(()) => return Some(Flow::Unported),
+                Ok(Some(skill)) => {
+                    set_pending(e, Some(skill));
+                    set_status(e, WAITING_FOR_SKILL_USE);
+                    return Some(Flow::Continue);
+                }
+                Ok(None) => {}
+            }
+        }
+        if e.p[DECLINED] == 0 {
+            // The options (`find_options_1121` with Diving Tackle's modifier): not held.
+            match ignore_after_roll_option(pos, e, ignore, minimum) {
+                Some(false) => {}
+                _ => return Some(Flow::Unported),
+            }
+            if reroll::action_of(e.p[RR], 0) != action::JUMP && rescue_offered(pos) {
+                e.p[ROLL] |= 1 << DT_ASKED_SHIFT;
+                e.p[RR] |= 1 << MCO_SHIFT;
+                set_status(e, WAITING_FOR_RE_ROLL);
+                return Some(Flow::Continue);
+            }
+        }
+    }
+    set_status(e, WAITING_FOR_SKILL_USE);
+    Some(Flow::Continue)
 }
 
 /// Whether `find_options_1121` holds an option of the after-roll modifier-ignoring skill (Swift
@@ -499,7 +711,8 @@ fn ignore_after_roll_option(pos: &Position, e: &Entry, ignore: bool, minimum: i3
     if !reroll::tracked(skill) {
         return None;
     }
-    if ignore || e.p[DECLINED] != 0 || pos.used[slot as usize].has(skill) || pos.acting.used_skills.has(skill) {
+    // (m37 r9) No options once offered (`modifierChoiceOffered`).
+    if ignore || bit(e.p[RR], MCO_SHIFT) || e.p[DECLINED] != 0 || pos.used[slot as usize].has(skill) || pos.acting.used_skills.has(skill) {
         return Some(false);
     }
     let without = (pos.players[slot as usize].stats[stat::AG] as i32).max(2);
@@ -563,15 +776,39 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         }
         return leap(ctx, e, fx, false);
     }
+    // (m37 r9) The opposing coach's Diving Tackle player choice (CLIENT_PLAYER_CHOICE of mode
+    // DIVING_TACKLE, or CLIENT_SELECT_PLAYER while waiting for it): the chosen player becomes the
+    // game's defender (nobody for none), `usingDivingTackle` says whether one was chosen, and the
+    // step runs again. Outside that wait the fast core refuses the choice at the decision (no
+    // dialog asks for it there).
+    if matches!(a.kind, act::SELECT_PLAYER | act::SELECT_NONE) {
+        if !waiting_for_diving_tackle(e) {
+            return Flow::Unported;
+        }
+        let chosen = if a.kind == act::SELECT_PLAYER && a.a >= 0 && (a.a as usize) < crate::board::SLOTS {
+            a.a as crate::board::Slot
+        } else if a.kind == act::SELECT_NONE {
+            NO_SLOT
+        } else {
+            return Flow::Unported;
+        };
+        set_using_dt(e, chosen != NO_SLOT);
+        ctx.pos.g.defender = chosen;
+        return start(ctx, e, fx);
+    }
     if reroll::action_of(e.p[RR], 0) != action::JUMP {
-        return Flow::Unported;
+        // (m37 r9) The re-roll asked before the Diving Tackle answer (`dtRerollAsked`): the
+        // answer makes JUMP the re-rolled action (`set_re_rolled_jump`). Any other re-roll answer
+        // while no jump re-roll is under way is refused at the decision.
+        if !(bit(e.p[ROLL], DT_ASKED_SHIFT) && status(e) == WAITING_FOR_RE_ROLL) {
+            return Flow::Unported;
+        }
+        reroll::set_action(&mut e.p[RR], 0, action::JUMP);
     }
     match a.kind {
         // A bare accept is the offered team re-roll.
         act::USE_RE_ROLL => reroll::set_source(&mut e.p[RR], 0, source::TEAM),
         act::DECLINE_RE_ROLL => reroll::set_source(&mut e.p[RR], 0, source::NONE),
-        // The player choice (Diving Tackle) is not held.
-        act::SELECT_PLAYER | act::SELECT_NONE => return Flow::Unported,
         _ => return Flow::Continue,
     }
     start(ctx, e, fx)
@@ -582,15 +819,9 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     match p.key {
         ParamKey::GotoLabelOnFailure => e.p[GOTO_ON_FAILURE] = p.v as i16,
         ParamKey::MoveStart => e.p[MOVE_START] = crate::steps::sq_word(Coord::unpack(p.v as i16)),
-        // `Some(v)`: the payload has no word for it. (m37 round 4, class a) True never comes:
-        // USING_DIVING_TACKLE is published by DivingTackle and by the Jump step itself, and both
-        // reach only the steps after the Jump of their Move sequence (the Jump was popped); the
-        // steps above a Jump (InitMoving to Tentacles) do not publish it. A debug assertion (off
-        // in the unit tests); the value is ignored.
-        ParamKey::UsingDivingTackle => {
-            #[cfg(not(test))]
-            debug_assert!(p.v == 0, "Jump: USING_DIVING_TACKLE true");
-        }
+        // `Some(v)` (m37 r9: held, [`DT_SHIFT`]). The Jump's own publication reaches it while it
+        // waits after an accepted Diving Tackle (the re-roll offer of the failed leap).
+        ParamKey::UsingDivingTackle => set_using_dt(e, p.v != 0),
         _ => {}
     }
     Recv::Pass
@@ -820,16 +1051,125 @@ mod tests {
         assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Goto(Label::STEADY_FOOTING));
     }
 
-    /// `diving_tackle_is_always_asked`: an eligible tackler next to the start is not held.
-    #[test]
-    fn diving_tackle_is_unported() {
-        let mut c = jumper(&[6], 0);
+    /// The jumper of [`jumper`] with an away Diving Tackler next to the move start (4, 5): one
+    /// tackle zone there makes the leap 4+, with Diving Tackle's +2 (Leap then -1) 5+.
+    fn tackled(dice: &'static [i32], rerolls: i8) -> Box<Ctx<Fixed>> {
+        let mut c = jumper(dice, rerolls);
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::DivingTackle);
         c.pos.players[OPP as usize] = PlayerData::new([6, 3, 3, 4, 8], skills, PropSet::EMPTY);
         c.pos.board.set_coord(OPP, Coord::new(4, 5));
         c.pos.board.set_state(OPP, PState(STANDING));
-        assert_eq!(start(&mut c, &mut entry(), &mut Box::new(Fx::new())), Flow::Unported);
+        c
+    }
+
+    /// (m37 r9) step_jump.rs `diving_tackle_is_always_asked` (1121 checkDivingTackle :639-644): a
+    /// successful leap away from an eligible tackler asks the opposing coach even when Diving
+    /// Tackle cannot trip the jumper; choosing the tackler makes him the defender, publishes
+    /// USING_DIVING_TACKLE (once, after JUMPED) and the leap stands. Choosing nobody: the leap
+    /// stands, nothing about Diving Tackle goes out.
+    #[test]
+    fn diving_tackle_is_always_asked() {
+        for chosen in [Some(OPP), None] {
+            let mut c = tackled(&[6], 0);
+            let mut e = entry();
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+            assert!(waiting_for_diving_tackle(&e) && published(&fx).is_empty());
+            let (from, to) = jump_squares(&c.pos, &e);
+            assert_eq!(eligible_jump_tacklers(&c.pos, from, to), 1 << OPP);
+            let a = match chosen {
+                Some(s) => Action::new(act::SELECT_PLAYER, s as i16, 0),
+                None => Action::new(act::SELECT_NONE, 0, 0),
+            };
+            assert_eq!(command(&mut c, &mut e, &a, &mut fx), Flow::Next);
+            assert_eq!(c.dice.main_calls(), 1);
+            assert_eq!(c.pos.g.defender, chosen.unwrap_or(NO_SLOT));
+            let mut want = vec![(ParamKey::Jumped, 1)];
+            if chosen.is_some() {
+                want.push((ParamKey::UsingDivingTackle, 1));
+            }
+            assert_eq!(published(&fx), want);
+            assert!(!c.pos.acting.flag(ap::JUMPING));
+        }
+        // A jumper who cancels the tackle of a jumping player is not asked.
+        let mut c = tackled(&[6], 0);
+        let cancel = prop::CANCELS_CAN_ATTEMPT_TO_TACKLE_JUMPING_PLAYER.0;
+        let mut props = PropSet::EMPTY;
+        props.0[(cancel >> 6) as usize] |= 1 << (cancel & 63);
+        c.pos.players[J as usize] = PlayerData::new([6, 3, 3, 4, 8], *c.pos.players[J as usize].skills(), props);
+        assert_eq!(start(&mut c, &mut entry(), &mut Box::new(Fx::new())), Flow::Next);
+    }
+
+    /// (m37 r9) step_jump.rs `diving_tackle_can_stop_a_leap`: a 4 passes the 4+ leap but not the
+    /// 5+ with Diving Tackle; with no re-roll the opposing coach is asked at once, and accepting
+    /// re-reads the same roll with the +2: the leap fails (the tackler the DropJump's).
+    #[test]
+    fn diving_tackle_can_stop_a_leap() {
+        let mut c = tackled(&[4], 0);
+        let mut e = entry();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert!(waiting_for_diving_tackle(&e));
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_PLAYER, OPP as i16, 0), &mut fx), Flow::Goto(Label::STEADY_FOOTING));
+        assert_eq!(c.dice.main_calls(), 1);
+        assert_eq!(
+            published(&fx),
+            vec![
+                (ParamKey::SteadyFootingContext, Sfc::Type(fall::drop_jump(OPP)).pack()),
+                (ParamKey::CoordinateFrom, Coord::new(5, 5).pack() as i32),
+                (ParamKey::Jumped, 1),
+                (ParamKey::UsingDivingTackle, 1),
+            ]
+        );
+        // A choice outside the wait is refused at the decision.
+        let mut c = tackled(&[], 0);
+        assert_eq!(command(&mut c, &mut entry(), &Action::new(act::SELECT_NONE, 0, 0), &mut Box::new(Fx::new())), Flow::Unported);
+    }
+
+    /// (m37 r9) util_server_re_roll.rs `re_roll_offer`: a jumper with no team re-roll and an
+    /// unused single-die skill (Halfling Luck) is offered the bb2025 "TRR" dialog with the skill
+    /// (`team_re_roll_option` true); an accept naming the skill spends it and rolls again.
+    #[test]
+    fn a_single_die_skill_raises_the_jump_re_roll_offer() {
+        let mut c = jumper(&[2, 4], 0);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Leap);
+        skills.insert(SkillId::HalflingLuck);
+        c.pos.players[J as usize].set_skills(skills);
+        let mut e = entry();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(status(&e), WAITING_FOR_RE_ROLL);
+        c.pos.g.named_re_roll = reroll::named::skill(SkillId::HalflingLuck);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(c.dice.main_calls(), 2);
+        assert!(c.pos.used[J as usize].has(SkillId::HalflingLuck) || c.pos.acting.used_skills.has(SkillId::HalflingLuck));
+    }
+
+    /// (m37 r9) 1121 checkDivingTackle :611-628: a leap Diving Tackle would trip is offered the
+    /// re-roll first (`dtRerollAsked`, `modifierChoiceOffered`). A decline judges the kept roll
+    /// again and asks the opposing coach; an accept rolls again without spending the team re-roll
+    /// (the engine uses none on this path) and asks him after a success.
+    #[test]
+    fn the_re_roll_is_offered_before_a_tripping_diving_tackle() {
+        let mut c = tackled(&[4], 1);
+        let mut e = entry();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(status(&e), WAITING_FOR_RE_ROLL);
+        assert!(bit(e.p[ROLL], DT_ASKED_SHIFT) && bit(e.p[RR], MCO_SHIFT) && !waiting_for_diving_tackle(&e));
+        let mut d = e;
+        assert_eq!(command(&mut c, &mut d, &Action::new(act::DECLINE_RE_ROLL, 0, 0), &mut fx), Flow::Continue);
+        assert!(waiting_for_diving_tackle(&d));
+        assert_eq!(c.dice.main_calls(), 1);
+        let mut c = tackled(&[4, 6], 1);
+        let mut e = entry();
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Continue);
+        assert!(waiting_for_diving_tackle(&e));
+        assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls, e.p[ROLL] & ROLL_MASK), (2, 1, 6));
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_PLAYER, OPP as i16, 0), &mut fx), Flow::Next);
     }
 
     /// `make_game_with_bounding_leaper`: the jumper with Leap and Bounding Leap, one opposing
@@ -992,11 +1332,11 @@ mod tests {
         let (from, to) = (Coord::new(5, 5), Coord::new(7, 5));
         let free = free_skills(&c.pos).unwrap();
         assert_eq!(free[0], Some(SkillId::Pogo));
-        assert_eq!(minimum_with(&c.pos, from, to, true, &free, 0), 6);
-        assert_eq!(minimum_with(&c.pos, from, to, true, &free, 1), 3);
+        assert_eq!(minimum_with(&c.pos, from, to, true, &free, 0, false), 6);
+        assert_eq!(minimum_with(&c.pos, from, to, true, &free, 1, false), 3);
         // Not optional: Pogo applies, the tail is cancelled.
-        assert_eq!(minimum_with(&c.pos, from, to, false, &free, 0), 3);
-        assert_eq!(minimum_roll(&c.pos, from, to), 3);
+        assert_eq!(minimum_with(&c.pos, from, to, false, &free, 0, false), 3);
+        assert_eq!(minimum_roll(&c.pos, from, to, false), 3);
         let mut c = pogo(&[4]);
         let mut e = entry();
         assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
@@ -1014,9 +1354,14 @@ mod tests {
         assert_eq!(give(ParamKey::GotoLabelOnFailure, Label::STEADY_FOOTING as i32), Recv::Pass);
         assert_eq!(give(ParamKey::MoveStart, Coord::new(5, 5).pack() as i32), Recv::Pass);
         assert_eq!(give(ParamKey::UsingDivingTackle, 0), Recv::Pass);
-        // (class a) True, which cannot come, is ignored.
+        // (m37 r9) `usingDivingTackle` is held.
         assert_eq!(give(ParamKey::UsingDivingTackle, 1), Recv::Pass);
-        assert_eq!(e.p[..3], [Label::STEADY_FOOTING as i16, Coord::new(5, 5).pack() + 1, 0]);
+        assert_eq!(using_dt(&e), Some(true));
+        let mut f = Entry::new(StepId::Jump);
+        set_param(&mut f, &Param { key: ParamKey::UsingDivingTackle, v: 0 });
+        assert_eq!(using_dt(&f), Some(false));
+        assert_eq!(e.p[..2], [Label::STEADY_FOOTING as i16, Coord::new(5, 5).pack() + 1]);
+        assert_eq!(e.p[ROLL] & !(3 << DT_SHIFT), 0);
         assert_eq!(set_param(&mut e, &Param { key: ParamKey::MoveStart, v: Coord::NONE.pack() as i32 }), Recv::Pass);
         assert_eq!(e.p[MOVE_START], 0);
     }

@@ -317,6 +317,13 @@ fn run_hook<D: Dice>(ctx: &mut Ctx<D>, m: Modifier, e: &mut Entry, fx: &mut Fx) 
         let min = minimum_roll(&ctx.pos, m, actor, t);
         let mut ok = reroll::skill_roll_successful(ctx.dice.d6(RollKind::Other), min);
         if !set_minimum(e, t, min) {
+            // (m37 r9, class a) Dauntless's minimum is the target's base strength less the
+            // attacker's (multiple block) strength, plus 1. bb2025 has no temporary strength
+            // modifier (its temporary stat modifiers are the prayers' MA -1 / AV +1 and Dodgy
+            // Snack's MA -1 / AV -1), so `stats[ST]` is the base strength, and the roll is
+            // required only for eff < ST < eff + 6: the minimum is 2 to 6. Foul Appearance's
+            // is 2. The two targets of one pair take the two keys.
+            debug_assert!(false, "multiple block hook: a minimum roll off 1..=7, or a third key");
             return Flow::Unported;
         }
         if !ok && blind_rage(&ctx.pos, m, actor) {
@@ -1818,6 +1825,27 @@ mod tests {
         assert_eq!(pair_extend(w, pair_of(MATE, NO_SLOT), false), None);
         assert_eq!(pair_extend(pair_of(D1, NO_SLOT), pair_of(D1, NO_SLOT), false), None);
         assert_eq!(state_param_parts(state_param(-5, 1)), (-5, 1));
+    }
+
+    /// (m37 r9) The proof of the hook's minimum being held: with no temporary strength modifier
+    /// (base strength = strength), a required Dauntless roll needs 2 to 6.
+    #[test]
+    fn a_required_dauntless_minimum_is_2_to_6() {
+        let mut c = game(&[]);
+        let actor = D1;
+        for a in 1..=8i8 {
+            for t in 1..=8i8 {
+                c.pos.players[actor as usize].stats[stat::ST] = a;
+                c.pos.players[actor as usize].base_strength = a;
+                c.pos.players[D2 as usize].stats[stat::ST] = t;
+                c.pos.players[D2 as usize].base_strength = t;
+                if requires_roll(&c.pos, Modifier::Dauntless, actor, D2) {
+                    let min = minimum_roll(&c.pos, Modifier::Dauntless, actor, D2);
+                    assert!((2..=6).contains(&min), "{a} {t} {min}");
+                }
+            }
+        }
+        assert_eq!(minimum_roll(&c.pos, Modifier::FoulAppearance, actor, D2), 2);
     }
 
     /// step_multiple_block_fork.rs `start_with_targets_pushes_sequence`,
