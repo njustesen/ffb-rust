@@ -393,18 +393,29 @@ apply path except the shared player-table store below, whose content is fixed pe
 an immutable table in the process-wide store, `&'static TableX`; everything else is plain data).
 Each thread keeps its own `Fx`, `LegalBuf` and `Scratch`. The store
 (`ffb_fast_start::game_start::keep_table`, a `Mutex<HashMap<content hash, tables>>`) is reached
-when a game starts and when a pre-game change remakes the table (a prayer's skill, a hire, a
-rookie: `players::set_remake`); a raise, a zap and (m37 r18 step 4) a grant are the position's
-own and reach it never. A kept table holds, made once with it, every variant form its game can
-reach (`players::Variants`: a tracked holder's grant, and for a team with a granter each
-player's and frog's Wisdom grants; none in a game with neither). The store is behind its
-mutex, keeps one table per content and never frees one, so two threads that make the same
-table get the same reference and a game's hash does not depend on which thread made it. Two
-threads may start and step two games at once; one game must not be stepped from two threads at
-once (`apply` takes `&mut self`). Unit test: `ffb-fast-start`
-`game_start::tests::two_threads_step_two_games_at_once_as_each_alone` (two drafted matchups,
-1,500 legal-list decisions each, the same hash sequence on two threads as alone; a game moved to
-another thread keeps its hash).
+when a game starts and when a pre-game change remakes the table (a hire, a rookie:
+`players::set_remake`); a raise, a zap, (m37 r18 step 4) a grant and (step 5) a prayer's
+enhancement or Intensive Training's skill are the position's own and never remake it. A kept
+table holds, made once with it, every variant form its game can reach (`players::Variants`: a
+tracked holder's grant, and for a team with a granter each player's and frog's Wisdom grants;
+none in a game with neither). (Step 5) A player's temporaries (the prayers' enhancements and
+the trained skill, `players::temp` codes) are appended in the pre-game to the table's form
+store (`ffb_fast_start::game_start::append_forms`, `players::set_append`, a
+`Mutex<HashMap<table, store>>`): his form, his frog's and his grants' with them, each key
+(base form, grant code, temporaries) once per table. The store only grows; a full block is
+copied into a new one and the old one is left as it is, so a position made before an append
+reads its forms for ever, and the read path takes no lock (`legal`, `apply` past the pre-game
+and a copy never reach the store). The state hash and the codec read a slot's key, never the
+place of an appended form. The store is behind its mutex, keeps one table per content and
+never frees one, so two threads that make the same table get the same reference and a game's
+hash does not depend on which thread made it. Two threads may start and step two games at
+once; one game must not be stepped from two threads at once (`apply` takes `&mut self`). Unit
+tests: `ffb-fast-start` `game_start::tests::two_threads_step_two_games_at_once_as_each_alone`
+(two drafted matchups, 1,500 legal-list decisions each, the same hash sequence on two threads
+as alone; a game moved to another thread keeps its hash) and
+`two_threads_pray_on_one_table_as_one` (two threads give 22 players the same temporaries in
+opposite orders with appends of their own between: the same players and the same hash; a copy
+made before the appends reads what it read).
 
 **The waits wider than their dialog, in detail** (12-26, round n1):
 
@@ -707,9 +718,11 @@ the centre line) when the away team kicks (`steps/kickoff.rs`). Per kind
   or by a copy. (Step 3b) The one path that takes form bytes from outside, the codec's
   `position_of_bytes` (crate-private, the differential cache), reads them through
   `Players::set_state`: a form out of range, a frog form the table does not hold, a zap
-  entry's slot or form out of range, a raise cell past the candidates, (step 4) or a grant out
-  of range or one the table holds no variant for returns an error, never a wild read
-  (`codec::tests::bad_bytes_are_errors`).
+  entry's slot or form out of range, a raise cell past the candidates, (step 4) a grant out
+  of range or one the table holds no variant for, (step 5) or temporaries on an empty slot or
+  a code `temp::apply` refuses returns an error, never a wild read
+  (`codec::tests::bad_bytes_are_errors`). (Step 5) The bytes hold each slot's base form and
+  temporaries, not the place of his form: the forms are found or appended again on reading.
 - To resume, use the seed and the actions: `start_game(home, away, BASELINE_OPTIONS, seed)`,
   then replay. The replay is exact, dice order included. `apply_seeded(a, s)` / `apply_code(c,
   buf, s)` reset the dice to `SeededDice::new(s)` before each apply (`game.rs`), so keep each

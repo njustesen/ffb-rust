@@ -496,13 +496,15 @@ fn players(h: &mut H, pos: &Position) {
     // (m37 r18 step 3b) The form per slot and the zap entries (`Players::canon`, never an
     // address): one word while every slot reads his own player and no entry is held. (Step 4)
     // A form with a grant is a variant form: the grants are in the first word, the forms tell
-    // the rest.
+    // the rest. (Step 5) Each slot's key (`Players::key`: base form, grant code, temporaries),
+    // never the index of a form the pre-game appended (its place depends on the order other
+    // games appended in).
     let (_, form, zq, zf) = p.canon();
     if *form == crate::players::IDENT && zq[0] == crate::board::NO_SLOT {
         h.w(0xF0_F0);
     } else {
-        for c in form.chunks_exact(4) {
-            h.w(c[0] as u64 | (c[1] as u64) << 16 | (c[2] as u64) << 32 | (c[3] as u64) << 48);
+        for s in (0..crate::board::SLOTS).step_by(2) {
+            h.w(p.key(s) as u64 | (p.key(s + 1) as u64) << 32);
         }
         h.w(u64::from_le_bytes(*zq));
         h.w(u64::from_le_bytes(*zf));

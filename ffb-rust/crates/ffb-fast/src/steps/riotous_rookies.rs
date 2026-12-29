@@ -46,7 +46,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
         }
     }
     let mut pos = ctx.pos;
-    let mut table = pos.players.to_table();
+    // (m37 r18 step 5) The players without their temporaries (the prayers ran before): the
+    // position's, carried to the remade table (`Players::remade_plain`).
+    let mut table = pos.players.root_table();
     let mut raise = *pos.players.raise();
     // Rookies beyond the slots show only after the dice: they are put back then.
     let mut saved = ctx.dice.snapshot();

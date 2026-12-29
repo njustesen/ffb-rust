@@ -564,6 +564,10 @@ pub(crate) fn position_bytes(p: &Position) -> Vec<u8> {
             None => o.extend_from_slice(&[ffb_fast::board::NO_SLOT, 0]),
         }
     }
+    // (Step 5) The temporaries per slot (`Players::temps`, little-endian): their forms follow.
+    for t in p.players.temps_all() {
+        o.extend_from_slice(&t.to_le_bytes());
+    }
     o
 }
 
@@ -600,9 +604,13 @@ pub(crate) fn position_of_bytes(b: &[u8], rank: &[u8; SLOTS], table: &'static Ta
     let zf = i.take::<{ ffb_fast::players::ZAP_HELD }>()?;
     let grant = grant_of_bytes(i.take::<2>()?)?;
     let wisdom = grant_of_bytes(i.take::<2>()?)?;
+    let mut temps = [0u16; SLOTS];
+    for t in temps.iter_mut() {
+        *t = u16::from_le_bytes(i.take::<2>()?);
+    }
     i.end()?;
-    if !p.players.set_state(cell, &form, &zq, &zf, grant, wisdom) {
-        return Err("the players' forms, zap entries or grants out of range".into());
+    if !p.players.set_state(cell, &form, &temps, &zq, &zf, grant, wisdom) {
+        return Err("the players' forms, temporaries, zap entries or grants out of range".into());
     }
     Ok(p)
 }
@@ -869,7 +877,7 @@ mod tests {
         assert!(positions.len() > 1000, "{}", positions.len());
         let len = position_bytes(&positions[0].0).len();
         let mut r = Lcg(42);
-        let (mut granted, mut zapped) = (0usize, 0usize);
+        let (mut granted, mut zapped, mut tempered) = (0usize, 0usize, 0usize);
         for (k, (p, map)) in positions.iter().enumerate() {
             let rank = map.id_rank();
             let table = leak(*p.players.base_table(), *p.players.raise());
@@ -1048,7 +1056,8 @@ mod tests {
                 raise.hires.categories_slots[s] = r.next() as u16;
                 raise.hires.kind_slots[s] = r.byte();
                 raise.hires.name_slots[s] = r.next() as u32;
-                raise.temps[s] = r.next() as u16;
+                // (step 5) Half the slots without: the position's temporaries go there.
+                raise.temps[s] = if s % 2 == 0 { 0 } else { r.next() as u16 };
                 raise.jump[s] = r.byte() & 0x3f;
             }
             let table = leak(t, raise);
@@ -1056,11 +1065,18 @@ mod tests {
             // (m37 r18 step 4) Random grants (each made where the table holds its variant) and
             // (step 3b) random zaps: the forms, entries and grants are the position's bytes.
             let mut moves = 0;
+            ffb_fast::players::set_append(ffb_fast_start::game_start::append_forms);
             for _ in 0..r.below(ffb_fast::players::ZAP_HELD as u64 + 4) {
                 let s = r.below(SLOTS as u64) as Slot;
-                moves += match r.below(4) {
+                moves += match r.below(5) {
                     0 => q.players.grant_tracked(s) as usize,
                     1 => q.players.grant_wisdom(s, r.below(4) as usize) as usize,
+                    // (step 5) A prayer's temporaries on him (his forms appended).
+                    2 => {
+                        let ok = q.players.add_temp(s, 1 << r.below(6));
+                        tempered += ok as usize;
+                        ok as usize
+                    }
                     _ => q.players.zap(s) as usize,
                 };
             }
@@ -1071,13 +1087,17 @@ mod tests {
             let back = position_of_bytes(&b, &rank, table).unwrap();
             assert_same(&q, &back, map);
             assert_eq!((back.players.grant(), back.players.wisdom()), (q.players.grant(), q.players.wisdom()));
-            assert_eq!(back.players.canon(), q.players.canon());
+            // (step 5) The keys, not the forms' places: the store may hand the forms out in
+            // another order when other positions appended first.
+            assert!((0..SLOTS).all(|s| back.players.key(s) == q.players.key(s)));
+            assert_eq!(back.players.temps_all(), q.players.temps_all());
             assert_eq!(position_bytes(&back), b);
             let tb = table_bytes(&q.players);
             assert_eq!(table_of_bytes(&tb).unwrap(), (t, table.raise));
         }
-        println!("CODEC random positions with a grant {granted}, with a move {zapped}");
+        println!("CODEC random positions with a grant {granted}, with a move {zapped}, temporaries added {tempered}");
         assert!(granted > 0);
+        assert!(tempered > 0);
         println!("CODEC positions={} bytes per position={len}", positions.len());
     }
 
@@ -1113,15 +1133,20 @@ mod tests {
         // entry's slot or form out of range and a raise cell past the candidates are errors,
         // never a wild read.
         let zh = ffb_fast::players::ZAP_HELD;
-        let at = b.len() - (2 + SLOTS + 2 * zh + 4);
+        let tl = 2 * SLOTS;
+        let at = b.len() - (2 + SLOTS + 2 * zh + 4 + tl);
         let bad = |i: usize, v: u8| {
             let mut x = b.clone();
             x[i] = v;
             position_of_bytes(&x, &rank, &ffb_fast::players::BLANK).is_err()
         };
+        // (step 5) Temporaries on an empty slot, a code `temp::apply` refuses.
+        let tp = b.len() - tl;
+        assert!(bad(tp + 2 * 3, 1));
+        assert!(bad(tp + 2 * 3 + 1, 0xFF));
         // (step 4) The grant list: a slot out of range, a free entry with a skill, a grant the
         // table holds no variant for.
-        let g = b.len() - 4;
+        let g = b.len() - 4 - tl;
         assert!(bad(g, SLOTS as u8));
         assert!(bad(g + 1, 1));
         assert!(bad(g + 2, 3));
