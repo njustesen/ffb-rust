@@ -23,18 +23,18 @@ end and hold it to the same verdict.
 
 ## Totals
 
-748 sites; 96 class-c sites asserted at entry.
+749 sites; 96 class-c sites asserted at entry.
 
 | phase | a | b | c | d | unclassified | total |
 |---|---|---|---|---|---|---|
 | post-die | 321 | 0 | 89 | 8 | 0 | 418 |
-| decision | 78 | 1 | 7 | 240 | 0 | 326 |
+| decision | 79 | 1 | 7 | 240 | 0 | 327 |
 | other | 4 | 0 | 0 | 0 | 0 | 4 |
-| all | 403 | 1 | 96 | 248 | 0 | 748 |
+| all | 404 | 1 | 96 | 248 | 0 | 749 |
 
 | kind | count |
 |---|---|
-| flow | 643 |
+| flow | 644 |
 | recv | 88 |
 | err | 17 |
 
@@ -44,7 +44,7 @@ goes when the helper's own sites go; `own`: the step's own condition):
 | phase | own | helper |
 |---|---|---|
 | post-die | 270 | 148 |
-| decision | 283 | 43 |
+| decision | 284 | 43 |
 | other | 3 | 1 |
 
 ## Blocking post-die sites
@@ -340,9 +340,9 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/pushback.rs | 16 | 2 | 0 | 18 | 5 | 13 | 0 | 11 | 0 | 1 | 6 | 0 |
 | src/steps/catch_scatter_throw_in.rs | 16 | 1 | 0 | 17 | 8 | 9 | 0 | 8 | 0 | 3 | 6 | 0 |
 | src/steps/jump.rs | 17 | 0 | 0 | 17 | 11 | 6 | 0 | 10 | 0 | 1 | 6 | 0 |
+| src/steps/move_dodge.rs | 14 | 0 | 0 | 14 | 5 | 9 | 0 | 8 | 0 | 0 | 6 | 0 |
 | src/steps/special_effect.rs | 12 | 2 | 0 | 14 | 14 | 0 | 0 | 11 | 0 | 3 | 0 | 0 |
 | src/steps/handle_drop_player_context.rs | 12 | 1 | 0 | 13 | 9 | 4 | 0 | 9 | 0 | 0 | 4 | 0 |
-| src/steps/move_dodge.rs | 13 | 0 | 0 | 13 | 5 | 8 | 0 | 7 | 0 | 0 | 6 | 0 |
 | src/steps/end_game.rs | 11 | 1 | 0 | 12 | 11 | 1 | 0 | 2 | 0 | 9 | 1 | 0 |
 | src/steps/init_moving.rs | 11 | 1 | 0 | 12 | 2 | 10 | 0 | 6 | 0 | 0 | 6 | 0 |
 | src/steps/punt_steps.rs | 8 | 3 | 0 | 11 | 9 | 2 | 0 | 8 | 0 | 0 | 3 | 0 |
@@ -460,11 +460,11 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | a | `update_move_squares` never errs (moves.rs: nothing is unported) | 8 |
 | a | a buffer or capacity of the fast state (`is_err` of a capped store) | 2 |
 | c | other edition / not bb2025 / never fielded (said so at the site) | 0 |
-| d | command refused at the decision | 171 |
+| d | command refused at the decision | 170 |
 | b | a rule of the engine not ported (said so at the site) | 0 |
 | b | a skill's rule not ported (the skill or property the condition names) | 0 |
 | b | a re-roll offer or choice the fast core does not decide (`reroll.rs` `Offer::Unknown` / `Choice::Unknown`) | 0 |
-| (any) | by hand (`docs/fast/tools/unported_classes.tsv`) | 267 |
+| (any) | by hand (`docs/fast/tools/unported_classes.tsv`) | 269 |
 | unclassified | (none matched) | 0 |
 
 ## Sites
@@ -912,19 +912,20 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/mod.rs | set_param | 1107 | recv | post-die | own | a | `step if crate::consumers::opaque_receiver(step) => Recv::Unknown,` | a parameter delivered to an unported kind: the machine halts before such a kind runs, and no ported kind pushes one (UNPORTED_SITES "Step kinds") |
 | src/steps/move_.rs | start | 87 | flow | post-die | own | a | `if several { return Flow::Unported;` | m37 r5, debug assert: two skills with CAN_MAKE_AN_EXTRA_GFI_ONCE on one player (Burst of Speed's editions only, never both on a player; as only_skill_with) |
 | src/steps/move_ball_and_chain.rs | set_param | 141 | recv | post-die | own | a | `ParamKey::BallAndChainRrSetting if p.v != NONE as i32 => { debug_assert!(false, "MoveBallAndChain: a re-roll setting other than none"); return Recv::Unknown;` |  |
-| src/steps/move_dodge.rs | start | 266 | flow | post-die | own | a | `if slot == NO_SLOT { return Flow::Unported;` | DODGING is set only for an acting player (init_moving) |
-| src/steps/move_dodge.rs | start | 271 | flow | post-die | own | a | `if reroll::action_of(e.p[RE_ROLL_USED], RR_SHIFT) != action::NONE { return Flow::Unported;` | a step that waits for its offer is answered by command, never started again |
-| src/steps/move_dodge.rs | command | 297 | flow | decision | own | a | `if slot == NO_SLOT \|\| !ctx.pos.acting.flag(ap::DODGING) { return Flow::Unported;` |  |
-| src/steps/move_dodge.rs | command | 306 | flow | decision | own | d | `if e.p[ROLL] & (ARM_BAR_CHOICE \| ARM_BAR_MASK) != 0 { return Flow::Unported;` |  |
-| src/steps/move_dodge.rs | command | 310 | flow | decision | own | d | `if !(0..=crate::board::SLOTS as i16).contains(&named) { return Flow::Unported;` |  |
-| src/steps/move_dodge.rs | command | 319 | flow | decision | own | d | `if !(offered \|\| plain) \|\| e.p[ROLL] & (ARM_BAR_CHOICE \| ARM_BAR_MASK) != 0 { return Flow::Unported;` |  |
-| src/steps/move_dodge.rs | command | 324 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
-| src/steps/move_dodge.rs | command | 353 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
-| src/steps/move_dodge.rs | command | 362 | flow | decision | own | d | `let flow = re_roll_answer(ctx, e, fx, offered, decided, use_src, use_src); return if flow == Flow::Continue { Flow::Unported } else { flow };` |  |
-| src/steps/move_dodge.rs | re_roll_answer | 379 | flow | decision | helper | a | `None => return Flow::Unported,` | m37 r16: no refusal of its own: it hands on reroll::use_source's None, classified at its sites in reroll.rs |
-| src/steps/move_dodge.rs | dodge | 522 | flow | post-die | own | a | `if re_roll_possible && reroll::choice(pos, action::DODGE, canceled) == Choice::Unknown { #[cfg(not(test))] debug_assert!(false, "MoveDodge: a dodger off the playing team"); return Flow::Unported;` | m37 r6, debug assert (not in unit tests: the fast path's random positions make one): reroll::choice is Unknown only for an acting player off the playing team, which play never makes |
-| src/steps/move_dodge.rs | dodge | 550 | flow | post-die | helper | a | `None => { debug_assert!(false, "stalling_roll_at_end_of_turn undecided"); return Flow::Unported;` | m37 r7, debug assert: stalling_roll_at_end_of_turn is total (its only refusal is a Squig Rage carrier, refused at entry; the kick-off return branch of is_considered_stalling needs a KickoffReturn turn and the helper answers false outside a regular turn) |
-| src/steps/move_dodge.rs | dodge | 560 | flow | post-die | own | a | `Choice::Unknown => { #[cfg(not(test))] debug_assert!(false, "MoveDodge: a dodger off the playing team"); return Flow::Unported;` | m37 r6, debug assert (not in unit tests: the fast path's random positions make one): reroll::choice is Unknown only for an acting player off the playing team, which play never makes |
+| src/steps/move_dodge.rs | start | 293 | flow | post-die | own | a | `if slot == NO_SLOT { return Flow::Unported;` | DODGING is set only for an acting player (init_moving) |
+| src/steps/move_dodge.rs | start | 298 | flow | post-die | own | a | `if reroll::action_of(e.p[RE_ROLL_USED], RR_SHIFT) != action::NONE { return Flow::Unported;` | a step that waits for its offer is answered by command, never started again |
+| src/steps/move_dodge.rs | command | 324 | flow | decision | own | a | `if slot == NO_SLOT \|\| !ctx.pos.acting.flag(ap::DODGING) { return Flow::Unported;` |  |
+| src/steps/move_dodge.rs | command | 333 | flow | decision | own | d | `if e.p[ROLL] & (ARM_BAR_CHOICE \| ARM_BAR_MASK) != 0 { return Flow::Unported;` |  |
+| src/steps/move_dodge.rs | command | 337 | flow | decision | own | d | `if !(0..=crate::board::SLOTS as i16).contains(&named) { return Flow::Unported;` |  |
+| src/steps/move_dodge.rs | command | 346 | flow | decision | own | d | `if !(offered \|\| plain) \|\| e.p[ROLL] & (ARM_BAR_CHOICE \| ARM_BAR_MASK) != 0 { return Flow::Unported;` |  |
+| src/steps/move_dodge.rs | command | 351 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
+| src/steps/move_dodge.rs | command | 380 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
+| src/steps/move_dodge.rs | command | 395 | flow | decision | own | d | `if modifier_option_possible(&ctx.pos) { return Flow::Unported;` | m37 bias self-play (dwarf v human seed 970370): a re-roll accept naming a source the payload does not hold (Break Tackle), refused before any die when a modifier skill could make the step wait again |
+| src/steps/move_dodge.rs | command | 402 | flow | decision | own | a | `if flow == Flow::Continue { debug_assert!(false, "MoveDodge: an unrecorded source waits again with no modifier skill"); return Flow::Unported;` | m37 bias self-play, debug assert: the wait needs the modifier choice, whose skills modifier_option_possible found unused before the re-roll (was a d row that a post-die wait reached: 1 of 3,000 biased self-play games) |
+| src/steps/move_dodge.rs | re_roll_answer | 421 | flow | decision | helper | a | `None => return Flow::Unported,` | m37 r16: no refusal of its own: it hands on reroll::use_source's None, classified at its sites in reroll.rs |
+| src/steps/move_dodge.rs | dodge | 564 | flow | post-die | own | a | `if re_roll_possible && reroll::choice(pos, action::DODGE, canceled) == Choice::Unknown { #[cfg(not(test))] debug_assert!(false, "MoveDodge: a dodger off the playing team"); return Flow::Unported;` | m37 r6, debug assert (not in unit tests: the fast path's random positions make one): reroll::choice is Unknown only for an acting player off the playing team, which play never makes |
+| src/steps/move_dodge.rs | dodge | 592 | flow | post-die | helper | a | `None => { debug_assert!(false, "stalling_roll_at_end_of_turn undecided"); return Flow::Unported;` | m37 r7, debug assert: stalling_roll_at_end_of_turn is total (its only refusal is a Squig Rage carrier, refused at entry; the kick-off return branch of is_considered_stalling needs a KickoffReturn turn and the helper answers false outside a regular turn) |
+| src/steps/move_dodge.rs | dodge | 602 | flow | post-die | own | a | `Choice::Unknown => { #[cfg(not(test))] debug_assert!(false, "MoveDodge: a dodger off the playing team"); return Flow::Unported;` | m37 r6, debug assert (not in unit tests: the fast path's random positions make one): reroll::choice is Unknown only for an acting player off the playing team, which play never makes |
 | src/steps/multi_block.rs | run_hook | 301 | flow | post-die | helper | a | `None => { debug_assert!(false, "multiple block hook: a third or repeated target"); return Flow::Unported;` |  |
 | src/steps/multi_block.rs | run_hook | 327 | flow | post-die | own | a | `if !set_minimum(e, t, min) { debug_assert!(false, "multiple block hook: a minimum roll off 1..=7, or a third key"); return Flow::Unported;` |  |
 | src/steps/multi_block.rs | run_hook | 347 | flow | post-die | helper | a | `None => { debug_assert!(false, "multiple block hook: re-roll targets already held at the first run"); return Flow::Unported;` |  |
