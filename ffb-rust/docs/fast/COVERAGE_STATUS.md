@@ -6,6 +6,73 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-29 After m37: four biased self-play stops, and a new certification job
+
+Lane T found these by playing fast self-play with `FFB_COVERAGE_BIAS=1`. Lane S reproduced all
+four on `D:/ffb_fast/m37.exe` and on the round-22 build, so the certified m37 has them.
+
+| seed | matchup | stop | last action |
+|---|---|---|---|
+| 970370 | dwarf v human | unported MoveDodge | USE_RE_ROLL naming Break Tackle |
+| 970522 | dwarf v human | overflow ApplyKickoffResult | kick-off |
+| 971471 | orc v skaven | overflow ApplyKickoffResult | kick-off |
+| 971503 | orc v skaven | overflow ApplyKickoffResult | kick-off |
+
+- **The overflows** are a legal-list policy limit, not a buffer and not an engine bug.
+  - `legal()` refused to list more than 1,024 Charge or Solid Defence player sets.
+  - A Charge whose kicking team has all eleven players free has 2^11 = 2,048 sets. The server
+    takes any of them (the d3+3 limit is only the client's).
+  - The code list holds `CAP` = 16,384 codes, so it was never full. No Scratch or trial stack is
+    involved.
+  - Fix (`legal.rs`): every set is listed. The most a list can hold is 2,048 sets for a Charge,
+    or 2 × 1,486 for a Solid Defence in its own turn mode, and both fit.
+  - Test: `a_charge_of_eleven_free_players_lists_every_set` (StepApplyKickoffResult.java
+    `handleCommand`), which checks the list against the oracle.
+- **The MoveDodge stop**: `move_dodge.rs` `command`, the branch for a source name the payload
+  does not hold. Its table row was class d (refused at the decision), and that was wrong.
+  - The accept names Break Tackle (`SKILL|29`), and `recorded_source` has no value for it.
+  - The re-roll itself works (the Deathroller has the skill). The re-rolled die then fails, and
+    Break Tackle's modifier choice brings the dialog again.
+  - Only at that second wait, after a die, was the answer unported. The early stop had accepted
+    the code at its first die, so the list offered it.
+  - Fix: when a modifier skill could make the step wait again (an unused Break Tackle, or an
+    unused skill that ignores the dodge modifiers), such an answer is refused before any die.
+    It is now a true class d.
+  - The old branch is class a, with a debug assertion. The site table now has 749 sites,
+    0 blocking.
+  - Test: `a_re_roll_named_by_a_modifier_skill_is_refused_before_the_die`
+    (StepMoveDodge.java `handleCommand`).
+- **Why certification did not see them:**
+  - The `--diff` sets follow the existing engine's agent. Neither engine's agent names a skill
+    that is not a re-roll source, so the post-die unported never came up.
+  - The oracle tries each code with the same early stop, so it agreed with the list.
+  - The overflows did happen in the sets, but they were not counted. `legal.txt` has
+    `unsupported` and `overflow` columns, `cert_table.py` does not print them, and the oracle
+    checks only listed decisions.
+  - m37 certified sets, overflowed ApplyKickoffResult decisions: forced2 10, star 7, bias 7,
+    full 19, inducement 33, options 3, options2 8.
+  - The m37 fast self-play runs used no bias.
+- **Still not listed** (seen in the same columns; known limits, not in self-play without cash):
+  - BuyInducements is unsupported (purchases; self-play buys nothing).
+  - Mvp overflows with rosters bought past 16 players: forced2 120, inducement 100,
+    options2 40.
+  - ApplyKickoffResult is unsupported for a set without a code: forced2 14, inducement 11.
+
+**New certification job, the biased fast self-play.** The 3,000 games of
+`docs/fast/matchups/m37s_bias_selfplay.txt` (= lane T's `m37t_store_a`). Required: 0 stops on
+the release build and on the debug build.
+
+```
+FFB_COVERAGE_BIAS=1 <exe> --selfplay --threads 4 --matchups docs/fast/matchups/m37s_bias_selfplay.txt --out <dir>
+FFB_COVERAGE_BIAS=1 <debug exe> --selfplay --threads 4 --reps 0 --matchups docs/fast/matchups/m37s_bias_selfplay.txt --out <dir>
+```
+
+Results on the fixed build (`m37s_b2.exe` / `m37s_b2_debug.exe`): release 3,000 over, debug
+3,000 over, 0 stops, 678,645 decisions, no assertion.
+
+Also from now on, a certified set reports its `unsupported` and `overflow` decisions beside
+the oracle count.
+
 ## 12-29 m37 certified
 
 Both halves are green on source `886f5ca35`. The report for sign-off is

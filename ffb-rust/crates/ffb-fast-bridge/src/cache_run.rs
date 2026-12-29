@@ -674,9 +674,26 @@ impl Cache {
 mod tests {
     use super::*;
 
+    /// (m37 r22) The engine's variables every key reads, set under `jobs::TEAMS` to the values
+    /// the other tests set for good (`start_run` and the self-play runs: `FFB_TEAMS_DIR`, and
+    /// `FFB_STARS_DIR` for a star job), once, before a test reads a key. A test that set one of
+    /// them between two key reads of a cache_run test made the reads differ when the tests ran
+    /// together (`a_cache_only_run_knows_the_key_with_the_stars_directory_the_other_way`, once
+    /// in a full debug run). Each test calls it first.
+    fn pin_env() {
+        let _lock = crate::jobs::TEAMS.lock().unwrap_or_else(|e| e.into_inner());
+        if std::env::var_os("FFB_TEAMS_DIR").is_none() {
+            std::env::set_var("FFB_TEAMS_DIR", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/teams"));
+        }
+        if std::env::var_os("FFB_STARS_DIR").is_none() {
+            std::env::set_var("FFB_STARS_DIR", crate::jobs::root().join("data/star_players"));
+        }
+    }
+
     /// A recording's place names the key, the game and the agent (with its scale).
     #[test]
     fn a_recording_lies_under_its_key_and_game() {
+        pin_env();
         let cache = Cache::new("D:/x", false);
         let p = cache.path(12, "orc", "human", AgentKind::Heuristic { temp_scale: 1.0 });
         assert_eq!(p, PathBuf::from(format!("D:/x/{}/orc-human/heuristic3f800000-12.rec", &cache.key[..16])));
@@ -692,7 +709,11 @@ mod tests {
     /// uses it only for a game no star can reach; recording runs know none.
     #[test]
     fn a_cache_only_run_knows_the_key_with_the_stars_directory_the_other_way() {
-        assert_eq!(crate::cache::cache_key_with(None), cache_key());
+        pin_env();
+        {
+            let _lock = crate::jobs::TEAMS.lock().unwrap_or_else(|e| e.into_inner());
+            assert_eq!(crate::cache::cache_key_with(None), cache_key());
+        }
         let only = Cache::new("D:/x", true);
         let other = only.star_dir_key.clone().expect("a --cache-only run has the other key");
         assert_ne!(other, only.key);
@@ -709,6 +730,7 @@ mod tests {
     /// a directory or options lies apart and names its spec.
     #[test]
     fn a_plain_job_keeps_its_recording_and_a_spec_job_lies_apart() {
+        pin_env();
         let cache = Cache::new("D:/x", false);
         let agent = AgentKind::Random;
         let plain = GameSpec::plain("orc", "human");
@@ -728,10 +750,11 @@ mod tests {
     /// A miss is recorded, then answered; `only` fails a game without a recording.
     #[test]
     fn a_miss_records_and_a_hit_replays() {
-        // In the target directory, beside the test binary; `FFB_TEAMS_DIR` fixed first
-        // (`test_dir`), or a test that sets it between the recording and the read makes the
-        // read a miss.
-        let dir = test_dir("miss");
+        pin_env();
+        // In the target directory, beside the test binary.
+        let exe = std::env::current_exe().unwrap();
+        let dir = exe.parent().unwrap().join(format!("cache-test-{}", unique()));
+        let _ = std::fs::remove_dir_all(&dir);
         let agent = AgentKind::Random;
         let only = Cache::new(&dir, true);
         let (mut l0, mut s0) = (Ledger::default(), CacheStats::default());
@@ -783,6 +806,7 @@ mod tests {
     /// ledger as live, the new conversion kept, and the next run a plain hit.
     #[test]
     fn a_recording_of_another_conversion_is_converted_again() {
+        pin_env();
         let dir = test_dir("conv");
         let cache = Cache::new(&dir, false);
         let spec = GameSpec::plain("skaven", "dwarf");
@@ -820,6 +844,7 @@ mod tests {
     /// ledger game that records or converts again.
     #[test]
     fn a_ledger_game_from_a_recording_counts_as_the_live_one() {
+        pin_env();
         let dir = test_dir("ledger");
         let cache = Cache::new(&dir, false);
         for (seed, home, away, agent) in
@@ -847,6 +872,7 @@ mod tests {
     /// side was changed where the replay cannot see it (an interval's step count) is a mismatch.
     #[test]
     fn confirm_finds_a_recording_that_is_not_the_engine() {
+        pin_env();
         let dir = test_dir("confirm");
         let mut cache = Cache::new(&dir, false);
         let spec = GameSpec::plain("lineman", "lineman");

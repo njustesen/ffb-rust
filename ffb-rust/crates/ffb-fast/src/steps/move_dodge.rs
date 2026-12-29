@@ -256,6 +256,33 @@ fn has_modifier_option(pos: &Position, base: i32, roll: i32) -> bool {
     false
 }
 
+/// Whether [`has_modifier_option`] can hold for some die and base: the acting player has an
+/// unused Break Tackle, or the property to ignore the dodge modifiers with an unused skill that
+/// has it. Read before a re-roll: the skills it reads are the ones a later die would test.
+fn modifier_option_possible(pos: &Position) -> bool {
+    let slot = pos.acting.slot;
+    if slot == NO_SLOT {
+        return false;
+    }
+    let p = &pos.players[slot as usize];
+    let unused = |s: SkillId| p.has_skill(s) && !pos.used[slot as usize].has(s) && !pos.acting.used_skills.has(s);
+    if unused(SkillId::BreakTackle) {
+        return true;
+    }
+    if !p.has_prop(prop::CAN_CHOOSE_TO_IGNORE_DODGE_MODIFIER_AFTER_ROLL) {
+        return false;
+    }
+    let mut i = 0;
+    while i < SkillId::COUNT {
+        let s = SkillId::ALL[i];
+        i += 1;
+        if unused(s) && crate::props::skill_props(s).has(prop::CAN_CHOOSE_TO_IGNORE_DODGE_MODIFIER_AFTER_ROLL) {
+            return true;
+        }
+    }
+    false
+}
+
 /// `start` / `execute_step_1121`.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if !ctx.pos.acting.flag(ap::DODGING) {
@@ -356,10 +383,25 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         src = match recorded_source(ctx.pos.g.named_re_roll, use_src) {
             Some(s) => s,
             None => {
-                // A name the payload does not hold (Pro alone, the mascot, a composition): the
-                // step records it only if it waits again, and then the answer is unported.
+                // A name the payload does not hold (the mascot with a team part, a skill that is no
+                // re-roll source such as Break Tackle): the step records it only if it waits
+                // again, and then the answer is unported. (m37 bias self-play, dwarf v human
+                // seed 970370) It waits again only for the modifier choice of the re-rolled die
+                // (`has_modifier_option`: an unused Break Tackle, or an unused skill that may
+                // ignore the dodge modifiers): when the dodger holds one, the answer is refused
+                // here, before any die, so that it is refused at the decision (class d) and not
+                // after the re-roll's die.
+                if modifier_option_possible(&ctx.pos) {
+                    return Flow::Unported;
+                }
                 let flow = re_roll_answer(ctx, e, fx, offered, decided, use_src, use_src);
-                return if flow == Flow::Continue { Flow::Unported } else { flow };
+                if flow == Flow::Continue {
+                    // (class a) The step waits again only for the modifier choice, which needs
+                    // a skill `modifier_option_possible` found unused before the re-roll.
+                    debug_assert!(false, "MoveDodge: an unrecorded source waits again with no modifier skill");
+                    return Flow::Unported;
+                }
+                return flow;
             }
         };
     }
@@ -1298,6 +1340,47 @@ mod tests {
             assert!(flow != Flow::Unported && flow != Flow::Continue, "{n:#x} {flow:?}");
             assert_eq!((c.dice.main_calls(), c.pos.turn[0].rerolls), (1, 1));
         }
+    }
+
+    /// step_move_dodge.rs `handle_command_1121` (StepMoveDodge.java `handleCommand`): the re-roll
+    /// accept names Break Tackle, a skill that is not a re-roll source, so the step keeps that
+    /// name as its source. Then the re-rolled die fails and Break Tackle's modifier choice brings
+    /// the dialog again. The payload does not hold the name, so the answer is unported, and
+    /// (m37 bias self-play, dwarf v human seed 970370) it is refused before any die whenever
+    /// such a wait can come: the legal lists' trials refuse it at the decision. A dodger without
+    /// a modifier skill takes the same answer natively.
+    #[test]
+    fn a_re_roll_named_by_a_modifier_skill_is_refused_before_the_die() {
+        use reroll::named;
+        let n = named::skill(SkillId::BreakTackle);
+        assert_eq!(recorded_source(n, source::TEAM), None);
+        // AG 3 into two tackle zones needs 5+: the 2 fails with no option (Break Tackle at ST 3
+        // makes it 4+), and the team re-roll is offered.
+        let mut c = break_tackler(&[2, 4], 3, 1);
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert_eq!(state(&e), (0, action::DODGE, source::NONE));
+        assert!(modifier_option_possible(&c.pos));
+        let mut fx = Box::new(Fx::new());
+        let flow = crate::steps::command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, n as i16, 0), &mut fx);
+        assert_eq!((flow, c.dice.main_calls(), c.pos.turn[0].rerolls), (Flow::Unported, 1, 1));
+        // Break Tackle used this activation: no wait can come, and the answer is played.
+        let mut c = break_tackler(&[2, 4], 3, 1);
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        c.pos.acting.used_skills.insert(SkillId::BreakTackle);
+        assert!(!modifier_option_possible(&c.pos));
+        let mut fx = Box::new(Fx::new());
+        let flow = crate::steps::command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, n as i16, 0), &mut fx);
+        assert!(flow != Flow::Unported && flow != Flow::Continue, "{flow:?}");
+        // A dodger without Break Tackle naming it: the same, natively.
+        let mut c = dodger_with(&[2, 4], None, 1);
+        let mut e = entry();
+        assert_eq!(run(&mut c, &mut e), Flow::Continue);
+        assert!(!modifier_option_possible(&c.pos));
+        let mut fx = Box::new(Fx::new());
+        let flow = crate::steps::command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, n as i16, 0), &mut fx);
+        assert!(flow != Flow::Unported && flow != Flow::Continue, "{flow:?}");
     }
 
     fn break_tackler(rolls: &'static [i32], st: i8, rerolls: i8) -> Box<Ctx<Fixed>> {

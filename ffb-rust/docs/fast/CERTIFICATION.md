@@ -244,6 +244,31 @@ debug assert, and the debug runs above never fired one.
 - **Hash order** (`nondeterminism.md`): the engine iterates hash containers in places that can
   reach dice or prompts; the fast core uses one fixed order. Round 19 found a live one (below).
 
+### Known after certification (12-29)
+
+Lane T found these with fast self-play under `FFB_COVERAGE_BIAS=1`, on 3,000 games of
+`m37t_store_a`. Lane S reproduced them on `m37.exe`. The details and the fixes are in
+COVERAGE_STATUS.md, "12-29 After m37".
+
+- **4 of 3,000 biased self-play games stop on m37:**
+  - 3 are `overflow ApplyKickoffResult`. A Charge with eleven free kicking players has 2,048
+    player sets, and `legal()` refused more than 1,024. This was a list limit, not an engine
+    difference.
+  - 1 is `unported MoveDodge`. A re-roll accept naming Break Tackle was listed. Then, after the
+    re-roll's die, Break Tackle's modifier choice made the step wait again with a source it
+    cannot hold.
+  - That second site was in the table as class d. It is in fact reachable after a die, so the
+    statement "0 blocking post-die sites" (sections 3 and 6) does not hold for m37.
+  - The 0-difference and oracle statements of the sets stand, because no set's agent picked
+    that code.
+- **The oracle counts cover only the decisions `legal()` listed.** The decisions it did not
+  list were in each set's `legal.txt` but not in the tables above:
+  - unsupported, nearly all BuyInducements;
+  - overflow: forced2 130 (120 Mvp, 10 ApplyKickoffResult), star 7.
+  - `cert_table.py` prints both columns from 12-29.
+- Fixed after m37, on branch `fast-core-start`. The biased self-play job (0 stops, release and
+  debug) is now a certification job for the next certificate.
+
 ### Suspected existing-engine observations: reported to the user, not fixed
 
 ffb-engine is read-only for the fast-core work; in each case the fast core follows the engine.

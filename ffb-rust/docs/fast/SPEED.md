@@ -38,6 +38,68 @@ star): the select lister of InitSelecting (no trials) about 800 / 1,330 / 1,520 
 InitThrowTeamMate, 83-112 trials, - / 1,110 / 1,100; InitBlocking, 23 trials, 570 / 740 /
 1,000; BlockRoll, 8 trials, 1,000 / 770 / 600; InitSelecting (declared) 350-430.
 
+## Round 22 (12-29): lists by verdict, the floor of `legal()`
+
+Seven `legal.rs` cuts, one commit each. Each either lists a code by a verdict proven from the
+state (class d, `put_alike`: debug builds and the oracle still try each code) or writes the
+codes without a per-code test:
+
+1. the bare team-mate throw ACTIVATE of select: always refused, as PASS is;
+2. ApplyKickoffResult: two set-class verdicts, plus the always-accepted Quick Snap and Solid
+   Defence placements;
+3. Setup CONFIRM_SETUP by `check_setup`;
+4. Mvp and the other player sets: contiguous eligible players written straight;
+5. InitThrowTeamMate: a 7×7 range band table, and the squares with a known verdict written
+   straight;
+6. BlockRoll: the decline and the skill re-rolls a player cannot use, by the entry they leave;
+7. Touchback: always accepted.
+
+Every set checked equal on the final build `m37s_r22g`:
+- skill_dir 646,002/646,002;
+- forced2 523,719/523,719;
+- star 4,946,203/4,946,203;
+- debug scenes;
+- fast paths 18,885 checked, 0 mismatches;
+- debug k1_scope self-play;
+- unit suites, release 1,613/122/9 and debug 1,619/122/9.
+
+**Interleaved A/B against m37** (`speed_ab_m37s.sh`, 3 rounds, shared machine). The gain
+covers rounds 20 to 22.
+
+| `legal_hot` TOTAL ns | m37 | r22 |
+|---|---|---|
+| lineman | 4,342 / 4,418 / 4,405 | 2,069 / 2,118 / 2,113 |
+| k1_scope | 6,125 / 5,837 / 6,051 | 2,537 / 2,526 / 2,466 |
+| star | 6,500 / 6,332 / 6,327 | 2,600 / 2,622 / 2,491 |
+
+Trials per decision fell from 5.3 / 9.8 / 7.6 to 1.7 / 1.8 / 1.8. Copy + apply did not change
+(no apply cut): lineman 300-310 ns min, nurgle 358-361, star 321-338. Wall ns per decision of
+self-play swung 2-6× between rounds on this machine and is not comparable.
+
+**The floor** (k1_scope, `m37s_r22g --kinds 1`, shared; share of `legal_hot`, ns per list,
+trial share of that time):
+
+| kind | share | ns | trials | trial time | what the rest is |
+|---|---|---|---|---|---|
+| select | 26 % | 2,706 | 0 | 2.5 % | lister code: ~100 codes, the per-player activation tests and the near masks |
+| InitThrowTeamMate | 17 % | 10,419 | 4 | 43 % | the two band trials plus the two ends; ~390 codes written from the band table, and the path snapshots |
+| BlockRoll | 10.5 % | 964 | 2.6 | 76 % | the bare USE_RE_ROLL (the team re-roll's terms) and the die choices |
+| Setup | 10.5 % | 1,261 | 0 | 0 | emission: ~2,230 codes, ~0.55 ns a code |
+| declared | 8 % | 13,785 | 7.4 | 71 % | BLOCK per opponent under a blitz/block target, and the move squares |
+| InitMoving | 5 % | 2,554 | 0 | 4 % | the move lister (routes) |
+| InitBlocking | 3.6 % | 3,843 | 3 | 85 % | three trials (block, the ends) |
+| SelectBlitzTarget | 3.5 % | 7,407 | 8.1 | 92 % | a trial per target |
+| Pushback | 3.5 % | 3,481 | 10 | 76 % | a trial per push square |
+| Mvp | 3.1 % | 8,827 | 0 | 0 | emission: ~2,470 codes, ~3.5 ns a code (the non-contiguous sets go through the spread table) |
+| Touchback | 0.1 % | 234 | 0 | 0 | (was 4.1 %, 10.7 trials) |
+
+Over all kinds, 35 % of `legal_hot` is trial time: the step run, plus the machine and position
+compare, ~400 ns of each trial. About 20 % is code emission: Setup, Mvp and the TTM squares.
+The rest, about 45 %, is lister code: select, the move lister, and the per-code eligibility tests.
+
+Star has the same order (A/B rows): select ~27 %, TTM ~16 %, BlockRoll ~8 %, InitMoving ~5 %,
+InitBlocking ~4.4 %, declared ~3.7 %.
+
 ## Round 21 (12-29): where self-play time goes, and the cold gap
 
 **The split** (`fast-bench --selfplay` prints `SELFPLAY-SPLIT`; time stamp counter, one thread, shared machine). k1_scope, ns per decision:

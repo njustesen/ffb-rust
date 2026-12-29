@@ -190,6 +190,8 @@ src/steps/pick_up.rs	rescue_other	Choice::Unknown	a	m37 r6, debug assert: reroll
 src/steps/move_dodge.rs	start	slot == NO_SLOT	a	DODGING is set only for an acting player (init_moving)
 src/steps/move_dodge.rs	start	reroll::action_of(e.p[RE_ROLL_USED], RR_SHIFT) != action::NONE	a	a step that waits for its offer is answered by command, never started again
 src/steps/move_dodge.rs	dodge	reroll::use_skill	b	helper: reroll::use_skill undecided (reroll.rs lane)
+src/steps/move_dodge.rs	command	modifier_option_possible	d	m37 bias self-play (dwarf v human seed 970370): a re-roll accept naming a source the payload does not hold (Break Tackle), refused before any die when a modifier skill could make the step wait again
+src/steps/move_dodge.rs	command	an unrecorded source waits again	a	m37 bias self-play, debug assert: the wait needs the modifier choice, whose skills modifier_option_possible found unused before the re-roll (was a d row that a post-die wait reached: 1 of 3,000 biased self-play games)
 src/steps/move_dodge.rs	dodge	stalling_roll_at_end_of_turn undecided	a	m37 r7, debug assert: stalling_roll_at_end_of_turn is total (its only refusal is a Squig Rage carrier, refused at entry; the kick-off return branch of is_considered_stalling needs a KickoffReturn turn and the helper answers false outside a regular turn)
 # m37 r4 closed (a), debug assert in the source: move_dodge.rs set_param USING_BREAK_TACKLE / USING_MODIFYING_SKILL / SELECTED_DODGE_MODIFIER_SKILLS true (only after the modifier-skill answer, no agent action; the DivingTackle re-check is off under OPTIONAL_DODGE_MODIFIERS)
 src/steps/go_for_it.rs	start	if !known	a	the fast core builds every GoForIt entry from a sequence (BUILT); only a loaded stack lacks it

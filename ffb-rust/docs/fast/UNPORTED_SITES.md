@@ -23,18 +23,18 @@ end and hold it to the same verdict.
 
 ## Totals
 
-743 sites; 96 class-c sites asserted at entry.
+744 sites; 96 class-c sites asserted at entry.
 
 | phase | a | b | c | d | unclassified | total |
 |---|---|---|---|---|---|---|
 | post-die | 316 | 0 | 89 | 8 | 0 | 413 |
-| decision | 78 | 1 | 7 | 240 | 0 | 326 |
+| decision | 79 | 1 | 7 | 240 | 0 | 327 |
 | other | 4 | 0 | 0 | 0 | 0 | 4 |
-| all | 398 | 1 | 96 | 248 | 0 | 743 |
+| all | 399 | 1 | 96 | 248 | 0 | 744 |
 
 | kind | count |
 |---|---|
-| flow | 638 |
+| flow | 639 |
 | recv | 88 |
 | err | 17 |
 
@@ -44,7 +44,7 @@ goes when the helper's own sites go; `own`: the step's own condition):
 | phase | own | helper |
 |---|---|---|
 | post-die | 269 | 144 |
-| decision | 283 | 43 |
+| decision | 284 | 43 |
 | other | 3 | 1 |
 
 ## Blocking post-die sites
@@ -68,183 +68,183 @@ Unported step kinds a ported kind's start closure can push (each would halt the 
 
 | step kind | sites in its start closure | functions | pushes kinds outside the early-stop set |
 |---|---|---|---|
-| AllYouCanEat | 0 | 146 |  |
-| AlwaysHungry | 0 | 155 |  |
-| AnimalSavagery | 0 | 271 |  |
-| Animosity | 0 | 147 |  |
-| Apothecary | 0 | 182 |  |
-| ApothecaryMultiple | 0 | 212 |  |
-| ApplyKickoffResult | 0 | 227 |  |
+| AllYouCanEat | 0 | 162 |  |
+| AlwaysHungry | 0 | 171 |  |
+| AnimalSavagery | 0 | 287 |  |
+| Animosity | 0 | 163 |  |
+| Apothecary | 0 | 199 |  |
+| ApothecaryMultiple | 0 | 229 |  |
+| ApplyKickoffResult | 0 | 243 |  |
 | AssignTouchdowns | 0 | 2 |  |
-| AutoGazeZoat | 0 | 200 |  |
-| BalefulHex | 0 | 226 |  |
-| BlackInk | 0 | 201 |  |
-| BlitzTurn | 0 | 145 |  |
-| BlockBallAndChain | 0 | 116 |  |
-| BlockChainsaw | 0 | 194 |  |
-| BlockChoice | 0 | 118 |  |
-| BlockDodge | 0 | 124 |  |
-| BlockRoll | 0 | 170 |  |
-| BlockRollMultiple | 0 | 152 |  |
+| AutoGazeZoat | 0 | 216 |  |
+| BalefulHex | 0 | 242 |  |
+| BlackInk | 0 | 217 |  |
+| BlitzTurn | 0 | 161 |  |
+| BlockBallAndChain | 0 | 132 |  |
+| BlockChainsaw | 0 | 210 |  |
+| BlockChoice | 0 | 134 |  |
+| BlockDodge | 0 | 140 |  |
+| BlockRoll | 0 | 186 |  |
+| BlockRollMultiple | 0 | 154 |  |
 | BlockStatistics | 0 | 9 |  |
-| BloodLust | 0 | 152 |  |
+| BloodLust | 0 | 168 |  |
 | Bombardier | 0 | 11 |  |
-| BoneHead | 0 | 160 |  |
-| BothDown | 0 | 102 |  |
-| BreatheFire | 0 | 256 |  |
+| BoneHead | 0 | 176 |  |
+| BothDown | 0 | 118 |  |
+| BreatheFire | 0 | 272 |  |
 | Bribes | 0 | 47 |  |
-| BuyInducements | 0 | 83 |  |
-| CatchOfTheDay | 0 | 159 |  |
-| CatchScatterThrowIn | 0 | 287 |  |
-| Chomp | 0 | 153 |  |
+| BuyInducements | 0 | 85 |  |
+| CatchOfTheDay | 0 | 175 |  |
+| CatchScatterThrowIn | 0 | 303 |  |
+| Chomp | 0 | 169 |  |
 | CoinChoice | 0 | 5 |  |
 | ConsumeParameter | 0 | 2 |  |
-| Dauntless | 0 | 138 |  |
-| DauntlessMultiple | 0 | 141 |  |
+| Dauntless | 0 | 154 |  |
+| DauntlessMultiple | 0 | 157 |  |
 | DedicatedFans | 0 | 4 |  |
 | DispatchDumpOff | 0 | 41 |  |
 | DispatchPassing | 0 | 4 |  |
 | DispatchScatterPlayer | 0 | 89 |  |
 | DivingTackle | 0 | 64 |  |
 | DoubleStrength | 0 | 18 |  |
-| DropActingPlayer | 0 | 192 |  |
-| DropDivingTackler | 0 | 201 |  |
-| DropFallingPlayers | 0 | 194 |  |
-| DumpOff | 0 | 95 |  |
-| DwarfenWisdom | 0 | 136 |  |
+| DropActingPlayer | 0 | 208 |  |
+| DropDivingTackler | 0 | 217 |  |
+| DropFallingPlayers | 0 | 210 |  |
+| DumpOff | 0 | 97 |  |
+| DwarfenWisdom | 0 | 152 |  |
 | EatTeamMate | 0 | 12 |  |
-| EjectPlayer | 0 | 133 |  |
-| EndBlocking | 0 | 280 |  |
-| EndBomb | 0 | 252 |  |
-| EndFeeding | 0 | 176 |  |
-| EndFouling | 0 | 243 |  |
-| EndFuriousOutburst | 0 | 139 |  |
+| EjectPlayer | 0 | 149 |  |
+| EndBlocking | 0 | 296 |  |
+| EndBomb | 0 | 268 |  |
+| EndFeeding | 0 | 192 |  |
+| EndFouling | 0 | 259 |  |
+| EndFuriousOutburst | 0 | 155 |  |
 | EndGame | 0 | 2 |  |
 | EndInducement | 0 | 83 |  |
 | EndKickoff | 0 | 54 |  |
-| EndMoving | 0 | 281 |  |
-| EndPassing | 0 | 252 |  |
+| EndMoving | 0 | 297 |  |
+| EndPassing | 0 | 268 |  |
 | EndPunt | 0 | 66 |  |
 | EndScatterPlayer | 0 | 69 |  |
-| EndSelecting | 0 | 304 |  |
+| EndSelecting | 0 | 320 |  |
 | EndThenIStartedBlastin | 0 | 147 |  |
 | EndThrowKeg | 0 | 50 |  |
-| EndThrowTeamMate | 0 | 140 |  |
-| EndTurn | 0 | 240 |  |
+| EndThrowTeamMate | 0 | 156 |  |
+| EndTurn | 0 | 256 |  |
 | FallDown | 0 | 94 |  |
-| FirstMoveFuriousOutburst | 0 | 139 |  |
+| FirstMoveFuriousOutburst | 0 | 155 |  |
 | Followup | 0 | 149 |  |
 | ForgoneStalling | 0 | 92 |  |
 | Foul | 0 | 115 |  |
-| FoulAppearance | 0 | 156 |  |
-| FoulAppearanceMultiple | 0 | 141 |  |
-| FoulChainsaw | 0 | 187 |  |
-| GettingEven | 0 | 141 |  |
-| GoForIt | 0 | 186 |  |
+| FoulAppearance | 0 | 172 |  |
+| FoulAppearanceMultiple | 0 | 157 |  |
+| FoulChainsaw | 0 | 203 |  |
+| GettingEven | 0 | 157 |  |
+| GoForIt | 0 | 202 |  |
 | GotoLabel | 0 | 3 |  |
-| HailMaryPass | 0 | 171 |  |
+| HailMaryPass | 0 | 187 |  |
 | HandOver | 0 | 24 |  |
-| HandleDropPlayerContext | 0 | 206 |  |
+| HandleDropPlayerContext | 0 | 222 |  |
 | HitAndRun | 0 | 163 |  |
 | Horns | 0 | 13 |  |
-| HypnoticGaze | 0 | 150 |  |
-| InitActivation | 0 | 101 |  |
-| InitBlocking | 0 | 215 |  |
+| HypnoticGaze | 0 | 166 |  |
+| InitActivation | 0 | 117 |  |
+| InitBlocking | 0 | 231 |  |
 | InitBomb | 0 | 49 |  |
 | InitEndGame | 0 | 4 |  |
-| InitFeeding | 0 | 202 |  |
+| InitFeeding | 0 | 218 |  |
 | InitFouling | 0 | 21 |  |
 | InitFuriousOutburst | 0 | 58 |  |
 | InitInducement | 0 | 38 |  |
-| InitKickoff | 0 | 131 |  |
+| InitKickoff | 0 | 147 |  |
 | InitLookIntoMyEyes | 0 | 41 |  |
 | InitMoving | 0 | 137 |  |
 | InitPassing | 0 | 31 |  |
 | InitPunt | 0 | 56 |  |
-| InitScatterPlayer | 0 | 221 |  |
+| InitScatterPlayer | 0 | 237 |  |
 | InitSelecting | 0 | 87 |  |
 | InitStartGame | 0 | 2 |  |
-| InitThrowTeamMate | 0 | 209 |  |
-| Intercept | 0 | 170 |  |
-| Juggernaut | 0 | 114 |  |
-| Jump | 0 | 271 |  |
-| JumpUp | 0 | 154 |  |
+| InitThrowTeamMate | 0 | 225 |  |
+| Intercept | 0 | 186 |  |
+| Juggernaut | 0 | 130 |  |
+| Jump | 0 | 287 |  |
+| JumpUp | 0 | 170 |  |
 | Kickoff | 0 | 83 |  |
 | KickoffAnimation | 0 | 2 |  |
 | KickoffResultRoll | 0 | 2 |  |
-| KickoffReturn | 0 | 177 |  |
+| KickoffReturn | 0 | 193 |  |
 | KickoffScatterRoll | 0 | 42 |  |
 | KickoffScatterRollAskAfter | 0 | 33 |  |
-| LookIntoMyEyes | 0 | 176 |  |
+| LookIntoMyEyes | 0 | 192 |  |
 | MasterChef | 0 | 30 |  |
 | MissedPass | 0 | 24 |  |
 | Move | 0 | 147 |  |
 | MoveBallAndChain | 0 | 73 |  |
-| MoveDodge | 0 | 198 |  |
+| MoveDodge | 0 | 214 |  |
 | MultipleBlockFork | 0 | 60 |  |
 | Mvp | 0 | 30 |  |
 | NextStep | 0 | 2 |  |
-| Pass | 0 | 181 |  |
-| PassBlock | 0 | 226 |  |
+| Pass | 0 | 197 |  |
+| PassBlock | 0 | 242 |  |
 | PenaltyShootout | 0 | 2 |  |
 | PettyCash | 0 | 2 |  |
 | PickMeUp | 0 | 58 |  |
-| PickUp | 0 | 185 |  |
+| PickUp | 0 | 201 |  |
 | PileDriver | 0 | 14 |  |
 | PlaceBall | 0 | 67 |  |
 | PlaceCarriedPlayer | 0 | 2 |  |
 | PlayerLoss | 0 | 2 |  |
-| Prayer | 0 | 92 |  |
+| Prayer | 0 | 107 |  |
 | Prayers | 0 | 23 |  |
-| Pro | 0 | 136 |  |
-| ProjectileVomit | 0 | 183 |  |
-| PuntDirection | 0 | 170 |  |
-| PuntDistance | 0 | 160 |  |
-| Pushback | 0 | 242 |  |
+| Pro | 0 | 152 |  |
+| ProjectileVomit | 0 | 199 |  |
+| PuntDirection | 0 | 186 |  |
+| PuntDistance | 0 | 176 |  |
+| Pushback | 0 | 258 |  |
 | QuickBite | 0 | 93 |  |
-| RaidingParty | 0 | 187 |  |
-| ReallyStupid | 0 | 173 |  |
+| RaidingParty | 0 | 189 |  |
+| ReallyStupid | 0 | 189 |  |
 | ReceiveChoice | 0 | 3 |  |
 | RecheckExplodeSkill | 0 | 21 |  |
 | Referee | 0 | 16 |  |
-| RemoveTargetSelectionState | 0 | 116 |  |
+| RemoveTargetSelectionState | 0 | 132 |  |
 | ResetFumblerooskie | 0 | 58 |  |
-| ResetToMove | 0 | 235 |  |
+| ResetToMove | 0 | 251 |  |
 | ResolveBomb | 0 | 61 |  |
 | ResolvePass | 0 | 39 |  |
-| RightStuff | 0 | 210 |  |
-| RiotousRookies | 0 | 126 |  |
-| SecondMoveFuriousOutburst | 0 | 140 |  |
-| SelectBlitzTarget | 0 | 143 |  |
-| SelectBlitzTargetEnd | 0 | 252 |  |
+| RightStuff | 0 | 226 |  |
+| RiotousRookies | 0 | 143 |  |
+| SecondMoveFuriousOutburst | 0 | 156 |  |
+| SelectBlitzTarget | 0 | 159 |  |
+| SelectBlitzTargetEnd | 0 | 268 |  |
 | SetDefender | 0 | 2 |  |
 | Setup | 0 | 105 |  |
 | Shadowing | 0 | 64 |  |
-| SpecialEffect | 0 | 218 |  |
+| SpecialEffect | 0 | 233 |  |
 | Spectators | 0 | 2 |  |
 | Stab | 0 | 87 |  |
 | StallingPlayer | 0 | 76 |  |
-| StandUp | 0 | 182 |  |
-| SteadyFooting | 0 | 251 |  |
-| Swarming | 0 | 131 |  |
-| Swoop | 0 | 170 |  |
-| TakeRoot | 0 | 222 |  |
+| StandUp | 0 | 198 |  |
+| SteadyFooting | 0 | 267 |  |
+| Swarming | 0 | 147 |  |
+| Swoop | 0 | 186 |  |
+| TakeRoot | 0 | 238 |  |
 | Tentacles | 0 | 58 |  |
 | ThenIStartedBlastin | 0 | 102 |  |
 | ThrowARock | 0 | 69 |  |
-| ThrowKeg | 0 | 180 |  |
-| ThrowTeamMate | 0 | 179 |  |
+| ThrowKeg | 0 | 196 |  |
+| ThrowTeamMate | 0 | 195 |  |
 | Touchback | 0 | 44 |  |
-| TrapDoor | 0 | 179 |  |
+| TrapDoor | 0 | 195 |  |
 | Treacherous | 0 | 110 |  |
 | Trickster | 0 | 168 |  |
-| UnchannelledFury | 0 | 162 |  |
+| UnchannelledFury | 0 | 178 |  |
 | Weather | 0 | 3 |  |
 | WeatherMage | 0 | 6 |  |
 | Winnings | 0 | 2 |  |
 | WisdomOfTheWhiteDwarf | 0 | 79 |  |
 | Wizard | 0 | 65 |  |
-| Wrestle | 0 | 197 |  |
+| Wrestle | 0 | 213 |  |
 
 ## Undecided helpers
 
@@ -338,8 +338,8 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/pushback.rs | 16 | 2 | 0 | 18 | 5 | 13 | 0 | 11 | 0 | 1 | 6 | 0 |
 | src/steps/catch_scatter_throw_in.rs | 16 | 1 | 0 | 17 | 8 | 9 | 0 | 8 | 0 | 3 | 6 | 0 |
 | src/steps/jump.rs | 17 | 0 | 0 | 17 | 11 | 6 | 0 | 10 | 0 | 1 | 6 | 0 |
+| src/steps/move_dodge.rs | 14 | 0 | 0 | 14 | 5 | 9 | 0 | 8 | 0 | 0 | 6 | 0 |
 | src/steps/handle_drop_player_context.rs | 12 | 1 | 0 | 13 | 9 | 4 | 0 | 9 | 0 | 0 | 4 | 0 |
-| src/steps/move_dodge.rs | 13 | 0 | 0 | 13 | 5 | 8 | 0 | 7 | 0 | 0 | 6 | 0 |
 | src/steps/end_game.rs | 11 | 1 | 0 | 12 | 11 | 1 | 0 | 2 | 0 | 9 | 1 | 0 |
 | src/steps/init_moving.rs | 11 | 1 | 0 | 12 | 2 | 10 | 0 | 6 | 0 | 0 | 6 | 0 |
 | src/steps/punt_steps.rs | 8 | 3 | 0 | 11 | 9 | 2 | 0 | 8 | 0 | 0 | 3 | 0 |
@@ -458,11 +458,11 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | a | `update_move_squares` never errs (moves.rs: nothing is unported) | 8 |
 | a | a buffer or capacity of the fast state (`is_err` of a capped store) | 2 |
 | c | other edition / not bb2025 / never fielded (said so at the site) | 0 |
-| d | command refused at the decision | 171 |
+| d | command refused at the decision | 170 |
 | b | a rule of the engine not ported (said so at the site) | 0 |
 | b | a skill's rule not ported (the skill or property the condition names) | 0 |
 | b | a re-roll offer or choice the fast core does not decide (`reroll.rs` `Offer::Unknown` / `Choice::Unknown`) | 0 |
-| (any) | by hand (`docs/fast/tools/unported_classes.tsv`) | 261 |
+| (any) | by hand (`docs/fast/tools/unported_classes.tsv`) | 263 |
 | unclassified | (none matched) | 0 |
 
 ## Sites
@@ -910,19 +910,20 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/mod.rs | set_param | 1107 | recv | post-die | own | a | `step if crate::consumers::opaque_receiver(step) => Recv::Unknown,` | a parameter delivered to an unported kind: the machine halts before such a kind runs, and no ported kind pushes one (UNPORTED_SITES "Step kinds") |
 | src/steps/move_.rs | start | 87 | flow | post-die | own | a | `if several { return Flow::Unported;` | m37 r5, debug assert: two skills with CAN_MAKE_AN_EXTRA_GFI_ONCE on one player (Burst of Speed's editions only, never both on a player; as only_skill_with) |
 | src/steps/move_ball_and_chain.rs | set_param | 141 | recv | post-die | own | a | `ParamKey::BallAndChainRrSetting if p.v != NONE as i32 => { debug_assert!(false, "MoveBallAndChain: a re-roll setting other than none"); return Recv::Unknown;` |  |
-| src/steps/move_dodge.rs | start | 266 | flow | post-die | own | a | `if slot == NO_SLOT { return Flow::Unported;` | DODGING is set only for an acting player (init_moving) |
-| src/steps/move_dodge.rs | start | 271 | flow | post-die | own | a | `if reroll::action_of(e.p[RE_ROLL_USED], RR_SHIFT) != action::NONE { return Flow::Unported;` | a step that waits for its offer is answered by command, never started again |
-| src/steps/move_dodge.rs | command | 297 | flow | decision | own | a | `if slot == NO_SLOT \|\| !ctx.pos.acting.flag(ap::DODGING) { return Flow::Unported;` |  |
-| src/steps/move_dodge.rs | command | 306 | flow | decision | own | d | `if e.p[ROLL] & (ARM_BAR_CHOICE \| ARM_BAR_MASK) != 0 { return Flow::Unported;` |  |
-| src/steps/move_dodge.rs | command | 310 | flow | decision | own | d | `if !(0..=crate::board::SLOTS as i16).contains(&named) { return Flow::Unported;` |  |
-| src/steps/move_dodge.rs | command | 319 | flow | decision | own | d | `if !(offered \|\| plain) \|\| e.p[ROLL] & (ARM_BAR_CHOICE \| ARM_BAR_MASK) != 0 { return Flow::Unported;` |  |
-| src/steps/move_dodge.rs | command | 324 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
-| src/steps/move_dodge.rs | command | 353 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
-| src/steps/move_dodge.rs | command | 362 | flow | decision | own | d | `let flow = re_roll_answer(ctx, e, fx, offered, decided, use_src, use_src); return if flow == Flow::Continue { Flow::Unported } else { flow };` |  |
-| src/steps/move_dodge.rs | re_roll_answer | 379 | flow | decision | helper | a | `None => return Flow::Unported,` | m37 r16: no refusal of its own: it hands on reroll::use_source's None, classified at its sites in reroll.rs |
-| src/steps/move_dodge.rs | dodge | 522 | flow | post-die | own | a | `if re_roll_possible && reroll::choice(pos, action::DODGE, canceled) == Choice::Unknown { #[cfg(not(test))] debug_assert!(false, "MoveDodge: a dodger off the playing team"); return Flow::Unported;` | m37 r6, debug assert (not in unit tests: the fast path's random positions make one): reroll::choice is Unknown only for an acting player off the playing team, which play never makes |
-| src/steps/move_dodge.rs | dodge | 550 | flow | post-die | helper | a | `None => { debug_assert!(false, "stalling_roll_at_end_of_turn undecided"); return Flow::Unported;` | m37 r7, debug assert: stalling_roll_at_end_of_turn is total (its only refusal is a Squig Rage carrier, refused at entry; the kick-off return branch of is_considered_stalling needs a KickoffReturn turn and the helper answers false outside a regular turn) |
-| src/steps/move_dodge.rs | dodge | 560 | flow | post-die | own | a | `Choice::Unknown => { #[cfg(not(test))] debug_assert!(false, "MoveDodge: a dodger off the playing team"); return Flow::Unported;` | m37 r6, debug assert (not in unit tests: the fast path's random positions make one): reroll::choice is Unknown only for an acting player off the playing team, which play never makes |
+| src/steps/move_dodge.rs | start | 293 | flow | post-die | own | a | `if slot == NO_SLOT { return Flow::Unported;` | DODGING is set only for an acting player (init_moving) |
+| src/steps/move_dodge.rs | start | 298 | flow | post-die | own | a | `if reroll::action_of(e.p[RE_ROLL_USED], RR_SHIFT) != action::NONE { return Flow::Unported;` | a step that waits for its offer is answered by command, never started again |
+| src/steps/move_dodge.rs | command | 324 | flow | decision | own | a | `if slot == NO_SLOT \|\| !ctx.pos.acting.flag(ap::DODGING) { return Flow::Unported;` |  |
+| src/steps/move_dodge.rs | command | 333 | flow | decision | own | d | `if e.p[ROLL] & (ARM_BAR_CHOICE \| ARM_BAR_MASK) != 0 { return Flow::Unported;` |  |
+| src/steps/move_dodge.rs | command | 337 | flow | decision | own | d | `if !(0..=crate::board::SLOTS as i16).contains(&named) { return Flow::Unported;` |  |
+| src/steps/move_dodge.rs | command | 346 | flow | decision | own | d | `if !(offered \|\| plain) \|\| e.p[ROLL] & (ARM_BAR_CHOICE \| ARM_BAR_MASK) != 0 { return Flow::Unported;` |  |
+| src/steps/move_dodge.rs | command | 351 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
+| src/steps/move_dodge.rs | command | 380 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
+| src/steps/move_dodge.rs | command | 395 | flow | decision | own | d | `if modifier_option_possible(&ctx.pos) { return Flow::Unported;` | m37 bias self-play (dwarf v human seed 970370): a re-roll accept naming a source the payload does not hold (Break Tackle), refused before any die when a modifier skill could make the step wait again |
+| src/steps/move_dodge.rs | command | 402 | flow | decision | own | a | `if flow == Flow::Continue { debug_assert!(false, "MoveDodge: an unrecorded source waits again with no modifier skill"); return Flow::Unported;` | m37 bias self-play, debug assert: the wait needs the modifier choice, whose skills modifier_option_possible found unused before the re-roll (was a d row that a post-die wait reached: 1 of 3,000 biased self-play games) |
+| src/steps/move_dodge.rs | re_roll_answer | 421 | flow | decision | helper | a | `None => return Flow::Unported,` | m37 r16: no refusal of its own: it hands on reroll::use_source's None, classified at its sites in reroll.rs |
+| src/steps/move_dodge.rs | dodge | 564 | flow | post-die | own | a | `if re_roll_possible && reroll::choice(pos, action::DODGE, canceled) == Choice::Unknown { #[cfg(not(test))] debug_assert!(false, "MoveDodge: a dodger off the playing team"); return Flow::Unported;` | m37 r6, debug assert (not in unit tests: the fast path's random positions make one): reroll::choice is Unknown only for an acting player off the playing team, which play never makes |
+| src/steps/move_dodge.rs | dodge | 592 | flow | post-die | helper | a | `None => { debug_assert!(false, "stalling_roll_at_end_of_turn undecided"); return Flow::Unported;` | m37 r7, debug assert: stalling_roll_at_end_of_turn is total (its only refusal is a Squig Rage carrier, refused at entry; the kick-off return branch of is_considered_stalling needs a KickoffReturn turn and the helper answers false outside a regular turn) |
+| src/steps/move_dodge.rs | dodge | 602 | flow | post-die | own | a | `Choice::Unknown => { #[cfg(not(test))] debug_assert!(false, "MoveDodge: a dodger off the playing team"); return Flow::Unported;` | m37 r6, debug assert (not in unit tests: the fast path's random positions make one): reroll::choice is Unknown only for an acting player off the playing team, which play never makes |
 | src/steps/multi_block.rs | run_hook | 301 | flow | post-die | helper | a | `None => { debug_assert!(false, "multiple block hook: a third or repeated target"); return Flow::Unported;` |  |
 | src/steps/multi_block.rs | run_hook | 327 | flow | post-die | own | a | `if !set_minimum(e, t, min) { debug_assert!(false, "multiple block hook: a minimum roll off 1..=7, or a third key"); return Flow::Unported;` |  |
 | src/steps/multi_block.rs | run_hook | 347 | flow | post-die | helper | a | `None => { debug_assert!(false, "multiple block hook: re-roll targets already held at the first run"); return Flow::Unported;` |  |
@@ -1113,8 +1114,8 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/right_stuff.rs | command | 285 | flow | decision | own | d | `if e.p[STATE] & AWAITING == 0 \|\| reroll::action_of(e.p[STATE], RR_SHIFT) != action::RIGHT_STUFF { return Flow::Unported;` |  |
 | src/steps/right_stuff.rs | command | 301 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
 | src/steps/right_stuff.rs | command | 311 | flow | decision | own | a | `if a.b < 0 \|\| a.b as usize >= SkillId::COUNT { return Flow::Unported;` |  |
-| src/steps/riotous_rookies.rs | start | 45 | flow | post-die | own | a | `_ => return Flow::Unported,` | a capacity of the players' table: Riotous Rookies whose rookie table the start could not hold (rookies_held) |
-| src/steps/riotous_rookies.rs | start | 59 | flow | post-die | own | a | `if let Some(d) = saved.take() { *dice = d; } Flow::Unported` | a capacity of the players' table: more rookies than the team's slots or a table that cannot be remade |
+| src/steps/riotous_rookies.rs | start | 46 | flow | post-die | own | a | `_ => return Flow::Unported,` | a capacity of the players' table: Riotous Rookies whose rookie table the start could not hold (rookies_held) |
+| src/steps/riotous_rookies.rs | start | 57 | flow | post-die | own | a | `if let Some(d) = saved.take() { *dice = d; } Flow::Unported` | a capacity of the players' table: more rookies than the team's slots or a table that cannot be remade |
 | src/steps/second_move_furious_outburst.rs | execute | 94 | flow | post-die | helper | a | `let Some(state) = pos.board.state(t) else { debug_assert!(false, "a selected target without a state"); return Flow::Unported;` |  |
 | src/steps/second_move_furious_outburst.rs | execute | 103 | flow | post-die | own | a | `if !insert_derived(pos, at, endzone_only) { return Flow::Unported;` | a capacity of the fast state: more Furious Outburst squares than MoveSquares::CAP |
 | src/steps/second_move_furious_outburst.rs | command | 124 | flow | decision | helper | d | `let Some(n) = eligible(&ctx.pos, &mut squares) else { return Flow::Unported };` |  |

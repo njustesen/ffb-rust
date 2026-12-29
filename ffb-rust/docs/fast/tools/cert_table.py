@@ -6,7 +6,8 @@ Usage: python -I cert_table.py LABEL=DIR [LABEL=DIR ...]
 Reads DIR/summary.txt (FASTDIFF, STOPS, OUTS, CACHE) and, when present, DIR/legal.txt (the
 TOTAL row's oracle columns and the `EARLY stops` line). A column with no source prints "-".
 Columns: set, games, decisions, differences, panics, STOPs, OUTs, oracle equal / checks,
-missing, extra (refused + unported + accepted), early stops, early wrong, cache hits.
+missing, extra (refused + unported + accepted), unsupported and overflow (the decisions with
+no list, which the oracle does not check), early stops, early wrong, cache hits.
 """
 import os
 import sys
@@ -55,6 +56,9 @@ def legal(d):
                 out["checks"] = row.get("oracle_checks", "-")
                 out["equal"] = row.get("oracle_equal", "-")
                 out["missing"] = row.get("oracle_missing", "-")
+                # (12-29) The decisions `legal()` did not list: the oracle checks none of them.
+                out["unsupported"] = row.get("unsupported", "-")
+                out["overflow"] = row.get("overflow", "-")
                 try:
                     out["extra"] = str(sum(int(row.get(k, "0")) for k in ("extra_refused", "extra_unported", "extra_accepted")))
                 except ValueError:
@@ -74,8 +78,8 @@ def num(v):
 
 
 def main():
-    print("| set | games | decisions | differences | panics | STOPs | OUTs | oracle equal / checks | missing | extra | early stops | early wrong | cache hits |")
-    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    print("| set | games | decisions | differences | panics | STOPs | OUTs | oracle equal / checks | missing | extra | unsupported | overflow | early stops | early wrong | cache hits |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for arg in sys.argv[1:]:
         label, d = arg.split("=", 1)
         s, l = summary(d), legal(d)
@@ -85,6 +89,7 @@ def main():
         cells = [label, num(s.get("games")), num(s.get("decisions")), num(s.get("differences")), num(s.get("panics")),
                  num(s.get("stops")), num(s.get("outs")), oracle,
                  num(l.get("missing")) if oracle != "-" else "-", num(l.get("extra")) if oracle != "-" else "-",
+                 num(l.get("unsupported")), num(l.get("overflow")),
                  num(l.get("early")), num(l.get("wrong")), num(s.get("hits"))]
         print("| " + " | ".join(cells) + " |")
 
