@@ -1872,6 +1872,39 @@ impl<D: Dice + Clone> Lister<'_, D> {
             // (m37 r20) The skill declarations of a player without any of their skills list
             // nothing: left out without walking their arms.
             let mut left = if pos.players[slot as usize].skills().intersects(&SKILL_ONLY_SKILLS) { allowed } else { allowed & !SKILL_ONLY_DECL };
+            // (m37 r20) With nobody declared, no pass state and no stalling mark, the throws
+            // given up at once list nothing (their arm below takes `pass_state || stalling`)
+            // unless they have a composite form: PASS, HAIL_MARY_PASS and HAND_OVER need the
+            // ball on his square, the team-mate throws, the gaze and the keg their skill.
+            if !declared && !pass_state && !pos.g.stalling {
+                let p = &pos.players[slot as usize];
+                let mut quiet = 0u64;
+                if pos.g.ball != pos.board.coord(slot) {
+                    quiet |= QUIET_BALL;
+                }
+                if !p.has_skill(SkillId::ThrowTeamMate) {
+                    quiet |= decl_bit(PlayerAction::ThrowTeamMate);
+                }
+                if !p.has_skill(SkillId::KickTeamMate) {
+                    quiet |= decl_bit(PlayerAction::KickTeamMate);
+                }
+                if !p.has_skill(SkillId::HypnoticGaze) {
+                    quiet |= decl_bit(PlayerAction::Gaze);
+                }
+                if !p.has_skill(SkillId::BeerBarrelBash) {
+                    quiet |= decl_bit(PlayerAction::ThrowKeg);
+                }
+                #[cfg(debug_assertions)]
+                {
+                    let mut out = left & quiet;
+                    while out != 0 {
+                        let a = DECLARABLE[out.trailing_zeros() as usize];
+                        out &= out - 1;
+                        debug_assert!(composite_side(pos, slot, a).is_none(), "quiet {:?} has a composite form", a);
+                    }
+                }
+                left &= !quiet;
+            }
             #[cfg(debug_assertions)]
             {
                 // Each declaration left out reaches no arm below that lists: no composite form,
@@ -2471,6 +2504,21 @@ const SKILL_ONLY_DECL: u64 = {
     }
     m
 };
+
+/// Bit of `a` in [`DECLARABLE`] (0 when it is not there).
+const fn decl_bit(a: PlayerAction) -> u64 {
+    let mut i = 0;
+    while i < DECLARABLE.len() {
+        if DECLARABLE[i] as u16 == a as u16 {
+            return 1 << i;
+        }
+        i += 1;
+    }
+    0
+}
+
+/// (m37 r20) The throws whose composite form needs the ball on the thrower's square.
+const QUIET_BALL: u64 = decl_bit(PlayerAction::Pass) | decl_bit(PlayerAction::HailMaryPass) | decl_bit(PlayerAction::HandOver);
 
 /// The skills of [`SKILL_ONLY_DECL`]'s declarations (with Blastin' Solves Everything, which
 /// [`has_action_skill`] takes for THEN_I_STARTED_BLASTIN): a player who holds none of them
