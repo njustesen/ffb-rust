@@ -43,8 +43,15 @@ pub const RAISE_CANDIDATES: usize = 5;
 /// What a raise adds, per team (index 0 home, 1 away: the raising team, the dead player's
 /// opponent). Fixed for a table: the bridge builds it from the engine's game
 /// (`convert::raise_of`); nothing in the fast core changes it.
+///
+/// (m37 r18, the strict split step 3a) `repr(C)` with the candidates first: in a [`TableX`]
+/// they follow the table at once, so a position's form index reads them as it reads the
+/// table's players ([`Players`]).
+#[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Raise {
+    /// The candidates' `PlayerData`, in the order of `n`.
+    pub cands: [[PlayerData; RAISE_CANDIDATES]; 2],
     /// The team's candidates are held: the team could raise when the table was made (Masters
     /// of Undeath, or a player of the match with `allowsRaisingLineman`), it has not raised
     /// yet, its raise positions are at most [`RAISE_CANDIDATES`], it has a free slot, and every
@@ -58,8 +65,6 @@ pub struct Raise {
     pub missing: [bool; 2],
     /// The slot a raised player takes: the team's first slot after its players.
     pub slot: [Slot; 2],
-    /// The candidates' `PlayerData`, in the order of `n`.
-    pub cands: [[PlayerData; RAISE_CANDIDATES]; 2],
     /// What the pre-game reads of the table besides: the players a team may hire and each
     /// player's Intensive Training count ([`Hires`]). Not compared with the engine (derived, as
     /// the raise candidates are).
@@ -946,6 +951,35 @@ pub struct TableX {
     wbase: Option<&'static TableX>,
 }
 
+/// (m37 r18, the strict split step 3a) The forms a position's slot can read, by index: the
+/// table's players (`0..SLOTS`, the slot's own: [`IDENT`]), then each team's raise candidates
+/// (`CAND_FORM + team * RAISE_CANDIDATES + choice`). They lie one after the other in a
+/// [`TableX`] (`t`, then `raise.cands`), which the read relies on.
+pub const CAND_FORM: usize = SLOTS;
+/// The number of forms a [`TableX`] holds.
+pub const FORMS: usize = CAND_FORM + 2 * RAISE_CANDIDATES;
+
+/// Every slot reads its own player of the table.
+pub const IDENT: [u8; SLOTS] = {
+    let mut a = [0u8; SLOTS];
+    let mut i = 0;
+    while i < SLOTS {
+        a[i] = i as u8;
+        i += 1;
+    }
+    a
+};
+
+// The forms lie one after the other from the table's start ([`Players`]' read).
+const _: () = assert!(
+    core::mem::offset_of!(TableX, t) == 0
+        && core::mem::offset_of!(TableX, raise) == core::mem::size_of::<Table>()
+        && core::mem::offset_of!(Raise, cands) == 0
+        && core::mem::size_of::<[[PlayerData; RAISE_CANDIDATES]; 2]>()
+            == 2 * RAISE_CANDIDATES * core::mem::size_of::<PlayerData>()
+        && FORMS <= 256
+);
+
 impl TableX {
     /// Whether two tables hold the same: players, raise candidates, grants and the table
     /// without the grant (by address: the tables without a grant are kept once per content
@@ -1121,15 +1155,12 @@ pub fn remake_set() -> bool {
 pub struct Players {
     x: &'static TableX,
     g: Option<&'static Grants>,
-    /// A bit per slot whose player is not the table's `t` (the raise slot of a team that
-    /// raised). Derived from `cell`; a read of a slot without its bit is the table's player.
-    odd: u64,
+    /// (step 3a) Per slot the form it reads ([`FORMS`] of the table: its own player, [`IDENT`],
+    /// or a raised candidate). Always below [`FORMS`]: only [`Players::add`] sets another.
+    /// Derived from `cell`; equality and the hash read `cell`.
+    form: [u8; SLOTS],
     /// The candidate each team's raise slot holds: 0 none, else the candidate's index + 1.
     cell: [u8; 2],
-    /// Derived from `cell`: the player each team's raise slot reads when its `odd` bit is set
-    /// (the raised candidate; else the table's first player, never read). The read selects it
-    /// without a branch; equality and the hash read `cell`, never this address.
-    alt: [&'static PlayerData; 2],
 }
 
 #[cfg(not(test))]
@@ -1144,16 +1175,20 @@ impl Players {
     /// of the table without its grant).
     #[inline]
     pub const fn with_grants(table: &'static TableX, grants: Option<&'static Grants>) -> Players {
-        Players { x: table, g: grants, odd: 0, cell: [0; 2], alt: [&table.t[0]; 2] }
+        Players { x: table, g: grants, form: IDENT, cell: [0; 2] }
     }
 
     /// The same raise cells on another table of the match's family (a grant's or the table
     /// without it: they share the raise candidates).
     #[inline]
     fn on(&self, x: &'static TableX) -> Players {
-        let mut p = Players { x, g: self.g, odd: self.odd, cell: self.cell, alt: [&x.t[0]; 2] };
-        p.point();
-        p
+        Players { x, g: self.g, form: self.form, cell: self.cell }
+    }
+
+    /// The slot's player is not the table's own (a raised candidate).
+    #[inline]
+    fn odd(&self, slot: Slot) -> bool {
+        (slot as usize) < SLOTS && self.form[slot as usize] != slot
     }
 
     /// The grants the position can make ([`Players::with_grants`]).
@@ -1167,7 +1202,7 @@ impl Players {
     /// `false`: no such table, or the slot holds a raised candidate (no tracked skill: only
     /// stars hold one), nothing changed.
     pub fn grant_tracked(&mut self, slot: Slot) -> bool {
-        if (slot as usize) >= SLOTS || self.odd >> slot & 1 != 0 {
+        if (slot as usize) >= SLOTS || self.odd(slot) {
             return false;
         }
         let t = match self.g {
@@ -1181,7 +1216,7 @@ impl Players {
     /// `false` as for [`Players::grant_tracked`] (a raised candidate: refused, the change is
     /// then unported).
     pub fn grant_wisdom(&mut self, slot: Slot, k: usize) -> bool {
-        if (slot as usize) >= SLOTS || self.odd >> slot & 1 != 0 {
+        if (slot as usize) >= SLOTS || self.odd(slot) {
             return false;
         }
         let t = match self.g {
@@ -1195,7 +1230,7 @@ impl Players {
     /// (m37 round 11) The Wisdom grant `w`, made before, is taken again in a remade table
     /// (`Change::WisdomKept`: no granter asked for). `false` as for [`Players::grant_wisdom`].
     pub fn keep_wisdom(&mut self, w: Grant) -> bool {
-        if (w.slot as usize) >= SLOTS || self.odd >> w.slot & 1 != 0 {
+        if (w.slot as usize) >= SLOTS || self.odd(w.slot) {
             return false;
         }
         match WISDOM_SKILLS.iter().position(|k| *k == w.skill) {
@@ -1345,15 +1380,11 @@ impl Players {
             return false;
         }
         let slot = r.slot[team];
-        if (slot as usize) >= SLOTS
-            || slot as usize / TEAM_SLOTS != team
-            || [self.x.grant, self.x.wisdom].iter().flatten().any(|g| g.slot == slot)
-        {
+        if (slot as usize) >= SLOTS || [self.x.grant, self.x.wisdom].iter().flatten().any(|g| g.slot == slot) {
             return false;
         }
         self.cell[team] = choice as u8 + 1;
-        self.odd |= 1u64 << slot;
-        self.point();
+        self.form[slot as usize] = (CAND_FORM + team * RAISE_CANDIDATES + choice) as u8;
         true
     }
 
@@ -1384,18 +1415,6 @@ impl Players {
             _ => false,
         }
     }
-
-    /// `alt` from `cell`: each team's raised candidate in the table's raise candidates (a team
-    /// can raise only into its own half, [`Players::add`]).
-    fn point(&mut self) {
-        let r = &self.x.raise;
-        let mut t = 0;
-        while t < 2 {
-            let c = self.cell[t] as usize;
-            self.alt[t] = if c != 0 { &r.cands[t][c - 1] } else { &self.x.t[0] };
-            t += 1;
-        }
-    }
 }
 
 /// (m37 r18, the strict split step 1) A player is read by his slot only: no reader takes the
@@ -1407,9 +1426,13 @@ impl core::ops::Index<usize> for Players {
 
     #[inline]
     fn index(&self, slot: usize) -> &PlayerData {
-        // Branch-free: the table's player or the team's raised one, by the slot's `odd` bit.
-        let m = (self.odd >> (slot & 63) & 1) as usize;
-        [&self.x.t[slot], self.alt[slot / TEAM_SLOTS & 1]][m]
+        // Branch-free: the slot's form among the table's forms.
+        let f = self.form[slot] as usize;
+        // SAFETY: `f < FORMS` (`form` holds `IDENT` entries or a candidate's index, set by
+        // `add`), and the `FORMS` players lie one after the other from the start of the
+        // `repr(C)` table (`t`, then `raise.cands`: asserted at compile time beside `FORMS`).
+        // The pointer comes from the whole table, so it may reach the candidates.
+        unsafe { &*(self.x as *const TableX as *const PlayerData).add(f) }
     }
 }
 
@@ -1425,12 +1448,10 @@ impl Players {
     #[inline]
     pub fn to_table(&self) -> Table {
         let mut t = self.x.t;
-        if self.odd != 0 {
+        if self.form != IDENT {
             let mut s = 0;
             while s < SLOTS {
-                if self.odd >> s & 1 != 0 {
-                    t[s] = self[s];
-                }
+                t[s] = self[s];
                 s += 1;
             }
         }
