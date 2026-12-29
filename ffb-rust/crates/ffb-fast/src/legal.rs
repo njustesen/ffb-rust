@@ -2034,17 +2034,18 @@ impl<D: Dice + Clone> Lister<'_, D> {
                     // deselect him, so the enhancement stays (star slice, 10 refused).
                     PlayerAction::ThrowKeg if declared && pos.acting.slot == NO_SLOT && !stale_scatter => pass_state || pos.g.stalling,
                     _ if declared => true,
-                    // A thrower with the skill runs the team-mate throw sequence, which may
-                    // change the position on the way (options run, 1 decision in 67,683): tried.
-                    PlayerAction::ThrowTeamMate | PlayerAction::KickTeamMate
-                        if !(pass_state || pos.g.stalling)
-                            && pos.players[slot as usize].has_skill(if a == PlayerAction::ThrowTeamMate {
-                                SkillId::ThrowTeamMate
-                            } else {
-                                SkillId::KickTeamMate
-                            }) =>
-                    {
-                        self.try_kind(act::ACTIVATE, slot as i16, a as i16);
+                    // (m37 r22, class d) A thrower with the skill, nobody declared, no pass
+                    // state, no stalling mark: refused, left out without the trial. The
+                    // declaration (`declare_targetless`) resets the pass state (none here), makes
+                    // him the acting player with the throw, clears STANDING_UP (so the moving
+                    // updates touch nothing: the throw is not a moving action) and may set the
+                    // stalling mark; `execute_step` has no target, so it clears the mark and ends
+                    // the action, and EndSelecting's deselect leaves the position as it was (the
+                    // same arm as the PASS below, which lists `pass_state || stalling`).
+                    // (F13 tried it, for a position change met once in 67,683 decisions then;
+                    // the oracle and the debug assertion below check the verdict.)
+                    PlayerAction::ThrowTeamMate | PlayerAction::KickTeamMate if !(pass_state || pos.g.stalling) => {
+                        self.put_alike(Action::new(act::ACTIVATE, slot as i16, a as i16), Trial::Refused);
                         false
                     }
                     // A bomb by a player without Bombardier (the agents never declare one; the
