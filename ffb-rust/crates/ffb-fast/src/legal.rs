@@ -3935,8 +3935,18 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                                     snap[d] = throw_snapshot(l.m, l.ctx, a, c, l.s);
                                 }
                                 if let Some(sn) = &snap[d] {
-                                    if let (t, true) = l.take_from_throw(a, sn, c) {
-                                        band[d] = Some(t);
+                                    // (m37 r21) From the snapshot every square of the band runs
+                                    // alike up to StepThrowTeamMate's first die (`start` reads
+                                    // the square only for its distance band before its d6); a
+                                    // trial stopped early there settles the band (debug builds
+                                    // and the oracle try each square by `put_alike`).
+                                    let early_before = l.s.early_stops;
+                                    match l.take_from_throw(a, sn, c) {
+                                        (t, true) => band[d] = Some(t),
+                                        (Trial::Accepted, false) if direct && early_stop::EARLY_STOP_ALL && l.s.early_stops != early_before => {
+                                            band[d] = Some(Trial::Accepted);
+                                        }
+                                        _ => {}
                                     }
                                 } else if let (t, true) = l.try_before_throw(a) {
                                     band[d] = Some(t);
