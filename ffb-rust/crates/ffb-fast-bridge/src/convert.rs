@@ -544,13 +544,6 @@ fn inducement_costs(game: &Game, team: &ffb_model::model::team::Team) -> [u16; f
     costs
 }
 
-/// The table maker of the fast core (`ffb_fast::players::set_remake`): the table of
-/// [`shared_table`] (one per distinct content, kept for the life of the process, with its
-/// variant forms).
-fn remake(t: &Table, raise: &ffb_fast::players::Raise) -> Option<Players> {
-    shared_table(*t, *raise).ok().map(players_of)
-}
-
 /// The engine's game as a fast-core position.
 pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
     // `evaluateHatredAvailability` compares `keyword.to_lowercase()`, the fast core the keyword
@@ -1568,11 +1561,8 @@ pub(crate) fn reads_as(p: &Players, players: &Table, grant: TableGrant, wisdom: 
 }
 
 /// The players of a table. Every position the bridge makes goes through here, so the fast
-/// core's table maker is set here ([`remake`]).
+/// core's form store is set here (m37 r18 step 7: a game keeps its table, no table maker).
 pub(crate) fn players_of(t: &'static TableX) -> Players {
-    if !ffb_fast::players::remake_set() {
-        ffb_fast::players::set_remake(remake);
-    }
     ffb_fast::players::set_trainable_count(ffb_fast_start::game_start::trainable_count);
     ffb_fast::players::set_append(ffb_fast_start::game_start::append_forms);
     Players::shared(t)

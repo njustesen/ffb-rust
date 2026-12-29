@@ -7,10 +7,11 @@
 //! gender (a d4) and joins the team as `riotous_player` makes him (`players::Hires::rookie`: the
 //! position's player, the type RIOTOUS_ROOKIE, Loner), a RESERVE in his box
 //! (`buy_inducements::add_player`); a team without rookie positions rolls and hires nobody.
-//! Then the table is remade with the new players (`buy_inducements::remake_with`). NEXT_STEP.
+//! Then each team's raise slot follows its players (`buy_inducements::set_raise_slots`; m37 r18
+//! step 7: the table stays, the rookies are the position's). NEXT_STEP.
 //!
 //! Unported: a value above 3 (`pg::ADD_LINEMEN_BEYOND_*`), a team whose rookies are not
-//! held, rookies beyond the team's slots, a table that cannot be remade.
+//! held, rookies beyond the team's slots, a rookie the position cannot hold.
 //!
 //! Not carried: the rookies' ids, names, numbers, genders and status, the report, the added
 //! player commands.
@@ -19,11 +20,11 @@
 
 use crate::dice::{collections_shuffle, Dice, RollKind};
 use crate::machine::{Flow, Fx, Param, Recv};
-use crate::players::ROOKIE_CANDIDATES;
+use crate::players::{origin, ROOKIE_CANDIDATES};
 use crate::rules::Ctx;
 use crate::stack::Entry;
 use crate::state::pg;
-use crate::steps::buy_inducements::{add_player, remake_with};
+use crate::steps::buy_inducements::{add_player, set_raise_slots};
 use crate::steps::Field;
 
 pub const FIELDS: &[Field] = &[];
@@ -46,10 +47,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
         }
     }
     let mut pos = ctx.pos;
-    // (m37 r18 step 5) The players without their temporaries (the prayers ran before): the
-    // position's, carried to the remade table (`Players::remade_plain`).
-    let mut table = pos.players.root_table();
-    let mut raise = *pos.players.raise();
+    // (m37 r18 step 7) The table stays: each rookie is the position's (`Players::hire`).
     // Rookies beyond the slots show only after the dice: they are put back then.
     let mut saved = ctx.dice.snapshot();
     let mut unported = |dice: &mut D| {
@@ -72,13 +70,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
             for _ in 0..rookies {
                 // `roll_gender`: not held.
                 ctx.dice.die(4, RollKind::Other);
-                if add_player(&mut pos, &mut table, &mut raise, t, &hires.rookie[t][c], hires.rookie_trainable[t][c], hires.rookie_categories[t][c]).is_none() {
+                if add_player(&mut pos, t, origin::rookie(t, c), &hires.rookie[t][c]).is_none() {
                     return unported(&mut ctx.dice);
                 }
             }
         }
     }
-    if remake_with(&mut pos, &table, raise).is_none() {
+    if set_raise_slots(&mut pos).is_none() {
         return unported(&mut ctx.dice);
     }
     ctx.pos = pos;

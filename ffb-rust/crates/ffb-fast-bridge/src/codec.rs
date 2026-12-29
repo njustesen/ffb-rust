@@ -553,11 +553,18 @@ pub(crate) fn position_bytes(p: &Position) -> Vec<u8> {
     // slot and the zap entries (`Players::canon`; read back checked, `Players::set_state`).
     // (Step 4) The base form per slot and the grant list (slot and skill each, `NO_SLOT`
     // none): the grants' variant forms follow from them.
-    let (cell, _, zq, zf) = p.players.canon();
+    // (Step 7) The raise slots; each base form and each zap entry's as `Players::base_desc`
+    // describes it ([`put_desc`]: a virtual base by its origin, never its place in the store).
+    let (cell, rslot, _, zq, _) = p.players.canon();
     o.extend_from_slice(&cell);
-    o.extend_from_slice(&p.players.base_forms());
+    o.extend_from_slice(&rslot);
+    for d in p.players.base_forms() {
+        put_desc(d, &mut o);
+    }
     o.extend_from_slice(zq);
-    o.extend_from_slice(zf);
+    for d in p.players.zap_forms() {
+        put_desc(d, &mut o);
+    }
     for g in [p.players.grant(), p.players.wisdom()] {
         match g {
             Some(g) => o.extend_from_slice(&[g.slot, g.skill as u8]),
@@ -569,6 +576,35 @@ pub(crate) fn position_bytes(p: &Position) -> Vec<u8> {
         o.extend_from_slice(&t.to_le_bytes());
     }
     o
+}
+
+/// (m37 r18 step 7) A base form's description (`Players::base_desc`): a form of the table in one
+/// byte (below [`DESC_ESC`]), a virtual base as [`DESC_ESC`] (its frog: `DESC_ESC | 2`) and its
+/// origin (u16, little-endian).
+fn put_desc(d: u32, o: &mut Vec<u8>) {
+    use ffb_fast::players::{DESC_FROG, DESC_VIRTUAL};
+    if d & DESC_VIRTUAL == 0 {
+        o.push(d as u8);
+    } else {
+        o.push(DESC_ESC | if d & DESC_FROG != 0 { 2 } else { 0 });
+        o.extend_from_slice(&(d as u16).to_le_bytes());
+    }
+}
+
+/// [`put_desc`]'s escape byte: no form of a table reaches it.
+const DESC_ESC: u8 = 0xF0;
+const _: () = assert!(ffb_fast::players::FORMS < DESC_ESC as usize);
+
+/// A description written by [`put_desc`] (checked by `Players::set_state`).
+fn get_desc(i: &mut In) -> Result<u32, String> {
+    use ffb_fast::players::{DESC_FROG, DESC_VIRTUAL};
+    let [b] = i.take::<1>()?;
+    match b {
+        b if b < DESC_ESC => Ok(b as u32),
+        DESC_ESC => Ok(DESC_VIRTUAL | u16::from_le_bytes(i.take::<2>()?) as u32),
+        b if b == DESC_ESC | 2 => Ok(DESC_VIRTUAL | DESC_FROG | u16::from_le_bytes(i.take::<2>()?) as u32),
+        _ => Err("a base form out of range".into()),
+    }
 }
 
 /// A grant of [`position_bytes`]: `None` for `NO_SLOT` with skill 0; an error out of range.
@@ -599,9 +635,16 @@ pub(crate) fn position_of_bytes(b: &[u8], rank: &[u8; SLOTS], table: &'static Ta
         pass_block: Code::get(&mut i)?,
     };
     let cell = i.take::<2>()?;
-    let form = i.take::<SLOTS>()?;
+    let rslot = i.take::<2>()?;
+    let mut form = [0u32; SLOTS];
+    for f in form.iter_mut() {
+        *f = get_desc(&mut i)?;
+    }
     let zq = i.take::<{ ffb_fast::players::ZAP_HELD }>()?;
-    let zf = i.take::<{ ffb_fast::players::ZAP_HELD }>()?;
+    let mut zf = [0u32; ffb_fast::players::ZAP_HELD];
+    for f in zf.iter_mut() {
+        *f = get_desc(&mut i)?;
+    }
     let grant = grant_of_bytes(i.take::<2>()?)?;
     let wisdom = grant_of_bytes(i.take::<2>()?)?;
     let mut temps = [0u16; SLOTS];
@@ -609,7 +652,7 @@ pub(crate) fn position_of_bytes(b: &[u8], rank: &[u8; SLOTS], table: &'static Ta
         *t = u16::from_le_bytes(i.take::<2>()?);
     }
     i.end()?;
-    if !p.players.set_state(cell, &form, &temps, &zq, &zf, grant, wisdom) {
+    if !p.players.set_state(cell, rslot, &form, &temps, &zq, &zf, grant, wisdom) {
         return Err("the players' forms, temporaries, zap entries or grants out of range".into());
     }
     Ok(p)
@@ -1134,7 +1177,8 @@ mod tests {
         // never a wild read.
         let zh = ffb_fast::players::ZAP_HELD;
         let tl = 2 * SLOTS;
-        let at = b.len() - (2 + SLOTS + 2 * zh + 4 + tl);
+        // (Step 7) The raise slots after the cells; a table form is one byte (`put_desc`).
+        let at = b.len() - (2 + 2 + SLOTS + 2 * zh + 4 + tl);
         let bad = |i: usize, v: u8| {
             let mut x = b.clone();
             x[i] = v;
@@ -1155,11 +1199,14 @@ mod tests {
         x[g + 1] = ffb_fast::enums::SkillId::Incorporeal as u8;
         assert!(position_of_bytes(&x, &rank, &ffb_fast::players::BLANK).is_err());
         assert!(bad(at, 1));
-        assert!(bad(at + 2 + 5, ffb_fast::players::FORMS as u8));
-        assert!(bad(at + 2 + 5, 255));
-        assert!(bad(at + 2 + 5, ffb_fast::players::FROG_FORM as u8 + 5));
-        assert!(bad(at + 2 + SLOTS, SLOTS as u8));
-        assert!(bad(at + 2 + SLOTS + zh, ffb_fast::players::FORMS as u8));
+        assert!(bad(at + 2, 40));
+        assert!(bad(at + 4 + 5, ffb_fast::players::FORMS as u8));
+        assert!(bad(at + 4 + 5, 255));
+        assert!(bad(at + 4 + 5, ffb_fast::players::FROG_FORM as u8 + 5));
+        // A virtual base's escape without its origin bytes is cut short.
+        assert!(bad(at + 4 + 5, 0xF0));
+        assert!(bad(at + 4 + SLOTS, SLOTS as u8));
+        assert!(bad(at + 4 + SLOTS + zh, ffb_fast::players::FORMS as u8));
         // A frog form the table holds, and an entry in range, come back.
         let mut x = ffb_fast::players::TableX::plain(std::array::from_fn(|_| {
             PlayerData::new([6, 3, 3, 4, 8], ffb_fast::state::SkillSet::EMPTY, ffb_fast::props::PropSet::EMPTY)
