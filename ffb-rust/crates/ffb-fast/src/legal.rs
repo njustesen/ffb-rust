@@ -1869,7 +1869,23 @@ impl<D: Dice + Clone> Lister<'_, D> {
                 team_allowed
             };
             debug_assert_eq!(allowed, declarable_mask(pos, slot, move_only));
-            let mut left = allowed;
+            // (m37 r20) The skill declarations of a player without any of their skills list
+            // nothing: left out without walking their arms.
+            let mut left = if pos.players[slot as usize].skills().intersects(&SKILL_ONLY_SKILLS) { allowed } else { allowed & !SKILL_ONLY_DECL };
+            #[cfg(debug_assertions)]
+            {
+                // Each declaration left out reaches no arm below that lists: no composite form,
+                // and the skill its bare form needs is not held.
+                let mut out = allowed & !left;
+                while out != 0 {
+                    let a = DECLARABLE[out.trailing_zeros() as usize];
+                    out &= out - 1;
+                    let p = &pos.players[slot as usize];
+                    debug_assert!(composite_side(pos, slot, a).is_none(), "skill-only {:?} has a composite form", a);
+                    debug_assert!(a != PlayerAction::AllYouCanEat || !p.has_skill(SkillId::AllYouCanEat));
+                    debug_assert!(skill_action_skill(a).is_none_or(|s| !has_action_skill(p, a, s)), "skill-only {:?} held", a);
+                }
+            }
             while left != 0 {
                 let a = DECLARABLE[left.trailing_zeros() as usize];
                 left &= left - 1;
@@ -2439,6 +2455,46 @@ const DECLARABLE: &[PlayerAction] = &[
     PlayerAction::CatchOfTheDay,
 ];
 
+/// (m37 r20) Bit `i`: `DECLARABLE[i]` lists nothing for a player without its skill in
+/// [`Lister::activations_direct`]: the skill declarations ([`skill_action_skill`]; their
+/// composite forms, The Flashing Blade, Kick 'Em Block and Vicious Vines, need the same skill in
+/// [`composite_side`]) and ALL_YOU_CAN_EAT (composite and bare, both with the skill).
+const SKILL_ONLY_DECL: u64 = {
+    let mut m = 0u64;
+    let mut i = 0;
+    while i < DECLARABLE.len() {
+        let a = DECLARABLE[i];
+        if skill_action_skill(a).is_some() || matches!(a, PlayerAction::AllYouCanEat) {
+            m |= 1 << i;
+        }
+        i += 1;
+    }
+    m
+};
+
+/// The skills of [`SKILL_ONLY_DECL`]'s declarations (with Blastin' Solves Everything, which
+/// [`has_action_skill`] takes for THEN_I_STARTED_BLASTIN): a player who holds none of them
+/// lists none of those declarations.
+const SKILL_ONLY_SKILLS: SkillSet = {
+    let mut s = [0u64; 4];
+    let mut i = 0;
+    while i < DECLARABLE.len() {
+        let a = DECLARABLE[i];
+        let k = match skill_action_skill(a) {
+            Some(k) => Some(k),
+            None if matches!(a, PlayerAction::AllYouCanEat) => Some(SkillId::AllYouCanEat),
+            None => None,
+        };
+        if let Some(k) = k {
+            s[k as usize >> 6] |= 1 << (k as usize & 63);
+        }
+        i += 1;
+    }
+    let b = SkillId::BlastinSolvesEverything as usize;
+    s[b >> 6] |= 1 << (b & 63);
+    SkillSet(s)
+};
+
 /// Bit `i`: `DECLARABLE[i]` is allowed to `slot` by `limits::allows` (and is MOVE in a
 /// move-only turn).
 #[inline]
@@ -2562,7 +2618,7 @@ fn foul_target(pos: &Position, slot: Slot, t: Slot) -> bool {
 }
 
 /// The skill a skill's own declaration needs (the client offers it to its players only).
-fn skill_action_skill(a: PlayerAction) -> Option<SkillId> {
+const fn skill_action_skill(a: PlayerAction) -> Option<SkillId> {
     Some(match a {
         PlayerAction::RaidingParty => SkillId::RaidingParty,
         PlayerAction::AutoGazeZoat => SkillId::ExcuseMeAreYouAZoat,
@@ -2943,7 +2999,26 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             let mut pro = None;
             for i in 0..3 {
                 if own_die {
-                    l.try_kind(act::BLOCK_CHOICE, i, 0);
+                    // (m37 r20) BLOCK_CHOICE naming a die that was rolled: `block_roll::command`
+                    // sets the block result from it, and the run (a waiting step holds no result:
+                    // with one it goes Next at once) goes Next without a die, the step's entry
+                    // gone; nothing after it is unported in an entered game (the site table:
+                    // class a impossible, c refused at entry, b and d at a decision only), so the
+                    // wait it reaches, or its first die, accepts it. Listed without a trial when
+                    // the early stop is settled (debug builds and the oracle try each). An index
+                    // past the dice rolled leaves the result unset: with no re-roll of the block
+                    // held (the re-rolled action is not BLOCK) and a dice count, `roll_pass`
+                    // falls through to a fresh roll of the dice, whose first die accepts it;
+                    // else (a re-roll held: the run may come back to the same wait) tried.
+                    use crate::steps::block_roll::{BLOCK_RESULT, BLOCK_ROLL, NR_OF_DICE, RR_SHIFT, STATE};
+                    let rolled = crate::steps::packed_die(e.p[BLOCK_ROLL], i as usize) != 0;
+                    let fresh = crate::reroll::action_of(e.p[STATE], RR_SHIFT) != crate::reroll::action::BLOCK && e.p[NR_OF_DICE] > 0;
+                    debug_assert!(!direct || e.p[BLOCK_RESULT] == 0, "a waiting BlockRoll holds a result");
+                    if direct && (rolled || fresh) && early_stop::EARLY_STOP_ALL {
+                        l.put_alike(Action::new(act::BLOCK_CHOICE, i, 0), Trial::Accepted);
+                    } else {
+                        l.try_kind(act::BLOCK_CHOICE, i, 0);
+                    }
                 }
                 if alike {
                     l.try_alike(Action::new(act::USE_PRO_BLOCK, i, 0), &mut pro);
@@ -3157,10 +3232,21 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         // run the step again as it is, whatever they name: one trial stands for them all.
         StepId::InitBlocking if direct => {
             let mut rerun = None;
+            // (m37 r20) A BLOCK naming any player on the pitch but the acting one: the step
+            // (waiting with no defender, so neither end flag is set and no Blood Lust move is
+            // pending) names him the defender, marks him BLOCKED and goes on with the block
+            // sequence, whose block roll draws a die; nothing on the way is unported in an
+            // entered game (the site table: class a impossible, c refused at entry, b and d at
+            // a decision only) and the position and stack it waits at, if it waits before a
+            // die, are not the ones it left (the step's entry is gone, the defender is set).
+            // Accepted without a trial when the early stop is settled at the first die (the
+            // trials it replaced were all accepted at their first die); debug builds try each.
             for slot in 0..SLOTS as u8 {
                 if on_pitch(&ctx.pos, slot) {
                     if slot == acting {
                         l.skip(Action::new(act::BLOCK, slot as i16, 0));
+                    } else if early_stop::EARLY_STOP_ALL {
+                        l.put_alike(Action::new(act::BLOCK, slot as i16, 0), Trial::Accepted);
                     } else {
                         l.try_kind(act::BLOCK, slot as i16, 0);
                     }
