@@ -3213,10 +3213,21 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         // run the step again as it is, whatever they name: one trial stands for them all.
         StepId::InitBlocking if direct => {
             let mut rerun = None;
+            // (m37 r20) A BLOCK naming any player on the pitch but the acting one: the step
+            // (waiting with no defender, so neither end flag is set and no Blood Lust move is
+            // pending) names him the defender, marks him BLOCKED and goes on with the block
+            // sequence, whose block roll draws a die; nothing on the way is unported in an
+            // entered game (the site table: class a impossible, c refused at entry, b and d at
+            // a decision only) and the position and stack it waits at, if it waits before a
+            // die, are not the ones it left (the step's entry is gone, the defender is set).
+            // Accepted without a trial when the early stop is settled at the first die (the
+            // trials it replaced were all accepted at their first die); debug builds try each.
             for slot in 0..SLOTS as u8 {
                 if on_pitch(&ctx.pos, slot) {
                     if slot == acting {
                         l.skip(Action::new(act::BLOCK, slot as i16, 0));
+                    } else if early_stop::EARLY_STOP_ALL {
+                        l.put_alike(Action::new(act::BLOCK, slot as i16, 0), Trial::Accepted);
                     } else {
                         l.try_kind(act::BLOCK, slot as i16, 0);
                     }
