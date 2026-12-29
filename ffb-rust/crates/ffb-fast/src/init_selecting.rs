@@ -96,7 +96,7 @@ pub(crate) fn declare_pass_state(pos: &mut Position, slot: Slot, declared: Playe
 
 /// Squig Rage state (`SquigRageService`) is not carried: a rage player is unported wherever the
 /// engine asks the service.
-fn rage_player(pos: &Position) -> bool {
+pub(crate) fn rage_player(pos: &Position) -> bool {
     let s = pos.acting.slot;
     s != NO_SLOT && pos.players[s as usize].has_prop(prop::REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION)
 }
@@ -244,7 +244,7 @@ fn use_add_block_die(pos: &mut Position, e: &mut Entry, fx: &mut Fx, skill: i16)
 }
 
 /// The second pass of a blitz: BLITZ_MOVE with a target selection.
-fn blitz_wait(pos: &Position) -> bool {
+pub(crate) fn blitz_wait(pos: &Position) -> bool {
     pos.acting.action == Some(PlayerAction::BlitzMove) && pos.target.is_some()
 }
 

@@ -205,6 +205,12 @@ struct KindCost {
     legal_ticks: u128,
     /// (m37 r6) Trials of that list stopped early (`Scratch::early`).
     early: u64,
+    /// (m37 r21) Of that list's trials, those that compared the machines and those that went
+    /// on to compare the positions (`Scratch::cmp`); and `same_machine` alone on two equal
+    /// games, hot (part of `cmp_ns`).
+    to_mcmp: u64,
+    to_pcmp: u64,
+    mcmp_ns: u128,
 }
 
 /// The time stamp counter's ticks per ns, measured once against `Instant`.
@@ -227,6 +233,129 @@ fn tsc() -> u64 {
     {
         0
     }
+}
+
+/// (m37 r21) The parts of a self-play decision, in time stamp counter ticks.
+#[derive(Default)]
+struct Split {
+    games: u64,
+    decisions: u64,
+    start: u64,
+    status: u64,
+    legal: u64,
+    pick: u64,
+    apply: u64,
+    total: u64,
+    /// `FFB_SPLIT_TOUCH` (see [`split_game`]; the touches count in `rest`).
+    touch: u32,
+}
+
+impl Split {
+    fn line(&self) -> String {
+        let tpn = ticks_per_ns();
+        let d = self.decisions.max(1) as f64;
+        let ns = |t: u64| t as f64 / tpn / d;
+        let rest = self.total.saturating_sub(self.start + self.status + self.legal + self.pick + self.apply);
+        format!(
+            "SELFPLAY-SIZES game={} position={} machine={} scratch={} legalbuf={} routes={} fx={} bytes\nSELFPLAY-SPLIT touch={} games={} decisions={} ns/decision={:.0}: start={:.0} status={:.0} legal={:.0} pick={:.0} apply={:.0} rest={:.0}\n",
+            std::mem::size_of::<Game>(),
+            std::mem::size_of::<ffb_fast::state::Position>(),
+            std::mem::size_of::<ffb_fast::machine::Machine<ffb_fast::rules::Action>>(),
+            std::mem::size_of::<Scratch>(),
+            std::mem::size_of::<LegalBuf>(),
+            std::mem::size_of::<ffb_fast::legal::Routes>(),
+            std::mem::size_of::<Fx>(),
+            self.touch,
+            self.games,
+            self.decisions,
+            ns(self.total),
+            ns(self.start),
+            ns(self.status),
+            ns(self.legal),
+            ns(self.pick),
+            ns(self.apply),
+            ns(rest)
+        )
+    }
+}
+
+/// `play` with its parts timed into `sp` (no check; the loop of `play_random`).
+#[allow(clippy::too_many_arguments)]
+fn split_game(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed: u64, max: u32, pick: Pick, b: &mut Bufs, sp: &mut Split) {
+    use ffb_fast::dice::SeededDice;
+    use ffb_fast::game::Status as GameStatus;
+    use ffb_fast::legal::selfplay::{pick_at, Rng};
+    use ffb_fast::legal::Status;
+    let k0 = tsc();
+    let Ok((mut g, _)) = ffb_fast_start::start_game(home, away, options, seed) else { return };
+    let k1 = tsc();
+    sp.start += k1 - k0;
+    sp.games += 1;
+    let mut rng = Rng(seed ^ 0x5e1f_91a7);
+    for _ in 0..max {
+        let a0 = tsc();
+        let step = match g.status() {
+            GameStatus::Decision(d) => d.step,
+            _ => break,
+        };
+        // (m37 r21, the cold gap) `FFB_SPLIT_TOUCH`: before the timed list, read the given
+        // memory once (1 the game, 2 the scratch, 4 the route table, 8 the listed codes), or
+        // (16) list once untimed first: which memory a cold list waits for.
+        if sp.touch != 0 {
+            if sp.touch & 1 != 0 {
+                touch(&g);
+            }
+            if sp.touch & 2 != 0 {
+                touch(&*b.s);
+            }
+            if sp.touch & 4 != 0 {
+                touch(&b.buf.routes);
+            }
+            if sp.touch & 8 != 0 {
+                touch(&b.buf.codes[..b.buf.n.max(1)]);
+            }
+            if sp.touch & 16 != 0 {
+                let _ = g.legal(&mut b.buf, &mut b.s);
+            }
+        }
+        let a1 = tsc();
+        let dice_seed = rng.next();
+        let st = g.legal(&mut b.buf, &mut b.s);
+        let a2 = tsc();
+        let action = match st {
+            Status::Listed if b.buf.n > 0 => {
+                let code = pick_at(b.buf.as_slice(), g.pos(), step, pick, &mut rng);
+                ffb_fast::legal::decode(code, &b.buf)
+            }
+            Status::Unsupported(StepId::BuyInducements) => ffb_fast::rules::Action::new(ffb_fast::rules::act::BUY_NOTHING, 0, 0),
+            _ => break,
+        };
+        let a3 = tsc();
+        *g.dice_mut() = SeededDice::new(dice_seed);
+        g.apply(action, &mut b.fx);
+        let a4 = tsc();
+        sp.status += a1 - a0;
+        sp.legal += a2 - a1;
+        sp.pick += a3 - a2;
+        sp.apply += a4 - a3;
+        sp.decisions += 1;
+    }
+    drop(g);
+    sp.total += tsc() - k0;
+}
+
+/// Reads one byte of every cache line of `x` (the cold-gap measurement of [`split_game`]).
+fn touch<T: ?Sized>(x: &T) {
+    let p = x as *const T as *const u8;
+    let n = std::mem::size_of_val(x);
+    let mut sum = 0u8;
+    let mut i = 0;
+    while i < n {
+        // SAFETY: `i < size_of_val(x)`, inside the borrowed value.
+        sum = sum.wrapping_add(unsafe { std::ptr::read_volatile(p.add(i)) });
+        i += 64;
+    }
+    std::hint::black_box(sum);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -326,7 +455,7 @@ fn kinds_game(
         }
         // A trial of the picked command, and the comparison of two equal games, hot. The
         // list again, hot (the fastest of four).
-        let (mut trial_ns, mut cmp_ns, mut legal_hot_ns) = (u128::MAX, u128::MAX, u128::MAX);
+        let (mut trial_ns, mut cmp_ns, mut legal_hot_ns, mut mcmp_ns) = (u128::MAX, u128::MAX, u128::MAX, u128::MAX);
         for _ in 0..4 {
             let t = Instant::now();
             std::hint::black_box(g.legal(&mut b.buf, &mut b.s));
@@ -343,8 +472,14 @@ fn kinds_game(
                 std::hint::black_box(same);
             }
             cmp_ns = cmp_ns.min(t.elapsed().as_nanos() / 4);
+            let k = tsc();
+            for _ in 0..16 {
+                std::hint::black_box(ffb_fast::fastpath::same_machine(std::hint::black_box(copy.machine()), g.machine()));
+            }
+            mcmp_ns = mcmp_ns.min(((tsc() - k) as f64 / ticks_per_ns() / 16.0) as u128);
         }
         // The trials of one more list, counted and timed.
+        b.s.cmp = [0; 2];
         b.s.refused = 0;
         b.s.rolled = 0;
         b.s.trial_ticks = 0;
@@ -413,6 +548,9 @@ fn kinds_game(
         e.refused += b.s.refused;
         e.rolled += b.s.rolled;
         e.early += b.s.early_stops;
+        e.to_mcmp += b.s.cmp[0];
+        e.to_pcmp += b.s.cmp[1];
+        e.mcmp_ns += mcmp_ns;
         e.trial_ticks += b.s.trial_ticks as u128;
         e.legal_ticks += legal_ticks as u128;
         if searched {
@@ -458,17 +596,20 @@ fn kinds_report(all: &BTreeMap<String, KindCost>) -> String {
         total.trial_ticks += v.trial_ticks;
         total.legal_ticks += v.legal_ticks;
         total.early += v.early;
+        total.to_mcmp += v.to_mcmp;
+        total.to_pcmp += v.to_pcmp;
+        total.mcmp_ns += v.mcmp_ns;
     }
     let tpn = ticks_per_ns();
     let mut rows: Vec<(&String, &KindCost)> = all.iter().collect();
     rows.sort_by(|a, b| b.1.legal_ns.cmp(&a.1.legal_ns));
     let mut s = String::from(
-        "KINDS step\tdecisions\tshare%\tavg_n\tavg_trials\tlegal_ns\ttime_share%\tcopy_ns\tapply_ns\thash_ns\tapply_hot_ns\tapply_hot_share%\tsquares\tsearch%\troute_ns\tcells\tlayers\tmove_sq_ns\ttrial_ns\tcmp_ns\tlegal_hot_ns\tlegal_hot_share%\trefused\trolled\tns_per_trial\ttrial_time%\tearly\n",
+        "KINDS step\tdecisions\tshare%\tavg_n\tavg_trials\tlegal_ns\ttime_share%\tcopy_ns\tapply_ns\thash_ns\tapply_hot_ns\tapply_hot_share%\tsquares\tsearch%\troute_ns\tcells\tlayers\tmove_sq_ns\ttrial_ns\tcmp_ns\tlegal_hot_ns\tlegal_hot_share%\trefused\trolled\tns_per_trial\ttrial_time%\tearly\tto_mcmp\tto_pcmp\tmcmp_ns\n",
     );
     let d = |x: u128, n: u64| x as f64 / n.max(1) as f64;
     for (k, v) in rows.iter().chain(std::iter::once(&(&"TOTAL".to_string(), &total))) {
         s.push_str(&format!(
-            "KINDS {k}\t{}\t{:.1}\t{:.1}\t{:.1}\t{:.0}\t{:.1}\t{:.0}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.1}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.0}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.1}\t{:.1}\t{:.0}\t{:.1}\t{:.1}\n",
+            "KINDS {k}\t{}\t{:.1}\t{:.1}\t{:.1}\t{:.0}\t{:.1}\t{:.0}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.1}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.0}\t{:.0}\t{:.0}\t{:.0}\t{:.1}\t{:.1}\t{:.1}\t{:.0}\t{:.1}\t{:.1}\t{:.2}\t{:.2}\t{:.0}\n",
             v.decisions,
             v.decisions as f64 * 100.0 / total.decisions.max(1) as f64,
             d(v.codes as u128, v.decisions),
@@ -495,6 +636,9 @@ fn kinds_report(all: &BTreeMap<String, KindCost>) -> String {
             v.trial_ticks as f64 / tpn / v.trials.max(1) as f64,
             v.trial_ticks as f64 * 100.0 / v.legal_ticks.max(1) as f64,
             d(v.early as u128, v.decisions),
+            d(v.to_mcmp as u128, v.decisions),
+            d(v.to_pcmp as u128, v.decisions),
+            d(v.mcmp_ns, v.decisions),
         ));
     }
     s
@@ -717,6 +861,18 @@ pub fn selfplay_bench(args: &[String]) {
             s * 1e6 / games.max(1) as f64,
             s * 1e9 / decisions.max(1) as f64
         ));
+    }
+    // Pass 2a (m37 r21): the same loop once more with its parts timed by the time stamp counter:
+    // the game's start, `g.status()`, `legal()`, the pick (with the decode), the apply.
+    if reps > 0 && !jobs.is_empty() {
+        let mut b = Bufs::new();
+        let mut sp = Split { touch: std::env::var("FFB_SPLIT_TOUCH").ok().and_then(|v| v.parse().ok()).unwrap_or(0), ..Split::default() };
+        for _ in 0..reps {
+            for (h, a, o, seed, _) in &jobs {
+                split_game(h, a, &pairs(o), *seed, max, pick, &mut b, &mut sp);
+            }
+        }
+        report.push_str(&sp.line());
     }
     // Pass 2b (`--scaling N,N,..`): the same loop on N threads at once; decisions per second.
     let mut base_rate = 0f64;

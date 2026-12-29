@@ -2205,11 +2205,20 @@ pub fn shortcut<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action) 
 /// Two machines are the same: the live stack entries (every field), the current step, whether
 /// it waits, the forwarded command, the count of bad gotos.
 pub fn same_machine(a: &Machine<Action>, b: &Machine<Action>) -> bool {
-    a.stack.entries() == b.stack.entries()
-        && a.current() == b.current()
+    // (m37 r21) The cheap words first, then the stack from the top down: a trial that differs
+    // mostly differs in the current step or near the top (a refused trial is the same in all).
+    let (x, y) = (a.stack.entries(), b.stack.entries());
+    let same = a.current() == b.current()
         && a.is_waiting() == b.is_waiting()
-        && a.forwarded() == b.forwarded()
         && a.bad_gotos == b.bad_gotos
+        && x.len() == y.len()
+        && a.forwarded() == b.forwarded()
+        && x.iter().rev().zip(y.iter().rev()).all(|(p, q)| p == q);
+    debug_assert_eq!(
+        same,
+        x == y && a.current() == b.current() && a.is_waiting() == b.is_waiting() && a.forwarded() == b.forwarded() && a.bad_gotos == b.bad_gotos
+    );
+    same
 }
 
 /// Two positions are the same, field for field. (The board through its readers: per slot the
@@ -2223,7 +2232,7 @@ pub fn same_position(a: &Position, b: &Position) -> bool {
         || *g != b.g
         || *acting != b.acting
         || *turn != b.turn
-        || *used != b.used
+        || !same_used(used, &b.used)
         || move_squares.as_slice() != b.move_squares.as_slice()
         || *pass_block != b.pass_block
     {
@@ -2245,6 +2254,15 @@ pub fn same_position(a: &Position, b: &Position) -> bool {
         return same;
     }
     same_rest_by_readers(a, b, shared)
+}
+
+/// `a == b` for the used-skill sets of every slot, without a branch per slot (m37 r21: the
+/// derived compare of 64 sets took about 86 ns on equal positions, the refused trial's case).
+#[inline]
+fn same_used(a: &[crate::state::UsedSet; SLOTS], b: &[crate::state::UsedSet; SLOTS]) -> bool {
+    let diff = a.iter().zip(b.iter()).fold(0u64, |d, (x, y)| d | (x.0[0] ^ y.0[0]) | (x.0[1] ^ y.0[1]));
+    debug_assert_eq!(diff == 0, a == b);
+    diff == 0
 }
 
 /// The part of [`same_position`] after the plain fields: the players and the board through its

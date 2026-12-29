@@ -156,6 +156,10 @@ pub struct Scratch {
     /// 1 unported), and by the trial's command kind.
     pub early_wrong: [[u32; 2]; 256],
     pub early_wrong_kind: [u32; 64],
+    /// (m37 r21) Trials with no die drawn and the path unchanged that went on to compare the
+    /// machines (`cmp[0]`), and of those, with the machines the same, to compare the positions
+    /// (`cmp[1]`): see [`unchanged`].
+    pub cmp: [u64; 2],
 }
 
 impl Scratch {
@@ -178,8 +182,24 @@ impl Scratch {
             early_no_step: 0,
             early_wrong: [[0; 2]; 256],
             early_wrong_kind: [0; 64],
+            cmp: [0; 2],
         }
     }
+}
+
+/// A trial's run came back unchanged (no die drawn, checked by the caller first): the same
+/// path, machine and position as the decision's. Counted in `cmp` (see [`Scratch::cmp`]).
+#[inline(always)]
+fn unchanged<D: Dice>(cmp: &mut [u64; 2], m2: &Machine<Action>, m: &Machine<Action>, c2: &Ctx<D>, ctx: &Ctx<D>) -> bool {
+    if c2.path != ctx.path {
+        return false;
+    }
+    cmp[0] += 1;
+    if !same_machine(m2, m) {
+        return false;
+    }
+    cmp[1] += 1;
+    same_position(&c2.pos, &ctx.pos)
 }
 
 /// The time stamp counter (0 off x86_64): for [`Scratch::time_trials`].
@@ -748,7 +768,7 @@ fn trial_early<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, a: Action, s:
                 // Stopped early: a die was drawn.
                 s.rolled += 1;
                 (Trial::Accepted, true)
-            } else if !rolled && c2.path == ctx.path && same_machine(m2, m) && same_position(&c2.pos, &ctx.pos) {
+            } else if !rolled && unchanged(&mut s.cmp, m2, m, &c2, ctx) {
                 s.refused += 1;
                 (Trial::Refused, false)
             } else {
@@ -803,7 +823,7 @@ fn trial_inner<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, a: Action, s:
             // (The cheap tests first: a die rolled or the path changed answers at once.)
             let rolled = c2.dice.main_calls() != ctx.dice.main_calls();
             let m2 = &s.m2;
-            let t = if !rolled && c2.path == ctx.path && same_machine(m2, m) && same_position(&c2.pos, &ctx.pos) {
+            let t = if !rolled && unchanged(&mut s.cmp, m2, m, &c2, ctx) {
                 s.refused += 1;
                 Trial::Refused
             } else {
@@ -900,7 +920,7 @@ fn throw_with_early_stop<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, sna
                 (Trial::Accepted, false)
             } else {
                 let rolled = c2.dice.main_calls() != from;
-                let t = if !rolled && c2.path == ctx.path && same_machine(&s.m2, m) && same_position(&c2.pos, &ctx.pos) {
+                let t = if !rolled && unchanged(&mut s.cmp, &s.m2, m, &c2, ctx) {
                     s.refused += 1;
                     Trial::Refused
                 } else {
@@ -939,7 +959,7 @@ fn throw_whole<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, snap: &(Machi
         Halt::Unported(_) | Halt::Overflow => (Trial::Unported, false),
         Halt::Decision => {
             let rolled = c2.dice.main_calls() != ctx.dice.main_calls();
-            let t = if !rolled && c2.path == ctx.path && same_machine(&s.m2, m) && same_position(&c2.pos, &ctx.pos) {
+            let t = if !rolled && unchanged(&mut s.cmp, &s.m2, m, &c2, ctx) {
                 s.refused += 1;
                 Trial::Refused
             } else {
@@ -1872,6 +1892,39 @@ impl<D: Dice + Clone> Lister<'_, D> {
             // (m37 r20) The skill declarations of a player without any of their skills list
             // nothing: left out without walking their arms.
             let mut left = if pos.players[slot as usize].skills().intersects(&SKILL_ONLY_SKILLS) { allowed } else { allowed & !SKILL_ONLY_DECL };
+            // (m37 r20) With nobody declared, no pass state and no stalling mark, the throws
+            // given up at once list nothing (their arm below takes `pass_state || stalling`)
+            // unless they have a composite form: PASS, HAIL_MARY_PASS and HAND_OVER need the
+            // ball on his square, the team-mate throws, the gaze and the keg their skill.
+            if !declared && !pass_state && !pos.g.stalling {
+                let p = &pos.players[slot as usize];
+                let mut quiet = 0u64;
+                if pos.g.ball != pos.board.coord(slot) {
+                    quiet |= QUIET_BALL;
+                }
+                if !p.has_skill(SkillId::ThrowTeamMate) {
+                    quiet |= decl_bit(PlayerAction::ThrowTeamMate);
+                }
+                if !p.has_skill(SkillId::KickTeamMate) {
+                    quiet |= decl_bit(PlayerAction::KickTeamMate);
+                }
+                if !p.has_skill(SkillId::HypnoticGaze) {
+                    quiet |= decl_bit(PlayerAction::Gaze);
+                }
+                if !p.has_skill(SkillId::BeerBarrelBash) {
+                    quiet |= decl_bit(PlayerAction::ThrowKeg);
+                }
+                #[cfg(debug_assertions)]
+                {
+                    let mut out = left & quiet;
+                    while out != 0 {
+                        let a = DECLARABLE[out.trailing_zeros() as usize];
+                        out &= out - 1;
+                        debug_assert!(composite_side(pos, slot, a).is_none(), "quiet {:?} has a composite form", a);
+                    }
+                }
+                left &= !quiet;
+            }
             #[cfg(debug_assertions)]
             {
                 // Each declaration left out reaches no arm below that lists: no composite form,
@@ -2472,6 +2525,21 @@ const SKILL_ONLY_DECL: u64 = {
     m
 };
 
+/// Bit of `a` in [`DECLARABLE`] (0 when it is not there).
+const fn decl_bit(a: PlayerAction) -> u64 {
+    let mut i = 0;
+    while i < DECLARABLE.len() {
+        if DECLARABLE[i] as u16 == a as u16 {
+            return 1 << i;
+        }
+        i += 1;
+    }
+    0
+}
+
+/// (m37 r20) The throws whose composite form needs the ball on the thrower's square.
+const QUIET_BALL: u64 = decl_bit(PlayerAction::Pass) | decl_bit(PlayerAction::HailMaryPass) | decl_bit(PlayerAction::HandOver);
+
 /// The skills of [`SKILL_ONLY_DECL`]'s declarations (with Blastin' Solves Everything, which
 /// [`has_action_skill`] takes for THEN_I_STARTED_BLASTIN): a player who holds none of them
 /// lists none of those declarations.
@@ -2909,13 +2977,25 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 }
                 l.players(act::SELECT_PLAYER);
                 l.try_kind(act::SELECT_NONE, 0, 0);
-                l.try_kind(act::DECLARE_JUMP, 0, 0);
+                // (m37 r20) The second pass of a blitz takes BLOCK, MOVE, BLITZ_MOVE, the ends,
+                // the selections and ACKNOWLEDGE (and USE_SKILL while the block-die question is
+                // open); `init_selecting::command` turns every other command away unported, so
+                // the jump, the skill uses, the multiple blocks and the declarations list
+                // nothing there. (The oracle tries them all.)
+                let second_pass = direct && crate::init_selecting::blitz_wait(&ctx.pos) && !crate::init_selecting::rage_player(&ctx.pos);
+                if !second_pass {
+                    l.try_kind(act::DECLARE_JUMP, 0, 0);
+                }
                 if !bomb_turn(&ctx.pos) {
                     l.ends();
                 }
-                l.skill_uses();
-                l.multi_blocks();
-                l.activations();
+                if !second_pass || crate::init_selecting::blitz_block_skill(&ctx.pos) {
+                    l.skill_uses();
+                }
+                if !second_pass {
+                    l.multi_blocks();
+                    l.activations();
+                }
             }
         }
         StepId::InitMoving if direct && !ctx.pos.acting.flag(crate::state::ap::BLOOD_LUST_DISCARDS_MOVE_STACK) => {
@@ -3875,11 +3955,37 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                                     snap[d] = throw_snapshot(l.m, l.ctx, a, c, l.s);
                                 }
                                 if let Some(sn) = &snap[d] {
-                                    if let (t, true) = l.take_from_throw(a, sn, c) {
-                                        band[d] = Some(t);
+                                    // (m37 r21) From the snapshot every square of the band runs
+                                    // alike up to StepThrowTeamMate's first die (`start` reads
+                                    // the square only for its distance band before its d6); a
+                                    // trial stopped early there settles the band (debug builds
+                                    // and the oracle try each square by `put_alike`).
+                                    // A trial that drew a die (stopped there or not) passed that
+                                    // first die alike for every square of the band: accepted, as
+                                    // the early stop takes it (m37 r21b).
+                                    let rolled_before = l.s.rolled;
+                                    match l.take_from_throw(a, sn, c) {
+                                        (t, true) => band[d] = Some(t),
+                                        (Trial::Accepted, false) if direct && early_stop::EARLY_STOP_ALL && l.s.early && l.s.rolled != rolled_before => {
+                                            band[d] = Some(Trial::Accepted);
+                                        }
+                                        _ => {}
                                     }
-                                } else if let (t, true) = l.try_before_throw(a) {
-                                    band[d] = Some(t);
+                                } else {
+                                    // No snapshot: the run halted before the throw (a decision,
+                                    // or the end of the turn after a die of the activation, e.g.
+                                    // Always Hungry's team-mate eaten). A trial that drew a die
+                                    // drew its first one alike for every square of the band
+                                    // (nothing reads the square before StepThrowTeamMate's d6):
+                                    // accepted, as the early stop takes it (m37 r21b).
+                                    let rolled_before = l.s.rolled;
+                                    match l.try_before_throw(a) {
+                                        (t, true) => band[d] = Some(t),
+                                        (Trial::Accepted, false) if direct && early_stop::EARLY_STOP_ALL && l.s.early && l.s.rolled != rolled_before => {
+                                            band[d] = Some(Trial::Accepted);
+                                        }
+                                        _ => {}
+                                    }
                                 }
                             }
                         },
