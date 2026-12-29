@@ -1231,6 +1231,14 @@ InitSelecting (declared) 124,169 → 115,575 ns. `--speed --verify-fastpath`: 9,
   12-27 a player past the 20th slot has a code (high and sparse forms); a set of five or more
   players spread over slot 0-11 and slot 20-31 has none, and the list is `Unsupported`
   (forced2: 14 of 2,206 ApplyKickoffResult lists; see round q1 for the format proposal).
+  Since 12-29 such a set gets the indexed form (bits 21 and 22 both set, an index into the
+  list's side table `LegalBuf::sets`; `docs/fast/SEARCH_API.md`, "One order for player
+  sets"), and the list is complete.
+- **MVP nomination** (12-29): the sets of exactly k = min(mvpNominations, eligible) players,
+  the dialog's answers (StepMvp.java builds `DialogPlayerChoiceParameter(..., maxSelects,
+  maxSelects)`). The step takes any non-empty list; another size is `client_never_sends`.
+  Before: every set of 1 to k players, which overflowed at 17 eligible. With k = 6, 18 or
+  more eligible players still overflow (C(18,6) = 18,564 > CAP).
 - **Routes**: the pick-up roll is part of a route's probability when the route ends on or
   crosses a loose ball in play (`through_ball`; Secure the Ball, Pouring Rain, tackle
   zones, Extra Arms, the skills that ignore weather or zones; 12-26). The policy form

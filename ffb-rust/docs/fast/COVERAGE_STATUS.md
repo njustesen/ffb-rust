@@ -6,6 +6,121 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-29 The measurement hole closed (lane S, after m37)
+
+What `legal()` gives no list for is now counted and fails a certification run:
+- `fast-bench --diff --cert` appends `LEGAL-COVERAGE decisions= listed= unsupported= overflow=
+  input=` and `LEGAL-UNLISTED` lines to `summary.txt`, and exits non-zero (a panic: the fast crates name no process API) with a `FAIL` line when a
+  decision has no list (unsupported or overflow). `input` is the purchase at BuyInducements, a
+  game-start input like the roster (not a listed decision, not a failure).
+- `fast-bench --selfplay --cert` fails (non-zero exit) on any end other than "over" and the engine's
+  own stalls (the referee's JD-002; a throw-in from inside the pitch after a punt into the
+  crowd, where Java's ThrowInMechanic throws), and on a start error.
+- Debug builds assert in `Machine::apply_command` that no command is refused after it drew a
+  die (a post-die site classed d).
+- `cert_table.py` shows unsupported, overflow and input (purchases); `cert_m37s.sh` runs the
+  wide self-play (`docs/fast/matchups/m37s_selfplay_wide.txt`: 10,200 games, store_a's three
+  lines and the 36 bb2025 mirrors), release and debug, with `--cert`. `FFB_COVERAGE_BIAS`
+  steers the engine agents only: a biased and a plain self-play played the same 10,200 games.
+  The uniform and by-kind picks never leave the set-up (all 10,200 games capped at 20,000
+  decisions in Setup), so the guided pick is the only usable one.
+- `unported_sites.py --check` prints how many class-d decision sites may follow a die
+  (`--d-after-die` lists them, `--strict-d` fails on any). 88 at first; the hand rows
+  "before any die" (apothecary, block_roll, pushback, pick_up, apply_kickoff_result) and
+  resolved call edges per function bring it to 52. The tool then drops calls in blocks or arms
+  that end in `return` before the site (27 left), and the 27 were read by hand: 26 are refused
+  before any die (other match arms, helpers called first, two never reached) and carry a tsv
+  reason; one was real. Shadowing refused a failed roll that a re-roll could follow after the
+  d6; it now refuses that answer before the die (`failed_roll_stands` reads the position only).
+  `--check --strict-d` passes: 0 left.
+
+The lists filled:
+- MVP: the sets of exactly k = min(mvpNominations, eligible) players, the dialog's answers
+  (StepMvp.java, `DialogPlayerChoiceParameter(..., maxSelects, maxSelects)`); other sizes are
+  `client_never_sends`. Past 17 eligible (C(18,6) > CAP) the list holds the first CAP sets in
+  the set order, marked `LegalBuf::truncated()` (every listed code legal, every unlisted set
+  of that size legal too; the choice moves SPP only); `--cert` takes it at Mvp only, its own
+  coverage column "truncated".
+- BuyInducements: the fast step refuses a purchase that costs more than the team's available
+  gold, as Java's `handleTeamInducements` throws (StepBuyInducements.java:179-183).
+- Player sets with no plain code (five or more players over slots 0-11 and 20-31): the
+  indexed form (`legal::PLAYERS_INDEXED`, a side table in `LegalBuf`; SEARCH_API).
+- A punt into the crowd (StepPuntDirection's touchback throw-in from the punter's square): the
+  throw-in rolls its direction die and waits, as Java does before it throws (dark_elf mirror
+  seed 991685 had stopped "unported CatchScatterThrowIn").
+- InitSelecting: a THROW_TEAM_MATE / KICK_TEAM_MATE declaration with nobody declared, no pass
+  state and no stalling mark is tried again (it had been left out as refused; the debug
+  self-play met 338 games where it is accepted, chaos_pact, gnome, goblin, halfling and ogre
+  mirrors).
+
+Input column, per set (the BuyInducements decisions that move from "unsupported"): forced2
+1,520; skill_dir 444; star 12,832; full 19,616; forced 1,280; forced3 920; options 80;
+options2 560; inducement 400; inducement_same 40; scenes 144; bias 0.
+
+Two post-die refusals the debug self-play found (the new assert), fixed by refusing before the
+re-roll's die when the step could wait again after it:
+- MoveDodge, an unrecorded re-roll source (a skill name) then the Arm Bar choice of two Arm Bar
+  opponents (chaos mirror 990665, chaos_ogre mirror 991027): `arm_bar_wait_possible`.
+- Jump, an unrecorded source then the Diving Tackle / free-skill wait (dwarf v human 970687,
+  old_world_alliance_ogre mirror 995121): `wait_possible_after_roll`.
+
+**No engine inverse (the eng check's hole).** The eng run (`--legal-bridge 1
+--legal-engine-selfplay --agent random`, f1_matchups18, 720 games) had 2,633 listed codes it
+could not give the engine. All of them were inverses missing from `legal_bridge::candidates()`
+for kinds `runner::action_of` already maps: Mvp, ArgueTheCall (one player and the list),
+Bribes (one and the list), PickMeUp, the kick-off Charge / Solid Defence choice, Dwarfen Wisdom,
+Shadowing / Tentacles, Animal Savagery, Blood Lust, Punt, punt to the crowd, Safe Pair of
+Hands, Hit and Run, Trickster, Swoop, Raiding Party, Foul, Throw Team-Mate, Wisdom's skill,
+the Getting Even keyword and the Raise Dead position. None was client_never_sends and none was
+a fast-only code. With them added: "no engine inverse 0" over 152,627 codes played. Under
+`--cert` an engine self-play now fails on any code without an engine command (the allowed list
+is empty), on a fast core out of sync, or on a fast-core fault.
+
+The same run found one fast-core fault: a dump-off by a player of the ACTIVE team (black_orc v
+dark_elf 61559: a block on a team-mate who holds the ball and has Dump-Off). DumpOffBehaviour
+checks no team. The fast Pass sequence's dump-off is ported for the opposing defender only, and
+its listed USE_SKILL then hit pass_steps' "a pass the fast core never starts" after the list's
+early stop. `dump_off::command` now refuses that answer before any die (class d), with a test.
+Porting the team-mate dump-off is a gap left open.
+
+**The two engine stalls of the self-play are Java's, and the existing engine stalls the same
+way.**
+- *Punt into the crowd* (43 games, dark_elf mirror). Java: StepPuntDirection (bb2025) with
+  `outOfBounds` publishes THROW_IN at `fieldModel.getBallCoordinate()`
+  (StepPuntDirection.java:123-131), the punter's interior square. StepCatchScatterThrowIn rolls
+  the direction die, then `ThrowInMechanic.interpretThrowInDirectionRoll`
+  (mechanics/bb2025/ThrowInMechanic.java:22-52) handles edge squares only and throws
+  `IllegalStateException("Unable to determine throwInDirection.")` at :52. The existing Rust
+  engine reaches the same square and stalls there: its throw-in step spends the die and
+  returns without progress, the JD-001 guard (`step/bb2025/shared/step_catch_scatter_throw_in.rs`
+  :736-761). Checked both ways:
+  - The eng run: 7 punts to the crowd, each "engine without prompt" with the fast core's list
+    empty and in sync.
+  - A forced diff (`harnessForce=puntcrowd@3`, dark_elf mirror 998001-998030, 60 games):
+    6 punt-to-crowd answers, 0 differences, 0 STOPs.
+
+  **Java-defect candidate for the user (like JD-001, a second way in):** a punt into the crowd
+  throws in from an interior square, and stock Java stalls on it. JD-001's fix flag
+  (`punt_distance_clears_out_of_bounds`) does not cover this path.
+- *Referee* (12 games, goblin mirror): JD-002, a foul on a Ball & Chain player.
+
+**What the self-play reaches** (c8, the wide list, 10,200 games, guided pick). Decisions were
+made at 67 waiting steps. Action kinds never played: SELECT_SKILL, RAIDING_PARTY_TARGET,
+USE_SINGLE_BLOCK_DIE, USE_MULTI_BLOCK_DICE, ACTIVATE_SKILL_MOVE, FOUL (a foul is declared with
+its target), USE_INDUCEMENT, ACKNOWLEDGE, SELECT_WEATHER, WIZARD_SPELL, BUY_INDUCEMENTS (the
+purchase is a start input), PRAYER_CHOICE, MULTI_BLOCK, BLOCK_CHOICE_FOR_TARGET,
+RE_ROLL_FOR_TARGET, USE_HATRED, FURIOUS_OUTBURST_SQUARE, INTERCEPT_WITH_SKILL,
+RE_ROLL_MODIFIER_CHOICE, KICKOFF_RESULT_CHOICE, DWARFEN_WISDOM_CHOICE.
+- Why: the list is mirrors of fixed rosters with no stars, no inducements and no overtime.
+- Those kinds are covered by the diff sets' oracle (star, inducement, forced, scenes), not by
+  this job.
+- `selfplay.txt` prints `SELFPLAY-STEP-ALL`, `SELFPLAY-KIND` and `SELFPLAY-KIND-NEVER` lines
+  for it.
+
+Wide self-play, c5 (10,200 games each): release guided, release biased, debug biased: 10,145
+over, 43 "empty list CatchScatterThrowIn" (dark_elf punts to the crowd), 12 "empty list
+Referee"; SELFPLAY-CERT ok, 0 panics.
+
 ## 12-29 After m37: four biased self-play stops, and a new certification job
 
 Lane T found these by playing fast self-play with `FFB_COVERAGE_BIAS=1`. Lane S reproduced all

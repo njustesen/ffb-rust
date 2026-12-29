@@ -322,10 +322,31 @@ the three engine self-play sets; their numbers for this round are in `COVERAGE_S
   core keeps only the set (`FieldKind::PlayerSet`). A diff game replays the engine agent's command
   with its own order (`Action::path`), so both engines roll in that order and the comparison
   of the set is order-free.
-- *Never partial*: a wait the generator cannot list whole is `Unsupported(step)` (the purchase
-  at BuyInducements; a player set with no code, see the code format) or `Overflow` (more codes
-  than `CAP`, or more than the trial budget), never a cut list. A list is either all of it or
-  not given.
+- *Indexed player sets* (12-29): a set of five or more players spread over both slot 0-11 and
+  slot 20-31 has no plain code (low, high and sparse forms). It gets the indexed form
+  (`legal::PLAYERS_INDEXED`: bits 21 and 22 both set, a combination no other form uses; bits
+  0-19 an index into the list's side table `LegalBuf::sets`, `n_sets` long, which holds the
+  set's mask; team in bit 23 and `b` in bit 20 as in the other forms). Decode it with
+  `legal::decode(code, &buf)` as any code; `legal::encode_in(&action, &buf)` gives it back
+  (`encode` without the buffer gives `None` for it), `legal::is_indexed(code)` names it and
+  `legal::list_key(code, &buf)` compares two lists' codes. The table is filled in listing
+  order, which within one set of subsets is rising mask value; an index is never past the
+  table (the table holds `CAP` sets; the lister refuses one more). It appears only for such
+  sets: a team of at most 20 players (no slot past 19: every fixed roster with no
+  inducements) never sees one (`a_roster_of_twenty_has_no_indexed_set`); it needs a roster
+  past 20 (inducements, Raise Dead, the kick-off and MVP sets of a 21+ player team). Every
+  existing code decodes bit for bit as before
+  (`the_indexed_form_leaves_every_existing_code_unchanged`).
+- *Never partial, with one marked exception*: a wait the generator cannot list whole is
+  `Unsupported(step)` (the purchase at BuyInducements, a game-start input) or `Overflow` (more
+  codes than `CAP`, or more than the trial budget), never a silently cut list. The exception
+  (12-29): `LegalBuf::truncated()` is true only at Mvp with more than 17 eligible players
+  (C(18, 6) > `CAP`). There the list holds the first `CAP` sets of the size asked in the set
+  order (rising mask value), every listed code is legal, and any unlisted set of that size is
+  also legal. The MVP choice moves star player points only, never the match result. A
+  certification run takes a truncated list only at Mvp (`truncated=` in `LEGAL-COVERAGE`; a
+  `LEGAL-TRUNCATED` line at any other step fails it). Test:
+  `an_mvp_nomination_over_twenty_eligible_lists_the_first_sets_truncated`.
 - *Codes are list-relative*: a code is valid with the buffer of the list it came from (a move
   names a square and a route length of that list's route table).
 - `NoDecision` with an empty list on a game that is over, stopped or unported.
@@ -337,8 +358,10 @@ the three engine self-play sets; their numbers for this round are in `COVERAGE_S
   on a converted stack (every weather), RightStuff's USE_SKILL (kept: the star lane's real answers), a PASS_MOVE
   thrower's pass to a team-mate while suffering Animosity (the animosity condition is not read).
 - Narrower: a blitz target reachable only by a jump (the reach rule is the walk alone, MA + 1
-  or + 2 with Sprint, `blitz_reach`); the purchase (Unsupported); a player set of five or more
-  players spread over both slot 0-11 and slot 20-31 (Unsupported; the code format below).
+  or + 2 with Sprint, `blitz_reach`); the purchase (Unsupported). (12-29: a player set of five
+  or more players spread over both slot 0-11 and slot 20-31 is listed, indexed form above; an
+  MVP nomination lists only the dialog's size, k = min(nominations, eligible), truncated past
+  17 eligible.)
 
 **`decider()`** names the coach the existing engine prompts at the wait (the server's
 `bot::addressee`), checked against the engine at every decision of the live runs (0 mismatches
@@ -698,10 +721,11 @@ the centre line) when the away team kicks (`steps/kickoff.rs`). Per kind
   apply's seed. `apply_code_own` / `apply` go on from the game's own dice, so a replay from the
   start, in the same order, is just as exact.
 - Store `Action`s (`legal::decode(code, &buf)`), not codes: a move code names a route of the
-  list it came from. Determinism is tested (`game::tests::applies_are_deterministic_by_seed_and_by_dice`).
+  list it came from, an indexed player set an entry of its side table. Determinism is tested (`game::tests::applies_are_deterministic_by_seed_and_by_dice`).
 
 **4. Set-up without `legal()`.** Yes, the caller can skip `legal()` at set-up.
-- Every non-move code decodes without the buffer: `decode` reads `buf` only for routes, and
+- Every non-move code but an indexed player set (12-29, section 1) decodes without the
+  buffer: `decode` reads `buf` only for routes and the indexed sets' table, and
   `legal::encode(&Action::new(act::PLACE_PLAYER, slot, sq.pack()))` builds the code directly.
   You can also skip codes and call `g.apply(Action::new(act::PLACE_PLAYER, slot,
   home_frame_sq.pack()), &mut fx)`, then `act::CONFIRM_SETUP`. Placements roll no dice.

@@ -597,6 +597,13 @@ alternative to measure in F11.4 only if profiles show copying above 10 % of sear
   is often 30–80.
 - Activations in a different order often reach the same position. The position hash (§4.6)
   detects this, so the tree can be a graph within a turn.
+- The inducement purchase (12-29, decided by the coordinator for lane S): a game-start input
+  like the roster, not a listed decision (`legal()` gives `Unsupported(BuyInducements)`; the
+  self-play's purchase is the start input, empty by default; `--diff` counts the engine
+  agent's purchase as "input, not listed"). Possible later item for the search layer, not
+  done: the purchase as a sequence of sub-decisions (an iterator over one inducement type or
+  hire at a time, then "done"), each step listable within `CAP`, so a search could choose the
+  purchase.
 
 ### 9.3 Tree
 
