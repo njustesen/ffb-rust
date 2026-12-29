@@ -3940,16 +3940,32 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                                     // the square only for its distance band before its d6); a
                                     // trial stopped early there settles the band (debug builds
                                     // and the oracle try each square by `put_alike`).
-                                    let early_before = l.s.early_stops;
+                                    // A trial that drew a die (stopped there or not) passed that
+                                    // first die alike for every square of the band: accepted, as
+                                    // the early stop takes it (m37 r21b).
+                                    let rolled_before = l.s.rolled;
                                     match l.take_from_throw(a, sn, c) {
                                         (t, true) => band[d] = Some(t),
-                                        (Trial::Accepted, false) if direct && early_stop::EARLY_STOP_ALL && l.s.early_stops != early_before => {
+                                        (Trial::Accepted, false) if direct && early_stop::EARLY_STOP_ALL && l.s.early && l.s.rolled != rolled_before => {
                                             band[d] = Some(Trial::Accepted);
                                         }
                                         _ => {}
                                     }
-                                } else if let (t, true) = l.try_before_throw(a) {
-                                    band[d] = Some(t);
+                                } else {
+                                    // No snapshot: the run halted before the throw (a decision,
+                                    // or the end of the turn after a die of the activation, e.g.
+                                    // Always Hungry's team-mate eaten). A trial that drew a die
+                                    // drew its first one alike for every square of the band
+                                    // (nothing reads the square before StepThrowTeamMate's d6):
+                                    // accepted, as the early stop takes it (m37 r21b).
+                                    let rolled_before = l.s.rolled;
+                                    match l.try_before_throw(a) {
+                                        (t, true) => band[d] = Some(t),
+                                        (Trial::Accepted, false) if direct && early_stop::EARLY_STOP_ALL && l.s.early && l.s.rolled != rolled_before => {
+                                            band[d] = Some(Trial::Accepted);
+                                        }
+                                        _ => {}
+                                    }
                                 }
                             }
                         },
