@@ -551,12 +551,31 @@ pub(crate) fn position_bytes(p: &Position) -> Vec<u8> {
     pass_block.put(&mut o);
     // (m37 r18 step 3b) The position's own part of its players: the raise cells, the form per
     // slot and the zap entries (`Players::canon`; read back checked, `Players::set_state`).
-    let (cell, form, zq, zf) = p.players.canon();
+    // (Step 4) The base form per slot and the grant list (slot and skill each, `NO_SLOT`
+    // none): the grants' variant forms follow from them.
+    let (cell, _, zq, zf) = p.players.canon();
     o.extend_from_slice(&cell);
-    o.extend_from_slice(form);
+    o.extend_from_slice(&p.players.base_forms());
     o.extend_from_slice(zq);
     o.extend_from_slice(zf);
+    for g in [p.players.grant(), p.players.wisdom()] {
+        match g {
+            Some(g) => o.extend_from_slice(&[g.slot, g.skill as u8]),
+            None => o.extend_from_slice(&[ffb_fast::board::NO_SLOT, 0]),
+        }
+    }
     o
+}
+
+/// A grant of [`position_bytes`]: `None` for `NO_SLOT` with skill 0; an error out of range.
+fn grant_of_bytes([slot, skill]: [u8; 2]) -> Result<Option<ffb_fast::players::Grant>, String> {
+    if slot == ffb_fast::board::NO_SLOT && skill == 0 {
+        return Ok(None);
+    }
+    if slot as usize >= SLOTS || skill as usize >= ffb_fast::enums::SkillId::COUNT {
+        return Err("a grant out of range".into());
+    }
+    Ok(Some(ffb_fast::players::Grant { slot, skill: ffb_fast::enums::SkillId::from_u8(skill) }))
 }
 
 /// A position from [`position_bytes`], with `table` as its players and `rank` (the slot map's
@@ -579,9 +598,11 @@ pub(crate) fn position_of_bytes(b: &[u8], rank: &[u8; SLOTS], table: &'static Ta
     let form = i.take::<SLOTS>()?;
     let zq = i.take::<{ ffb_fast::players::ZAP_HELD }>()?;
     let zf = i.take::<{ ffb_fast::players::ZAP_HELD }>()?;
+    let grant = grant_of_bytes(i.take::<2>()?)?;
+    let wisdom = grant_of_bytes(i.take::<2>()?)?;
     i.end()?;
-    if !p.players.set_state(cell, &form, &zq, &zf) {
-        return Err("the players' forms or zap entries out of range".into());
+    if !p.players.set_state(cell, &form, &zq, &zf, grant, wisdom) {
+        return Err("the players' forms, zap entries or grants out of range".into());
     }
     Ok(p)
 }
@@ -595,68 +616,21 @@ pub(crate) fn table_bytes(p: &Players) -> Vec<u8> {
     let t: Table = *p.base_table();
     t.put(&mut o);
     p.raise().put(&mut o);
-    // The tracked skill enhancement: 0 none; 1, the slot, the skill and the player without it;
-    // 2 one whose base is not known (a table a raise led to: not read back).
-    // 3: a Wisdom of the White Dwarf grant, the slot, the skill and the player without it.
-    // (m37 r18) 4: both, the tracked one first (each with the player without it).
-    match (p.grant(), p.base_player(), p.wisdom(), p.wisdom_base_player()) {
-        (Some(g), Some(b), Some(w), Some(wb)) => {
-            o.push(4);
-            for (g, b) in [(g, b), (w, wb)] {
-                o.push(g.slot);
-                o.push(g.skill as u8);
-                b.put(&mut o);
-            }
-        }
-        (Some(g), Some(b), _, _) => {
-            o.push(1);
-            o.push(g.slot);
-            o.push(g.skill as u8);
-            b.put(&mut o);
-        }
-        (Some(_), None, _, _) => o.push(2),
-        (None, _, Some(g), Some(b)) => {
-            o.push(3);
-            o.push(g.slot);
-            o.push(g.skill as u8);
-            b.put(&mut o);
-        }
-        _ => o.push(0),
-    }
+    // (m37 r18 step 4) A table holds no grant: the grant list is the position's
+    // ([`position_bytes`]).
     o
 }
 
-/// A tracked skill enhancement (or a Wisdom grant) of a table: the grant and the player of its
-/// slot without it.
-pub(crate) type TableGrant = crate::convert::TableGrant;
-
-/// A players' table, its raise candidates, its tracked skill enhancement and its Wisdom grant
-/// from [`table_bytes`].
-pub(crate) fn table_of_bytes(b: &[u8]) -> Result<(Table, Raise, TableGrant, TableGrant), String> {
+/// A players' table and its raise candidates from [`table_bytes`].
+pub(crate) fn table_of_bytes(b: &[u8]) -> Result<(Table, Raise), String> {
     let mut i = In::new(b);
     let t = Table::get(&mut i)?;
     let r = Raise::get(&mut i)?;
-    let tag = i.take::<1>()?[0];
-    let entry = |i: &mut In| -> Result<TableGrant, String> {
-        let [slot, skill] = i.take::<2>()?;
-        if slot as usize >= SLOTS || skill as usize >= ffb_fast::enums::SkillId::COUNT {
-            return Err("a tracked skill enhancement out of range".into());
-        }
-        let skill = ffb_fast::enums::SkillId::from_u8(skill);
-        Ok(Some((ffb_fast::players::Grant { slot, skill }, PlayerData::get(i)?)))
-    };
-    let (g, w) = match tag {
-        0 => (None, None),
-        1 => (entry(&mut i)?, None),
-        3 => (None, entry(&mut i)?),
-        4 => (entry(&mut i)?, entry(&mut i)?),
-        n => return Err(format!("bad tracked skill enhancement tag {n}")),
-    };
     i.end()?;
     if !r.valid() {
         return Err("raise candidates out of range".into());
     }
-    Ok((t, r, g, w))
+    Ok((t, r))
 }
 
 #[cfg(test)]
@@ -750,13 +724,16 @@ mod tests {
         out
     }
 
-    /// (m37 r18) A table with both entries of the grant list (an Incorporeal grant and a Wisdom
-    /// grant, on two players and on one) comes back from its bytes with both, and its players
-    /// read back the same table.
+    /// (m37 r18 step 4) Both entries of the grant list (an Incorporeal grant and a Wisdom grant,
+    /// on two players and on one) on the shared table: the position holds them, the table stays
+    /// the one table of its content (no table per grant); the holders read the variants, each
+    /// without his own entry reads as the conversion gives him (`without_grants`, `reads_as`);
+    /// either entry goes alone; a zapped Wisdom holder keeps it on his frog and gets it back on
+    /// the unzap; a Wisdom grant on the other team (no granter) and a second grant are refused.
     #[test]
-    fn a_table_with_both_grants_comes_back() {
+    fn both_grants_are_the_positions_on_one_table() {
         use ffb_fast::enums::SkillId;
-        use ffb_fast::players::{tracked_enhancement, wisdom_enhancement, Grant};
+        use ffb_fast::players::{frog, tracked_enhancement, wisdom_enhancement, Grant};
         let player = |skills: &[SkillId]| {
             let mut p = PlayerData::EMPTY;
             p.stats = [6, 3, 3, 4, 8];
@@ -767,10 +744,15 @@ mod tests {
             p.set_skills(s);
             p
         };
+        let mut props = PropSet::EMPTY;
+        let q = ffb_fast::props::prop::CAN_GRANT_SKILLS_TO_TEAM_MATES;
+        props.0[(q.0 >> 6) as usize] |= 1u64 << (q.0 & 63);
         for (gs, ws) in [(0u8, 1u8), (0, 0)] {
             let mut t0 = [PlayerData::EMPTY; SLOTS];
             t0[0] = player(&[SkillId::Incorporeal]);
             t0[1] = player(&[]);
+            t0[2] = PlayerData::new([6, 3, 3, 4, 8], SkillSet::EMPTY, props);
+            t0[40] = player(&[]);
             let mut t = t0;
             let tracked = tracked_enhancement(&t[gs as usize], SkillId::Incorporeal).unwrap();
             t[gs as usize] = tracked;
@@ -780,13 +762,21 @@ mod tests {
             let dw = if gs == ws { tracked } else { t0[ws as usize] };
             let g = Grant { slot: gs, skill: SkillId::Incorporeal };
             let w = Grant { slot: ws, skill: SkillId::Dauntless };
-            let table = crate::convert::keep_both_table(&t, &Raise::NONE, (g, dg), (w, dw)).unwrap();
-            let p = Players::shared(table);
-            assert_eq!((p.grant(), p.base_player().copied()), (Some(g), Some(dg)));
-            assert_eq!((p.wisdom(), p.wisdom_base_player().copied()), (Some(w), Some(dw)));
-            let tb = table_bytes(&p);
-            assert_eq!(table_of_bytes(&tb).unwrap(), (t, Raise::NONE, Some((g, dg)), Some((w, dw))));
-            // Either entry goes alone: the table without it holds the other.
+            assert_eq!(crate::convert::without_grants(&t, Some((g, dg)), Some((w, dw))), t0);
+            let mut r = Raise::NONE;
+            r.zap_plain = !0;
+            let table = crate::convert::keep_table(&t0, &r).unwrap();
+            assert!(table.var().is_some());
+            let plain = crate::convert::players_of(table);
+            let mut p = plain;
+            assert!(p.set_grants(Some(g), Some(w)));
+            assert!(crate::convert::reads_as(&p, &t, Some((g, dg)), Some((w, dw))));
+            assert_eq!(p.identity(), plain.identity());
+            assert_eq!(table_of_bytes(&table_bytes(&p)).unwrap(), (t0, r));
+            // A second grant of either kind: refused.
+            let mut x = p;
+            assert!(!x.grant_tracked(gs) && !x.keep_wisdom(Grant { slot: 1, skill: SkillId::SureFeet }));
+            // Either entry goes alone.
             let mut a = p;
             assert!(a.ungrant());
             assert_eq!((a.grant(), a.wisdom(), a[gs as usize]), (None, Some(w), dg));
@@ -796,16 +786,40 @@ mod tests {
             assert!(a.unwisdom() && b.ungrant());
             assert_eq!(a.to_table(), t0);
             assert_eq!(b.to_table(), t0);
+            assert_eq!(a.canon(), plain.canon());
+            // The granter grants his team only.
+            let mut c = plain;
+            assert!(!c.grant_wisdom(40, 0) && c.grant_wisdom(1, 0));
+            assert!(c[1].has_skill(SkillId::BreakTackle) && c[1].wisdom_granted);
         }
+        // A zapped Wisdom holder: the grant on his frog, back on him at the unzap.
+        let mut t0 = [PlayerData::EMPTY; SLOTS];
+        t0[1] = player(&[]);
+        t0[2] = PlayerData::new([6, 3, 3, 4, 8], SkillSet::EMPTY, props);
+        let mut r = Raise::NONE;
+        r.zap_plain = !0;
+        let mut p = crate::convert::players_of(crate::convert::keep_table(&t0, &r).unwrap());
+        assert!(p.grant_wisdom(1, 3));
+        assert!(p.zap(1));
+        assert_eq!(p[1], wisdom_enhancement(&frog(&t0[1]), SkillId::SureFeet));
+        assert_eq!(p.wisdom_base_player().copied(), Some(frog(&t0[1])));
+        let mut q = p;
+        q.unzap_all();
+        assert_eq!(q[1], wisdom_enhancement(&t0[1], SkillId::SureFeet));
+        // The grant taken away from the frog: the unzap puts back the player without it.
+        assert!(p.unwisdom());
+        assert_eq!(p[1], frog(&t0[1]));
+        p.unzap_all();
+        assert_eq!(p[1], t0[1]);
     }
 
-    fn leak(t: Table, r: Raise, g: TableGrant) -> &'static TableX {
-        crate::convert::keep_table(&t, &r, g).unwrap()
+    fn leak(t: Table, r: Raise) -> &'static TableX {
+        crate::convert::keep_table(&t, &r).unwrap()
     }
 
-    /// A position's tracked skill enhancement as [`table_of_bytes`] gives it back.
-    fn grant_of(p: &Players) -> TableGrant {
-        p.grant().zip(p.base_player().copied())
+    /// The table players of a position: its players without its grants.
+    fn root_of(p: &Players) -> Table {
+        crate::convert::without_grants(&p.to_table(), p.grant().zip(p.base_player().copied()), p.wisdom().zip(p.wisdom_base_player().copied()))
     }
 
     /// Everything of two positions, part by part (a position has no `==`): `==` where the part
@@ -855,17 +869,19 @@ mod tests {
         assert!(positions.len() > 1000, "{}", positions.len());
         let len = position_bytes(&positions[0].0).len();
         let mut r = Lcg(42);
+        let (mut granted, mut zapped) = (0usize, 0usize);
         for (k, (p, map)) in positions.iter().enumerate() {
             let rank = map.id_rank();
-            let table = leak(p.players.to_table(), *p.players.raise(), grant_of(&p.players));
+            let table = leak(*p.players.base_table(), *p.players.raise());
+            assert_eq!(*p.players.base_table(), root_of(&p.players));
             let b = position_bytes(p);
             assert_eq!(b.len(), len);
             let back = position_of_bytes(&b, &rank, table).unwrap();
             assert_same(p, &back, map);
             assert_eq!(position_bytes(&back), b);
-            // The table, its raise candidates and its tracked skill enhancement.
+            // The table and its raise candidates (step 4: no grant).
             let tb = table_bytes(&p.players);
-            assert_eq!(table_of_bytes(&tb).unwrap(), (p.players.to_table(), *p.players.raise(), grant_of(&p.players), None));
+            assert_eq!(table_of_bytes(&tb).unwrap(), (*p.players.base_table(), *p.players.raise()));
             if k % 7 != 0 {
                 continue;
             }
@@ -1035,41 +1051,33 @@ mod tests {
                 raise.temps[s] = r.next() as u16;
                 raise.jump[s] = r.byte() & 0x3f;
             }
-            // A random tracked skill enhancement: a slot, a skill and the player without it.
-            let grant = r.bit().then(|| {
-                let g = ffb_fast::players::Grant {
-                    slot: r.below(SLOTS as u64) as Slot,
-                    skill: ffb_fast::enums::SkillId::ALL[r.below(ffb_fast::enums::SkillId::COUNT as u64) as usize],
-                };
-                (g, random_player(&mut r))
-            });
-            // Or a random Wisdom grant instead (never both).
-            let wisdom = (grant.is_none() && r.bit()).then(|| {
-                let g = ffb_fast::players::Grant {
-                    slot: r.below(SLOTS as u64) as Slot,
-                    skill: ffb_fast::players::WISDOM_SKILLS[r.below(4) as usize],
-                };
-                (g, random_player(&mut r))
-            });
-            let table = match wisdom {
-                Some(w) => crate::convert::keep_wisdom_table(&t, &raise, w).unwrap(),
-                None => leak(t, raise, grant),
-            };
+            let table = leak(t, raise);
             q.players = Players::shared(table);
-            assert_eq!(grant_of(&q.players), grant);
-            assert_eq!(q.players.wisdom().zip(q.players.wisdom_base_player().copied()), wisdom);
-            // (m37 r18 step 3b) Random zaps: the forms and entries are the position's bytes.
-            for _ in 0..r.below(ffb_fast::players::ZAP_HELD as u64 + 2) {
-                q.players.zap(r.below(SLOTS as u64) as Slot);
+            // (m37 r18 step 4) Random grants (each made where the table holds its variant) and
+            // (step 3b) random zaps: the forms, entries and grants are the position's bytes.
+            let mut moves = 0;
+            for _ in 0..r.below(ffb_fast::players::ZAP_HELD as u64 + 4) {
+                let s = r.below(SLOTS as u64) as Slot;
+                moves += match r.below(4) {
+                    0 => q.players.grant_tracked(s) as usize,
+                    1 => q.players.grant_wisdom(s, r.below(4) as usize) as usize,
+                    _ => q.players.zap(s) as usize,
+                };
             }
+            granted += (q.players.grant().is_some() || q.players.wisdom().is_some()) as usize;
+            zapped += (moves > 0) as usize;
             let b = position_bytes(&q);
             assert_eq!(b.len(), len);
             let back = position_of_bytes(&b, &rank, table).unwrap();
             assert_same(&q, &back, map);
+            assert_eq!((back.players.grant(), back.players.wisdom()), (q.players.grant(), q.players.wisdom()));
+            assert_eq!(back.players.canon(), q.players.canon());
             assert_eq!(position_bytes(&back), b);
             let tb = table_bytes(&q.players);
-            assert_eq!(table_of_bytes(&tb).unwrap(), (t, table.raise, grant, wisdom));
+            assert_eq!(table_of_bytes(&tb).unwrap(), (t, table.raise));
         }
+        println!("CODEC random positions with a grant {granted}, with a move {zapped}");
+        assert!(granted > 0);
         println!("CODEC positions={} bytes per position={len}", positions.len());
     }
 
@@ -1105,12 +1113,22 @@ mod tests {
         // entry's slot or form out of range and a raise cell past the candidates are errors,
         // never a wild read.
         let zh = ffb_fast::players::ZAP_HELD;
-        let at = b.len() - (2 + SLOTS + 2 * zh);
+        let at = b.len() - (2 + SLOTS + 2 * zh + 4);
         let bad = |i: usize, v: u8| {
             let mut x = b.clone();
             x[i] = v;
             position_of_bytes(&x, &rank, &ffb_fast::players::BLANK).is_err()
         };
+        // (step 4) The grant list: a slot out of range, a free entry with a skill, a grant the
+        // table holds no variant for.
+        let g = b.len() - 4;
+        assert!(bad(g, SLOTS as u8));
+        assert!(bad(g + 1, 1));
+        assert!(bad(g + 2, 3));
+        let mut x = b.clone();
+        x[g] = 3;
+        x[g + 1] = ffb_fast::enums::SkillId::Incorporeal as u8;
+        assert!(position_of_bytes(&x, &rank, &ffb_fast::players::BLANK).is_err());
         assert!(bad(at, 1));
         assert!(bad(at + 2 + 5, ffb_fast::players::FORMS as u8));
         assert!(bad(at + 2 + 5, 255));
@@ -1131,6 +1149,14 @@ mod tests {
         let back = position_of_bytes(&qb, &rank, home).unwrap();
         assert_eq!(back.players.canon(), q.players.canon());
         assert_eq!(back.players[5], q.players[5]);
+    }
+
+    /// (m37 r18) The sizes of the release layout (ffb_fast built without its test cfg): the
+    /// position a search copies, its players, and a kept player table.
+    #[test]
+    fn the_release_sizes() {
+        let sizes = (size_of::<Position>(), size_of::<Players>(), size_of::<ffb_fast::players::TableX>(), size_of::<ffb_fast::game::Game>());
+        println!("SIZES Position Players TableX Game: {sizes:?}");
     }
 
     /// A reminder for the types written through their public reads (their private fields

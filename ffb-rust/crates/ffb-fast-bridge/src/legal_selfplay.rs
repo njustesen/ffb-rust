@@ -674,6 +674,27 @@ pub fn selfplay_bench(args: &[String]) {
     }
     report.push_str(&tally.lines());
     report.push_str(&format!("SELFPLAY-CHECK wall={check_s:.2}s threads={threads} pick={pick:?} max={max}\n"));
+    // (m37 r18 step 4) The start alone, once more over the jobs (the tables kept already) and
+    // the forms each game's positions read (its table's 148, and its variant forms).
+    if !jobs.is_empty() {
+        let (mut n, mut forms_sum, mut forms_max, mut with) = (0u64, 0usize, 0usize, 0u64);
+        let t0 = Instant::now();
+        for (h, a, o, seed, _) in &jobs {
+            if let Ok((g, _)) = ffb_fast_start::start_game(h, a, &pairs(o), *seed) {
+                let f = g.pos().players.forms();
+                n += 1;
+                forms_sum += f;
+                forms_max = forms_max.max(f);
+                with += (f > ffb_fast::players::FORMS) as u64;
+            }
+        }
+        let us = t0.elapsed().as_secs_f64() * 1e6 / n.max(1) as f64;
+        report.push_str(&format!(
+            "SELFPLAY-START games={n} start_us={us:.1} forms_mean={:.1} forms_max={forms_max} games_with_variants={with} form_bytes={}\n",
+            forms_sum as f64 / n.max(1) as f64,
+            std::mem::size_of::<ffb_fast::state::PlayerData>()
+        ));
+    }
     // Pass 2: one thread, no check, `reps` times: games per second and ns per decision with the
     // start, legal() and the apply included.
     if reps > 0 && !jobs.is_empty() {

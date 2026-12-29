@@ -16,7 +16,7 @@ use ffb_fast::enums::{GameStatus, TurnMode};
 use ffb_fast::geom::{Coord, Path, RSV_AWAY_X, RSV_HOME_X};
 use ffb_fast::machine::{Fx, Halt, Machine};
 use ffb_fast::players::{
-    build_grants, hire, hire_key, name_key, Hires, Players, Raise, Table, TableX, HIRE_CANDIDATES, RAISE_CANDIDATES, ROOKIE_CANDIDATES,
+    hire, hire_key, name_key, Hires, Players, Raise, Table, TableX, HIRE_CANDIDATES, RAISE_CANDIDATES, ROOKIE_CANDIDATES,
 };
 use ffb_fast::props::{prop, PropSet};
 use ffb_fast::pstate::{PState, RESERVE};
@@ -457,16 +457,15 @@ fn hires_of(teams: [&TeamSpec; 2], slots: &Slots, o: &Options, h: &mut Hires) {
     }
 }
 
-/// The store of every players' table (`ffb_fast::players::set_keep`): one table per content
-/// (`TableX::same`) for the life of the process, so positions that hold the same players refer
-/// to the same table, whichever way they came to it (the table of a match, a raise, a grant, the
-/// fast core's own `players::derive`, the bridge's conversion), and hash the same. The bridge
-/// stores its tables here too.
+/// The store of every players' table: one table per content (`TableX::same`) for the life of
+/// the process, so positions that hold the same players refer to the same table, whichever way
+/// they came to it (the table of a match, a remade one, the bridge's conversion), and hash the
+/// same. The bridge stores its tables here too.
 pub fn keep_table(x: TableX) -> &'static TableX {
     use std::collections::HashMap;
     use std::sync::Mutex;
-    // (m37 r18 step 3b) A table without a grant gets its frogs here, from its players and
-    // candidates (`TableX::fill_frogs`); a grant's table holds its holder's frog as made.
+    // (m37 r18 step 3b) A table gets its frogs here, from its players and candidates
+    // (`TableX::fill_frogs`).
     let mut x = x;
     x.fill_frogs();
     static KEPT: Mutex<Option<HashMap<u64, Vec<&'static TableX>>>> = Mutex::new(None);
@@ -475,30 +474,46 @@ pub fn keep_table(x: TableX) -> &'static TableX {
     if let Some(t) = bucket.iter().find(|t| t.same(&x)) {
         return *t;
     }
+    // (step 4) And its variant forms, once: every player its game can make with a grant.
+    keep_variants(&mut x);
     let t: &'static TableX = Box::leak(Box::new(x));
     bucket.push(t);
     t
 }
 
+/// (m37 r18 step 4) The table's variant forms (`TableX::each_variant`), sorted and kept for the
+/// life of the process with the table (`TableX::set_variants`); none for a table whose game
+/// can make no grant.
+pub fn keep_variants(x: &mut TableX) {
+    let mut v: Vec<(u16, u8, ffb_fast::state::PlayerData)> = Vec::new();
+    x.each_variant(&mut |b, c, p| v.push((b as u16, c, p)));
+    if v.is_empty() {
+        return;
+    }
+    v.sort_by_key(|(b, c, _)| (*b, *c));
+    let mut forms: Vec<ffb_fast::state::PlayerData> = (0..ffb_fast::players::FORMS).map(|f| *x.form(f)).collect();
+    forms.extend(v.iter().map(|e| e.2));
+    let key: Vec<(u16, u8)> = v.iter().map(|(b, c, _)| (*b, *c)).collect();
+    let ok = x.set_variants(Box::leak(forms.into_boxed_slice()), Box::leak(key.into_boxed_slice()));
+    assert!(ok, "the variant forms as the table makes them");
+}
+
 /// The table of a match with its raise candidates, made once per content for the life of the
-/// process (`convert::shared_table` without a grant), with the grants of its root
-/// (`convert::players_of`).
+/// process (`convert::shared_table`), its variant forms with it ([`keep_variants`]).
 ///
 /// It is also the fast core's table maker (`players::set_remake`, as `convert::players_of`
 /// sets the bridge's), so a game of the standalone start can remake its table in the pre-game
 /// (a prayer's skill, a hire, a rookie). The first maker set wins.
 pub fn shared_players(players: &Table, raise: &Raise) -> Result<Players, String> {
     use std::sync::Mutex;
-    type Kept = (&'static TableX, Option<&'static ffb_fast::players::Grants>);
-    static TABLES: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
+    static TABLES: Mutex<Vec<&'static TableX>> = Mutex::new(Vec::new());
     if !ffb_fast::players::remake_set() {
         ffb_fast::players::set_remake(|t, r| shared_players(t, r).ok());
     }
-    ffb_fast::players::set_keep(keep_table);
     ffb_fast::players::set_trainable_count(trainable_count);
     let mut tables = TABLES.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((t, g)) = tables.iter().rev().find(|(t, _)| t.t == *players && t.raise == *raise && t.grant.is_none() && t.wisdom.is_none()) {
-        return Ok(Players::with_grants(t, *g));
+    if let Some(t) = tables.iter().rev().find(|t| t.t == *players && t.raise == *raise) {
+        return Ok(Players::shared(t));
     }
     let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut keep_table;
     // (`convert::shared_table`: a match that raises nobody and holds no hire view keeps the plain
@@ -508,9 +523,8 @@ pub fn shared_players(players: &Table, raise: &Raise) -> Result<Players, String>
     } else {
         TableX::build(players, raise, keep).ok_or("raise candidates out of range")?
     };
-    let g = build_grants(t, keep).map(|g| &*Box::leak(Box::new(g)));
-    tables.push((t, g));
-    Ok(Players::with_grants(t, g))
+    tables.push(t);
+    Ok(Players::shared(t))
 }
 
 fn small_i8(v: i32, what: &str) -> Result<i8, String> {
@@ -1033,6 +1047,8 @@ mod tests {
         }
         assert_eq!(a.pos().players.grant(), Some(ffb_fast::players::Grant { slot: ghost, skill: SkillId::Incorporeal }));
         assert_eq!(a.pos().players[free as usize], g.pos().players[0]);
+        // (m37 r18 step 4) Neither the raise nor the grant makes a table.
+        assert_eq!(a.pos().players.identity(), src);
         assert_eq!((b.pos().players.identity(), c.pos().players.identity()), (src, src));
         assert_ne!(a.hash(), b.hash());
         // Grant, then raise: the same table, the same game.

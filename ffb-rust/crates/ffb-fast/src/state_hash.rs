@@ -33,7 +33,7 @@
 //! | `Board::id_rank` | skip (d) | fixed for the match; breaks equal stamps only |
 //! | `Board::top`, `count`, `tz`, `occ`, `busy` | skip (b) | derived from coordinates, states and stamps by the setters (`Board::check`) |
 //! | `Board::chomps` (the pairs in order, so the count) | hash | |
-//! | `Position::players`: which table of the match's family (raise cells, tracked grant, Wisdom grant) | hash | a raise or a grant moves the position to another table |
+//! | `Position::players`: the position's own part (raise cells, tracked grant, Wisdom grant; m37 r18 the form per slot and the zap entries) | hash | a raise, a grant or a zap changes the forms the slots read, never the table |
 //! | `Position::players`: which table, by its address (`Players::identity`; 0 in a test build, whose positions own their tables) | hash | the pre-game remakes the match's table (a prayer's skill, a hire, a rookie: `Players::remade`) without a cell or a grant; tables live for the process, one per content |
 //! | `Position::players`: the table's contents (every `PlayerData` field, `star` included), its raise candidates, hire candidates (`players::Hires`) and grants | skip (d) | a table is never written (`players.rs`); a changed table is another table, which its address tells apart |
 //! | `Position::used` of a slot that holds a player (a square or a state) | hash (the slots with a skill used) | |
@@ -494,13 +494,15 @@ fn players(h: &mut H, pos: &Position) {
     // (a prayer's skill, a hire, a rookie) without a cell or a grant.
     h.w(p.identity());
     // (m37 r18 step 3b) The form per slot and the zap entries (`Players::canon`, never an
-    // address): one word while every slot reads his own player and no entry is held.
+    // address): one word while every slot reads his own player and no entry is held. (Step 4)
+    // A form with a grant is a variant form: the grants are in the first word, the forms tell
+    // the rest.
     let (_, form, zq, zf) = p.canon();
     if *form == crate::players::IDENT && zq[0] == crate::board::NO_SLOT {
         h.w(0xF0_F0);
     } else {
-        for c in form.chunks_exact(8) {
-            h.w(u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]));
+        for c in form.chunks_exact(4) {
+            h.w(c[0] as u64 | (c[1] as u64) << 16 | (c[2] as u64) << 32 | (c[3] as u64) << 48);
         }
         h.w(u64::from_le_bytes(*zq));
         h.w(u64::from_le_bytes(*zf));
