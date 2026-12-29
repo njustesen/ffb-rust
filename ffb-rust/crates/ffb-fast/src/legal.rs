@@ -4294,8 +4294,10 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             }
             // The player sets of a Charge or Solid Defence choice: a set without a code (five or
             // more players across slot 12 and slot 20, `players_code`) makes the list
-            // unsupported; more than 10 eligible players would pass the trials' budget
-            // (overflow; inducement probe, rosters bought past 16 players). Never a cut list.
+            // unsupported. (m37 bias self-play) Every set is listed: the eligible players are on
+            // the pitch, eleven at most, so a Charge has 2,048 sets at most and a Solid Defence
+            // (at most d3+3 of them, both modes in the Solid Defence turn mode) 2 × 1,486; they
+            // fit in [`CAP`]. A list that does not fit overflows, never a cut list.
             // The mode (`b`) must be the result's (0 Solid Defence, 1 Charge) before the choice;
             // in the Solid Defence turn mode the command reads no mode. A Solid Defence choice
             // names at most `allowed` players (more is unported): only those sets are tried.
@@ -4315,10 +4317,7 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                     &[]
                 };
                 let max = if solid { (allowed(e).max(0) as u32).min(elig.count_ones()) } else { elig.count_ones() };
-                let sets: u64 = (0..=max).map(|k| binomial(elig.count_ones() as u64, k as u64)).sum();
-                if elig != 0 && !modes.is_empty() && sets > 1024 {
-                    l.overflow = true;
-                } else if elig != 0 {
+                if elig != 0 {
                     for &b in modes {
                         let first = l.buf.n;
                         let mut fit = true;
@@ -6692,6 +6691,37 @@ mod tests {
         let choices: Vec<Action> = checked(&m, &ctx, false).into_iter().filter(|a| a.kind == act::KICKOFF_CHOICE).collect();
         assert!(choices.iter().all(|a| a.b == 1), "{choices:?}");
         assert!(choices.iter().any(|a| a.path.len() == 3));
+    }
+
+    /// StepApplyKickoffResult (StepApplyKickoffResult.java `handleCommand`, the Charge's
+    /// `playerIdsSelected`): the server takes any set of the eligible players (the d3+3 limit is
+    /// the client's). With all eleven players of the kicking team free, that is 2^11 sets, which
+    /// fit the list (m37 bias self-play: orc v skaven seeds 971471 and 971503, dwarf v human
+    /// 970522 overflowed at 1,024).
+    #[test]
+    fn a_charge_of_eleven_free_players_lists_every_set() {
+        use crate::steps::kickoff::apply_kickoff_result::{ALLOWED_SHIFT, ELIGIBLE, RESULT, STATE};
+        use crate::steps::kickoff::result;
+        let mut pos = two_players();
+        for slot in 1u8..11 {
+            pos.board.set_coord(slot, Coord::new(2 + slot as i8, 1 + (slot % 3) as i8 * 4));
+            pos.board.set_state(slot, pos.board.state(0).unwrap());
+            pos.players[slot as usize] = pos.players[0];
+        }
+        pos.g.turn_mode = crate::enums::TurnMode::Kickoff;
+        let ctx = Ctx { pos, dice: SeededDice::new(7), path: crate::geom::Path::EMPTY };
+        let mut e = Entry::new(StepId::ApplyKickoffResult);
+        e.p[RESULT] = result::CHARGE as i16;
+        e.p[ELIGIBLE] = 0x7ff;
+        e.p[STATE] = 4 << ALLOWED_SHIFT;
+        let m = Machine::at_decision(Stack::new(), e);
+        let mut buf = Box::new(LegalBuf::new());
+        let mut s = Box::new(Scratch::new());
+        assert_eq!(legal(&m, &ctx, &mut buf, &mut s), Status::Listed);
+        let choices: Vec<Action> = checked(&m, &ctx, false).into_iter().filter(|a| a.kind == act::KICKOFF_CHOICE).collect();
+        assert_eq!(choices.len(), 2048);
+        assert!(choices.iter().all(|a| a.b == 1), "{choices:?}");
+        assert!(choices.iter().any(|a| a.path.len() == 11));
     }
 
     /// The Saboteur question of StepDropFallingPlayers (a falling attacker with Saboteur in a
