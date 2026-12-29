@@ -358,7 +358,7 @@ pub fn merc_skill(p: &PlayerData, k: SkillId) -> Option<PlayerData> {
 /// core does not play.
 fn hire_players(pos: &mut Position, t: usize, n: usize, hires: &[Hire; HIRES_CAP]) -> Option<i32> {
     use crate::board::{Slot, TEAM_SLOTS};
-    let mut table = *pos.players;
+    let mut table = pos.players.to_table();
     let mut raise = *pos.players.raise();
     let o = 1 - t;
     let mut gold = 0i32;

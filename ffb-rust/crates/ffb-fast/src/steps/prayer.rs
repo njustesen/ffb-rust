@@ -281,7 +281,7 @@ fn second_run(pos: &mut Position, e: &mut Entry) -> Flow {
                 }
                 _ => None,
             };
-            let mut t = *from;
+            let mut t = from.to_table();
             // (m37 r14) The learned skill is a temporary one, listed last: a free jump skill's
             // place is held in `Raise::jump` (`Raise::with_learned`), so a Leap learned next to
             // Very Long Legs stands after it, as the engine lists them.
@@ -383,7 +383,7 @@ fn enhance_all(pos: &mut Position, players: &[Slot], r: i16) -> bool {
     if players.is_empty() {
         return true;
     }
-    let mut t = *pos.players;
+    let mut t = pos.players.to_table();
     let mut raise = *pos.players.raise();
     let code = match r {
         roll::STILETTO => temp::STAB,

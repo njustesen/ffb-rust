@@ -215,7 +215,7 @@ fn zap_player<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, is_standing: bool, fx: &mut
         }
         None => None,
     };
-    let mut t: crate::players::Table = *from;
+    let mut t: crate::players::Table = from.to_table();
     // The player before the zap, put back at the drive end with his temporaries
     // (`Raise::zap_slot`; a frog zapped again takes a second entry). Every entry taken is
     // refused at entry (m37 round 9: `players::ZAP_HELD` is the game's bound, `entry::zaps_possible`).

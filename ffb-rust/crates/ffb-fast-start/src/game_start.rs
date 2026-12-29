@@ -966,7 +966,7 @@ mod tests {
             let pos = &mut a.parts_mut().1.pos;
             assert_eq!(pos.players.raise().zap_plain >> frog & 1, 1);
             let raise = pos.players.raise().with_zapped(frog, orig).unwrap();
-            let mut t = *pos.players;
+            let mut t = pos.players.to_table();
             t[frog as usize] = zapped(&orig);
             pos.players = pos.players.remade(&t, &raise).unwrap();
             pos.g.zapped[0] |= 1 << frog;
@@ -1010,7 +1010,7 @@ mod tests {
         let free = (0..TEAM_SLOTS).find(|s| g.pos().players[*s] == PlayerData::EMPTY).unwrap() as Slot;
         {
             let pos = &mut g.parts_mut().1.pos;
-            let mut t = *pos.players;
+            let mut t = pos.players.to_table();
             let mut s = *t[ghost as usize].skills();
             s.insert(SkillId::Incorporeal);
             t[ghost as usize].set_skills(s);

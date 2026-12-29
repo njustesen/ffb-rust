@@ -46,7 +46,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
         }
     }
     let mut pos = ctx.pos;
-    let mut table = *pos.players;
+    let mut table = pos.players.to_table();
     let mut raise = *pos.players.raise();
     // Rookies beyond the slots show only after the dice: they are put back then.
     let mut saved = ctx.dice.snapshot();

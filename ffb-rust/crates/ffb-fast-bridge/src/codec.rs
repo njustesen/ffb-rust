@@ -576,7 +576,7 @@ pub(crate) fn position_of_bytes(b: &[u8], rank: &[u8; SLOTS], table: &'static Ta
 /// converted position's table holds no raised candidate: `Players::cell` is `[0, 0]`).
 pub(crate) fn table_bytes(p: &Players) -> Vec<u8> {
     let mut o = Vec::with_capacity(9216);
-    let t: &Table = p;
+    let t: Table = p.to_table();
     t.put(&mut o);
     p.raise().put(&mut o);
     // The tracked skill enhancement: 0 none; 1, the slot, the skill and the player without it;
@@ -778,8 +778,8 @@ mod tests {
             assert!(b.unwisdom());
             assert_eq!((b.grant(), b.wisdom(), b[ws as usize]), (Some(g), None, dw));
             assert!(a.unwisdom() && b.ungrant());
-            assert_eq!(*a, t0);
-            assert_eq!(*b, t0);
+            assert_eq!(a.to_table(), t0);
+            assert_eq!(b.to_table(), t0);
         }
     }
 
@@ -808,7 +808,7 @@ mod tests {
         let mut sorted = *a;
         sorted.move_squares.replace(&a.move_squares.sorted()[..a.move_squares.as_slice().len()]);
         assert!(ffb_fast::fastpath::same_position(&sorted, b));
-        assert_eq!(*a.players, *b.players);
+        assert_eq!(a.players.to_table(), b.players.to_table());
         for s in 0..SLOTS as Slot {
             assert_eq!(a.board.coord(s), b.board.coord(s));
             assert_eq!(a.board.state(s), b.board.state(s));
@@ -841,7 +841,7 @@ mod tests {
         let mut r = Lcg(42);
         for (k, (p, map)) in positions.iter().enumerate() {
             let rank = map.id_rank();
-            let table = leak(*p.players, *p.players.raise(), grant_of(&p.players));
+            let table = leak(p.players.to_table(), *p.players.raise(), grant_of(&p.players));
             let b = position_bytes(p);
             assert_eq!(b.len(), len);
             let back = position_of_bytes(&b, &rank, table).unwrap();
@@ -849,7 +849,7 @@ mod tests {
             assert_eq!(position_bytes(&back), b);
             // The table, its raise candidates and its tracked skill enhancement.
             let tb = table_bytes(&p.players);
-            assert_eq!(table_of_bytes(&tb).unwrap(), (*p.players, *p.players.raise(), grant_of(&p.players), None));
+            assert_eq!(table_of_bytes(&tb).unwrap(), (p.players.to_table(), *p.players.raise(), grant_of(&p.players), None));
             if k % 7 != 0 {
                 continue;
             }
@@ -968,7 +968,7 @@ mod tests {
                 old_state: r.bit().then(|| PState(r.next() as u32)),
                 used_skills: r.skills(),
             });
-            let mut t = *p.players;
+            let mut t = p.players.to_table();
             for pl in t.iter_mut() {
                 *pl = random_player(&mut r);
             }

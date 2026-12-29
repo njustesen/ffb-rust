@@ -1427,13 +1427,37 @@ impl Players {
     }
 }
 
+/// (m37 r18, the strict split step 1) A player is read by his slot only: no reader takes the
+/// table as a whole, so the players can later be held per slot (a form per slot, the
+/// temporaries in the position) with no reader changed again.
 #[cfg(not(test))]
-impl Deref for Players {
-    type Target = Table;
+impl core::ops::Index<usize> for Players {
+    type Output = PlayerData;
 
     #[inline]
-    fn deref(&self) -> &Table {
-        &self.0.t
+    fn index(&self, slot: usize) -> &PlayerData {
+        &self.0.t[slot]
+    }
+}
+
+#[cfg(not(test))]
+impl Players {
+    /// The players by slot, in slot order.
+    #[inline]
+    pub fn iter(&self) -> core::slice::Iter<'_, PlayerData> {
+        self.0.t.iter()
+    }
+
+    /// The players by slot as a table (a copy: for the pre-game changes and the conversion).
+    #[inline]
+    pub fn to_table(&self) -> Table {
+        self.0.t
+    }
+
+    /// Whether two positions read the one shared table (then every player is the same).
+    #[inline]
+    pub fn shares_table(&self, o: &Players) -> bool {
+        core::ptr::eq(self.0, o.0)
     }
 }
 
@@ -1750,6 +1774,21 @@ impl Deref for Players {
     #[inline]
     fn deref(&self) -> &Table {
         &self.t
+    }
+}
+
+#[cfg(test)]
+impl Players {
+    /// As the shared table's.
+    #[inline]
+    pub fn to_table(&self) -> Table {
+        self.t
+    }
+
+    /// A test position owns its table: the same table only for the same object.
+    #[inline]
+    pub fn shares_table(&self, o: &Players) -> bool {
+        core::ptr::eq(self, o)
     }
 }
 
