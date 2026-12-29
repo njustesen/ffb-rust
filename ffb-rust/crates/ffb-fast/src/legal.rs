@@ -1449,9 +1449,29 @@ impl<D: Dice + Clone> Lister<'_, D> {
     /// [`Lister::rerolls`] at StepBlockRoll: `steps::command` hands an accept that names its
     /// source back as unported there (StepBlockRoll reads the name itself), so only the
     /// decline and the bare accept are tried.
-    fn rerolls_block_roll(&mut self) {
+    fn rerolls_block_roll(&mut self, e: &crate::stack::Entry) {
         use crate::reroll::named;
-        self.try_kind(act::DECLINE_RE_ROLL, 0, 0);
+        // (m37 r22, class d) The decline: `block_roll::command` clears the source and writes
+        // the declined half (`declined_half`), changing only the entry, and waits (unported when
+        // the half is not decided). Refused when the entry stays as it was (the trial's
+        // compare), else accepted; listed by that entry (`put_alike`: debug builds and the
+        // oracle try it).
+        {
+            use crate::steps::block_roll::{declined_half, half_of, set_half, set_source, source, src, STATE};
+            let held = source(e.p[STATE]) != src::NONE;
+            let mut probe = *e;
+            set_source(&mut probe.p[STATE], src::NONE);
+            match declined_half(&self.ctx.pos, e, half_of(e), held) {
+                Some(h) => {
+                    set_half(&mut probe, h);
+                    let t = if probe == *e { Trial::Refused } else { Trial::Accepted };
+                    self.put_alike(Action::new(act::DECLINE_RE_ROLL, 0, 0), t);
+                }
+                None => {
+                    self.try_kind(act::DECLINE_RE_ROLL, 0, 0);
+                }
+            }
+        }
         self.try_kind(act::USE_RE_ROLL, 0, 0);
         for n in [named::TEAM_RE_ROLL, named::DRIVE_BONUS, named::TEAM_MASCOT, named::PRO_ALONE, named::COMPOSED | named::PRO | named::PART_TEAM] {
             self.skip(Action::new(act::USE_RE_ROLL, n as i16, 0));
@@ -3170,6 +3190,31 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             use crate::steps::block_roll::{source, src, STATE};
             let alike = direct && source(e.p[STATE]) == src::NONE;
             let mut pro = None;
+            // (m37 r22, class d) The skill re-roll answers of a player without the skill, with no
+            // named source: `block_roll::command` sets the re-rolled action BLOCK and the source
+            // (Pro also the die index), `roll_pass` finds no re-roll in the skill (`use_skill`:
+            // Brawler not held; `use_pro`: no `canRerollOncePerTurn` skill) and changes nothing
+            // else, and the wait shows the die (`wait_half`: a source is held). Refused when the
+            // entry was that already (the trial's compare), else accepted. Listed by that entry
+            // (`put_alike`: debug builds and the oracle try each).
+            let quiet_use = direct && acting != NO_SLOT && ctx.pos.g.named_re_roll == crate::reroll::named::NONE;
+            let after_use = |source_v: i16, die: Option<i16>| {
+                use crate::steps::block_roll::{set_half, set_source, Half, DIE_INDEX, RR_SHIFT};
+                let mut probe = *e;
+                crate::reroll::set_action(&mut probe.p[STATE], RR_SHIFT, crate::reroll::action::BLOCK);
+                set_source(&mut probe.p[STATE], source_v);
+                if let Some(i) = die {
+                    probe.p[DIE_INDEX] = i + 1;
+                }
+                set_half(&mut probe, Half::Die);
+                if probe == *e {
+                    Trial::Refused
+                } else {
+                    Trial::Accepted
+                }
+            };
+            let no_pro = quiet_use && !ctx.pos.players[acting as usize].has_prop(prop::CAN_REROLL_ONCE_PER_TURN);
+            let no_brawler = quiet_use && !ctx.pos.players[acting as usize].has_skill(SkillId::Brawler);
             for i in 0..3 {
                 if own_die {
                     // (m37 r20) BLOCK_CHOICE naming a die that was rolled: `block_roll::command`
@@ -3193,17 +3238,23 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                         l.try_kind(act::BLOCK_CHOICE, i, 0);
                     }
                 }
-                if alike {
+                if no_pro {
+                    l.put_alike(Action::new(act::USE_PRO_BLOCK, i, 0), after_use(src::PRO, Some(i)));
+                } else if alike {
                     l.try_alike(Action::new(act::USE_PRO_BLOCK, i, 0), &mut pro);
                 } else {
                     l.try_kind(act::USE_PRO_BLOCK, i, 0);
                 }
             }
-            l.try_kind(act::USE_BRAWLER, 0, 0);
+            if no_brawler {
+                l.put_alike(Action::new(act::USE_BRAWLER, 0, 0), after_use(src::BRAWLER, None));
+            } else {
+                l.try_kind(act::USE_BRAWLER, 0, 0);
+            }
             // An accept naming its source is unported at StepBlockRoll (`steps::command`): only
             // the bare accept is tried (the oracle tries each).
             if direct {
-                l.rerolls_block_roll();
+                l.rerolls_block_roll(e);
             } else {
                 l.rerolls();
             }
