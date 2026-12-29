@@ -1,0 +1,93 @@
+"""Prints one markdown row per run directory of fast-bench (`--diff`, with or without
+`--legal-oracle` / `--legal-early`), for the certification report.
+
+Usage: python -I cert_table.py LABEL=DIR [LABEL=DIR ...]
+
+Reads DIR/summary.txt (FASTDIFF, STOPS, OUTS, CACHE) and, when present, DIR/legal.txt (the
+TOTAL row's oracle columns and the `EARLY stops` line). A column with no source prints "-".
+Columns: set, games, decisions, differences, panics, STOPs, OUTs, oracle equal / checks,
+missing, extra (refused + unported + accepted), early stops, early wrong, cache hits.
+"""
+import os
+import sys
+
+
+def kv(line):
+    out = {}
+    for tok in line.split():
+        if "=" in tok:
+            k, v = tok.split("=", 1)
+            out.setdefault(k, v)
+    return out
+
+
+def summary(d):
+    s = {}
+    p = os.path.join(d, "summary.txt")
+    if not os.path.exists(p):
+        return s
+    with open(p, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if line.startswith("FASTDIFF "):
+                s.update(kv(line))
+            elif line.startswith("STOPS "):
+                s["stops"] = kv(line).get("games", "-")
+            elif line.startswith("OUTS "):
+                s["outs"] = kv(line).get("total", "-")
+            elif line.startswith("CACHE "):
+                c = kv(line)
+                s["hits"] = c.get("hits", "-")
+    return s
+
+
+def legal(d):
+    out = {}
+    p = os.path.join(d, "legal.txt")
+    if not os.path.exists(p):
+        return out
+    head = None
+    with open(p, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if head is None and line.startswith("step\t"):
+                head = line.rstrip("\n").split("\t")
+            elif head is not None and line.startswith("TOTAL\t"):
+                row = dict(zip(head, line.rstrip("\n").split("\t")))
+                out["checks"] = row.get("oracle_checks", "-")
+                out["equal"] = row.get("oracle_equal", "-")
+                out["missing"] = row.get("oracle_missing", "-")
+                try:
+                    out["extra"] = str(sum(int(row.get(k, "0")) for k in ("extra_refused", "extra_unported", "extra_accepted")))
+                except ValueError:
+                    out["extra"] = "-"
+            elif line.startswith("EARLY stops "):
+                t = line.split()
+                out["early"] = t[2]
+                out["wrong"] = t[4]
+    return out
+
+
+def num(v):
+    try:
+        return "{:,}".format(int(v))
+    except (TypeError, ValueError):
+        return v if v else "-"
+
+
+def main():
+    print("| set | games | decisions | differences | panics | STOPs | OUTs | oracle equal / checks | missing | extra | early stops | early wrong | cache hits |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    for arg in sys.argv[1:]:
+        label, d = arg.split("=", 1)
+        s, l = summary(d), legal(d)
+        oracle = "-"
+        if l.get("checks") not in (None, "-", "0"):
+            oracle = "%s / %s" % (num(l["equal"]), num(l["checks"]))
+        cells = [label, num(s.get("games")), num(s.get("decisions")), num(s.get("differences")), num(s.get("panics")),
+                 num(s.get("stops")), num(s.get("outs")), oracle,
+                 num(l.get("missing")) if oracle != "-" else "-", num(l.get("extra")) if oracle != "-" else "-",
+                 num(l.get("early")), num(l.get("wrong")), num(s.get("hits"))]
+        print("| " + " | ".join(cells) + " |")
+
+
+if __name__ == "__main__":
+    main()

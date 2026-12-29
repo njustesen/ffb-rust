@@ -272,7 +272,17 @@ g.apply_code(&mut self, code: Code, buf: &LegalBuf, seed: u64, fx: &mut Fx) -> g
 g.apply_code_own(&mut self, code: Code, buf: &LegalBuf, fx: &mut Fx) -> game::Status          // decode + apply on the game's own dice
 ```
 
-### Guarantees (12-27, the merged engine, round q1)
+### Guarantees (12-27, the merged engine, round q1; updated for the m37 certificate, 12-29)
+
+At m37 (certified source `886f5ca35`, `CERTIFICATION.md`), in short:
+- `legal()` stops each trial at its first die **by default** (the early stop, below);
+- action code **92** `RE_ROLL_MODIFIER_CHOICE` (the jump re-roll with a modifier option, Swift
+  as the Breeze) is in the code table;
+- at the BlockRoll wait where the attacker's re-roll and the defender's die share one state,
+  give BLOCK_CHOICE to the coach `prompt().block.chooser_home` names, not to `decider()`;
+- a player-set code always rolls in rising slot order ("One order for player sets");
+- the stated limits: at most 8 zaps a game, a raising team up to 31 players, the class-c entry
+  gates (below and `CERTIFICATION.md` §3).
 
 What a search may rely on, and where each is checked. "Verification sets" are the live runs of
 `LEGAL_ACTIONS.md` (skill_dir, forced, forced2, the full matrix, the star slice, k1_scope) and
@@ -290,6 +300,14 @@ the three engine self-play sets; their numbers for this round are in `COVERAGE_S
 - *Dialog-bound*: at every wait the audit covered, the list holds only what the wait's dialog
   (the Java client's state for that prompt) sends for the coach who is asked
   (`fast-bench --legal-dialog`, `LEGAL_ACTIONS.md` "The dialog rule").
+- *Exact with the early stop* (m37): a trial (a candidate code run on a copy) stops at its
+  first die and counts as accepted, because no site left after a die can refuse or leave the
+  code unported (`UNPORTED_SITES.md`: 0 blocking post-die sites, `legal/early_stop.rs`
+  `EARLY_STOP_ALL` = true; every site is class a, c asserted at entry, or d). The list is the
+  same as with every trial run to its end: debug builds run the full trial and assert the same
+  verdict, `--legal-early` counts differing verdicts (0 over every certification set of both
+  lanes, about 9.5 million stopped trials), and `--legal-oracle` compares with the existing engine (missing 0,
+  extra 0). Nothing to switch on; `Scratch` takes it by default.
 - *Deterministic*: the list is a function of the game (`Machine`, `Position`, the path); the
   dice are not read (trials run on copies). Two calls on equal games give the same codes in
   the same order.

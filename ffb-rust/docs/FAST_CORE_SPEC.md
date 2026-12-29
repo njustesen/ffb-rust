@@ -1623,9 +1623,15 @@ the batch's stars), native in the ledger.
 
 ### F14 — Certification
 
-- [ ] **F14.1 Hand-back removed.** The ledger shows every StepId, skill, prompt kind and report
+- [x] **F14.1 Hand-back removed.** The ledger shows every StepId, skill, prompt kind and report
   kind native on the suites; the hand-back path is compiled out of the certification build.
   **Dep:** F6–F13. **Done:** build without hand-back passes Smoke. (S)
+  *(m37, 12-29: closed in substance. No game that passes the entry can reach a hand-back: the
+  748 `Flow::Unported` / `Recv::Unknown` sites are class a (impossible, debug-asserted), c
+  (refused at entry, asserted), d (a command no list offers) or the one decision-only b site;
+  0 OUTs and 0 unported codes over every certification set. `Flow::Unported` stays in the code
+  as the refusal answer of those sites, not as a path back to the existing engine. The rows no
+  set reaches are F14.5's.)*
 - [ ] **F14.2 Determinism.** The fast engine against itself: two runs, byte-identical canonical
   streams. **Dep:** F14.1. **Done:** identical on 100 games of 5 match-ups. (S)
 - [ ] **F14.3 Unit-test ledger.** Every live engine step, generator and behaviour file maps to
@@ -2174,3 +2180,22 @@ The existing engine is not deleted and keeps BB2016 and BB2020.
     throw's open squares in `legal()`; the frozen build `D:/ffb_fast/m36.exe` verified on every
     set (`docs/fast/COVERAGE_STATUS.md` "m36") and certified for sign-off in
     `docs/fast/CERTIFICATION.md` and `docs/fast_cert_manifest.json`.
+- **2026-12-29: m37 certified (two lanes, S and T; awaiting the user's sign-off).**
+  - Source `886f5ca35`; frozen `D:/ffb_fast/m37.exe` (sha256 `35bc07a6…1aab0`) and
+    `D:/ffb_fast/m37_debug.exe` (`36de8317…375e1`, debug asserts on). Report:
+    `docs/fast/CERTIFICATION.md`; record: `docs/fast_cert_manifest.json`.
+  - Every unported / refusal site classified (982 → 748: a 403, b 1, c 96, d 248), 0 blocking
+    post-die sites, so `legal()` stops each trial at its first die by default and stays exact.
+  - Lane S: the eleven sets with the skill echo (24,966 games, 18,647,961 decisions) plus scenes
+    and forced sets; lane T: twelve forced sets, its scenes, the oracle, legal, dialog,
+    engine self-play and debug runs. All: 0 differences, 0 panics, 0 OUTs, oracle missing =
+    extra = 0, early stop 0 wrong verdicts; STOPs only in lane T's random-agent games (known
+    skill loops, fo's no-prompt ends) and JD-002.
+  - Speed: `legal()` lineman 2.86 µs on a quiet machine (target 3 µs met), 3.8-4.2 µs shared;
+    k1_scope 5.4-5.6 µs shared (target 5 µs: not measured quiet). SPEED.md "State at m37".
+  - F14: F14.1 ticked (no reachable hand-back). Left: F14.2 (the stated two-run byte check was
+    not run as such), F14.3 (the unit-test ledger dates from 12-24 and still counts 394 "a"
+    rows; it needs a recount against m37), F14.4 (the user's word), F14.5 (the never-native
+    rows are listed in CERTIFICATION.md §4; to copy here once F14.4 is given).
+  - Next: F15 tuning on the certified base (the select lister, InitThrowTeamMate's and
+    InitBlocking's trials, BlockRoll), F16, F17; the user's decisions in CERTIFICATION.md §9.
