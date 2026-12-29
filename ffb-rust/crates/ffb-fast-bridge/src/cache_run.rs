@@ -728,10 +728,10 @@ mod tests {
     /// A miss is recorded, then answered; `only` fails a game without a recording.
     #[test]
     fn a_miss_records_and_a_hit_replays() {
-        // In the target directory, beside the test binary.
-        let exe = std::env::current_exe().unwrap();
-        let dir = exe.parent().unwrap().join(format!("cache-test-{}", unique()));
-        let _ = std::fs::remove_dir_all(&dir);
+        // In the target directory, beside the test binary; `FFB_TEAMS_DIR` fixed first
+        // (`test_dir`), or a test that sets it between the recording and the read makes the
+        // read a miss.
+        let dir = test_dir("miss");
         let agent = AgentKind::Random;
         let only = Cache::new(&dir, true);
         let (mut l0, mut s0) = (Ledger::default(), CacheStats::default());
