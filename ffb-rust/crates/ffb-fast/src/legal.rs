@@ -3799,7 +3799,18 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                     }
                 }
             }
-            l.try_kind(act::CONFIRM_SETUP, 0, 0);
+            // (m37 r22) The confirm by the setup check: `setup::command` sets END_SETUP and runs
+            // the step; a setup `check_setup` finds illegal clears it and waits again, the
+            // position and the entry as they were (refused); a legal one hands the play over
+            // (`home_playing` flips: the position changed, and nothing after it is unported in
+            // an entered game). A waiting Setup has players (a team without any ends the setup
+            // without a command). Listed without the trial (debug builds and the oracle try it).
+            if direct {
+                let legal_setup = crate::steps::setup::check_setup(&ctx.pos, home, 0);
+                l.put_alike(Action::new(act::CONFIRM_SETUP, 0, 0), if legal_setup { Trial::Accepted } else { Trial::Refused });
+            } else {
+                l.try_kind(act::CONFIRM_SETUP, 0, 0);
+            }
         }
         // (Both arms direct in the oracle too: the soundness check tries every code.)
         StepId::Mvp => {
