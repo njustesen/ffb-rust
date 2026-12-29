@@ -931,6 +931,10 @@ pub fn selfplay_bench(args: &[String]) {
             report.push_str(&early_report(&all, &blk));
         }
     }
+    // (m37 r18 step 5) What the form stores hold after the games (the pre-game's prayers append
+    // their forms to the table's store, once per distinct form).
+    let (tables, forms, bytes) = ffb_fast_start::game_start::store_stats();
+    report.push_str(&format!("FORM-STORES tables={tables} forms={forms} bytes={bytes}\n"));
     print!("{report}");
     if let Some(d) = &out_dir {
         std::fs::create_dir_all(d).expect("--out DIR");

@@ -506,6 +506,33 @@ struct Store {
     /// The forms held (the keys: `len - FORMS`) and the room of the blocks.
     len: usize,
     cap: usize,
+    /// The bytes of the blocks given up when the store grew (kept: positions may read them).
+    old_bytes: usize,
+}
+
+/// (m37 r18 step 5) What the form stores hold: the tables with a store, the forms appended past
+/// the tables' own, and the bytes allocated (live blocks at their room, and the blocks given up).
+pub fn store_stats() -> (usize, usize, usize) {
+    use ffb_fast::players::FORMS;
+    let stores = STORES.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(m) = stores.as_ref() else { return (0, 0, 0) };
+    let (mut forms, mut bytes) = (0, 0);
+    for st in m.values() {
+        forms += st.len;
+        bytes += st.cap * std::mem::size_of::<ffb_fast::state::PlayerData>() + (st.cap - FORMS) * 4 + st.old_bytes;
+    }
+    (m.len(), forms, bytes)
+}
+
+/// [`store_stats`] of one table's store (the table by `Players::identity`): its forms and bytes
+/// (none: `(0, 0)`).
+pub fn store_stats_of(table: u64) -> (usize, usize) {
+    use ffb_fast::players::FORMS;
+    let stores = STORES.lock().unwrap_or_else(|e| e.into_inner());
+    match stores.as_ref().and_then(|m| m.get(&(table as usize))) {
+        Some(st) => (st.len, st.cap * std::mem::size_of::<ffb_fast::state::PlayerData>() + (st.cap - FORMS) * 4 + st.old_bytes),
+        None => (0, 0),
+    }
 }
 
 // SAFETY: the blocks are reached only under `STORES`' lock to write, and each slice handed out
@@ -544,7 +571,7 @@ pub fn append_forms(
             forms
         };
         let cap = (f.len() * 2).max(FORMS + 64);
-        Store { forms: grow(f, cap), keys: grow(keys, cap - FORMS), len: f.len(), cap }
+        Store { forms: grow(f, cap), keys: grow(keys, cap - FORMS), len: f.len(), cap, old_bytes: 0 }
     });
     // SAFETY: `len` forms and `len - FORMS` keys are written in the current blocks.
     let (forms, keys) = unsafe { (std::slice::from_raw_parts(st.forms, st.len), std::slice::from_raw_parts(st.keys, st.len - FORMS)) };
@@ -565,6 +592,7 @@ pub fn append_forms(
             let cap = st.cap * 2;
             // SAFETY: the current blocks hold `len` forms and `len - FORMS` keys.
             let (f, k2) = unsafe { (std::slice::from_raw_parts(st.forms, st.len), std::slice::from_raw_parts(st.keys, st.len - FORMS)) };
+            st.old_bytes += st.cap * std::mem::size_of::<PlayerData>() + (st.cap - FORMS) * 4;
             st.forms = grow(f, cap);
             st.keys = grow(k2, cap - FORMS);
             st.cap = cap;
@@ -1054,6 +1082,91 @@ mod tests {
         let h = g.hash();
         let moved = std::thread::spawn(move || g.hash()).join().unwrap();
         assert_eq!(moved, h);
+    }
+
+    /// (m37 r18 step 5) The form store does not grow with the games: games of one match, each
+    /// with its own prayers (0 to 3 a game, each the enhancement of `prayer::enhance_all` on its
+    /// players, now and then Intensive Training's skill), append each distinct form once; the
+    /// same games again append nothing, and new games of the same kind append less and less.
+    /// The table itself stays one (no table per prayed game, as before step 5).
+    #[test]
+    fn the_form_store_does_not_grow_with_the_games() {
+        use ffb_fast::players::temp;
+        let home = TeamSpec::drafted("dwarf", "home").unwrap();
+        let away = TeamSpec::drafted("human", "away").unwrap();
+        let (g, _) = start_game(&home, &away, data25::BASELINE_OPTIONS, 3).unwrap();
+        let base = g.pos().players;
+        let table = base.identity();
+        let bits = [temp::STAB, temp::AV_UP, temp::MA_DOWN, temp::MIGHTY_BLOW, temp::LONER, temp::PRO];
+        let trained = [ffb_fast::enums::SkillId::Block, ffb_fast::enums::SkillId::Dodge, ffb_fast::enums::SkillId::Leap];
+        let play = |seeds: std::ops::Range<u64>| {
+            for seed in seeds {
+                let mut r = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+                let mut next = |n: u64| {
+                    r ^= r << 13;
+                    r ^= r >> 7;
+                    r ^= r << 17;
+                    r % n
+                };
+                let mut p = base;
+                for _ in 0..next(4) {
+                    let team = next(2) as usize;
+                    let slot = (team * TEAM_SLOTS) as Slot + next(11) as Slot;
+                    let code = if next(8) == 0 { (trained[next(3) as usize] as u16 + 1) << temp::TRAINED_SHIFT } else { bits[next(6) as usize] };
+                    let _ = p.add_temp(slot, code);
+                }
+                assert_eq!(p.identity(), table);
+            }
+        };
+        let mut rows = Vec::new();
+        for (k, seeds) in [0..2_000u64, 0..2_000, 2_000..4_000, 4_000..8_000, 8_000..16_000].into_iter().enumerate() {
+            play(seeds.clone());
+            let (forms, bytes) = store_stats_of(table);
+            println!("STORE pass {k} games {seeds:?}: forms {forms} bytes {bytes}");
+            rows.push((forms, bytes));
+        }
+        // The same games again: nothing appended.
+        assert_eq!(rows[1], rows[0]);
+        // New games append less and less (each distinct form once).
+        let grow = |a: usize, b: usize| rows[b].0 - rows[a].0;
+        assert!(grow(3, 4) <= grow(0, 2) + grow(2, 3), "{rows:?}");
+    }
+
+    /// (m37 r18) The cost of the state hash on the release layout of the players: a plain game,
+    /// one with one prayer's temporary on a player, one with a zapped player (best of many
+    /// short batches): `cargo test --release -p ffb-fast-start probe_hash_cost -- --ignored
+    /// --nocapture`.
+    #[test]
+    #[ignore]
+    fn probe_hash_cost() {
+        use std::hint::black_box;
+        let home = TeamSpec::lineman("home", "lineman");
+        let away = TeamSpec::lineman("away", "lineman");
+        let (g, _) = start_game(&home, &away, data25::BASELINE_OPTIONS, 3).unwrap();
+        let time = |name: &str, g: &ffb_fast::game::Game<ffb_fast::dice::SeededDice>| {
+            let (mut best, mut acc) = (f64::MAX, 0u64);
+            for _ in 0..400 {
+                let t = std::time::Instant::now();
+                for _ in 0..5_000 {
+                    acc ^= black_box(g).hash();
+                }
+                best = best.min(t.elapsed().as_nanos() as f64 / 5_000.0);
+            }
+            black_box(acc);
+            println!("HASH {name:8} {best:.1} ns");
+        };
+        println!(
+            "SIZES Position {} Players {}",
+            std::mem::size_of::<ffb_fast::state::Position>(),
+            std::mem::size_of::<ffb_fast::players::Players>()
+        );
+        time("plain", &g);
+        let mut prayed = g.clone();
+        assert!(prayed.parts_mut().1.pos.players.add_temp(3, ffb_fast::players::temp::STAB));
+        time("prayer", &prayed);
+        let mut zapped = g.clone();
+        assert!(zapped.parts_mut().1.pos.players.zap(3));
+        time("zap", &zapped);
     }
 
     /// (m37 r18 step 5) The prayers' temporaries are the position's, their forms appended to the
