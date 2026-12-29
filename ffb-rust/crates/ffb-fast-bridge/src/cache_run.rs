@@ -219,6 +219,12 @@ fn without_numbers(text: &str) -> String {
 
 impl Cache {
     pub fn new(dir: impl Into<PathBuf>, only: bool) -> Cache {
+        // (m37 r20) The keys read the engine's environment variables under the team lock:
+        // `jobs::side_team_locked` points `FFB_TEAMS_DIR` and `FFB_STARS_DIR` at a side's own
+        // values for a moment while it builds a team on another thread (the unit test
+        // `a_recording_of_another_conversion_is_converted_again` missed its recording once,
+        // its `--cache-only` cache made with another key while a parallel test built a team).
+        let _lock = crate::jobs::TEAMS.lock().unwrap_or_else(|e| e.into_inner());
         let star_dir_key = only.then(|| {
             let other = match std::env::var_os("FFB_STARS_DIR") {
                 Some(_) => None,
