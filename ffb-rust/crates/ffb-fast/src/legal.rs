@@ -3386,12 +3386,22 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         // StepTouchback (the dialog rule): the receiving coach clicks one of his players on the
         // pitch with tackle zones (`TouchbackLogicModule`), not an opponent or a fallen player.
         StepId::Touchback => {
+            // (m37 r22, class d) Waiting for the square (a touchback, no coordinate yet): a player
+            // on the pitch has a square, so `touchback::command` writes it and `execute` puts the
+            // ball there and ends the step (`Flow::Next`): the path changes, accepted. Listed by
+            // that verdict (`put_alike`: debug builds and the oracle try each).
+            use crate::steps::kickoff::touchback::{PH_COORDINATE, TOUCHBACK};
+            let sure = direct && e.p[TOUCHBACK] != 0 && e.phase & PH_COORDINATE == 0;
             for slot in 0..SLOTS as u8 {
                 if on_pitch(&ctx.pos, slot)
                     && is_home_slot(slot) != ctx.pos.g.home_playing
                     && ctx.pos.board.state(slot).is_some_and(|s| s.has_tacklezones())
                 {
-                    l.try_kind(act::TOUCHBACK, slot as i16, 0);
+                    if sure {
+                        l.put_alike(Action::new(act::TOUCHBACK, slot as i16, 0), Trial::Accepted);
+                    } else {
+                        l.try_kind(act::TOUCHBACK, slot as i16, 0);
+                    }
                 }
             }
         }
