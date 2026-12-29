@@ -38,6 +38,58 @@ star): the select lister of InitSelecting (no trials) about 800 / 1,330 / 1,520 
 InitThrowTeamMate, 83-112 trials, - / 1,110 / 1,100; InitBlocking, 23 trials, 570 / 740 /
 1,000; BlockRoll, 8 trials, 1,000 / 770 / 600; InitSelecting (declared) 350-430.
 
+## Round 20 (12-29): m37 against the r20 state, interleaved A/B
+
+The r20 state: m37 plus the cuts of round 20 (lane S):
+- the skill-only declarations masked out (157ee946b);
+- InitBlocking's BLOCK listed by its pre-die path (ab5364acc);
+- BlockRoll's rolled and fresh die choices listed (e7ed04da1);
+- the quiet throws masked out in the declaration loop (b9a4507e9);
+- the second pass of a blitz without the commands it turns away (cut 5, committed after this text).
+
+The exe is `D:/ffb_fast/runs_start/m37s_r20e.exe`, run against `D:/ffb_fast/m37.exe`. In each of three rounds, A then B ran back to back on each measure (`docs/fast/tools/speed_ab_m37s.sh`). One thread.
+
+**Shared machine.** A two-thread debug run of this lane and another process (a python job of about 3.6 GB) ran throughout.
+
+| measure (rounds 1 / 2 / 3) | lineman | k1_scope | star (Morg v Varag) |
+|---|---|---|---|
+| `legal_hot` TOTAL ns, m37 | 3,787 / 3,876 / 3,781 | 5,130 / 5,206 / 5,491 | 5,934 / 5,507 / 5,901 |
+| `legal_hot` TOTAL ns, r20 | 2,313 / 2,346 / 2,700 | 3,850 / 3,889 / 4,069 | 4,522 / 3,653 / 3,956 |
+| self-play ns per decision, m37 | 9,164 / 10,145 / 10,435 | 12,660 / 11,485 / 13,109 | 15,065 / 13,453 / 14,284 |
+| self-play ns per decision, r20 | 8,779 / 8,690 / 8,892 | 10,945 / 11,122 / 11,467 | 14,375 / 11,266 / 12,863 |
+| `--speed` copy + apply mean ns, m37 | 292.3 / 297.8 / 297.4 | (nurgle_sk) 343.2 / 362.3 / 347.1 | 319.2 / 337.7 / 315.9 |
+| `--speed` copy + apply mean ns, r20 | 288.9 / 302.2 / 296.9 | (nurgle_sk) 349.5 / 363.9 / 340.2 | 312.4 / 341.0 / 322.8 |
+
+**`legal_hot`.** The round means:
+- lineman: 3,815 → 2,453 ns (−36 %);
+- k1_scope: 5,276 → 3,936 ns (−25 %);
+- star: 5,781 → 4,044 ns (−30 %).
+
+**Self-play per decision:** −11 % (lineman), −10 % (k1_scope), −10 % (star).
+
+**Copy + apply** is unchanged, within noise: round 20 did not touch apply.
+
+**Trials per decision** (lineman, m37 → r20):
+
+| kind | trials | `legal_hot` ns |
+|---|---|---|
+| InitBlocking | 23.0 → 3.0 | about 29,600 → 2,800 |
+| BlockRoll | 8.2 → 6.9 | about 2,690 → 1,850 |
+| InitSelecting (declared) | 68.4 → 9.5 | about 27,100 → 14,100 |
+
+The InitSelecting select kind (no trials) went from about 3,520 to 2,100 ns.
+
+**Lineman target.** The lineman `legal()` target of 3 µs is met even on the shared machine.
+
+**k1_scope's 5 µs target** is met at 3.9 µs. Its top cost left is InitThrowTeamMate: 112 trials, about 24,000 ns, 4.3 % of decisions, about 1,000 ns a decision.
+
+**Next costs** (lineman, share × ns):
+- BlockRoll: about 670 ns a decision;
+- the select lister: about 470;
+- the declared arm: about 210.
+
+**A sixth cut tried and dropped.** It listed BlockRoll's USE_PRO_BLOCK and USE_BRAWLER as accepted while no source is held. Trials went 6.9 → 6.2, which is under 2 % of `legal_hot` in an A/B, so it was not checked or kept. Its diff is in `D:/ffb_fast/runs_start/r20_cut4_5_6.diff`.
+
 ## m37 round 1 (12-27): what early stop could give, no speed change yet
 
 Round 1 of m37 inventoried the unported sites (COVERAGE_STATUS "m37",

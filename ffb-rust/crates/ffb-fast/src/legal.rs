@@ -2957,13 +2957,25 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 }
                 l.players(act::SELECT_PLAYER);
                 l.try_kind(act::SELECT_NONE, 0, 0);
-                l.try_kind(act::DECLARE_JUMP, 0, 0);
+                // (m37 r20) The second pass of a blitz takes BLOCK, MOVE, BLITZ_MOVE, the ends,
+                // the selections and ACKNOWLEDGE (and USE_SKILL while the block-die question is
+                // open); `init_selecting::command` turns every other command away unported, so
+                // the jump, the skill uses, the multiple blocks and the declarations list
+                // nothing there. (The oracle tries them all.)
+                let second_pass = direct && crate::init_selecting::blitz_wait(&ctx.pos) && !crate::init_selecting::rage_player(&ctx.pos);
+                if !second_pass {
+                    l.try_kind(act::DECLARE_JUMP, 0, 0);
+                }
                 if !bomb_turn(&ctx.pos) {
                     l.ends();
                 }
-                l.skill_uses();
-                l.multi_blocks();
-                l.activations();
+                if !second_pass || crate::init_selecting::blitz_block_skill(&ctx.pos) {
+                    l.skill_uses();
+                }
+                if !second_pass {
+                    l.multi_blocks();
+                    l.activations();
+                }
             }
         }
         StepId::InitMoving if direct && !ctx.pos.acting.flag(crate::state::ap::BLOOD_LUST_DISCARDS_MOVE_STACK) => {
