@@ -786,3 +786,15 @@ the centre line) when the away team kicks (`steps/kickoff.rs`). Per kind
   matchup is in `COVERAGE_STATUS.md`.
 - No exact hash with the dice (spec §4.6 "exact hash"). Add the dice words to `state_hash`'s
   words if you ever need one.
+- **Memory of tables and form stores (m37 r18, a stated limit).**
+  - Player tables (`TableX`) are interned for the life of the process, one per content, and so are their form stores (`ffb_fast_start::game_start::append_forms`). Nothing frees them.
+  - Memory grows with the number of distinct team tables and distinct form combinations, not with the number of games.
+  - Measured by `the_form_store_does_not_grow_with_the_games`, 16,000 games of one match with 0 to 3 random prayers or a trained skill each:
+    - 634 forms after 2,000 games; the same 2,000 games again append nothing;
+    - 772 forms after 4,000 games, 936 after 8,000, 1,216 after 16,000;
+    - 338 KB, then 726 KB after one doubling.
+  - One form costs 1,144 bytes (the player plus his key). A new prayer combination appends at most 16 forms, about 18 KB. The blocks given up when a store doubles cost at most the live size again.
+  - Cap: 65,535 forms per table. Past it, the prayer refuses loudly (`Status::Unported`), never silently.
+  - A process that plays an unbounded variety of rosters or purchases grows without bound.
+  - A "drop all tables when no `Position` is alive" call is a possible later addition.
+  - Self-play from the stand-alone start buys nothing yet (purchases are not ported), so its games append no forms: `FORM-STORES tables=0` after 3,000 games.
