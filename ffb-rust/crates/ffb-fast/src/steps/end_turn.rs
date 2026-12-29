@@ -92,7 +92,8 @@
 //!
 //! Unported, where it is met (see `start`, `command`, `drive_end_unzap_is_held` and
 //! `drive_end_is_fielded`, the latter class c: not fielded in bb2025): a zapped player at a drive end whose original the table does not
-//! hold (`unzap_is_held`; the held ones are put back by `unzap_players`, 12-26); an end of the game in a
+//! hold (`unzap_is_held`; the held ones are put back by `unzap_players`, 12-26; m37 lane T r16:
+//! impossible past the entry gate, asserted); an end of the game in a
 //! conceded game or in admin mode; an argued player or a failed bribe in team slot 17 or up
 //! (a team of more than 17 players; a bb2025 team has at most 16), or a player of the other
 //! team named in an answer; the argue roll while `Scalars::argue_unheld`;
@@ -727,8 +728,29 @@ fn rest<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, mut s: State, tou
         debug_assert!(false, "a zapped player the conversion does not hold is refused at entry (entry::class_c)");
         return Flow::Unported;
     }
-    // The zapped players' unzap table (the position's representation).
+    // The zapped players' unzap table (the position's representation). (m37 lane T r16, class
+    // a) With the entry gate passed (`drive_end_unheld` false) each way the unzap of the table
+    // fails is impossible:
+    // - a Wisdom grant whose table without it is not known: every maker of a Wisdom table sets
+    //   `wbase` (`derive` Change::Wisdom / WisdomKept, `TableX::build_wisdom`, the conversion's
+    //   `keep_wisdom_table` / `keep_both_table`);
+    // - a zapped player without an entry who is not a frog: the zap sets the bit and takes the
+    //   entry together (`special_effect::zap_player`), the unzap keeps the bit only on a frog put
+    //   back (`unzap_players`), and the conversion's bits are the engine's `zapped` players,
+    //   whose list entry is held (`zap_entries`) or who are a ZappedPlayer for good (the frog's
+    //   skills and ST / AG / PA, which no temporary changes: `is_frog`);
+    // - a grant on a zapped slot: a tracked grant's holder is never zapped (`zap_player`, class a
+    //   since r18) and a frog has no tracked skill; the Wisdom grant is taken away first (above);
+    // - the table without the grant not known: every grant table has `base` (`derive`
+    //   Change::Tracked, `TableX::build_granted`, the conversion's tables);
+    // - no table maker, or the maker refusing: zap entries come only from a zap (made through
+    //   the maker) or from the conversion (`players_of` registers it, the bridge's table decoder
+    //   goes through it); the maker refuses only an invalid raise (`Raise::valid`), and the
+    //   unzap's raise is a valid one with entries cleared and the raised cells taken away;
+    // - the grant not made again: the holder's slot is not zapped, so the unzapped root holds
+    //   him as before with his one tracked skill (`derive` Change::Tracked gives the same table).
     if drive_end && !drive_end_unzap_is_held(pos) {
+        debug_assert!(false, "the drive end's unzap of a table the entry holds");
         return Flow::Unported;
     }
     // (The skipped modes took BLITZ.)
@@ -2454,11 +2476,12 @@ mod tests {
         c.pos.g.drive_end_unheld = true;
         assert!(crate::entry::class_c(&c.pos).is_some());
         crate::entry::assert_refused_at_entry(Flow::Unported, || run(&mut c).0);
-        // A zapped player whose original the table does not hold.
+        // A zapped player whose original the table does not hold (not a frog): impossible
+        // (m37 lane T r16, class a).
         let mut c = ctx();
         touchdown(&mut c);
         c.pos.g.zapped[1] = 1 << 3;
-        assert_eq!(run(&mut c).0, Flow::Unported);
+        crate::entry::assert_impossible(Flow::Unported, || run(&mut c).0);
         // The end of the second half with a concession; drawn with overtime the game goes on.
         let mut c = ctx();
         c.pos.g.half = 2;

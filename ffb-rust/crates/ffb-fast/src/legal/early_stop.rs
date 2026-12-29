@@ -12,7 +12,7 @@ use crate::enums::StepId;
 
 /// (m37 r7) The post-die sites of the whole table a release run of an entered game can reach
 /// (every class but a, d and c asserted; docs/fast/UNPORTED_SITES.md, "Blocking post-die sites").
-pub const BLOCKING_POST_DIE_SITES: u32 = 2;
+pub const BLOCKING_POST_DIE_SITES: u32 = 0;
 
 /// (m37 r7) No blocking post-die site is left anywhere: a trial that has drawn a die is
 /// accepted whatever runs after it, so `legal::trial` may stop at its first die.
@@ -34,6 +34,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::AutoGazeZoat
         | StepId::BalefulHex
         | StepId::BlackInk
+        | StepId::BlitzTurn
         | StepId::BlockBallAndChain
         | StepId::BlockChainsaw
         | StepId::BlockChoice
@@ -47,6 +48,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::BothDown
         | StepId::BreatheFire
         | StepId::Bribes
+        | StepId::BuyInducements
         | StepId::CatchOfTheDay
         | StepId::CatchScatterThrowIn
         | StepId::Chomp
@@ -55,6 +57,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::Dauntless
         | StepId::DauntlessMultiple
         | StepId::DedicatedFans
+        | StepId::DispatchDumpOff
         | StepId::DispatchPassing
         | StepId::DispatchScatterPlayer
         | StepId::DivingTackle
@@ -62,11 +65,27 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::DropActingPlayer
         | StepId::DropDivingTackler
         | StepId::DropFallingPlayers
+        | StepId::DumpOff
         | StepId::DwarfenWisdom
         | StepId::EatTeamMate
         | StepId::EjectPlayer
+        | StepId::EndBlocking
+        | StepId::EndBomb
+        | StepId::EndFeeding
+        | StepId::EndFouling
+        | StepId::EndFuriousOutburst
         | StepId::EndGame
+        | StepId::EndInducement
+        | StepId::EndKickoff
+        | StepId::EndMoving
+        | StepId::EndPassing
+        | StepId::EndPunt
         | StepId::EndScatterPlayer
+        | StepId::EndSelecting
+        | StepId::EndThenIStartedBlastin
+        | StepId::EndThrowKeg
+        | StepId::EndThrowTeamMate
+        | StepId::EndTurn
         | StepId::FallDown
         | StepId::FirstMoveFuriousOutburst
         | StepId::Followup
@@ -108,8 +127,10 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::Kickoff
         | StepId::KickoffAnimation
         | StepId::KickoffResultRoll
+        | StepId::KickoffReturn
         | StepId::KickoffScatterRoll
         | StepId::KickoffScatterRollAskAfter
+        | StepId::LookIntoMyEyes
         | StepId::MasterChef
         | StepId::MissedPass
         | StepId::Move
@@ -119,6 +140,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::Mvp
         | StepId::NextStep
         | StepId::Pass
+        | StepId::PassBlock
         | StepId::PenaltyShootout
         | StepId::PettyCash
         | StepId::PickMeUp
@@ -142,13 +164,18 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::Referee
         | StepId::RemoveTargetSelectionState
         | StepId::ResetFumblerooskie
+        | StepId::ResetToMove
+        | StepId::ResolveBomb
         | StepId::ResolvePass
         | StepId::RightStuff
         | StepId::RiotousRookies
         | StepId::SecondMoveFuriousOutburst
+        | StepId::SelectBlitzTarget
+        | StepId::SelectBlitzTargetEnd
         | StepId::SetDefender
         | StepId::Setup
         | StepId::Shadowing
+        | StepId::SpecialEffect
         | StepId::Spectators
         | StepId::Stab
         | StepId::StallingPlayer
@@ -171,6 +198,7 @@ pub const fn early_stop(step: StepId) -> bool {
         | StepId::WeatherMage
         | StepId::Winnings
         | StepId::WisdomOfTheWhiteDwarf
+        | StepId::Wizard
         | StepId::Wrestle
         | StepId::NextStepAndRepeat
     )

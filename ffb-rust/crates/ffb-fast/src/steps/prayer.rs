@@ -29,13 +29,11 @@
 //!   value) and 8 Blessed Statue of Nuffle (Pro, the older revisions): the player dialog of
 //!   `SelectPlayerPrayerHandler` (`act::PRAYER_CHOICE`), wasted without an eligible player;
 //! - 16 Intensive Training: one own player drawn as above, wasted without one or when he has
-//!   nothing to learn (`Hires::trainable_slots` 0); else the skill dialog (`act::SELECT_SKILL`)
-//!   with the player stored (a count below `TRAINABLE_SURE` is exact for a player with nothing
-//!   temporary, `Raise::zap_plain`). Unported: a player with something temporary and fewer
-//!   than `TRAINABLE_SURE` skills to learn (whether a skill a prayer gave him empties the
-//!   list is not worked out) or with a
-//!   count not known (a mercenary hired with an extra skill), and a chosen
-//!   skill whose value a rule reads that the fast core does not hold for a temporary skill.
+//!   nothing to learn; else the skill dialog (`act::SELECT_SKILL`) with the player stored. The
+//!   count is made from the player as he is (`players::trainable_count_with`, m37 lane T r16:
+//!   his categories always known, the count maker always registered, no temporary property
+//!   before the kick-off; each asserted). Unported: a chosen skill whose value a rule reads
+//!   that the fast core does not hold for a temporary skill.
 //! - the second run (`handle_command`, or `start` on a step loaded after its first run): the
 //!   chosen player (`playerId`) gets the dialog prayer's enhancement, or the chosen skill
 //!   (`skill`) for Intensive Training; the other handlers do nothing (`apply_selection` and
@@ -61,8 +59,8 @@ use crate::machine::{Flow, Fx, Param, Recv};
 use crate::pstate::RESERVE;
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
-use crate::players::{temp, TRAINABLE_UNKNOWN};
-use crate::state::{ind, pg, stat, PlayerData, Position, TRAINABLE_SURE};
+use crate::players::temp;
+use crate::state::{ind, pg, stat, PlayerData, Position};
 use crate::steps::{Field, FieldKind, NO_PLAYER};
 
 pub const ROLL: usize = 0;
@@ -184,34 +182,36 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
                         hatred = Some(SkillId::Hatred);
                     }
                 }
-                let live = crate::players::trainable_count_with(&ctx.pos.players, picked[0], hatred);
-                if let Some(n) = live {
-                    if n != 0 {
-                        e.p[FIRST_RUN] = 0;
-                        e.p[PLAYER] = picked[0] as i16 + 1;
-                        return Flow::Continue;
-                    }
-                    // Nothing to learn: wasted (below).
-                } else {
-                    let n = ctx.pos.players.raise().hires.trainable_slots[picked[0] as usize];
-                    if n == TRAINABLE_UNKNOWN {
-                        return Flow::Unported;
-                    }
-                    // The count is exact for a player with nothing temporary (`Raise::zap_plain`:
-                    // no prayer or other enhancement changed him since the count was made).
-                    // (m37 r14: a frog's bit says his code is known, so the code must be 0.)
-                    let r = ctx.pos.players.raise();
-                    let plain = r.zap_plain >> picked[0] & 1 != 0 && r.temps[picked[0] as usize] == 0 && !r.zap_slot.contains(&picked[0]);
-                    if n >= TRAINABLE_SURE || (plain && n != 0) {
-                        // The skill dialog for the drawn player; the step keeps him.
-                        e.p[FIRST_RUN] = 0;
-                        e.p[PLAYER] = picked[0] as i16 + 1;
-                        return Flow::Continue;
-                    }
-                    if n != 0 {
-                        return Flow::Unported;
-                    }
+                // (m37 lane T r16) The count is always made from the player as he is. Each way
+                // `trainable_count_with` has to fail is impossible here (class a, asserted):
+                // - his categories not known: the drawn player is one of the team's players
+                //   (`draw` reads `team_players`), and every maker of a team slot sets them from
+                //   the roster data: `game_start` (each position's `categories`), the conversion
+                //   (`categories_of`, known for every player, 0 for a star) and `add_player` (a
+                //   hire or a rookie from a held candidate, whose categories the start or the
+                //   conversion made: a team whose candidates are not held cannot hire, and
+                //   `add_player` asserts a known value); `CATEGORIES_UNKNOWN` is left only on
+                //   free slots (`Hires::NONE`, `remove_player`'s emptied last slot);
+                // - no count maker: the makers of a table with known categories register it
+                //   (`players::set_trainable_count`: `game_start`, the conversion, and the
+                //   bridge's table decoder);
+                // - a temporary property: the table holds one only for a tracked grant's
+                //   Incorporeal (`ignoreTacklezonesWhenMoving`, `players::tracked_enhancement`,
+                //   given at an activation) or for an engine source the conversion carries as
+                //   is; the Baleful Hex's `hasToMissTurn` is the overlay's (`ov::HEX`). The
+                //   bb2025 prayers run in the pre-game only (`StepBuyInducements`), before any
+                //   activation, and nothing of the engine gives a temporary property before the
+                //   kick-off, so the drawn player has none.
+                let Some(n) = crate::players::trainable_count_with(&ctx.pos.players, picked[0], hatred) else {
+                    debug_assert!(false, "Intensive Training: a drawn player whose count cannot be made");
+                    return Flow::Unported;
+                };
+                if n != 0 {
+                    e.p[FIRST_RUN] = 0;
+                    e.p[PLAYER] = picked[0] as i16 + 1;
+                    return Flow::Continue;
                 }
+                // Nothing to learn: wasted (below).
             }
             // Nobody drawn, or nothing to learn: wasted.
         }
@@ -645,10 +645,25 @@ mod tests {
     }
 
     /// Player `s`'s count of skills he can learn (`Hires::trainable_slots`).
+    /// (m37 lane T r16) The slot's Intensive Training count is `n`: his categories are the test
+    /// code `0xB000 | n`, which [`test_count`] (the count maker of these tests) reads back.
     fn set_trainable<D: Dice>(c: &mut Ctx<D>, s: usize, n: u8) {
+        crate::players::set_trainable_count(test_count);
         let mut r = *c.pos.players.raise();
         r.hires.trainable_slots[s] = n;
+        r.hires.categories_slots[s] = 0xB000 | n as u16;
         c.pos.players.set_raise(r);
+    }
+
+    /// The count maker of these tests (one for the process: `set_trainable_count` takes the
+    /// first): the categories `0xB000 | n` count `n`; 0x0A01 counts 3, 0x0A02 1 without Block.
+    fn test_count(s: &SkillSet, c: u16) -> u8 {
+        match c {
+            0x0A01 => 3,
+            0x0A02 => u8::from(!s.has(SkillId::Block)),
+            c if c & 0xFF00 == 0xB000 => (c & 0xFF) as u8,
+            _ => 99,
+        }
     }
 
     /// A pre-game: `n` players a team, all reserves with MA 6 and AV 8.
@@ -817,7 +832,7 @@ mod tests {
     /// mixed `intensive_training_handler.rs` `a_player_with_nothing_to_learn_reports_the_prayer_wasted`,
     /// `the_dialog_names_the_player_this_prayer_picked`, `apply_skill_selection_grants_the_chosen_skill`:
     /// the drawn player is kept and the chosen skill added; nothing to learn wastes the prayer;
-    /// a short list is unported.
+    /// (m37 lane T r16) a short list is the dialog (the count is made from the player).
     #[test]
     fn intensive_training_asks_the_drawn_player_for_a_skill() {
         let mut c = pregame(1);
@@ -827,20 +842,9 @@ mod tests {
         assert_eq!(e.p[PLAYER], 0);
         let mut c = pregame(1);
         set_trainable(&mut c, 0, 3);
-        assert_eq!(run(&mut c, roll::INTENSIVE_TRAINING, true), Flow::Unported);
-        // The same short list of a player with nothing temporary is exact: the dialog.
-        let mut c = pregame(1);
-        set_trainable(&mut c, 0, 3);
-        let mut r = *c.pos.players.raise();
-        r.zap_plain = 1;
-        c.pos.players.set_raise(r);
         let mut e = entry(roll::INTENSIVE_TRAINING, true);
         assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
         assert_eq!(e.p[PLAYER], 1);
-        // A count not known (a mercenary hired with a skill) is unported too.
-        let mut c = pregame(1);
-        set_trainable(&mut c, 0, TRAINABLE_UNKNOWN);
-        assert_eq!(run(&mut c, roll::INTENSIVE_TRAINING, true), Flow::Unported);
         let mut c = pregame(3);
         for s in 0..3 {
             set_trainable(&mut c, s, 20);
@@ -909,26 +913,18 @@ mod tests {
 
     /// m37 round 10: with the player's categories known and a count maker, the Intensive
     /// Training count is made from him as he is (`eligible_skills` reads his temporary skills):
-    /// a short list with something temporary is the dialog, an empty one wastes the prayer; an
-    /// overlay entry of his or a temporary property is the stored count's path (unported).
+    /// a short list with something temporary is the dialog, an empty one wastes the prayer.
+    /// (m37 lane T r16) Categories not known or a temporary property: impossible (class a).
     #[test]
     fn intensive_training_counts_the_player_as_he_is() {
         use crate::players::CATEGORIES_UNKNOWN;
-        // (Only this test sets categories, so the maker reaches no other test's player.)
-        crate::players::set_trainable_count(|s, c| match c {
-            0x0A01 => 3,
-            0x0A02 => u8::from(!s.has(SkillId::Block)),
-            _ => 99,
-        });
+        crate::players::set_trainable_count(test_count);
         let cats = |c: &mut Ctx<SeededDice>, v: u16| {
             let mut r = *c.pos.players.raise();
             r.hires.categories_slots = [v; SLOTS];
             c.pos.players.set_raise(r);
         };
-        // A short stored count with something temporary: unported; the live count 3: the dialog.
-        let mut c = pregame(1);
-        set_trainable(&mut c, 0, 3);
-        assert_eq!(run(&mut c, roll::INTENSIVE_TRAINING, true), Flow::Unported);
+        // The live count 3 (whatever the stored count): the dialog.
         let mut c = pregame(1);
         set_trainable(&mut c, 0, 3);
         cats(&mut c, 0x0A01);
@@ -956,11 +952,16 @@ mod tests {
             assert!(c.pos.g.overlay.add(0, kind, 0));
             assert_eq!(run(&mut c, roll::INTENSIVE_TRAINING, true), Flow::Continue);
         }
-        // Categories not known: the stored count.
+        // Categories not known, or a temporary property (Incorporeal's grant): impossible.
         let mut c = pregame(1);
         set_trainable(&mut c, 0, 3);
         cats(&mut c, CATEGORIES_UNKNOWN);
-        assert_eq!(run(&mut c, roll::INTENSIVE_TRAINING, true), Flow::Unported);
+        crate::entry::assert_impossible(Flow::Unported, || run(&mut c, roll::INTENSIVE_TRAINING, true));
+        let mut c = pregame(1);
+        set_trainable(&mut c, 0, 3);
+        let p = c.pos.players[0];
+        c.pos.players[0] = crate::players::tracked_enhancement(&p, SkillId::Incorporeal).unwrap();
+        crate::entry::assert_impossible(Flow::Unported, || run(&mut c, roll::INTENSIVE_TRAINING, true));
     }
 
     /// `IntensiveTrainingHandler::apply_skill_selection` with Dirty Player (m37s_argue seeds

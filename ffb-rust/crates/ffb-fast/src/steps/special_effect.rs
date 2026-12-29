@@ -25,7 +25,8 @@
 //! square scatters, a standing player of the acting team ends the turn ([`zap_player`]).
 //!
 //! Unported, each at its branch: lightning (dead in bb2025: no spell carries it); a zap of a
-//! player whose temporaries are not known or with a gained Hatred, or whose table cannot be remade; an
+//! player whose temporaries are not known or with a gained Hatred, or whose table cannot be
+//! remade (each impossible, asserted: m37 r14, r18, lane T r16); an
 //! injury `injury::handle_fireball` or `injury::handle_bomb` does not hold.
 //!
 //! Payload: the failure label, the player (slot + 1), `rollForEffect`, the effect (its index in
@@ -159,9 +160,9 @@ pub fn zapped(p: &PlayerData) -> PlayerData {
 /// (`Raise::with_zapped`, 12-26), the zapped bit; the ball on his square scatters
 /// (CATCH_SCATTER_THROW_IN_MODE SCATTER_BALL); standing, a player of the acting team ends the
 /// turn. The frog keeps a prayer's temporaries ([`Raise::temps`](crate::players::Raise::temps),
-/// `temp::apply`). Unported: a player whose temporaries are not known, the holder of a tracked
-/// grant (the table cannot be remade). (m37 r14: a gained Hatred and a frog who cannot take
-/// the code are impossible, asserted.) (m37 round 9: a frog zapped again is held; more zaps than `players::ZAP_HELD` are
+/// `temp::apply`). (m37 r14: a gained Hatred and a frog who cannot take the code are
+/// impossible, asserted; m37 r18 a tracked grant's holder, m37 lane T r16 a player whose
+/// temporaries are not known: impossible, asserted.) (m37 round 9: a frog zapped again is held; more zaps than `players::ZAP_HELD` are
 /// refused at entry.)
 fn zap_player<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, is_standing: bool, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
@@ -178,7 +179,20 @@ fn zap_player<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, is_standing: bool, fx: &mut
         debug_assert!(false, "a zap of a player off the pitch");
         return Flow::Unported;
     }
+    // (m37 lane T r16, class a) The temporaries a bb2025 player can hold at a zap: the six
+    // player prayers (Stiletto, Iron Man, Greasy Cleats, Knuckle Dusters, Bad Habits, Blessed
+    // Statue / Blessing of Nuffle: a `temp` bit each, each prayer at most once a game, so no bit
+    // is set twice), Intensive Training's one skill (bits 8-15, once a game), and apart from the
+    // code: the Wisdom grant (the table's `wisdom`), a tracked grant (its `grant`; its holder is
+    // never zapped), the Getting Even Hatred, the Dodgy Snack and the Baleful Hex (the overlay).
+    // Two for One is bb2020 (refused at entry), cards are off. So the code misses nothing, and
+    // every maker keeps it known: the start (every player plain), a prayer (`Raise::with_temp`
+    // with its nonzero code), a hire or rookie (plain), a player moving down a slot
+    // (`buy_inducements::remove_player` moves his bit and code with him), the zap (the frog's
+    // bit) and the unzap (`Raise::unzap`), and the conversion (`raise_of` refuses a temporary
+    // the codes do not hold).
     if !pos.players.raise().temps_known(slot) {
+        debug_assert!(false, "a zapped player whose temporaries the table does not know");
         return Flow::Unported;
     }
     // (m37 round 11) The player who holds the Wisdom grant: the frog keeps it (the engine's
@@ -576,7 +590,8 @@ mod tests {
         let mut c = game(1);
         let mut e = step(MATE, false);
         e.p[EFFECT] = special_effect_key::ZAP as i16 + 1;
-        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Unported);
+        // (m37 lane T r16) A zap of a player whose temporaries the table does not know: impossible.
+        crate::entry::assert_impossible(Flow::Unported, || start(&mut c, &mut e, &mut Fx::new()));
         let mut e = step(MATE, true);
         e.p[EFFECT] = special_effect_key::LIGHTNING as i16 + 1;
         crate::entry::assert_impossible(Flow::Unported, || start(&mut game(1), &mut e, &mut Fx::new()));
@@ -803,14 +818,14 @@ mod tests {
         // The unzap: the player before, his temporaries still known, not plain.
         let (t, r) = c.pos.players.raise().unzap(&c.pos.players);
         assert_eq!((t[MATE as usize], r.zap_plain >> MATE & 1, r.temps[MATE as usize]), (p, 0, temp::AV_UP | temp::LONER));
-        // Not known: unported, nothing changed.
+        // Not known: impossible (m37 lane T r16, class a), nothing changed.
         let mut c = game(1);
         plain(&mut c);
         let mut r = *c.pos.players.raise();
         r.zap_plain &= !(1u64 << MATE);
         c.pos.players.set_raise(r);
         let before = c.pos.players[MATE as usize];
-        assert_eq!(start(&mut c, &mut zap(MATE, false), &mut Box::new(Fx::new())), Flow::Unported);
+        crate::entry::assert_impossible(Flow::Unported, || start(&mut c, &mut zap(MATE, false), &mut Box::new(Fx::new())));
         assert_eq!(c.pos.players[MATE as usize], before);
     }
 

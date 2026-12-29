@@ -113,6 +113,8 @@ mod tests {
         r.hires.rookie[0] = [rookie(6), rookie(7), PlayerData::EMPTY, PlayerData::EMPTY];
         r.hires.rookie[1][0] = rookie(5);
         r.hires.rookie_trainable[1][0] = 12;
+        // (m37 lane T r16) A held rookie's categories are known.
+        r.hires.rookie_categories = [[1, 1, 0, 0], [1, 0, 0, 0]];
         c.pos.players.set_raise(r);
         c
     }

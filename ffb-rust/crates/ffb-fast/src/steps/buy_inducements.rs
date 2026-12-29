@@ -459,6 +459,9 @@ pub(crate) fn add_player(
         return None;
     }
     let slot = t * TEAM_SLOTS + k;
+    // (m37 lane T r16, class a) A held candidate's categories are made by the start or the
+    // conversion from the roster data (`categories_of`: always known).
+    debug_assert!(categories != crate::players::CATEGORIES_UNKNOWN, "a hire or rookie whose categories are not known");
     table[slot] = *d;
     raise.hires.trainable_slots[slot] = trainable;
     raise.hires.categories_slots[slot] = categories;
@@ -489,7 +492,10 @@ pub(crate) fn remake_with(pos: &mut Position, table: &crate::players::Table, mut
         }
         raise.slot[u] = (u * TEAM_SLOTS + k) as Slot;
     }
-    pos.players = pos.players.remade(table, &raise)?;
+    // (m37 lane T r16) The known-temporaries bits as `raise` holds them (a player moved down by
+    // `remove_player` keeps his; an added one is plain), set again after `Raise::changed`.
+    let plain = raise.zap_plain;
+    pos.players = pos.players.remade_plain(table, &raise, plain)?;
     Some(())
 }
 
@@ -537,6 +543,21 @@ fn remove_player(pos: &mut Position, table: &mut crate::players::Table, raise: &
     h.categories_slots[end - 1] = crate::players::CATEGORIES_UNKNOWN;
     h.kind_slots[end - 1] = 0;
     h.name_slots[end - 1] = 0;
+    // (m37 lane T r16) Each later player keeps his temporaries as the list closes up: his
+    // known-temporaries bit (`Raise::zap_plain`), his code and his jump order move down with him
+    // (`remake_with` puts the bits back after `Raise::changed` clears those of the moved slots).
+    // No zap entry exists in a pre-game (the wizard zaps in play).
+    let mut k = s;
+    while k + 1 < end {
+        let b = raise.zap_plain >> (k + 1) & 1;
+        raise.zap_plain = raise.zap_plain & !(1u64 << k) | b << k;
+        raise.temps[k] = raise.temps[k + 1];
+        raise.jump[k] = raise.jump[k + 1];
+        k += 1;
+    }
+    raise.zap_plain &= !(1u64 << (end - 1));
+    raise.temps[end - 1] = 0;
+    raise.jump[end - 1] = 0;
     pos.g.team_players[o] -= 1;
     // The team's slot masks close up as its list does.
     let k = s % TEAM_SLOTS;
@@ -1292,6 +1313,8 @@ mod tests {
                 h.name[t][i] = name_key(name.as_bytes());
                 h.cost[t][i] = cost;
                 h.trainable[t][i] = 9 + i as u8;
+                // (m37 lane T r16) A held candidate's categories are known (a star's 0).
+                h.categories[t][i] = if kind == hire::STAR { 0 } else { 1 };
                 h.data[t][i] = d;
                 h.hireable[t][i] = true;
             }
@@ -1457,8 +1480,15 @@ mod tests {
     fn a_star_both_teams_hire_is_lost_to_both_when_not_allowed_on_both_teams() {
         let mut c = hire_ctx();
         away_with_griff(&mut c, 3, 1);
+        // (m37 lane T r16) Every away player has nothing temporary (his `zap_plain` bit).
+        let mut r = *c.pos.players.raise();
+        r.zap_plain |= 0b111 << TEAM_SLOTS;
+        c.pos.players.set_raise(r);
         let mut e = waiting(HOME, Some(300), Some(0));
         assert_eq!(command(&mut c, &mut e, &hire_cmd(true, &[(hcode::STAR, None, "griff")]), &mut Box::new(Fx::new())), Flow::Next);
+        // The player moved down keeps his bit (his temporaries stay known); the emptied slot has none.
+        let r = c.pos.players.raise();
+        assert_eq!((r.zap_plain >> TEAM_SLOTS & 0b111, r.temps_known(TEAM_SLOTS as Slot + 1)), (0b011, true));
         assert_eq!(e.p[USED_HOME], 280);
         assert_eq!(c.pos.g.team_players, [0, 2]);
         let s = TEAM_SLOTS;

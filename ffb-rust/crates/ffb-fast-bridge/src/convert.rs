@@ -1363,7 +1363,12 @@ pub fn raise_of(game: &Game, map: &SlotMap, players: &Table, g: &Scalars) -> Res
                         r.zap_plain |= 1u64 << s;
                     }
                 }
-                None => {}
+                // (m37 lane T r16) Every temporary a bb2025 player can hold is a code bit or
+                // apart (the six player prayers, Intensive Training's one skill, the overlay's
+                // Getting Even / Dodgy Snack / Baleful Hex, the tracked grants and the Wisdom
+                // grant); any other is not converted, so the table's temporaries are always
+                // known (`Raise::temps_known`, asserted at the zap).
+                None => return Err(format!("player {}: a temporary the table's codes do not hold", p.id)),
             }
             let kind = match p.player_type {
                 PlayerType::Star => hire::STAR,
