@@ -1,0 +1,7 @@
+# m37 lane T round 12: the wizard's Zap on the holder or the granter of a Wisdom of the White
+# Dwarf grant (harnessForce=zapwisdom; run with --coverage-bias 1 --inducement-cash 2000000 so the
+# teams buy a wizard). Grombrindal is the one bb2025 player with the skill.
+dwarf+star.grombrindal human 940201-940280 opts=harnessForce=zapwisdom@3
+human dwarf+star.grombrindal 940281-940360 opts=harnessForce=zapwisdom@3
+dwarf+star.grombrindal orc 940361-940440 opts=harnessForce=zapwisdom@3
+orc dwarf+star.grombrindal 940441-940520 opts=harnessForce=zapwisdom@3

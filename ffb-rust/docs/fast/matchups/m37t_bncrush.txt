@@ -1,0 +1,7 @@
+# m37 lane T round 14: the fall from a rush (constructed scene bncrush: a goblin fanatic with MA 1
+# among opposing players, moved on where the agent stops, so a random square past MA is a block
+# after a rush) and the trap doors (scene trapdoors). Live only (--no-cache), without --ledger.
+goblin orc 943001-943040 opts=harnessScene=bncrush@2
+goblin human 943041-943080 opts=harnessScene=bncrush@2
+goblin dwarf 943081-943120 opts=harnessScene=bncrush@2
+human orc 943121-943160 opts=harnessScene=trapdoors@2

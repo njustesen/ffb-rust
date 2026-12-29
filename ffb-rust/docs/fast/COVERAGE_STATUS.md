@@ -1716,12 +1716,41 @@ Cache `D:/ffb_fast/cache_m37_cert` is recorded on the first run. `M` =
    - the same for `bias` and `forced`, plus `--coverage-bias 1`
    - the same for `inducement`, `forced2`, `options2` and `forced3`, plus `--coverage-bias 1 --inducement-cash 2000000`
    - the same for `inducement_same`, plus `--coverage-bias 1 --inducement-cash 2000000 --hire-same-star`
-2. Scenes: `m37_cert.exe --diff --no-cache --legal-oracle --legal-early --threads 4 --agent both --matchups M/m37s_r16_search_probe.txt --out D:/ffb_fast/cert_m37/scenes` (and lane T's scene files, zap2 and lashany, with its flags).
+2. Scenes: `m37_cert.exe --diff --no-cache --legal-oracle --legal-early --threads 4 --agent both --matchups M/m37s_r16_search_probe.txt --out D:/ffb_fast/cert_m37/scenes`, and lane T's constructed scenes (bncrush and trapdoors, one file): `m37_cert.exe --diff --no-cache --legal-oracle --legal-early --threads 4 --agent both --coverage-bias 1 --matchups docs/fast/matchups/m37t_bncrush.txt --out D:/ffb_fast/cert_m37/t_bncrush` (live only and without `--ledger`: a constructed scene has no recording). Expected: 320 games, 208,437 decisions. (zap2 and lashany are forced sets, step 3.)
 3. Forced sets of both lanes, each line with its set flags, `--legal-oracle --legal-early`:
    - `M/m37s_r18_wisdom_forced.txt`, with no extra flags
    - `M/m37s_r18_setup.txt`, plus `--agent random --coverage-bias 1 --inducement-cash 2000000`
    - `M/m37s_r18_bc1.txt` and `M/m37s_r18_rg1.txt`
-   - lane T's forced files (bncrush, trapdoors, team-of-32 gate)
+   - lane T's forced files, in the repo under `docs/fast/matchups/` (copies of
+     `D:/ffb_fast/runs_legal/matchups/`). Each command is `m37_cert.exe --diff --ledger --cache
+     D:/ffb_fast/cache_m37_cert --legal-oracle --legal-early --threads 8 --agent both
+     --coverage-bias 1 <extra> --matchups docs/fast/matchups/m37t_<set>.txt --out
+     D:/ffb_fast/cert_m37/t_<set>`. The options are in the matchup lines. The expected counts
+     are from m37 lane T r16 (`m37t_r16h_<set>`). Games are twice the seeds, one game per agent.
+     The stops are the random agent's known `UseSkill Block` loops, plus fo's games that end
+     with no prompt.
+
+     | set | extra | seeds | options in the lines | games | decisions | stops |
+     |---|---|---|---|---|---|---|
+     | bnc | | 937401-937460 | none (goblin Ball & Chain lines) | 120 | 84,938 | 6 |
+     | bnc2 | | 937461-937580 | `harnessForce=targetbnc@3` | 240 | 160,555 | 0 |
+     | feed | | 937701-937880 | `harnessForce=feed@3` | 360 | 225,774 | 3 |
+     | options | | 938001-938460 | lash-out, chainsaw turnover, MVP, swoop options | 640 | 438,714 | 9 |
+     | fo | | 938201-938300 | `harnessForce=foendturn@3` | 200 | 118,800 | 64 |
+     | lashout | | 939801-940100 | `animalSavageryLashOutEndsActivation=false,harnessForce=lashout@3` | 600 | 412,641 | 10 |
+     | lashany | | 944501-944800 | `animalSavageryLashOutEndsActivation=false,harnessForce=lashany+lashout@3` | 600 | 399,710 | 13 |
+     | lashmate | | 945301-945600 | `animalSavageryLashOutEndsActivation=false,harnessForce=lashball+lashmate@3` | 600 | 415,900 | 13 |
+     | zapwisdom | `--inducement-cash 2000000` | 940201-940520 | `harnessForce=zapwisdom@3` | 640 | 471,404 | 1 |
+     | zap2 | `--inducement-cash 2000000` | 944801-944960 | `inducementWizardsMax=2,harnessForce=zap2@3` | 320 | 225,530 | 0 |
+     | mercvi | `--inducement-cash 2000000` | 941401-941880 | `harnessForce=mercvi+itpick@3` | 960 | 666,183 | 0 |
+     | mercvll | `--inducement-cash 2000000` | 941901-942380 | `harnessForce=mercvll+itpick@3` | 960 | 677,746 | 0 |
+
+     The team of 32 has no matchup file. A raising team is held up to 31 players, a stated limit
+     refused at entry and at purchase. Its gate is the unit tests (`entry::raise_unheld`,
+     `buy_inducements` remake refusal) in steps 4 and 5. It fired 0 times over every set.
+     The debug gate of lane T (step 4, `m37_cert_debug.exe --diff --ledger --no-cache
+     --legal-oracle --threads 4 --agent both --coverage-bias 1 <extra>`) runs on zap2, lashmate,
+     mercvi and bncrush (bncrush without `--ledger`).
 4. Debug: `m37_cert_debug.exe --diff --no-cache --legal-oracle --threads 4 --agent both --matchups M/m37s_r16_search_probe.txt --out D:/ffb_fast/cert_m37/debug_scenes`, the same on `M/m37s_r18_wisdom_forced.txt`, and `cargo test -p ffb-fast -p ffb-fast-bridge -p ffb-fast-start` (debug profile, the whole suite).
 5. Release unit tests: `cargo test --release -p ffb-fast -p ffb-fast-bridge -p ffb-fast-start`, then `python -I docs/fast/tools/unported_sites.py --check`.
 
@@ -1730,6 +1759,68 @@ Green means:
 - oracle missing = extra = 0, and the early side check has 0 wrong verdicts;
 - the debug runs show no assert;
 - unported unclassified = 0.
+
+#### Design note for after the m37 freeze: the strict table / Position split (lane T r17, no code)
+
+The user asked for this split. The table is fixed for the game. Everything that changes lives
+in the Position.
+
+Today the Position holds one `Players`, 16 B: a reference to a `TableX` plus an identity. Any
+change to a player makes a new `TableX`, kept for the process and found by `content_hash`,
+and moves the reference there. The changes are zap, unzap, raise, grant, prayer, Intensive
+Training and hire.
+
+**The fixed table, laid out at the start.** For every player the table holds:
+- his forms:
+  - the normal form;
+  - the frog form (`Game::add_zapped_player`, with jump code `jump::FROG`);
+- the conversion's jump order, `jump`;
+- the Intensive Training count, `trainable_slots`;
+- `categories_slots`, `kind_slots` and `name_slots`.
+
+Per team it holds the raise candidates (`Raise::cands`, at most 5) and the hire and rookie
+candidates (`Hires::data`, `rookie`, at most 32 and 4), each with these same fields.
+
+A slot names a player by a form index. The players present at the start get indices 0-63 by
+slot. The candidates get the indices after those.
+
+`next`, `base`, `wbase` and the `Grants` tables go away. So does the interning by content.
+
+**The Position grows by these fields, and nothing else changes during a game:**
+
+| Field today (`TableX` / `Raise` / `Hires`) | Size today | Changed by | In the Position | Grows by |
+|---|---|---|---|---|
+| `t: Table` (the players by slot) | 64 × 160 B = 10,240 B | hire and remove (pregame), rookies, raise, zap, unzap, prayers, Intensive Training, grants | `form: [u8; 64]`: per slot the player's index in the table (roster player, hire, rookie or raise candidate). The temporaries and grants below are applied on read. | 64 B |
+| `cell: [u8; 2]` (the raised candidate) | 2 B | raise (`after_raise`) | as is, because `Raise::slot` is fixed | 2 B |
+| `grant`, `wisdom: Option<Grant>` | 2 × 3 B | `grant_tracked` / `ungrant`, `grant_wisdom` / `keep_wisdom` / `unwisdom` (select_blitz_target(_end), init_selecting, acting, end_feeding, wisdom_of_the_white_dwarf, end_turn; special_effect and prayer carry them over) | `grant: [Slot, SkillId; 2]`, 0xFF for none | 4 B |
+| `Raise::zap_slot: [Slot; 8]` + `zap_orig: [PlayerData; 8]` + `zap_jump: [u8; 8]` | 8 + 1,280 + 8 B | zap (special_effect), unzap (end_turn at the drive end) | `zap: u64` (a bit per slot: he reads his frog form) and `zap_order: [Slot; 8]`, the engine's list including a second zap of a frog. The original is the table's normal form, and its jump code is the table's. | 16 B |
+| `Raise::zap_plain: u64` | 8 B | zap, `Raise::changed`, `remade_plain` | gone: with the temporaries in the Position they are always known (no `temps_known`) | 0 |
+| `Raise::temps: [u16; 64]` (prayer enhancements in bits 0-5, the trained skill in bits 8-15) | 128 B | prayer (`with_temp`, `with_learned`), the purchase's slot shift | as is | 128 B |
+| `Raise::jump: [u8; 64]` | 64 B | conversion, zap (FROG), unzap; a trained jump skill goes last | gone: the form gives it, plus the trained skill in `temps` | 0 |
+| `Hires::trainable_slots`, `categories_slots`, `kind_slots`, `name_slots` | 64 + 128 + 64 + 256 B | the purchase's add and remove (pregame) | gone: they are per form in the table | 0 |
+| `next`, `base`, `wbase` (references to tables) | 80 + 16 B | built with the table | gone | 0 |
+
+In all, the Position grows by about 214 B: 3,496 B becomes about 3,710 B, +6 %. The 16 B
+`Players` reference stays, now pointing at the game's one table.
+
+Two packings were looked at:
+- `form` in 6 bits, which saves 16 B;
+- `temps` as an entry list. That would need a proved bound on prayers per game, which is
+  not proved, so `temps` keeps one word per slot.
+
+**What it costs and what it settles:**
+- Today a read is `pos.players[slot]`, one load. After the split it becomes the form's data
+  with `temp::apply` and the grant on top.
+- To keep the hot path at one load, the reads that `temps`, the grants and the zap touch
+  would test `zap`, `temps[slot] != 0` and the grant slot first, and only then fall back to the
+  applied player. Most players hold none of them.
+- The state hash and the codec take the new fields. The cache keys change once, at the freeze
+  consolidation.
+- It removes the stated limits that come from the interning:
+  - the `ZAP_HELD` copies of `PlayerData`;
+  - the unknown-temporaries sites (special_effect 182's `temps_known` and the drive end's
+    held unzap, end_turn 732), which become impossible by construction;
+  - the "table not known" `None` paths of `root`, `base` and `wbase`.
 
 For the cache consolidation at the m37 freeze, where every cache is keyed once more: key
 `FFB_STARS_DIR` per game, as the team files are (`jobs::team_files_digest`): in the identity of

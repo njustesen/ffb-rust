@@ -1,0 +1,13 @@
+# m37 lane T: the Ball & Chain defender's branches, with the forced action targetbnc (forced.rs).
+goblin dark_elf 937461-937470 opts=harnessForce=targetbnc@3
+dark_elf goblin 937471-937480 opts=harnessForce=targetbnc@3
+goblin chaos_dwarf 937481-937490 opts=harnessForce=targetbnc@3
+chaos_dwarf goblin 937491-937500 opts=harnessForce=targetbnc@3
+goblin chaos 937501-937510 opts=harnessForce=targetbnc@3
+chaos goblin 937511-937520 opts=harnessForce=targetbnc@3
+goblin underworld 937521-937530 opts=harnessForce=targetbnc@3
+underworld goblin 937531-937540 opts=harnessForce=targetbnc@3
+goblin skaven 937541-937550 opts=harnessForce=targetbnc@3
+skaven goblin 937551-937560 opts=harnessForce=targetbnc@3
+goblin orc 937561-937570 opts=harnessForce=targetbnc@3
+orc goblin 937571-937580 opts=harnessForce=targetbnc@3

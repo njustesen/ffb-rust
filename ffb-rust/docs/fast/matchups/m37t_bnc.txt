@@ -1,0 +1,4 @@
+goblin goblin 937401-937420   # m37t Ball & Chain defenders: fanatics hit, pushed, fouled, thrown on
+goblin snotling 937421-937435   # m37t fanatics v snotling throws
+snotling goblin 937436-937450   # m37t the same, away side
+goblin chaos_dwarf 937451-937460   # m37t fanatics v blasting and breathing

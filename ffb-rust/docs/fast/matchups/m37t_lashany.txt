@@ -1,0 +1,10 @@
+# m37 lane T round 15: Animal Savagery lashing out with each action on the stack (move, block,
+# blitz, foul, hand-off, pass; harnessForce=lashany, the hand-off and pass given by lashout), with
+# animalSavageryLashOutEndsActivation off: the action goes on (ResetToMove).
+# (Seeds moved from 944201-944500 when the foul became a Foul with its target: the first
+# recordings in cache_m37t hold the FOUL_MOVE form.)
+skaven human 944501-944560 opts=animalSavageryLashOutEndsActivation=false,harnessForce=lashany+lashout@3
+human skaven 944561-944620 opts=animalSavageryLashOutEndsActivation=false,harnessForce=lashany+lashout@3
+underworld orc 944621-944680 opts=animalSavageryLashOutEndsActivation=false,harnessForce=lashany+lashout@3
+renegades dwarf 944681-944740 opts=animalSavageryLashOutEndsActivation=false,harnessForce=lashany+lashout@3
+lizardman+star.glotl_stop human 944741-944800 opts=animalSavageryLashOutEndsActivation=false,harnessForce=lashany+lashout@3

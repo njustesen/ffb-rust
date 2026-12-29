@@ -1,0 +1,16 @@
+# m37 lane T round 8: the league options the fast core now holds (recorded into cache_m37t).
+# A negative swoopDistance (goblin Doom Divers swoop), CHAINSAW_TURNOVER values the steps do not
+# name (goblin Looneys), mvpNominations above 0.
+goblin dark_elf 938001-938030 opts=swoopDistance=-2
+dark_elf goblin 938031-938060 opts=swoopDistance=-3
+goblin orc 938061-938090 opts=chainsawTurnover=kickbackOnly
+orc goblin 938091-938120 opts=chainsawTurnover=always
+goblin human 938121-938140 opts=chainsawTurnover=kickbackAvBreak
+human orc 938141-938160 opts=mvpNominations=2
+# m37 lane T round 10: Animal Savagery with animalSavageryLashOutEndsActivation off (the action
+# goes on, fallback_action): Rat Ogres (skaven, underworld, renegades) and Glotl Stop.
+skaven human 938301-938340 opts=animalSavageryLashOutEndsActivation=false
+human skaven 938341-938370 opts=animalSavageryLashOutEndsActivation=false
+underworld orc 938371-938400 opts=animalSavageryLashOutEndsActivation=false
+renegades dwarf 938401-938430 opts=animalSavageryLashOutEndsActivation=false
+lizardman+star.glotl_stop human 938431-938460 opts=animalSavageryLashOutEndsActivation=false
