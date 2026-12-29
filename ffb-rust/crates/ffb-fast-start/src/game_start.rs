@@ -465,6 +465,10 @@ fn hires_of(teams: [&TeamSpec; 2], slots: &Slots, o: &Options, h: &mut Hires) {
 pub fn keep_table(x: TableX) -> &'static TableX {
     use std::collections::HashMap;
     use std::sync::Mutex;
+    // (m37 r18 step 3b) A table without a grant gets its frogs here, from its players and
+    // candidates (`TableX::fill_frogs`); a grant's table holds its holder's frog as made.
+    let mut x = x;
+    x.fill_frogs();
     static KEPT: Mutex<Option<HashMap<u64, Vec<&'static TableX>>>> = Mutex::new(None);
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     let bucket = kept.get_or_insert_with(HashMap::new).entry(x.content_hash()).or_default();
@@ -946,12 +950,12 @@ mod tests {
         assert_eq!(moved, h);
     }
 
-    /// A zap's original player lives in the table the zapped game's position refers to
-    /// (`players::Raise::zap_slot`): a fork copies that reference, a sibling fork keeps its own.
-    /// Zapping in one fork changes nothing of the other; while zapped the forks hash apart; the
-    /// drive end (`end_turn::unzap_players`, as `StepEndTurn` runs it) puts the original back in
-    /// the zapped fork and leaves the other untouched, and the two are then the same game again
-    /// (the table without the zap is the table of before, kept once per content).
+    /// A zap is the position's (m37 r18 step 3b: the slot's form and a zap entry; the table
+    /// holds every player's frog from the start): a fork copies it, a sibling fork keeps its
+    /// own. Zapping in one fork changes nothing of the other; while zapped the forks hash apart;
+    /// the drive end (`end_turn::unzap_players`, as `StepEndTurn` runs it) puts the original back
+    /// in the zapped fork and leaves the other untouched, and the two are then the same game
+    /// again.
     #[test]
     fn a_zap_in_one_fork_never_reaches_its_sibling() {
         use ffb_fast::steps::{end_turn::unzap_players, special_effect::zapped};
@@ -965,23 +969,21 @@ mod tests {
             // The ZAP branch's table change (`special_effect::zap_player`).
             let pos = &mut a.parts_mut().1.pos;
             assert_eq!(pos.players.raise().zap_plain >> frog & 1, 1);
-            let raise = pos.players.raise().with_zapped(frog, orig).unwrap();
-            let mut t = pos.players.to_table();
-            t[frog as usize] = zapped(&orig);
-            pos.players = pos.players.remade(&t, &raise).unwrap();
+            assert!(pos.players.zap(frog));
             pos.g.zapped[0] |= 1 << frog;
         }
-        assert_ne!(a.pos().players[frog as usize], orig);
+        assert_eq!(a.pos().players[frog as usize], zapped(&orig));
         assert_eq!(b.pos().players[frog as usize], orig);
+        // (m37 r18 step 3b) The zap is the position's (a form and an entry): the table stays.
         assert_eq!(b.pos().players.identity(), g.pos().players.identity());
-        assert_eq!(b.pos().players.raise().zap_slot, [NO_SLOT; ffb_fast::players::ZAP_HELD]);
-        assert_ne!(a.pos().players.identity(), b.pos().players.identity());
+        assert_eq!(a.pos().players.identity(), g.pos().players.identity());
+        assert_eq!(b.pos().players.zap_held(), 0);
         assert_ne!(a.hash(), b.hash());
         // A fork of the zapped game holds the zap; a fork of the other does not.
         let mut c = b.clone();
         c.copy_from(&a);
         assert_eq!(c.hash(), a.hash());
-        assert_eq!(c.pos().players.raise().zap_slot[0], frog);
+        assert!(c.pos().players.has_zap_entry(frog));
         // The drive end in both.
         unzap_players(&mut a.parts_mut().1.pos);
         unzap_players(&mut b.parts_mut().1.pos);

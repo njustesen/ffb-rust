@@ -1350,17 +1350,10 @@ fn drive_end_unzap_is_held(pos: &Position) -> bool {
     if pos.g.drive_end_unheld {
         return false;
     }
-    if pos.players.wisdom().is_some() {
-        let mut players = pos.players;
-        if players.unwisdom() {
-            return unzap_is_held_in(&players, pos.g.zapped);
-        }
-    }
-    debug_assert!(
-        pos.players.grant().is_none_or(|g| !pos.players.raise().zap_slot.contains(&g.slot)),
-        "a frog with a tracked skill enhancement"
-    );
-    unzap_is_held(pos)
+    debug_assert!(pos.players.grant().is_none_or(|g| !pos.players.has_zap_entry(g.slot)), "a frog with a tracked skill enhancement");
+    // The drive end takes a Wisdom grant away (`refresh_players_for_turn_start`) before its
+    // unzap.
+    unzap_is_held_in(&pos.players, pos.g.zapped)
 }
 
 /// Whether this drive end is one a bb2025 comparison fields (m37, class c): `false` for an end
@@ -1400,7 +1393,9 @@ fn drive_end_is_fielded(pos: &Position, new_half: bool) -> bool {
 /// player's original held by the table (`Raise::zap_slot`) and the table without the zaps
 /// makeable (`Players::unzapped`).
 fn unzap_is_held(pos: &Position) -> bool {
-    unzap_is_held_in(&pos.players, pos.g.zapped)
+    // (step 3b) A Wisdom grant on a player with an entry: not held here (the drive end takes it
+    // away first, [`drive_end_unzap_is_held`]).
+    pos.players.wisdom().is_none_or(|w| !pos.players.has_zap_entry(w.slot)) && unzap_is_held_in(&pos.players, pos.g.zapped)
 }
 
 /// [`unzap_is_held`] of the players `players` with the zapped bits `zapped`.
@@ -1408,7 +1403,9 @@ fn unzap_is_held_in(players: &crate::players::Players, zapped: [u32; 2]) -> bool
     // (m37 r13) Every zapped player either has an entry or is a frog for good (no entry left
     // after his second unzap); an entry may belong to a player who is no longer zapped (his own
     // player back after the first of two entries).
-    let entries = players.raise().zap_bits();
+    // (m37 r18 step 3b) Every entry is the position's, its form put back by the unzap
+    // (`Players::unzap_all`): held whatever the table.
+    let entries = players.zap_bits();
     for t in 0..2 {
         let mut b = zapped[t] & !entries[t];
         while b != 0 {
@@ -1419,34 +1416,26 @@ fn unzap_is_held_in(players: &crate::players::Players, zapped: [u32; 2]) -> bool
             }
         }
     }
-    entries == [0; 2] || players.unzapped().is_some()
+    true
 }
 
 /// `getFaintingCount`'s unzap (bb2025 :592-599) at a drive end: every zapped player gets his
 /// original player back (`Game::unzap_player`). Nothing it does reads or rolls dice, so it runs
 /// before the knock-out recovery.
 pub fn unzap_players(pos: &mut Position) {
-    let restored = pos.players.raise().zap_bits();
-    if restored != [0; 2] {
-        if let Some(players) = pos.players.unzapped() {
-            pos.players = players;
-            // (m37 r13) The zapped flag is the restored original's (`Game::restore_original`
-            // puts the list entry's player back, whose `zapped` is his own): a player's first
-            // entry is his own player (not zapped), a frog zapped again took a second entry
-            // with the frog as its original, which the next drive end puts back zapped (and
-            // with no entry left: a frog for good). A frog without an entry keeps his bit.
-            for t in 0..2 {
-                let mut b = restored[t];
-                while b != 0 {
-                    let i = b.trailing_zeros() as usize;
-                    b &= b - 1;
-                    let s = t * TEAM_SLOTS + i;
-                    if is_frog(&pos.players[s]) {
-                        pos.g.zapped[t] |= 1 << i;
-                    } else {
-                        pos.g.zapped[t] &= !(1 << i);
-                    }
-                }
+    // (m37 r13) The zapped flag is the restored original's (`Game::restore_original` puts the
+    // list entry's player back, whose `zapped` is his own): a player's first entry is his own
+    // player (not zapped), a frog zapped again took a second entry with the frog as its
+    // original, which the next drive end puts back zapped (and with no entry left: a frog for
+    // good). A frog without an entry keeps his bit.
+    let (restored, frogs) = pos.players.unzap_all();
+    for s in 0..SLOTS {
+        if restored >> s & 1 != 0 {
+            let (t, i) = (s / TEAM_SLOTS, s % TEAM_SLOTS);
+            if frogs >> s & 1 != 0 {
+                pos.g.zapped[t] |= 1 << i;
+            } else {
+                pos.g.zapped[t] &= !(1 << i);
             }
         }
     }
@@ -2303,10 +2292,8 @@ mod tests {
         let other = c.pos;
         let frog = 43;
         let orig = c.pos.players[frog];
-        let mut t = *c.pos.players;
-        t[frog] = zapped(&orig);
-        let r = c.pos.players.raise().with_zapped(frog as Slot, orig).unwrap();
-        c.pos.players = c.pos.players.remade(&t, &r).unwrap();
+        assert!(c.pos.players.zap(frog as Slot));
+        assert_eq!(c.pos.players[frog], zapped(&orig));
         c.pos.g.zapped[1] = 1 << (frog - TEAM_SLOTS);
         let m = crate::machine::Machine::<crate::rules::Action>::new();
         assert_ne!(crate::state_hash::state_hash(&c.pos, &m, &Path::EMPTY), crate::state_hash::state_hash(&other, &m, &Path::EMPTY));
@@ -2314,7 +2301,7 @@ mod tests {
         assert_eq!(run(&mut c).0, Flow::Next);
         assert_eq!(c.pos.players[frog], orig);
         assert_eq!(c.pos.g.zapped, [0; 2]);
-        assert_eq!(c.pos.players.raise().zap_slot, [NO_SLOT; crate::players::ZAP_HELD]);
+        assert_eq!(c.pos.players.zap_held(), 0);
         assert_eq!(c.pos.players.raise().zap_plain >> frog & 1, 1);
         // The fork that was not zapped: the same drive end, its players as they were.
         assert_eq!(run(&mut d).0, Flow::Next);
@@ -2346,16 +2333,16 @@ mod tests {
             assert!(c.pos.players.add(1, 0));
             assert_eq!(c.pos.players.cell(), [0, 1]);
             let holder = frog + 2;
+            // (step 3b) The zap reads the raise cell and makes a form; no tracked grant is held
+            // at a zap (special_effect `zap_player`), one made after it keeps the forms.
+            let orig = c.pos.players[frog];
+            assert!(c.pos.players.zap(frog as Slot));
+            assert_eq!(c.pos.players[frog], zapped(&orig));
             if granted {
                 let base = c.pos.players[holder];
                 c.pos.players.set_grant(Grant { slot: holder as Slot, skill: SkillId::FrenziedRush }, base);
             }
-            let orig = c.pos.players[frog];
-            let mut t = *c.pos.players;
-            t[frog] = zapped(&orig);
-            let rz = c.pos.players.raise().with_zapped(frog as Slot, orig).unwrap();
-            c.pos.players = c.pos.players.remade(&t, &rz).unwrap();
-            assert_eq!((c.pos.players.cell(), c.pos.players.raise().held[1]), ([0; 2], false));
+            assert_eq!(c.pos.players.cell(), [0, 1]);
             assert_eq!(c.pos.players.grant().is_some(), granted);
             assert_eq!(c.pos.players[raised], cand);
             c.pos.g.zapped[0] = 1 << frog;
@@ -2381,21 +2368,19 @@ mod tests {
         c.pos.players.set_raise(r);
         let orig = c.pos.players[frog];
         let toad = zapped(&orig);
-        let mut t = *c.pos.players;
-        t[frog] = toad;
-        let r = c.pos.players.raise().with_zapped(frog as Slot, orig).unwrap();
-        let r = r.with_zapped(frog as Slot, toad).unwrap();
-        c.pos.players = c.pos.players.remade(&t, &r).unwrap();
+        assert!(c.pos.players.zap(frog as Slot));
+        assert!(c.pos.players.zap(frog as Slot));
+        assert_eq!(c.pos.players[frog], toad);
         c.pos.g.zapped[0] = 1 << frog;
         assert!(unzap_is_held(&c.pos));
         unzap_players(&mut c.pos);
         assert_eq!((c.pos.players[frog], c.pos.g.zapped), (orig, [0; 2]));
-        assert_eq!(c.pos.players.raise().zap_slot[0], frog as Slot);
-        assert_eq!(c.pos.players.raise().jump[frog], 0);
+        assert!(c.pos.players.has_zap_entry(frog as Slot));
+        assert_eq!(c.pos.players.jump(frog as Slot), 0);
         assert!(unzap_is_held(&c.pos));
         unzap_players(&mut c.pos);
         assert_eq!((c.pos.players[frog], c.pos.g.zapped), (toad, [1 << frog, 0]));
-        assert_eq!(c.pos.players.raise().jump[frog], jump::FROG);
+        assert_eq!(c.pos.players.jump(frog as Slot), jump::FROG);
         assert_eq!(c.pos.players.skill_before(frog as Slot, SkillId::VeryLongLegs, SkillId::Leap), Some(true));
     }
 
@@ -2418,10 +2403,9 @@ mod tests {
             r.zap_plain = !0;
             c.pos.players.set_raise(r);
             let orig = c.pos.players[frog];
-            let mut t = *c.pos.players;
-            t[frog] = zapped(&orig);
-            let r = c.pos.players.raise().with_zapped(frog as Slot, orig).unwrap();
-            c.pos.players = c.pos.players.remade(&t, &r).unwrap().with_own_grants();
+            assert!(c.pos.players.zap(frog as Slot));
+            assert_eq!(c.pos.players[frog], zapped(&orig));
+            c.pos.players = c.pos.players.with_own_grants();
             c.pos.g.zapped[0] = 1 << frog;
             (c, orig)
         };
@@ -2437,7 +2421,7 @@ mod tests {
         c.pos.players = c.pos.players.with_own_grants();
         assert!(c.pos.players.grant_wisdom(frog as Slot, 0));
         assert!(c.pos.players[frog].has_skill(SkillId::BreakTackle));
-        assert_eq!(c.pos.players.raise().zap_slot[0], frog as Slot);
+        assert!(c.pos.players.has_zap_entry(frog as Slot));
         assert!(!unzap_is_held(&c.pos));
         // (m37 round 11) The drive end takes the grant away (`refresh_players_for_turn_start`)
         // before the unzap: the drive end is held, and the original comes back without it.

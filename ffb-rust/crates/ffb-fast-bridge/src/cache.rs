@@ -629,7 +629,7 @@ fn comes_back(p: &Position, back: &Position, bytes: &[u8], map: &SlotMap) -> boo
     want.move_squares.replace(&p.move_squares.sorted()[..n]);
     ffb_fast::fastpath::same_position(&want, back)
         && back.players.raise() == p.players.raise()
-        && back.players.cell() == p.players.cell()
+        && back.players.canon() == p.players.canon()
         && back.board.check().is_ok()
         && diff(p, back, map) == diff(p, p, map)
         && position_bytes(back) == bytes
@@ -1839,7 +1839,9 @@ mod tests {
         assert_eq!(
             (&MAGIC[..], env!("FFB_CACHE_GUARD_CACHE")),
             // r19: `cache_key_with` split out of `cache_key` (the same key, no recording change).
-            (&b"FFBDIFF4"[..], "edf56f92f4cce5d9"),
+            // m37 r18 step 3b: `comes_back` compares the players' forms and zap entries
+            // (`Players::canon`; a check of the decode, no recording change).
+            (&b"FFBDIFF4"[..], "9262e43ce1f88cd4"),
             "cache.rs changed: bump MAGIC if a recording's content can change, then update the pair"
         );
     }

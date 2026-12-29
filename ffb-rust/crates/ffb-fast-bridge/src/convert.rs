@@ -1040,6 +1040,23 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         used[s] = ffb_fast::state::UsedSet::of(&all).ok_or_else(|| format!("used skills without a used-set bit: {all:?}"))?;
     }
     let raise = raise_of(game, map, &players, &g)?;
+    // (m37 r18 step 3b) The zapped players are the position's: the table holds each one's
+    // original, the position his frog form and the entries (`zapped_forms`). Checked: every
+    // slot reads the engine's player; else the table as the engine holds it and the drive end's
+    // unzap not held, as for entries the conversion does not hold.
+    let mut unheld = false;
+    let mut pl = players_of(shared_table(players, raise, grant, wisdom)?);
+    if !g.drive_end_unheld {
+        let (mut zr, mut zw) = (raise, wisdom);
+        if let Some((base, entries, frogs)) = zapped_forms(game, map, &players, &mut zr, &mut zw) {
+            let mut zp = players_of(shared_table(base, zr, grant, zw)?);
+            if zp.with_zaps(&entries, frogs) && (0..SLOTS).all(|s| zp[s] == players[s]) {
+                pl = zp;
+            } else {
+                unheld = true;
+            }
+        }
+    }
     let mut pos = Position {
         target,
         folded_blitz_target,
@@ -1047,13 +1064,16 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         acting: acting(&game.acting_player, map)?,
         turn: [turn_data(&game.turn_data_home, map)?, turn_data(&game.turn_data_away, map)?],
         board,
-        players: players_of(shared_table(players, raise, grant, wisdom)?),
+        players: pl,
         used,
         move_squares,
         // `StepPassBlock`'s saved states are on the step, not in the game: the runner fills them
         // from the step's JSON (`runner::pass_block_states`).
         pass_block: ffb_fast::state::PassBlockSave::EMPTY,
     };
+    if unheld {
+        pos.g.drive_end_unheld = true;
+    }
     if all_squares.len() > MoveSquares::CAP {
         pos.move_squares = furious_outburst_form(&pos, &all_squares)
             .ok_or_else(|| format!("{} move squares", all_squares.len()))?;
@@ -1162,6 +1182,57 @@ pub fn zap_entries(game: &Game, map: &SlotMap) -> Option<ZapEntries> {
         e.jump[i] = jump_code(&orig);
     }
     Some(e)
+}
+
+/// (m37 r18 step 3b) The zapped players as the position holds them: the table with each zapped
+/// player's original (his first entry's player, when that is not a frog: the slot reads the
+/// frog of it now) and his jump order, the entries (slot; whether the player the entry puts
+/// back is a frog: a frog zapped again, or a slot whose first entry was already put back), and
+/// the slots that read their frog. A Wisdom grant on a frog: the table holds the original with
+/// it, the grant's player without it is the original. `None`: no entries held.
+pub fn zapped_forms(
+    game: &Game,
+    map: &SlotMap,
+    live: &Table,
+    raise: &mut ffb_fast::players::Raise,
+    wisdom: &mut TableGrant,
+) -> Option<(Table, Vec<(Slot, bool)>, u64)> {
+    use ffb_fast::players::{temp, wisdom_enhancement, ZAP_HELD};
+    if game.zapped_players.is_empty() {
+        return None;
+    }
+    let z = zap_entries(game, map)?;
+    let mut base = *live;
+    let mut entries = Vec::new();
+    let (mut frogs, mut seen) = (0u64, 0u64);
+    for i in 0..ZAP_HELD {
+        let s = z.slots[i];
+        let su = s as usize;
+        if su >= SLOTS {
+            continue;
+        }
+        if seen >> su & 1 != 0 {
+            entries.push((s, true));
+            continue;
+        }
+        seen |= 1u64 << su;
+        let d = z.data[i];
+        if temp::apply(&ffb_fast::players::frog(&d), raise.temps[su]) == Some(d) {
+            entries.push((s, true));
+            continue;
+        }
+        base[su] = d;
+        raise.jump[su] = z.jump[i];
+        frogs |= 1u64 << su;
+        entries.push((s, false));
+        if let Some((w, wd)) = wisdom.as_mut() {
+            if w.slot == s {
+                *wd = d;
+                base[su] = wisdom_enhancement(&d, w.skill);
+            }
+        }
+    }
+    Some((base, entries, frogs))
 }
 
 /// (m37 r14) The zapped players as [`zap_entries`] gives them: per entry the slot, the original
@@ -1298,12 +1369,6 @@ pub fn raise_of(game: &Game, map: &SlotMap, players: &Table, g: &Scalars) -> Res
         return Err("a player that raises infected players in a revision without PLAGUE_RIDDEN_BLOCK_ONLY".into());
     }
     let mut r = Raise::NONE;
-    // The zapped players' originals (12-26).
-    if let Some(z) = zap_entries(game, map) {
-        r.zap_slot = z.slots;
-        r.zap_orig = z.data;
-        r.zap_jump = z.jump;
-    }
     for (t, home) in [(0, true), (1, false)] {
         if !(g.masters_of_undeath[t] || infected) || g.raised[t] {
             continue;
@@ -1357,9 +1422,9 @@ pub fn raise_of(game: &Game, map: &SlotMap, players: &Table, g: &Scalars) -> Res
             match temp_code(p) {
                 Some((code, _)) => {
                     r.temps[s] = code;
-                    // (m37 r14) A frog with a zap entry carries his original's code, known (his
-                    // bit, as the zap sets it, `Players::remade_plain`), whatever the code.
-                    if code == 0 || r.zap_slot.contains(&(s as Slot)) {
+                    // (m37 r18 step 3b) The bit is the table player's (a zapped player's
+                    // original, [`zapped_forms`]); a frog's temporaries are known by his form.
+                    if code == 0 {
                         r.zap_plain |= 1u64 << s;
                     }
                 }
@@ -2692,18 +2757,24 @@ mod tests {
         game.add_zapped_player(ZappedPlayer::new(original, ZappedPosition::new_bb2020(pid, name)));
         game.player_mut(&id).unwrap().remove_enhancements(ffb_fast::players::WISDOM_SOURCE);
         let zapped = position_of(&game, &map).unwrap();
+        // (m37 r18 step 3b) The table holds the original (the prayed game's table), the
+        // position his frog form and the entry; the frog's code is his original's, known.
+        assert_eq!(zapped.players.identity(), prayed.players.identity());
+        assert_eq!(zapped.players.zap_held(), 1);
+        assert!(zapped.players.has_zap_entry(slot as Slot));
         let r = zapped.players.raise();
-        assert_eq!((r.zap_slot[0] as usize, r.zap_orig[0]), (slot, prayed.players[slot]));
-        // (m37 r14) The frog carries his original's code, known: his bit set, as the zap sets it.
-        assert_eq!((r.temps[slot], r.zap_plain >> slot & 1), (temp::AV_UP, 1));
-        let frog = temp::apply(&ffb_fast::steps::special_effect::zapped(&base.players[slot]), temp::AV_UP);
+        assert_eq!((r.temps[slot], r.zap_plain >> slot & 1), (temp::AV_UP, 0));
+        assert!(zapped.players.temps_known(slot as Slot));
+        let frog = temp::apply(&ffb_fast::players::frog(&base.players[slot]), temp::AV_UP);
         assert_eq!(Some(zapped.players[slot]), frog);
         assert!(!zapped.g.drive_end_unheld);
-        let fast = zapped.players.unzapped().unwrap();
+        let mut fast = zapped.players;
+        assert_eq!(fast.unzap_all(), (1u64 << slot, 0));
         assert!(game.unzap_player(&id));
         let unzapped = position_of(&game, &map).unwrap();
         assert_eq!(fast.identity(), unzapped.players.identity());
-        assert_eq!(fast.identity(), prayed.players.identity());
+        assert_eq!(fast.canon(), unzapped.players.canon());
+        assert_eq!(fast[slot], prayed.players[slot]);
     }
 
     #[test]

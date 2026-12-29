@@ -493,6 +493,18 @@ fn players(h: &mut H, pos: &Position) {
     // Which table (its address; 0 in a test build): the pre-game remakes the table of the match
     // (a prayer's skill, a hire, a rookie) without a cell or a grant.
     h.w(p.identity());
+    // (m37 r18 step 3b) The form per slot and the zap entries (`Players::canon`, never an
+    // address): one word while every slot reads his own player and no entry is held.
+    let (_, form, zq, zf) = p.canon();
+    if *form == crate::players::IDENT && zq[0] == crate::board::NO_SLOT {
+        h.w(0xF0_F0);
+    } else {
+        for c in form.chunks_exact(8) {
+            h.w(u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]));
+        }
+        h.w(u64::from_le_bytes(*zq));
+        h.w(u64::from_le_bytes(*zf));
+    }
     // (`Position::used`: per player, with his slot in `board`.)
 }
 

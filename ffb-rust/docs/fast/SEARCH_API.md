@@ -357,8 +357,9 @@ of stack or of room: also never reached by a listed code there, except the engin
 class B in `COVERAGE_STATUS.md`, where the existing engine stops too).
 
 **Stated limit: at most 8 zaps a game** (m37 round 11). The fast state holds the players a
-wizard zapped in `players::ZAP_HELD` = 8 entries (`Raise::zap_slot`; the position may not
-grow). Only the wizard zaps; a use is never given back, so a game zaps at most once per wizard
+wizard zapped in `players::ZAP_HELD` = 8 entries (m37 r18 step 3b: the position's
+`Players::zap` entries, each a slot and his form before the zap; the slot reads his frog form,
+which the table holds for every player from the start). Only the wizard zaps; a use is never given back, so a game zaps at most once per wizard
 bought, and `inducementWizardsMax` has no maximum in the engine (default 1). A game that could
 zap a ninth time is refused when it starts (`entry::zaps_possible`: the wizard uses left plus
 the entries held above 8) and at the purchase that would go above 8; a converted position with
@@ -392,7 +393,8 @@ apply path except the shared player-table store below, whose content is fixed pe
 an immutable table in the process-wide store, `&'static TableX`; everything else is plain data).
 Each thread keeps its own `Fx`, `LegalBuf` and `Scratch`. The store (`players::set_keep`;
 `ffb_fast_start::game_start::keep_table`, a `Mutex<HashMap<content hash, tables>>`) is reached
-when a game starts and when a step derives a table (a raise, a grant, a zap): it is behind its
+when a game starts and when a step derives a table (a grant, a pre-game change; a raise and a
+zap are the position's own since m37 r18 and derive none): it is behind its
 mutex, keeps one table per content and never frees one, so two threads that derive the same
 table get the same reference and a game's hash does not depend on which thread made it. Two
 threads may start and step two games at once; one game must not be stepped from two threads at
@@ -697,9 +699,11 @@ the centre line) when the away team kicks (`steps/kickoff.rs`). Per kind
   table player, and it is changed only by the steps. Each slot's form byte goes through one
   checked setter (`players::valid_form`). The read of a form never leaves the table, and a
   form out of range is never written. `Game::new` / `at_decision` take a `Position` made that
-  way, by `start_game`, by the bridge's conversion, or by a copy. Any later path that takes
-  form bytes from outside (the codec, once it writes them) validates them and returns an
-  error.
+  way, by `start_game`, by the bridge's conversion, or by a copy. (Step 3b) The one path that
+  takes form bytes from outside, the codec's `position_of_bytes` (crate-private, the
+  differential cache), reads them through `Players::set_state`: a form out of range, a frog
+  form the table does not hold, a zap entry's slot or form out of range, or a raise cell past
+  the candidates returns an error, never a wild read (`codec::tests::bad_bytes_are_errors`).
 - To resume, use the seed and the actions: `start_game(home, away, BASELINE_OPTIONS, seed)`,
   then replay. The replay is exact, dice order included. `apply_seeded(a, s)` / `apply_code(c,
   buf, s)` reset the dice to `SeededDice::new(s)` before each apply (`game.rs`), so keep each

@@ -276,7 +276,7 @@ impl Fill for TargetSel {
     const FILL: Self = TargetSel::NEW;
 }
 
-fields!(Raise { held, n, missing, slot, cands, hires, zap_plain, zap_slot, zap_orig, temps, jump, zap_jump });
+fields!(Raise { cands, frogs, held, n, missing, slot, hires, zap_plain, temps, jump });
 
 fields!(Hires { held, n, kind, key, name, cost, trainable, data, hireable, merc_skill_cost, both, trainable_slots, kind_slots, name_slots, rookies_held, rookie_n, rookie, rookie_trainable, merc_drop, merc_keep, categories_slots, categories, rookie_categories });
 
@@ -549,6 +549,13 @@ pub(crate) fn position_bytes(p: &Position) -> Vec<u8> {
     used.put(&mut o);
     move_squares.put(&mut o);
     pass_block.put(&mut o);
+    // (m37 r18 step 3b) The position's own part of its players: the raise cells, the form per
+    // slot and the zap entries (`Players::canon`; read back checked, `Players::set_state`).
+    let (cell, form, zq, zf) = p.players.canon();
+    o.extend_from_slice(&cell);
+    o.extend_from_slice(form);
+    o.extend_from_slice(zq);
+    o.extend_from_slice(zf);
     o
 }
 
@@ -556,7 +563,7 @@ pub(crate) fn position_bytes(p: &Position) -> Vec<u8> {
 /// `id_rank`) as its board's tie-break order.
 pub(crate) fn position_of_bytes(b: &[u8], rank: &[u8; SLOTS], table: &'static TableX) -> Result<Position, String> {
     let mut i = In::new(b);
-    let p = Position {
+    let mut p = Position {
         target: Code::get(&mut i)?,
         folded_blitz_target: Code::get(&mut i)?,
         g: Code::get(&mut i)?,
@@ -568,15 +575,24 @@ pub(crate) fn position_of_bytes(b: &[u8], rank: &[u8; SLOTS], table: &'static Ta
         move_squares: Code::get(&mut i)?,
         pass_block: Code::get(&mut i)?,
     };
+    let cell = i.take::<2>()?;
+    let form = i.take::<SLOTS>()?;
+    let zq = i.take::<{ ffb_fast::players::ZAP_HELD }>()?;
+    let zf = i.take::<{ ffb_fast::players::ZAP_HELD }>()?;
     i.end()?;
+    if !p.players.set_state(cell, &form, &zq, &zf) {
+        return Err("the players' forms or zap entries out of range".into());
+    }
     Ok(p)
 }
 
 /// The bytes of a position's players: the table, then the raise candidates of the match (a
 /// converted position's table holds no raised candidate: `Players::cell` is `[0, 0]`).
+/// (m37 r18 step 3b) The table as it holds its players (a zapped player's original under his
+/// frog form): the position's forms are the position's bytes ([`position_bytes`]).
 pub(crate) fn table_bytes(p: &Players) -> Vec<u8> {
     let mut o = Vec::with_capacity(9216);
-    let t: Table = p.to_table();
+    let t: Table = *p.base_table();
     t.put(&mut o);
     p.raise().put(&mut o);
     // The tracked skill enhancement: 0 none; 1, the slot, the skill and the player without it;
@@ -1011,12 +1027,6 @@ mod tests {
             }
             raise.hires.merc_skill_cost = r.next() as u16;
             raise.zap_plain = r.next();
-            // Random zapped players: a slot or none, and the player before the zap.
-            for z in 0..ffb_fast::players::ZAP_HELD {
-                raise.zap_slot[z] = if r.bit() { r.below(SLOTS as u64) as Slot } else { NO_SLOT };
-                raise.zap_orig[z] = random_player(&mut r);
-                raise.zap_jump[z] = r.byte() & 0x3f;
-            }
             for s in 0..SLOTS {
                 raise.hires.trainable_slots[s] = r.byte();
                 raise.hires.categories_slots[s] = r.next() as u16;
@@ -1048,6 +1058,10 @@ mod tests {
             q.players = Players::shared(table);
             assert_eq!(grant_of(&q.players), grant);
             assert_eq!(q.players.wisdom().zip(q.players.wisdom_base_player().copied()), wisdom);
+            // (m37 r18 step 3b) Random zaps: the forms and entries are the position's bytes.
+            for _ in 0..r.below(ffb_fast::players::ZAP_HELD as u64 + 2) {
+                q.players.zap(r.below(SLOTS as u64) as Slot);
+            }
             let b = position_bytes(&q);
             assert_eq!(b.len(), len);
             let back = position_of_bytes(&b, &rank, table).unwrap();
@@ -1086,6 +1100,37 @@ mod tests {
         let mut longer = b.clone();
         longer.push(0);
         assert!(position_of_bytes(&longer, &rank, &ffb_fast::players::BLANK).is_err());
+        // (m37 r18 step 3b) The players' part (raise cells, a form per slot, the zap entries'
+        // slots and forms) is checked: a form out of range, a form the table does not hold, an
+        // entry's slot or form out of range and a raise cell past the candidates are errors,
+        // never a wild read.
+        let zh = ffb_fast::players::ZAP_HELD;
+        let at = b.len() - (2 + SLOTS + 2 * zh);
+        let bad = |i: usize, v: u8| {
+            let mut x = b.clone();
+            x[i] = v;
+            position_of_bytes(&x, &rank, &ffb_fast::players::BLANK).is_err()
+        };
+        assert!(bad(at, 1));
+        assert!(bad(at + 2 + 5, ffb_fast::players::FORMS as u8));
+        assert!(bad(at + 2 + 5, 255));
+        assert!(bad(at + 2 + 5, ffb_fast::players::FROG_FORM as u8 + 5));
+        assert!(bad(at + 2 + SLOTS, SLOTS as u8));
+        assert!(bad(at + 2 + SLOTS + zh, ffb_fast::players::FORMS as u8));
+        // A frog form the table holds, and an entry in range, come back.
+        let mut x = ffb_fast::players::TableX::plain(std::array::from_fn(|_| {
+            PlayerData::new([6, 3, 3, 4, 8], ffb_fast::state::SkillSet::EMPTY, ffb_fast::props::PropSet::EMPTY)
+        }));
+        // Every player's temporaries known (nothing temporary), as the start has them.
+        x.raise.zap_plain = !0;
+        let home = ffb_fast_start::game_start::keep_table(x);
+        let mut q = Position::blank();
+        q.players = Players::shared(home);
+        assert!(q.players.zap(5));
+        let qb = position_bytes(&q);
+        let back = position_of_bytes(&qb, &rank, home).unwrap();
+        assert_eq!(back.players.canon(), q.players.canon());
+        assert_eq!(back.players[5], q.players[5]);
     }
 
     /// A reminder for the types written through their public reads (their private fields
