@@ -1697,7 +1697,9 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
       247,328 stops 0 wrong.
     - forced2 (same flags plus its set flags): 760 games, 0 differences, oracle 523,719 of
       523,719 equal (as r17e), early 590,540 stops 0 wrong.
-    - star: STAR_RESULT
+    - star: stopped at about 4,000 of 6,560 games when lane T's c32cba6f4 (no blocking site
+      left, the early stop on by default) made the merged tree the m37 candidate; the
+      candidate's certification runs star in full.
     - `--speed --verify-fastpath` lineman: 18,885 decisions, 87.5 % fast, 0 mismatches.
 
 #### The m37 certification command list (run once by the final merge)

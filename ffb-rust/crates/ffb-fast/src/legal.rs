@@ -136,8 +136,9 @@ pub struct Scratch {
     /// (m37 r6, r7) [`trial`] stops a run early ([`Early`]): once a die is drawn and the table
     /// holds no blocking post-die site ([`early_stop::EARLY_STOP_ALL`]), the verdict is
     /// accepted. Debug builds and the oracle also run each stopped trial to its end and assert
-    /// the same verdict. Off by default (and `EARLY_STOP_ALL` is false while any blocking
-    /// post-die site is left; docs/fast/COVERAGE_STATUS.md, lane S rounds 6 and 7).
+    /// the same verdict. On by default since m37 r19 (`Scratch::new` takes `EARLY_STOP_ALL`,
+    /// true since no blocking post-die site is left; docs/fast/COVERAGE_STATUS.md, lane S
+    /// rounds 6, 7 and 19).
     pub early: bool,
     /// Trials stopped early since the caller last set it to 0.
     pub early_stops: u64,
@@ -625,8 +626,8 @@ fn early_probe_record(m: &Machine<Action>, e: &crate::stack::Entry) {
 #[inline(always)]
 fn settled_at_first_die() -> bool {
     #[cfg(test)]
-    if EARLY_FORCE_SETTLED.with(|f| f.get()) {
-        return true;
+    if let Some(settled) = EARLY_FORCE_SETTLED.with(|f| f.get()) {
+        return settled;
     }
     early_stop::EARLY_STOP_ALL || EARLY_SIDE.load(core::sync::atomic::Ordering::Relaxed) != 0
 }
@@ -650,8 +651,10 @@ pub fn enable_early_unchecked() {
 
 #[cfg(test)]
 std::thread_local! {
-    /// Tests: [`settled_at_first_die`] as if the table had no blocking post-die site.
-    static EARLY_FORCE_SETTLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Tests: [`settled_at_first_die`] as if the table had no blocking post-die site
+    /// (`Some(true)`) or had one (`Some(false)`, m37 r19: the table has none since lane T's
+    /// c32cba6f4); `None` reads the generated table.
+    static EARLY_FORCE_SETTLED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     /// Tests (m37 r8): [`in_early_set`] reads this tiny set in place of the generated one, so the
     /// early-stop tests do not depend on which kinds the table puts in the set.
     static EARLY_TEST_SET: std::cell::Cell<Option<&'static [StepId]>> = const { std::cell::Cell::new(None) };
@@ -5625,24 +5628,28 @@ mod tests {
     const TINY_EARLY_SET: &[StepId] = &[StepId::CoinChoice, StepId::Weather];
     const BELOWS: [Option<StepId>; 2] = [None, Some(StepId::ReceiveChoice)];
 
-    /// (m37 r7) The early stop: while the table holds a blocking post-die site
-    /// (`EARLY_STOP_ALL` false) no trial stops, and the probe names the nearest kind outside the
-    /// early-stop set; with the verdict settled at the first die (forced here) the coin choice
-    /// (its command draws the coin) stops at the first step after the die, accepted, as the
-    /// whole run is (a debug build runs it to its end and asserts so), whatever lies below. The
-    /// lists are the same either way.
+    /// (m37 r7) The early stop: while the table holds a blocking post-die site (a test-only
+    /// table, `EARLY_FORCE_SETTLED` false) no trial stops, and the probe names the nearest kind
+    /// outside the early-stop set; with the verdict settled at the first die (the generated
+    /// table since m37 r19: no blocking site, `EARLY_STOP_ALL` true, the stop on by default) the
+    /// coin choice (its command draws the coin) stops at the first step after the die, accepted,
+    /// as the whole run is (a debug build runs it to its end and asserts so), whatever lies
+    /// below. The lists are the same either way.
     #[test]
     fn a_trial_stops_at_its_first_die_only_when_the_table_is_settled() {
         assert_eq!(early_stop::EARLY_STOP_ALL, early_stop::BLOCKING_POST_DIE_SITES == 0);
         assert!(
-            !early_stop::EARLY_STOP_ALL,
-            "the table is settled: the early stop is now on by default (Scratch::new); check it with the side runs (fast-bench --legal-early) and update this test"
+            early_stop::EARLY_STOP_ALL,
+            "a blocking post-die site is back in the table: the early stop is off by default again"
         );
-        assert!(!Scratch::new().early, "the switch follows EARLY_STOP_ALL");
+        assert!(Scratch::new().early, "the switch follows EARLY_STOP_ALL");
+        assert!(settled_at_first_die(), "the generated table is settled");
         EARLY_TEST_SET.with(|s| s.set(Some(TINY_EARLY_SET)));
         let a = Action::new(act::COIN_CHOICE, 1, 0);
-        for forced in [false, true] {
+        // A table with a blocking site (test-only), then the generated one (settled).
+        for forced in [Some(false), None] {
             EARLY_FORCE_SETTLED.with(|f| f.set(forced));
+            let forced = forced.is_none();
             let ctx = Ctx { pos: two_players(), dice: SeededDice::new(7), path: crate::geom::Path::EMPTY };
             let mut s = Box::new(Scratch::new());
             let mut buf = Box::new(LegalBuf::new());
@@ -5676,13 +5683,15 @@ mod tests {
                 s.early_probe = false;
             }
         }
-        EARLY_FORCE_SETTLED.with(|f| f.set(false));
+        EARLY_FORCE_SETTLED.with(|f| f.set(None));
         EARLY_TEST_SET.with(|s| s.set(None));
     }
 
-    /// The round-6 form of the test above, kept for the probe's counts.
+    /// The round-6 form of the test above, kept for the probe's counts: the probe runs only
+    /// while a blocking site is in the table (a test-only table since m37 r19).
     #[test]
     fn the_early_probe_names_the_nearest_kind_outside_the_set() {
+        EARLY_FORCE_SETTLED.with(|f| f.set(Some(false)));
         EARLY_TEST_SET.with(|s| s.set(Some(TINY_EARLY_SET)));
         let a = Action::new(act::COIN_CHOICE, 1, 0);
         let ctx = Ctx { pos: two_players(), dice: SeededDice::new(7), path: crate::geom::Path::EMPTY };
@@ -5717,6 +5726,7 @@ mod tests {
             assert_eq!(on.as_slice(), buf.as_slice(), "{below:?}");
             s.early_probe = false;
         }
+        EARLY_FORCE_SETTLED.with(|f| f.set(None));
         EARLY_TEST_SET.with(|s| s.set(None));
     }
 
