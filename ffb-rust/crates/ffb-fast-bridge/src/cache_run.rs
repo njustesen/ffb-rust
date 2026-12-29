@@ -753,6 +753,17 @@ mod tests {
     }
 
     fn test_dir(name: &str) -> PathBuf {
+        // (m37 r18) `FFB_TEAMS_DIR` fixed before the cache is made, to the value the other
+        // tests set (`start_run::tests::teams_dir`): `jobs::team_files_digest` reads it into
+        // every recording's identity, and a test that set it for good between a recording and
+        // its read made the read a miss ("a recording of another game or key") when the tests
+        // ran together.
+        {
+            let _lock = crate::jobs::TEAMS.lock().unwrap_or_else(|e| e.into_inner());
+            if std::env::var_os("FFB_TEAMS_DIR").is_none() {
+                std::env::set_var("FFB_TEAMS_DIR", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/teams"));
+            }
+        }
         let exe = std::env::current_exe().unwrap();
         let dir = exe.parent().unwrap().join(format!("cache-test-{name}-{}", unique()));
         let _ = std::fs::remove_dir_all(&dir);
