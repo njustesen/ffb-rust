@@ -2503,6 +2503,39 @@ fn hail_mary_offered(pos: &Position, slot: Slot) -> bool {
     pos.players[slot as usize].has_prop(prop::CAN_PASS_TO_ANY_SQUARE) && pos.g.weather != crate::enums::Weather::Blizzard
 }
 
+/// (m37 r22) [`ttm_band`]'s answer out of the team-mate throw's range.
+const TTM_OUT: u8 = 2;
+const FIELD_WIDTH_U: usize = crate::geom::FIELD_WIDTH as usize;
+const FIELD_HEIGHT_U: usize = crate::geom::FIELD_HEIGHT as usize;
+
+/// (m37 r22) The team-mate throw's band (0 Quick, 1 Short, [`TTM_OUT`]) by the y distance (row)
+/// and the x distance (column): the quick and short squares of `passing.rs`'s range table,
+/// all within six squares.
+const TTM_BANDS: [[u8; 7]; 7] = [
+    [2, 0, 0, 0, 1, 1, 1],
+    [0, 0, 0, 0, 1, 1, 1],
+    [0, 0, 0, 1, 1, 1, 1],
+    [0, 0, 1, 1, 1, 1, 1],
+    [1, 1, 1, 1, 1, 1, 2],
+    [1, 1, 1, 1, 1, 2, 2],
+    [1, 1, 1, 1, 2, 2, 2],
+];
+
+/// (m37 r22) `passing::ttm_distance(from, to)` by [`TTM_BANDS`] ([`TTM_OUT`] for `None`).
+#[inline]
+fn ttm_band(from: Coord, to: Coord) -> u8 {
+    if from.is_none() || to.is_none() {
+        return TTM_OUT;
+    }
+    let dx = (to.x as i32 - from.x as i32).unsigned_abs() as usize;
+    let dy = (to.y as i32 - from.y as i32).unsigned_abs() as usize;
+    if dx < 7 && dy < 7 {
+        TTM_BANDS[dy][dx]
+    } else {
+        TTM_OUT
+    }
+}
+
 /// The dialog rule (12-27): in a bomb turn (a caught bomb that must be thrown on) the client's
 /// BOMB state (`BombLogicModule`) has no END_MOVE (`TurnMode.allowEndPlayerAction` and
 /// `isEndTurnActionAvailable`: not in a bomb turn) and its `endTurn` sends nothing, so the bomb
@@ -4008,8 +4041,41 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 // of each square ([`trial_from_throw`]; debug builds try every square itself).
                 let mut snap: [Option<(Machine<Action>, Ctx<D>)>; 2] = [None, None];
                 let mut snap_tried = [false; 2];
+                // (m37 r22) The held square (out of range, the step's target and pass
+                // coordinate already): read once.
+                let held_sq = if e.phase & PH_TARGET != 0 && ctx.pos.g.pass_coordinate == Coord::unpack(e.p[TARGET]) {
+                    ctx.pos.g.pass_coordinate
+                } else {
+                    Coord::NONE
+                };
+                let thrown_ok = (0..SLOTS as i16).contains(&thrown);
                 for i in 0..SQUARES {
                     let c = Coord::from_index(i);
+                    // (m37 r22) The band by the distance table ([`ttm_band`]); a square whose
+                    // verdict is known (out of range, or a settled band) is written as its code
+                    // (`slot_form`, the framed square) without building the command; debug
+                    // builds build it and check the code and the verdict (`put_alike`).
+                    if waits && thrown_ok {
+                        let band_of = ttm_band(from, c);
+                        let known = match band_of {
+                            TTM_OUT => Some(if c == held_sq { Trial::Refused } else { Trial::Accepted }),
+                            d => band[d as usize],
+                        };
+                        if let Some(t) = known {
+                            let fi = if home { i } else { (FIELD_WIDTH_U - 1 - c.x as usize) * FIELD_HEIGHT_U + c.y as usize };
+                            let code = slot_form(act::THROW_TEAM_MATE, thrown as u32, fi as u32, 0);
+                            if cfg!(debug_assertions) {
+                                let framed = if home { c } else { c.transform() };
+                                let a = Action::new(act::THROW_TEAM_MATE, thrown, framed.pack());
+                                debug_assert_eq!(encode(&a), Some(code));
+                                debug_assert_eq!(crate::passing::ttm_distance(from, c).map_or(TTM_OUT, |d| d as u8), band_of);
+                                l.put_alike(a, t);
+                            } else if t == Trial::Accepted {
+                                l.put(code);
+                            }
+                            continue;
+                        }
+                    }
                     let framed = if home { c } else { c.transform() };
                     let a = Action::new(act::THROW_TEAM_MATE, thrown, framed.pack());
                     match (waits, crate::passing::ttm_distance(from, c)) {
@@ -4849,6 +4915,20 @@ mod tests {
                     }
                     assert_eq!(buf.as_slice(), &want[..], "{elig:b} {size:?}");
                 }
+            }
+        }
+    }
+
+    /// (m37 r22) The team-mate throw's band table answers as `passing::ttm_distance` from every
+    /// square of the pitch and of the boxes (and none) to every square of the pitch.
+    #[test]
+    fn the_team_mate_band_table_is_the_range_table() {
+        let mut froms: Vec<Coord> = (0..SQUARES).map(Coord::from_index).collect();
+        froms.extend([Coord::NONE, Coord::new(crate::geom::RSV_HOME_X, 3), Coord::new(crate::geom::RSV_AWAY_X, 9)]);
+        for from in froms {
+            for i in 0..SQUARES {
+                let to = Coord::from_index(i);
+                assert_eq!(ttm_band(from, to), crate::passing::ttm_distance(from, to).map_or(TTM_OUT, |d| d as u8), "{from:?} {to:?}");
             }
         }
     }
