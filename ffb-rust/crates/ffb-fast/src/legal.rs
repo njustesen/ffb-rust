@@ -156,6 +156,10 @@ pub struct Scratch {
     /// 1 unported), and by the trial's command kind.
     pub early_wrong: [[u32; 2]; 256],
     pub early_wrong_kind: [u32; 64],
+    /// (m37 r21) Trials with no die drawn and the path unchanged that went on to compare the
+    /// machines (`cmp[0]`), and of those, with the machines the same, to compare the positions
+    /// (`cmp[1]`): see [`unchanged`].
+    pub cmp: [u64; 2],
 }
 
 impl Scratch {
@@ -178,8 +182,24 @@ impl Scratch {
             early_no_step: 0,
             early_wrong: [[0; 2]; 256],
             early_wrong_kind: [0; 64],
+            cmp: [0; 2],
         }
     }
+}
+
+/// A trial's run came back unchanged (no die drawn, checked by the caller first): the same
+/// path, machine and position as the decision's. Counted in `cmp` (see [`Scratch::cmp`]).
+#[inline(always)]
+fn unchanged<D: Dice>(cmp: &mut [u64; 2], m2: &Machine<Action>, m: &Machine<Action>, c2: &Ctx<D>, ctx: &Ctx<D>) -> bool {
+    if c2.path != ctx.path {
+        return false;
+    }
+    cmp[0] += 1;
+    if !same_machine(m2, m) {
+        return false;
+    }
+    cmp[1] += 1;
+    same_position(&c2.pos, &ctx.pos)
 }
 
 /// The time stamp counter (0 off x86_64): for [`Scratch::time_trials`].
@@ -748,7 +768,7 @@ fn trial_early<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, a: Action, s:
                 // Stopped early: a die was drawn.
                 s.rolled += 1;
                 (Trial::Accepted, true)
-            } else if !rolled && c2.path == ctx.path && same_machine(m2, m) && same_position(&c2.pos, &ctx.pos) {
+            } else if !rolled && unchanged(&mut s.cmp, m2, m, &c2, ctx) {
                 s.refused += 1;
                 (Trial::Refused, false)
             } else {
@@ -803,7 +823,7 @@ fn trial_inner<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, a: Action, s:
             // (The cheap tests first: a die rolled or the path changed answers at once.)
             let rolled = c2.dice.main_calls() != ctx.dice.main_calls();
             let m2 = &s.m2;
-            let t = if !rolled && c2.path == ctx.path && same_machine(m2, m) && same_position(&c2.pos, &ctx.pos) {
+            let t = if !rolled && unchanged(&mut s.cmp, m2, m, &c2, ctx) {
                 s.refused += 1;
                 Trial::Refused
             } else {
@@ -900,7 +920,7 @@ fn throw_with_early_stop<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, sna
                 (Trial::Accepted, false)
             } else {
                 let rolled = c2.dice.main_calls() != from;
-                let t = if !rolled && c2.path == ctx.path && same_machine(&s.m2, m) && same_position(&c2.pos, &ctx.pos) {
+                let t = if !rolled && unchanged(&mut s.cmp, &s.m2, m, &c2, ctx) {
                     s.refused += 1;
                     Trial::Refused
                 } else {
@@ -939,7 +959,7 @@ fn throw_whole<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, snap: &(Machi
         Halt::Unported(_) | Halt::Overflow => (Trial::Unported, false),
         Halt::Decision => {
             let rolled = c2.dice.main_calls() != ctx.dice.main_calls();
-            let t = if !rolled && c2.path == ctx.path && same_machine(&s.m2, m) && same_position(&c2.pos, &ctx.pos) {
+            let t = if !rolled && unchanged(&mut s.cmp, &s.m2, m, &c2, ctx) {
                 s.refused += 1;
                 Trial::Refused
             } else {

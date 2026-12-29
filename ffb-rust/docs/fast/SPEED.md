@@ -38,6 +38,81 @@ star): the select lister of InitSelecting (no trials) about 800 / 1,330 / 1,520 
 InitThrowTeamMate, 83-112 trials, - / 1,110 / 1,100; InitBlocking, 23 trials, 570 / 740 /
 1,000; BlockRoll, 8 trials, 1,000 / 770 / 600; InitSelecting (declared) 350-430.
 
+## Round 21 (12-29): where self-play time goes, and the cold gap
+
+**The split** (`fast-bench --selfplay` prints `SELFPLAY-SPLIT`; time stamp counter, one thread, shared machine). k1_scope, ns per decision:
+
+| part | r20e | after the one-walk pick (fec679fb8) |
+|---|---|---|
+| total | 10,545 | about 8,100-8,400 |
+| legal | 5,140 | about 4,700 |
+| pick | 3,801 | about 1,950 |
+| apply | 1,277 | about 1,150-1,250 |
+| start | 312 | about 300-330 |
+| status and the rest | about 15 | about 15 |
+
+The two thirds that `legal_hot` did not explain were mostly the agent's pick, not apply.
+
+**Apply** in self-play costs about twice its hot cost (hot about 520-550 ns). No single apply cut is worth more than about 1 % of self-play, so round 21 made none.
+
+**The cold gap.** `legal()` in self-play costs about 1.6 µs more than the same list repeated hot. `FFB_SPLIT_TOUCH` reads memory before each timed list: 1 the game, 2 the scratch, 4 the route table, 8 the listed codes, 16 one untimed list first. k1_scope, 200 games × 3, 133,170 decisions; noise about ±300 ns.
+
+| before the timed list | `legal` ns per decision |
+|---|---|
+| nothing (two runs) | 6,192 / 6,355 |
+| the game read (7,000 B) | 5,963 |
+| the scratch read (10,240 B) | 6,709 |
+| game, scratch, route table (82,280 B) and codes read | 6,453 |
+| the same list made once, untimed | 4,575 |
+
+Warm data does not close the gap; only a repeat of the same list does. The gap is instruction-side: i-cache, µop cache and branch history for the decision's step code, after the pick and apply ran other code. So a compact Scratch, restoring a few fields in place of the Position copy, or a smaller route table would buy little.
+
+Sizes: Game 7,000, Position 3,496, Machine 3,368, Scratch 10,240, LegalBuf 147,832 (codes 64 KB, Routes 82,280), Fx 2,480 bytes.
+
+**The refused-trial compare.** New KINDS columns: `to_mcmp` and `to_pcmp`, the trials per decision that reach `same_machine` and `same_position` (counted in `Scratch::cmp`), and `mcmp_ns`.
+
+On k1_scope, per decision:
+- 3.5 trials;
+- 2.71 reach the machine compare;
+- 0.86 reach the position compare;
+- 0.9 are refused.
+
+The cheap rejects (a die drawn, then the path) were already first. Nearly every position compare is an equal one, which must read everything.
+
+An equal compare, hot on game positions, costs about 330 ns:
+
+| part | ns |
+|---|---|
+| `board.same_words` | 182 |
+| `used` | 86 |
+| `g` | 55 |
+| `turn` | 25 |
+| small fields | 21 |
+| `acting` | 10 |
+| players (pointer equal) | 10 |
+
+`same_machine` alone costs about 50 ns.
+
+The cut changes three compares, each with the same verdict and a debug assert against the old form:
+- `same_machine`: the current step, waiting flag, bad gotos, stack length and forwarded command first, then the stack from the top down;
+- `same_position`: the used sets compared by OR of XOR;
+- `board.same_words`: `coord`, `state` and `tz` folded into one difference word, reading fields only, so no padding byte is read; the integer arrays keep `==`.
+
+A unit test flips every word of every board field.
+
+`board.rs` is in the conversion key, so cached games are converted again; the engine side still comes 100 % from the cache.
+
+Interleaved A/B, cut 2 (`m37s_r21d.exe`) against this cut (`m37s_r21e.exe`). Three rounds, one thread, shared machine (two oracle runs and a debug scene run alongside).
+
+| `legal_hot` ns, rounds 1 / 2 / 3 | lineman | k1_scope | star |
+|---|---|---|---|
+| TOTAL, before | 2,665 / 2,928 / 2,892 | 3,668 / 3,967 / 3,866 | 3,477 / 4,270 / 4,181 |
+| TOTAL, after | 2,572 / 2,920 / 2,635 | 3,705 / 3,927 / 3,812 | 4,046 / 4,223 / 4,042 |
+| BlockRoll, before | 2,144 / 2,319 / 2,281 | 2,124 / 2,272 / 2,232 | 1,820 / 2,243 / 2,218 |
+| BlockRoll, after | 1,788 / 2,070 / 1,888 | 1,874 / 1,969 / 1,918 | 1,898 / 1,943 / 1,851 |
+
+BlockRoll, which makes six machine compares a decision, is 10-17 % cheaper in eight of nine rounds. The TOTAL rows move by −4 % (lineman), −0.5 % (k1_scope) and +3 % (star, round 1 an outlier): within noise. Copy + apply is unchanged; the compares run in the trials only.
+
 ## Round 20 (12-29): m37 against the r20 state, interleaved A/B
 
 The r20 state: m37 plus the cuts of round 20 (lane S):

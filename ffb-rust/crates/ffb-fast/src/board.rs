@@ -127,8 +127,34 @@ impl Board {
     /// answers the same; the converse need not hold (a slot without a state may keep an old
     /// word), so a `false` says nothing. For the refused-trial comparison: its common case, two
     /// boards copied from one another and not written, answered in one pass of word compares.
+    ///
+    /// (m37 r21) The arrays of newtypes (`coord`, `state`) and of arrays (`tz`) are folded into
+    /// one difference word, without a branch per element: the derived `==` compared them element
+    /// by element (about 180 ns of the refused trial's 330). Only fields are read (each `Coord`'s
+    /// `x` and `y`, each `PState`'s word, each `u16` of `tz`), never the bytes between them, so
+    /// no padding is read whatever the layout. The arrays of plain integers (`arrival`,
+    /// `id_rank`, `top`, `count`, `occ`, `chomps`) have no padding and keep `==`, which is a
+    /// memory compare. Debug builds hold the verdict to the field-by-field compare.
     #[inline]
     pub fn same_words(&self, o: &Board) -> bool {
+        let mut d = (self.has_state ^ o.has_state) | (self.busy ^ o.busy) | (self.arrival_counter ^ o.arrival_counter) as u64 | (self.n_chomps ^ o.n_chomps) as u64;
+        d |= self.coord.iter().zip(o.coord.iter()).fold(0u64, |d, (a, b)| d | ((a.x ^ b.x) as u8 | (a.y ^ b.y) as u8) as u64);
+        d |= self.state.iter().zip(o.state.iter()).fold(0u64, |d, (a, b)| d | (a.0 ^ b.0) as u64);
+        d |= self.tz.iter().zip(o.tz.iter()).fold(0u64, |d, (a, b)| a.iter().zip(b.iter()).fold(d, |d, (x, y)| d | (x ^ y) as u64));
+        let same = d == 0
+            && self.arrival == o.arrival
+            && self.id_rank == o.id_rank
+            && self.top == o.top
+            && self.count == o.count
+            && self.occ == o.occ
+            && self.chomps == o.chomps;
+        debug_assert_eq!(same, self.same_words_by_fields(o));
+        same
+    }
+
+    /// [`Board::same_words`] field by field with the derived compares (its reference).
+    #[allow(dead_code)]
+    fn same_words_by_fields(&self, o: &Board) -> bool {
         self.has_state == o.has_state
             && self.arrival_counter == o.arrival_counter
             && self.busy == o.busy
@@ -753,6 +779,43 @@ mod tests {
     }
 
     const UP: PState = PState(pstate::STANDING);
+
+    /// (m37 r21) `same_words`: a copy is the same; a change to any one word of any field, at the
+    /// first, a middle and the last entry of an array, differs, as the field-by-field compare
+    /// says.
+    #[test]
+    fn same_words_sees_a_change_to_every_word_of_every_field() {
+        let mut a = board();
+        a.set_coord(3, Coord::new(5, 6));
+        a.set_state(3, UP);
+        a.set_coord(40, Coord::new(20, 2));
+        a.set_state(40, UP);
+        assert!(a.same_words(&a.clone()));
+        let changes: [&dyn Fn(&mut Board, usize); 14] = [
+            &|b, _| b.has_state ^= 1 << 7,
+            &|b, _| b.arrival_counter += 1,
+            &|b, _| b.busy ^= 1 << 9,
+            &|b, _| b.n_chomps += 1,
+            &|b, i| b.coord[i % SLOTS].x ^= 1,
+            &|b, i| b.coord[i % SLOTS].y ^= 1,
+            &|b, i| b.state[i % SLOTS].0 ^= 1 << 20,
+            &|b, i| b.arrival[i % SLOTS] ^= 1,
+            &|b, i| b.id_rank[i % SLOTS] ^= 1,
+            &|b, i| b.top[i % SQUARES] ^= 1,
+            &|b, i| b.count[i % SQUARES] ^= 1,
+            &|b, i| b.tz[i % 2][i % COLS] ^= 1,
+            &|b, i| b.occ[i % COLS] ^= 1 << 14,
+            &|b, i| b.chomps[i % CHOMPS] ^= 1,
+        ];
+        for (k, change) in changes.iter().enumerate() {
+            for i in [0, SLOTS / 2 + 1, SQUARES - 1] {
+                let mut b = a;
+                change(&mut b, i);
+                assert!(!a.same_words(&b) && !b.same_words(&a), "field {k} entry {i}");
+                assert!(!a.same_words_by_fields(&b), "field {k} entry {i}");
+            }
+        }
+    }
 
     /// chomp_removal_observer.rs `coordinate_change_to_box_removes_all_chomps`,
     /// `coordinate_change_to_pitch_calls_update_chomps`, `state_change_prone_removes_chomps`,
