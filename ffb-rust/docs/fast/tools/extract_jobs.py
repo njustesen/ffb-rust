@@ -36,6 +36,11 @@ def identity(path):
 
 
 def main():
+    if sys.argv[1] == "--show":
+        # `--show FILE...`: each recording's identity.
+        for p in sys.argv[2:]:
+            print("%s: %s" % (p, identity(p)))
+        return
     key_dir, prefix = sys.argv[1], sys.argv[2]
     lines = {"random": [], "heuristic": []}
     odd = 0
