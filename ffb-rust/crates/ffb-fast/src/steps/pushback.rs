@@ -282,6 +282,18 @@ fn hold_root(pos: &Position, h: &mut Held, square: Coord) {
     if d != NO_SLOT && pos.board.coord(d) == square {
         return;
     }
+    // (m37 r19, class a) Unreachable in bb2025: every starting square is the defender's square
+    // when his push starts. StepBlockChoice (step/bb2025/block/step_block_choice.rs:224-261)
+    // and the dodge and Juggernaut paths publish STARTING_PUSHBACK_SQUARE from
+    // `util_block_sequence::init_pushback` (step/action/block/util_block_sequence.rs:22-31):
+    // `find_starting_square(attacker, defender's CURRENT coordinate)`, whose square is that
+    // coordinate (util/util_server_pushback.rs:42). In a multiple block each target's
+    // evaluation sequence (SetDefender, BlockChoice, .., Pushback, ConsumeParameter:
+    // mutliblock/step_block_roll_multiple.rs:51-83) runs after the earlier target's pushes, so
+    // a target the other chain moved starts from where he stands (m37s_r19_root: the six root
+    // games, the scene's dice chosen to push, no root reached). Two players on one
+    // square (a shadower) share the defender's square, which returns above.
+    debug_assert!(false, "Pushback: a starting square that is not the defender's");
     h.chain.get_or_insert(Held::cont(CONT_CHAIN)).p[C_ROOT] = square.index() as i16 + 1;
 }
 
@@ -1929,7 +1941,9 @@ mod tests {
         assert_eq!(flow, Flow::Next);
         assert_eq!((c.pos.board.coord(41), c.pos.board.coord(DEF)), (Coord::new(7, 5), Coord::new(10, 10)));
         assert_eq!(out[2], (ParamKey::PlayerEnteringSquare, 41));
-        // A chain from that square holds its root.
+        // A chain from that square holds its root. (m37 r19: class a, debug-asserted in
+        // `hold_root`: the engine starts every push on the defender's square; kept as
+        // documentation of the representation, run without debug assertions.)
         let mut c = game();
         c.pos.board.set_coord(DEF, Coord::new(10, 10));
         place(&mut c, 41, 6, 5);
@@ -1939,6 +1953,13 @@ mod tests {
         let mut e = step();
         let mut conts = Vec::new();
         assert_eq!(push_held(&mut c, &mut e, &mut conts, Action::new(0, 0, 0)).0, Flow::Continue);
+        if cfg!(debug_assertions) {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                push_held(&mut c, &mut e, &mut conts, Action::new(act::PUSH_TO, Coord::new(7, 5).pack(), 0))
+            }));
+            assert!(r.is_err(), "hold_root's class-a assert");
+            return;
+        }
         assert_eq!(push_held(&mut c, &mut e, &mut conts, Action::new(act::PUSH_TO, Coord::new(7, 5).pack(), 0)).0, Flow::Continue);
         let h = Held::of(&conts);
         assert_eq!(h.chain.map(|c| c.p[C_ROOT]), Some(Coord::new(6, 5).index() as i16 + 1));

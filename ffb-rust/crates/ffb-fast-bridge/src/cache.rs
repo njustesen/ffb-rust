@@ -64,6 +64,13 @@ pub use crate::cache_run::{Cache, CacheStats};
 /// the conversion), and the engine's environment variables (a path inside this checkout is
 /// written relative to it: the data under it is in the build key).
 pub fn cache_key() -> String {
+    cache_key_with(None)
+}
+
+/// [`cache_key`] with one environment variable read as `over` gives it (`Some(None)`: unset),
+/// the rest as the process has them. (m37 r19) `cache_run.rs` looks a `--cache-only` miss up
+/// under the key of the other `FFB_STARS_DIR` state.
+pub(crate) fn cache_key_with(over: Option<(&str, Option<String>)>) -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     h.update(env!("FFB_CACHE_BUILD_KEY").as_bytes());
@@ -71,7 +78,15 @@ pub fn cache_key() -> String {
     h.update(format!("\nagent {}\nrecording {}", crate::harness::AGENT_VERSION, String::from_utf8_lossy(MAGIC)).as_bytes());
     // The engine and the harness read these (`FFB_TEAMS_DIR`, `FFB_GAME_OPTIONS`, ...); the
     // fast core's own (`FFB_FAST_*`) do not change what the engine does.
-    let mut vars: Vec<(String, String)> = std::env::vars()
+    let mut env: Vec<(String, String)> = std::env::vars().collect();
+    if let Some((name, value)) = &over {
+        env.retain(|(k, _)| k != name);
+        if let Some(v) = value {
+            env.push((name.to_string(), v.clone()));
+        }
+    }
+    let mut vars: Vec<(String, String)> = env
+        .into_iter()
         .filter(|(k, _)| (k.starts_with("FFB_") || k.starts_with("PARITY_")) && !k.starts_with("FFB_FAST_"))
         .map(|(k, v)| {
             let v = v.replace('\\', "/").replace(&env!("CARGO_MANIFEST_DIR").replace('\\', "/"), "<bridge>");
@@ -1823,7 +1838,8 @@ mod tests {
         );
         assert_eq!(
             (&MAGIC[..], env!("FFB_CACHE_GUARD_CACHE")),
-            (&b"FFBDIFF4"[..], "8b4945ca3c29e774"),
+            // r19: `cache_key_with` split out of `cache_key` (the same key, no recording change).
+            (&b"FFBDIFF4"[..], "edf56f92f4cce5d9"),
             "cache.rs changed: bump MAGIC if a recording's content can change, then update the pair"
         );
     }

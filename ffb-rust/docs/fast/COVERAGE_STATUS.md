@@ -1590,15 +1590,122 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
     BlockRoll, DiceIndex, OldDefenderState and BlockResult. The first target's StepPushback
     ends by publishing `StartingPushbackSquare(None)`. So the second target's StepPushback
     takes its starting square from its own hook, at the defender's current square.
-  - Not settled: whether the engine skips the second target's push because he moved, or
+  - Not settled in r18 (settled in round 19: class a, he is pushed only from his own square):
+    whether the engine skips the second target's push because he moved, or
     because of his die result. The step trace (`FFB_FAST_TRACE`) of one order-0 try settles
     it. If he is skipped because he moved, the state cannot be built through the engine's
     public interface: the engine pushes only a defender standing on his starting square.
 
+### Round 19 (lane S): the cache key narrowed, root settled, debug scenes run, two speed cuts
+
+- **The slow-engine cache key, narrowed** (26181e971, the other lane's `--cache-only` misses):
+  - Out of the build key: cache.rs (the recording has its own MAGIC, now in the run key) and
+    harness.rs. The agent answers the slow side depends on are versioned by hand:
+    `harness::AGENT_VERSION` (1 = the r18 setup confirm). The test
+    `the_unkeyed_slow_files_match_their_versions` fails when harness.rs or cache.rs changes
+    without a matching AGENT_VERSION or MAGIC bump (the sha256 of each file without its test
+    module, from build.rs).
+  - data/: the team files a game reads are hashed per game into its identity
+    (`jobs::team_files_digest`); `data/teams*` directories are out of the build key, so a new
+    team directory moves nothing. The `[profile.*]` sections of Cargo.toml are out of it too.
+  - Re-record cost: about 1 core-second a game (skill_dir 862 games in 215 s at 4 threads), so
+    about 7 core-hours for cache2's 25k games. cache2 was re-recorded under the new keys, with
+    the job lists rebuilt from the old key directories (`docs/fast/tools/extract_jobs.py`,
+    `rerecord_cache2.sh`). Every set: 0 differences, 0 panics.
+
+    | set | flags | new key | games |
+    |---|---|---|---|
+    | same20 | cash + bias + same star | 673c142102e883ae | 20 |
+    | bias492 | bias | a7efc619ad14d9a5 | 492 |
+    | bias720 | bias | b8325c5733ad98d7 | 720 |
+    | cashbias1700 | cash + bias | b5a2e94600121b75 | 1,700 |
+    | none7422, none14612, skill_dir (echo specs) | none | 433d3c4fe218bf34 | 7,422 + 14,612 + 862 |
+
+  - `FFB_STARS_DIR` is in the run-time key (the runner sets it when any job of the run hires a
+    star or the hire gate is on), so a matchup file without a star line has another key
+    (no-flag: 1c9e00cb3b384f22) than one with (433d3c4fe218bf34). Read-side fix, keys
+    unchanged: a `--cache-only` miss is looked up under the key with the variable the other
+    way, and taken only for a game that hires no star with the gate off (the variable cannot
+    have mattered); counted as `star_dir_hits` on the CACHE line. Check: amazon_sk mirror alone
+    20 of 20 hits (`star_dir_hits=20`); skill_dir 862 of 862 under 433d3c4fe218bf34,
+    `star_dir_hits=0`.
+  - Byte check, old echo recordings (ea4fda4b64913e3d) against the new ones, skill_dir 862
+    games (`compare_recs.py`, identity and conversion key skipped): 824 identical byte for
+    byte. 38 differ, every one first in the strings: the order of a `playerIds` list, nearly
+    always StepPickMeUp's. In 5 of them the game then takes another course.
+  - The cause is in the engine, not the key or the agent: `step_pick_me_up.rs:78-103` collects
+    the players in a std `HashSet` (RandomState, another order in each process). Java
+    collects them with `Collectors.toSet()` (a `HashSet<String>`, the same order in every JVM)
+    into an ArrayList. ffb-engine is not changed here; the finding goes to the user.
+    `nondeterminism.md` lists the other live bb2025 hash orders that can reach dice: the skill
+    hook registry (same-priority hooks), Animal Savagery's player list, Swoop's squares, the
+    first inducement with a usage, and the prayer-end reports.
+  - The fast core keeps the Pick-me-up players as a set and rolls in the command's order. A
+    game played from `legal()` codes always rolls in rising slot order. SEARCH_API.md
+    Guarantees: "One order for player sets".
+- **Root: class a, proven.** The multiple block's second target is pushed only from the square
+  he stands on:
+  - step/bb2025/block/step_block_choice.rs:224-261 and
+    step/action/block/util_block_sequence.rs:22-31 call `find_starting_square(attacker,
+    defender's current coordinate)`; util/util_server_pushback.rs:42 builds the push from it;
+    mutliblock/step_block_roll_multiple.rs:51-83 publishes no starting square of its own.
+  - `pushback::hold_root` now debug-asserts; the unit test keeps the old case as documentation
+    (in a debug build it checks the assert fires).
+  - Evidence: run `m37s_r19_root` (12 games, release, oracle): 48 searches. With the second
+    target's die now chosen to push (`constructed::pushing_die`, scene VERSION 3), about 21,900
+    tried windows had both targets pushed back. The engine never pushed a player from a square
+    he had left, and no `pushback root` reach line was written. The debugopt run
+    (`m37s_r19_debugopt_root`): 12 of 12 games, 0 differences, 0 panics, oracle 9,101 of 9,101
+    equal, wall 1,404 s.
+  - The scene version is 3. The cert files (`m37s_r16_search_probe`, `m37s_r18_bc1`,
+    `m37s_r18_rg1`, `m37s_r19_root`) say `@3`; older matchup files with `@2` are refused.
+- **Debug scenes, affordable.** A `debugopt` profile in the workspace Cargo.toml (opt-level 1,
+  debug-assertions and overflow-checks on; out of the cache key):
+  - even2 + guffle (`m37s_r19_debugopt_scenes`): 24 of 24, 0 differences, 0 panics, oracle
+    17,509 of 17,509 equal, wall 2,504 s (3 threads; single heuristic even2 games 500-1,220 s).
+  - root: above.
+  - Debug self-play with the early stop (`--early-unchecked`, so the debug asserts of the new
+    cuts run): lineman 60 games, k1_scope 200 games, 0 refused.
+- **Speed, the early stop on, two cuts** (legal.rs):
+  - BlockRoll: the three `USE_PRO_BLOCK` answers are tried once per class (`try_alike`) when
+    the step holds no re-roll source. A BLOCK_CHOICE out of the roll's range is not alike
+    (tried, reverted: 9 of 20 lineman games refused).
+  - A jumping player's routes (early stop only): one trial per jump square, the other routes
+    through the same square take its verdict (`filter_jumps_from`; debug builds check each
+    against a real trial).
+  - Self-play, one thread, back to back (`docs/fast/tools/timing_r19.sh`). A = before the
+    cuts, C = with them. "legal" is legal_hot TOTAL ns per decision.
+
+    | set | A off | A on | C off | C on | legal A off → A on → C on |
+    |---|---|---|---|---|---|
+    | lineman 1-20 ×5, round 1 | 14,968 | 11,679 | 14,144 | 11,880 | 6,725 → 5,095 → 4,408 |
+    | lineman, round 2 | 13,692 | 12,121 | 13,454 | 12,253 | 6,566 → 4,964 → 4,147 |
+    | lineman, round 3 | 16,889 | 12,238 | 14,463 | 11,467 | 7,178 → 4,862 → 4,361 |
+    | k1_scope 200 | 22,395 | 14,845 | 21,242 | 15,844 | 13,328 → 6,463 → 6,041 |
+    | star (Morg v Varag) 1-20 ×5 | 20,746 | 17,197 | 18,690 | 17,897 | 10,100 → 6,557 → 6,462 |
+
+  - The early stop takes 20-50 % off legal() and 10-35 % off a self-play decision. The cuts
+    take a further 8-15 % off legal() on lineman (InitMoving 12,000 → 2,900 ns), less on
+    k1_scope and star. The self-play spread between rounds (11,467-12,253 for C on) is as
+    wide as the cuts' gain, so the whole-decision gain is within the noise.
+  - What is left, lineman C on (legal_hot ns per decision of the kind): InitBlocking about
+    33,000, InitSelecting (declared) about 30,000, select about 3,800; BlockRoll about 3,100.
+    k1_scope and star: InitThrowTeamMate about 28,000-33,000 and InitBlocking about 33,000-40,000.
+  - Parity of the cuts (m37s_r19c.exe):
+    - skill_dir with `--legal-oracle --legal-early`: 862 games, 0 differences, oracle 646,002
+      of 646,002 equal (r17e had 56 missing at DropFallingPlayers, fixed in r18), early
+      247,328 stops 0 wrong.
+    - forced2 (same flags plus its set flags): 760 games, 0 differences, oracle 523,719 of
+      523,719 equal (as r17e), early 590,540 stops 0 wrong.
+    - star: STAR_RESULT
+    - `--speed --verify-fastpath` lineman: 18,885 decisions, 87.5 % fast, 0 mismatches.
+
 #### The m37 certification command list (run once by the final merge)
 
 Use one frozen exe, `D:/ffb_fast/m37_cert.exe`, a copy of the final
-`target/release/fast-bench.exe`, and the frozen debug exe `D:/ffb_fast/m37_cert_debug.exe`.
+`target/release/fast-bench.exe`, and the frozen debug exe `D:/ffb_fast/m37_cert_debug.exe`, a
+copy of `target/debugopt/fast-bench.exe` (`cargo build --profile debugopt -p ffb-fast-bridge
+--bin fast-bench`: opt-level 1 with the debug asserts, r19).
 Cache `D:/ffb_fast/cache_m37_cert` is recorded on the first run. `M` =
 `D:/ffb_fast/runs_start/matchups`. Every line is one command; nothing is scripted.
 
@@ -1623,6 +1730,11 @@ Green means:
 - oracle missing = extra = 0, and the early side check has 0 wrong verdicts;
 - the debug runs show no assert;
 - unported unclassified = 0.
+
+For the cache consolidation at the m37 freeze, where every cache is keyed once more: key
+`FFB_STARS_DIR` per game, as the team files are (`jobs::team_files_digest`): in the identity of
+a game that hires a star or runs with the hire gate, out of the run key. The r19 read-side
+fallback (`Cache::star_dir_key`) then goes.
 
 ## 12-27 The certification build (m36)
 
