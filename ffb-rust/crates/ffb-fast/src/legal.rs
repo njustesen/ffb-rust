@@ -1198,11 +1198,36 @@ impl<D: Dice + Clone> Lister<'_, D> {
     /// `allowed` (more: unported); every other effect of a set is the same for every set of its
     /// class (the chosen players boxed, or the others' activation taken). So one trial per
     /// class (empty, a valid non-empty set) stands for every set of that class
-    /// ([`Lister::put_alike`]: debug builds and the oracle try every set itself).
-    fn filter_kickoff_sets(&mut self, first: usize, elig: u32, allowed: i32, solid: bool) {
+    /// ([`Lister::put_alike`]: debug builds and the oracle try every set itself). `class`: the
+    /// verdicts known already (m37 r22: the player choices the step reads alike), filled here.
+    fn filter_kickoff_sets(&mut self, first: usize, elig: u32, allowed: i32, solid: bool, class: &mut [Option<Trial>; 2]) {
         use crate::steps::kickoff::apply_kickoff_result::{chosen_bits, selected_word};
         let mut kept = first;
-        let mut class: [Option<Trial>; 2] = [None, None];
+        // (m37 r22) With both verdicts known, the eligible players in the low form of the code
+        // (`players_form`: the set is the code's low bits) and at most 16 of them (every set has
+        // a `selected_word`), and for a Solid Defence no set larger than `allowed` (the caller
+        // lists sizes up to `min(allowed, eligible)`): every set is valid, and its class is
+        // whether it names a player. Kept by the class alone, without decoding (debug builds
+        // decode and check each below).
+        if !cfg!(debug_assertions) && elig >> PLAYER_BITS == 0 && elig.count_ones() <= 16 {
+            if let [Some(t0), Some(t1)] = *class {
+                for i in first..self.buf.n {
+                    let c = self.buf.codes[i];
+                    let t = if c & 0xfffff == 0 { t0 } else { t1 };
+                    match t {
+                        Trial::Accepted => {
+                            self.buf.codes[kept] = c;
+                            kept += 1;
+                        }
+                        Trial::Unported => self.buf.unported += 1,
+                        Trial::Refused => {}
+                    }
+                }
+                let _ = (allowed, solid);
+                self.buf.n = kept;
+                return;
+            }
+        }
         for i in first..self.buf.n {
             let c = self.buf.codes[i];
             let a = decode(c, self.buf);
@@ -4060,11 +4085,39 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             let elig = eligible(e);
             l.try_kind(act::END_TURN, 0, 0);
             l.try_kind(act::CONFIRM_SETUP, 0, 0);
-            l.try_kind(act::SELECT_NONE, 0, 0);
+            // (m37 r22) The player choice of a Charge or a Solid Defence outside the Solid
+            // Defence turn mode: `apply_kickoff_result::command` reads SELECT_NONE as the empty
+            // KICKOFF_CHOICE and SELECT_PLAYER of an eligible player as the KICKOFF_CHOICE of him
+            // alone (the same `selected_word`, `choice_made` and turn mode; the choice of one
+            // player has no `allowed` test, so for a Solid Defence that allows nobody it is
+            // tried). So they share the verdicts of the two set classes of
+            // `filter_kickoff_sets` (empty, valid non-empty), one trial a class
+            // ([`Lister::try_alike`]: debug builds try each, the oracle tries every code).
+            let sel_classes = {
+                use crate::steps::kickoff::apply_kickoff_result::RESULT;
+                use crate::steps::kickoff::result;
+                let r = (e.p[RESULT] & 0xff) as i32;
+                direct && elig != 0 && pos.g.turn_mode != crate::enums::TurnMode::SolidDefence && (r == result::CHARGE || r == result::SOLID_DEFENCE)
+            };
+            let single_ok = {
+                use crate::steps::kickoff::apply_kickoff_result::{allowed, RESULT};
+                (e.p[RESULT] & 0xff) as i32 != crate::steps::kickoff::result::SOLID_DEFENCE || allowed(e) >= 1
+            };
+            let mut class: [Option<Trial>; 2] = [None, None];
+            if sel_classes {
+                l.try_alike(Action::new(act::SELECT_NONE, 0, 0), &mut class[0]);
+            } else {
+                l.try_kind(act::SELECT_NONE, 0, 0);
+            }
             let base = team as usize * TEAM_SLOTS;
             for i in 0..TEAM_SLOTS {
                 if elig & 1 << i != 0 {
-                    l.try_kind(act::SELECT_PLAYER, (base + i) as i16, 0);
+                    let a = Action::new(act::SELECT_PLAYER, (base + i) as i16, 0);
+                    if sel_classes && single_ok && crate::steps::kickoff::apply_kickoff_result::selected_word(elig, 1 << i).is_some() {
+                        l.try_alike(a, &mut class[1]);
+                    } else {
+                        l.try_(a);
+                    }
                 }
             }
             // The player sets of a Charge or Solid Defence choice: a set without a code (five or
@@ -4105,7 +4158,7 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                             }
                         }
                         if fit && direct && !sd_mode {
-                            l.filter_kickoff_sets(first, elig, allowed(e), solid);
+                            l.filter_kickoff_sets(first, elig, allowed(e), solid, &mut class);
                         } else if fit {
                             l.filter_from(first);
                         } else {
@@ -4150,6 +4203,28 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             } else {
                 selected(e)
             };
+            // (m37 r22) The placements the step takes without a verdict to find, listed without
+            // a trial (`put_alike`: debug builds try each, the oracle tries every code):
+            // - a Quick Snap's move to a free square next to the mover while the step has moves
+            //   left (`moved < allowed`, always so at a wait: the move that reaches `allowed`
+            //   ends the kick-off): `handleQuickSnap` moves him (`setup_player`; the square is
+            //   free and not his own, so nothing is unported) and runs the trap door and its
+            //   apothecary before this step waits again: the position changed;
+            // - a chosen player's placement in the Solid Defence turn mode (a Solid Defence
+            //   result): `setup_player` to a free square of the half, which moves him, and the
+            //   step waits: the position changed.
+            let placed_alike = {
+                use crate::steps::kickoff::apply_kickoff_result::{allowed, MOVED_SHIFT, RESULT, STATE, S_END_KICKOFF};
+                use crate::steps::kickoff::result;
+                let r = (e.p[RESULT] & 0xff) as i32;
+                let moved = (e.p[STATE] >> MOVED_SHIFT & 15) as i32;
+                direct
+                    && match pos.g.turn_mode {
+                        crate::enums::TurnMode::QuickSnap => r == result::QUICK_SNAP && e.p[STATE] & S_END_KICKOFF == 0 && moved < allowed(e),
+                        crate::enums::TurnMode::SolidDefence => r == result::SOLID_DEFENCE,
+                        _ => false,
+                    }
+            };
             for i in 0..TEAM_SLOTS {
                 if movers & 1 << i == 0 {
                     continue;
@@ -4160,7 +4235,12 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                     for n in at.neighbours() {
                         if n.is_on_pitch() && pos.board.player_at(n) == NO_SLOT {
                             let framed = if home { n } else { n.transform() };
-                            l.try_kind(act::PLACE_PLAYER, slot as i16, framed.pack());
+                            let a = Action::new(act::PLACE_PLAYER, slot as i16, framed.pack());
+                            if placed_alike {
+                                l.put_alike(a, Trial::Accepted);
+                            } else {
+                                l.try_(a);
+                            }
                         }
                     }
                 } else {
@@ -4169,7 +4249,12 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                             let c = Coord::new(x, y);
                             let mapped = if home { c } else { c.transform() };
                             if pos.board.player_at(mapped) == NO_SLOT {
-                                l.try_kind(act::PLACE_PLAYER, slot as i16, c.pack());
+                                let a = Action::new(act::PLACE_PLAYER, slot as i16, c.pack());
+                                if placed_alike {
+                                    l.put_alike(a, Trial::Accepted);
+                                } else {
+                                    l.try_(a);
+                                }
                             }
                         }
                     }
