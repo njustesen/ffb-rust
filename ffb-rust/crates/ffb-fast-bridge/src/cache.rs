@@ -21,7 +21,9 @@
 //! recordings valid.
 //!
 //! Two keys (`build.rs`): [`cache_key`] covers the engine's side (the engine, agents, games,
-//! this file; nothing of the fast core or the conversion) and names the recording's place and
+//! the recording; `harness.rs` and this file by their versions `harness::AGENT_VERSION` and
+//! [`MAGIC`] since m37 r19, the team files by each game's identity; nothing of the fast core or
+//! the conversion) and names the recording's place and
 //! identity; [`conv_key`] covers the conversion (`convert.rs`, `codec.rs`, the position's types)
 //! and is stored in the recording. A recording with another conversion key is converted again
 //! ([`Recorder::rerun`]): the engine plays the recorded actions (no agent), checked against the
@@ -62,12 +64,29 @@ pub use crate::cache_run::{Cache, CacheStats};
 /// the conversion), and the engine's environment variables (a path inside this checkout is
 /// written relative to it: the data under it is in the build key).
 pub fn cache_key() -> String {
+    cache_key_with(None)
+}
+
+/// [`cache_key`] with one environment variable read as `over` gives it (`Some(None)`: unset),
+/// the rest as the process has them. (m37 r19) `cache_run.rs` looks a `--cache-only` miss up
+/// under the key of the other `FFB_STARS_DIR` state.
+pub(crate) fn cache_key_with(over: Option<(&str, Option<String>)>) -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     h.update(env!("FFB_CACHE_BUILD_KEY").as_bytes());
+    // (m37 r19) The two slow files keyed by a version, not by their text (`build.rs`).
+    h.update(format!("\nagent {}\nrecording {}", crate::harness::AGENT_VERSION, String::from_utf8_lossy(MAGIC)).as_bytes());
     // The engine and the harness read these (`FFB_TEAMS_DIR`, `FFB_GAME_OPTIONS`, ...); the
     // fast core's own (`FFB_FAST_*`) do not change what the engine does.
-    let mut vars: Vec<(String, String)> = std::env::vars()
+    let mut env: Vec<(String, String)> = std::env::vars().collect();
+    if let Some((name, value)) = &over {
+        env.retain(|(k, _)| k != name);
+        if let Some(v) = value {
+            env.push((name.to_string(), v.clone()));
+        }
+    }
+    let mut vars: Vec<(String, String)> = env
+        .into_iter()
         .filter(|(k, _)| (k.starts_with("FFB_") || k.starts_with("PARITY_")) && !k.starts_with("FFB_FAST_"))
         .map(|(k, v)| {
             let v = v.replace('\\', "/").replace(&env!("CARGO_MANIFEST_DIR").replace('\\', "/"), "<bridge>");
@@ -1776,12 +1795,12 @@ mod tests {
         assert_eq!(env!("FFB_CACHE_KEY_SLOW_FAST"), "", "the slow key holds fast-core files");
         let slow = env!("FFB_CACHE_KEY_BRIDGE");
         let names = |list: &'static str| list.split(' ').map(|p| p.rsplit("/src/").next().unwrap_or(p)).collect::<Vec<_>>();
-        // A recording keeps the inducement rows (INDUCEMENT_ROW): they are computed in
-        // `cache.rs` (`inducement_rows`), so `ledger.rs`, which only counts them, is not in it.
-        for f in ["cache.rs", "view.rs", "stack_convert.rs", "harness.rs", "jobs.rs"] {
+        for f in ["view.rs", "stack_convert.rs", "jobs.rs"] {
             assert!(names(slow).contains(&f), "{f} not in the slow key: {slow}");
         }
-        for f in ["convert.rs", "codec.rs", "enum_maps.rs", "cache_run.rs", "runner.rs", "speed.rs", "bin/fast_bench.rs", "ledger.rs"] {
+        // (m37 r19) `harness.rs` and `cache.rs` are keyed by their versions
+        // (`the_unkeyed_slow_files_match_their_versions`); the team directories by the game.
+        for f in ["convert.rs", "codec.rs", "enum_maps.rs", "cache_run.rs", "runner.rs", "speed.rs", "bin/fast_bench.rs", "ledger.rs", "harness.rs", "cache.rs"] {
             assert!(!names(slow).contains(&f), "{f} in the slow key: {slow}");
         }
         // The converted position's types are in the conversion key, the rules are not.
@@ -1802,6 +1821,27 @@ mod tests {
         let compiler = env!("FFB_CACHE_KEY_COMPILER");
         assert!(compiler.split(" | ").filter(|l| !l.contains('=')).any(|l| l.len() > 64), "{compiler}");
         println!("KEY compiler: {compiler}");
+    }
+
+    /// (m37 r19) `harness.rs` and `cache.rs` are in the cache key by a version
+    /// (`harness::AGENT_VERSION`, [`MAGIC`]), not by their text (`build.rs` `SLOW_FILES`). Any
+    /// edit of either (outside its test module) fails this test until its pair is updated:
+    /// bump the version when the engine's side of a recorded game can change (an agent's
+    /// answer, a team or setup, what a recording keeps, the inducement rows), then put the new
+    /// hash here; for an edit that cannot, the hash alone.
+    #[test]
+    fn the_unkeyed_slow_files_match_their_versions() {
+        assert_eq!(
+            (crate::harness::AGENT_VERSION, env!("FFB_CACHE_GUARD_HARNESS")),
+            (1, "0546e4f62c693ea1"),
+            "harness.rs changed: bump AGENT_VERSION if the engine's side can change, then update the pair"
+        );
+        assert_eq!(
+            (&MAGIC[..], env!("FFB_CACHE_GUARD_CACHE")),
+            // r19: `cache_key_with` split out of `cache_key` (the same key, no recording change).
+            (&b"FFBDIFF4"[..], "edf56f92f4cce5d9"),
+            "cache.rs changed: bump MAGIC if a recording's content can change, then update the pair"
+        );
     }
 
     /// Where the time of a live diff decision goes (run by hand, in release).

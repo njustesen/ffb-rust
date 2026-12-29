@@ -46,15 +46,28 @@ const ENGINE_CRATES: &[&str] = &[
     "crates/ffb-parity",
     "crates/ffb-client",
 ];
-/// Files and directories of the engine group besides the crates.
-const ENGINE_OTHER: &[&str] = &["data", "Cargo.lock", "Cargo.toml"];
+/// Files of the engine group besides the crates. The workspace manifest is hashed without its
+/// `[profile.*]` sections (a profile another build uses changes nothing here; the build's own
+/// profile is in the key by `PROFILE`, `OPT_LEVEL`, `DEBUG` and the `cfg` values).
+const ENGINE_OTHER: &[&str] = &["Cargo.lock"];
+/// `data/`: every directory but the team directories (`data/teams*`), which the engine reads at
+/// run time by name: a game's identity holds the bytes of the two team files it reads
+/// (`jobs::team_files_digest`, m37 r19), so a new team directory moves nothing.
+const DATA_RUNTIME_PREFIX: &str = "teams";
 /// The bridge files that build the games and read the engine's side (relative to this crate's
 /// `src`), hashed as text without their test module. Their references to the conversion
 /// (`convert`, `codec`, `runner::stack_view`, the fast core) are not followed: the conversion
-/// is the other key's. A recording keeps the engine's inducement rows (`cache.rs`
-/// `inducement_rows`, `INDUCEMENT_ROW`); they are computed in `cache.rs`, so `ledger.rs`, which
-/// only counts them, is not one of these files.
-const SLOW_FILES: &[&str] = &["harness.rs", "jobs.rs", "view.rs", "stack_convert.rs", "cache.rs"];
+/// is the other key's.
+///
+/// (m37 r19) Not in this list, keyed by a version number instead: `harness.rs` (the engine
+/// agents' answers, `harness::AGENT_VERSION`) and `cache.rs` (the recording: its format and the
+/// inducement rows it computes, `cache::MAGIC`). Their text without the test module is hashed
+/// into `FFB_CACHE_GUARD_{HARNESS,CACHE}`, and a test (`cache.rs`
+/// `the_unkeyed_slow_files_match_their_versions`) fails when one changes without its pair
+/// (version, hash) being updated: bump the version when the engine's side of a game can change.
+const SLOW_FILES: &[&str] = &["jobs.rs", "view.rs", "stack_convert.rs"];
+/// The guarded files ([`SLOW_FILES`]' note) and their variables.
+const GUARDED: &[(&str, &str)] = &[("harness.rs", "FFB_CACHE_GUARD_HARNESS"), ("cache.rs", "FFB_CACHE_GUARD_CACHE")];
 /// The bridge files of the conversion (relative to this crate's `src`).
 const CONV_FILES: &[&str] = &["convert.rs", "codec.rs", "enum_maps.rs"];
 /// References of the conversion files that are not followed: values `cache.rs` hashes at run
@@ -116,14 +129,36 @@ fn main() {
     for o in ENGINE_OTHER {
         add(&root, &root.join(o), &mut files, &mut watch);
     }
+    let data = root.join("data");
+    watch.insert(data.clone());
+    let mut data_entries: Vec<PathBuf> = std::fs::read_dir(&data).unwrap().map(|e| e.unwrap().path()).collect();
+    data_entries.sort();
+    for p in data_entries {
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if p.is_dir() && name.starts_with(DATA_RUNTIME_PREFIX) {
+            continue;
+        }
+        add(&root, &p, &mut files, &mut watch);
+    }
     add(&root, &manifest.join("Cargo.toml"), &mut files, &mut watch);
     add(&root, &manifest.join("build.rs"), &mut files, &mut watch);
     // The slow bridge files as text, without their test module at the end.
     let mut texts: Vec<(String, String)> = Vec::new();
+    let workspace_manifest = root.join("Cargo.toml");
+    watch.insert(workspace_manifest.clone());
+    texts.push(("Cargo.toml".to_string(), without_profiles(&read_text(&workspace_manifest))));
     for f in SLOW_FILES {
         let path = bridge_src.join(f);
         watch.insert(path.clone());
         texts.push((rel(&path), without_test_module(&read_text(&path))));
+    }
+    for (f, var) in GUARDED {
+        let path = bridge_src.join(f);
+        watch.insert(path.clone());
+        let mut h = Sha256::new();
+        h.update(without_test_module(&read_text(&path)).as_bytes());
+        let hex: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        println!("cargo:rustc-env={var}={}", &hex[..16]);
     }
 
     // The conversion key's files: the conversion closure in the bridge, then in the fast core.
@@ -285,6 +320,23 @@ fn without_test_module(text: &str) -> String {
         }
     }
     text.to_string()
+}
+
+/// A manifest without its `[profile.*]` sections (each runs to the next `[` header).
+fn without_profiles(text: &str) -> String {
+    let mut out = String::new();
+    let mut skip = false;
+    for line in text.lines() {
+        let t = line.trim_start();
+        if t.starts_with('[') {
+            skip = t.starts_with("[profile.") || t.starts_with("[profile]");
+        }
+        if !skip {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// The first path segments after `prefix` (`prefix::a::..`, `prefix::{a::.., b}`), without the

@@ -293,6 +293,17 @@ the three engine self-play sets; their numbers for this round are in `COVERAGE_S
 - *Deterministic*: the list is a function of the game (`Machine`, `Position`, the path); the
   dice are not read (trials run on copies). Two calls on equal games give the same codes in
   the same order.
+- *One order for player sets* (m37 r19): a player-set code (`Form::Players`: Pick-me-up, MVP,
+  the kick-off choices, Argue, Bribes, Dwarfen Wisdom) names a set, and `decode` lists its players in rising
+  slot order. Where the order matters (Pick-me-up rolls one d6 per chosen player in the
+  command's order, `steps/pick_me_up.rs`; the MVP die picks among the nominees in order), a
+  game played from codes therefore always uses rising slot order. The existing engine keeps the
+  Pick-me-up players in a list built from a Rust `HashSet` (`step_pick_me_up.rs:78-103`), whose
+  order changes from process to process. Java builds the list with `Collectors.toSet()`
+  (a `HashSet<String>`, ordered by the ids' `String.hashCode`, the same in every JVM). The fast
+  core keeps only the set (`FieldKind::PlayerSet`). A diff game replays the engine agent's command
+  with its own order (`Action::path`), so both engines roll in that order and the comparison
+  of the set is order-free.
 - *Never partial*: a wait the generator cannot list whole is `Unsupported(step)` (the purchase
   at BuyInducements; a player set with no code, see the code format) or `Overflow` (more codes
   than `CAP`, or more than the trial budget), never a cut list. A list is either all of it or

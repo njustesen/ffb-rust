@@ -1122,6 +1122,53 @@ impl<D: Dice + Clone> Lister<'_, D> {
         self.buf.n = kept;
     }
 
+    /// (m37 r19) [`Lister::filter_from`] for a jumping player's routes while trials stop at
+    /// their first die ([`Scratch::early`] with [`settled_at_first_die`]): one trial a jump
+    /// square. Every route starts with the jump, whose roll (or the rush before it) is the
+    /// route's first die, at its first square; up to that die the Move sequence has read the
+    /// first square only, and a trial stopped there is accepted, so the routes of one jump
+    /// square share the verdict ([`Lister::put_alike`]: debug builds try each; the oracle
+    /// never comes here).
+    fn filter_jumps_from(&mut self, first: usize) {
+        let mut seen = [(Coord::NONE, Trial::Refused); 32];
+        let mut n_seen = 0;
+        let mut kept = first;
+        for i in first..self.buf.n {
+            let c = self.buf.codes[i];
+            let a = decode(c, self.buf);
+            let jump = a.path.as_slice().first().copied().unwrap_or(Coord::NONE);
+            let known = seen[..n_seen].iter().find(|(sq, _)| *sq == jump).map(|&(_, t)| t);
+            let t = match known {
+                Some(t) => {
+                    #[cfg(debug_assertions)]
+                    {
+                        let own = trial(self.m, self.ctx, a, self.s);
+                        debug_assert_eq!(own, t, "a jump route read alike differs: {:?}", a);
+                    }
+                    t
+                }
+                None => {
+                    self.buf.trials += 1;
+                    let t = trial(self.m, self.ctx, a, self.s);
+                    if n_seen < seen.len() {
+                        seen[n_seen] = (jump, t);
+                        n_seen += 1;
+                    }
+                    t
+                }
+            };
+            match t {
+                Trial::Accepted => {
+                    self.buf.codes[kept] = c;
+                    kept += 1;
+                }
+                Trial::Unported => self.buf.unported += 1,
+                Trial::Refused => {}
+            }
+        }
+        self.buf.n = kept;
+    }
+
     /// [`Lister::filter_from`] for the KICKOFF_CHOICE player sets of the regular (not Solid
     /// Defence) turn mode. `apply_kickoff_result::command` reads a set only as: empty or not,
     /// its `selected_word` (none: unported) and, for a Solid Defence, its size against
@@ -1586,7 +1633,11 @@ impl<D: Dice + Clone> Lister<'_, D> {
                     at = next;
                 }
             }
-            self.filter_from(first);
+            if self.direct && self.s.early && settled_at_first_die() {
+                self.filter_jumps_from(first);
+            } else {
+                self.filter_from(first);
+            }
             return;
         }
         let mut ok = [true; 8];
@@ -2877,11 +2928,25 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             // prompt (the team or the skill half, m33: the decline leads to the defender's die,
             // `block_roll::declined_half`): the re-roll answers only, the die is the defender's.
             let own_die = e.p[crate::steps::block_roll::NR_OF_DICE] >= 0;
+            // (m37 r19) Commands the step reads alike, one trial a class (`put_alike`: the
+            // oracle and debug builds try each). USE_PRO_BLOCK with no re-roll source held:
+            // `block_roll::command` sets the source PRO and DIE_INDEX = i + 1, so the entry
+            // changes whatever i is, and the run reads i only in `replace_die`, which writes a
+            // die or nothing and leaves the verdict alone. (BLOCK_CHOICE past the dice rolled is
+            // not alike: lineman 1-20 with the second and third index read as one listed a
+            // refused third index in 9 games.)
+            use crate::steps::block_roll::{source, src, STATE};
+            let alike = direct && source(e.p[STATE]) == src::NONE;
+            let mut pro = None;
             for i in 0..3 {
                 if own_die {
                     l.try_kind(act::BLOCK_CHOICE, i, 0);
                 }
-                l.try_kind(act::USE_PRO_BLOCK, i, 0);
+                if alike {
+                    l.try_alike(Action::new(act::USE_PRO_BLOCK, i, 0), &mut pro);
+                } else {
+                    l.try_kind(act::USE_PRO_BLOCK, i, 0);
+                }
             }
             l.try_kind(act::USE_BRAWLER, 0, 0);
             // An accept naming its source is unported at StepBlockRoll (`steps::command`): only

@@ -9,7 +9,7 @@
 //! could not change it, and only in ways a game could reach (players standing on free squares,
 //! skills a player could have).
 //!
-//! A matchup line asks for scenes with the option `harnessScene` (`opts=harnessScene=chain@2`,
+//! A matchup line asks for scenes with the option `harnessScene` (`opts=harnessScene=chain@3`,
 //! names joined by `+`, then [`VERSION`]); it may be combined with `harnessForce`
 //! (`forced.rs`), whose rewrites run as well (`pushchain` with `chain`, `regenreroll` with
 //! `crowdregen`). Scenes are played live only: a cached run (`--cache`) records the game
@@ -89,7 +89,8 @@ pub const KEY: &str = "harnessScene";
 
 /// The version of the scenes, written after the names. A change to what a scene builds bumps it
 /// and the matchup lines.
-pub const VERSION: u32 = 2;
+/// 3 (m37 r19): root answers the second target's block with a pushing die.
+pub const VERSION: u32 = 3;
 
 pub mod scene {
     pub const CHAIN: u32 = 1;
@@ -417,8 +418,16 @@ fn root_answer(g: &GameState, a: &EngineAction) -> Option<EngineAction> {
         (Some(AgentPrompt::BlockRollsForTargets { targets, .. }), EngineAction::BlockChoice { die_index, target_id }) => {
             let first = first?;
             let a_first = ROOT_ORDER.with(|o| o.get()) == 1;
-            let pick = targets.iter().find(|(id, needs)| *needs && ((id == first) == a_first)).map(|(id, _)| id.clone())?;
-            (target_id.as_deref() != Some(pick.as_str())).then(|| EngineAction::BlockChoice { die_index: *die_index, target_id: Some(pick) })
+            let pick = targets
+                .iter()
+                .find(|(id, needs)| *needs && ((id == first) == a_first))
+                .or_else(|| targets.iter().find(|(_, needs)| *needs))
+                .map(|(id, _)| id.clone())?;
+            // (m37 r19) A die that pushes (push, stumble, pow; a push first), from the step's
+            // rolls: with die 0 the second target's result was a skull or both down in most
+            // tries (`FFB_FAST_SEARCH_REPORTS`), which ends the activation before his push.
+            let die = pushing_die(g, &pick).unwrap_or(*die_index);
+            (target_id.as_deref() != Some(pick.as_str()) || die != *die_index).then(|| EngineAction::BlockChoice { die_index: die, target_id: Some(pick) })
         }
         (Some(AgentPrompt::Pushback { squares, .. }), _) => {
             let c = ROOT_PATH.iter().map(|p| sq(*p)).find(|c| squares.contains(c))?;
@@ -426,6 +435,17 @@ fn root_answer(g: &GameState, a: &EngineAction) -> Option<EngineAction> {
         }
         _ => None,
     }
+}
+
+/// (m37 r19) The index of a die of `target`'s roll at StepBlockRollMultiple that pushes him: a
+/// push (3, 4) first, else a stumble or pow (5, 6); `None` without one.
+fn pushing_die(g: &GameState, target: &str) -> Option<usize> {
+    let (current, _, _) = g.step_stack_json();
+    let current = current?;
+    let rolls = current.get("stepState")?.get("blockRolls")?.as_array()?;
+    let roll = rolls.iter().find(|r| r.get("playerId").and_then(|v| v.as_str()) == Some(target))?;
+    let dice: Vec<i64> = roll.get("blockRoll")?.as_array()?.iter().filter_map(|d| d.as_i64()).collect();
+    dice.iter().position(|d| (3..=4).contains(d)).or_else(|| dice.iter().position(|d| (5..=6).contains(d)))
 }
 
 /// The `root` scene (see ROOT_PATH); `None` without two opposing players for the targets or
@@ -604,6 +624,16 @@ fn search(seed: u64, spec: &GameSpec, agent: AgentKind, f: u32, flags: u32, goal
         let root_x = r.g.game.field_model.player_at(FieldCoordinate::new(ROOT_PATH[4].0, ROOT_PATH[4].1)).cloned();
         let mut keyword_players: Vec<String> = Vec::new();
         let mut w = 0usize;
+        // (m37 r19) `FFB_FAST_SEARCH_REPORTS`: the engine's reports of each try's window (the
+        // block rolls and choices of the scene), one line each.
+        let reports0 = r.g.game.report_list.get_reports().len();
+        let dump_reports = |g: &GameState, k: u32| {
+            if std::env::var_os("FFB_FAST_SEARCH_REPORTS").is_some() {
+                for rep in &g.game.report_list.get_reports()[reports0.min(g.game.report_list.get_reports().len())..] {
+                    eprintln!("SEARCH report k {k} {} {}", rep.get_id().get_name(), rep.to_json().map(|v| v.to_string()).unwrap_or_default());
+                }
+            }
+        };
         loop {
             if r.g.is_finished() || r.g.current_prompt().is_none() || w >= WINDOW {
                 break;
@@ -652,6 +682,7 @@ fn search(seed: u64, spec: &GameSpec, agent: AgentKind, f: u32, flags: u32, goal
                 }
             };
             if hit {
+                dump_reports(&r.g, k);
                 return Some(k);
             }
             // The activation is over: the home coach is asked for his next activation, or the
@@ -671,6 +702,7 @@ fn search(seed: u64, spec: &GameSpec, agent: AgentKind, f: u32, flags: u32, goal
             }
             w += 1;
         }
+        dump_reports(&r.g, k);
         if std::env::var_os("FFB_FAST_SEARCH_ALL").is_some() {
             let fm = &r.g.game.field_model;
             let down = away0
@@ -1001,9 +1033,10 @@ mod tests {
     #[test]
     fn the_scenes_are_read_from_the_option() {
         assert_eq!(scenes(&GameSpec::plain("human", "orc")), 0);
-        assert_eq!(scenes(&spec("chain+crowdregen@2")), scene::CHAIN | scene::CROWD_REGEN);
+        assert_eq!(scenes(&spec("chain+crowdregen@3")), scene::CHAIN | scene::CROWD_REGEN);
         assert!(std::panic::catch_unwind(|| scenes(&spec("chain"))).is_err());
-        assert!(std::panic::catch_unwind(|| scenes(&spec("wall@2"))).is_err());
+        assert!(std::panic::catch_unwind(|| scenes(&spec("chain@2"))).is_err());
+        assert!(std::panic::catch_unwind(|| scenes(&spec("wall@3"))).is_err());
         assert!(std::panic::catch_unwind(|| scenes(&spec("crowd@1"))).is_err());
     }
 

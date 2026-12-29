@@ -40,6 +40,28 @@ pub struct Cache {
     pub confirm: bool,
     key: String,
     conv: String,
+    /// (m37 r19, `only`) The key with `FFB_STARS_DIR` the other way (set ↔ unset): the runner
+    /// sets it when any job of the run hires a star or the hire gate is on, so a file's key
+    /// depends on its other lines. A miss of a game that hires no star, with the gate off (the
+    /// variable cannot have mattered to it), is looked up under this key too
+    /// ([`CacheStats::star_dir_hits`]). Recording keeps the run's own key.
+    star_dir_key: Option<String>,
+}
+
+/// `FFB_STARS_DIR` as `fast-bench` sets it (`bin/fast_bench.rs` `diff_run`).
+fn stars_dir_value() -> String {
+    crate::jobs::root().join("data/star_players").to_string_lossy().into_owned()
+}
+
+/// The hire gate of `fast-bench` (`diff_run`): cash and a coverage bias above 0.
+fn hire_gate() -> bool {
+    crate::jobs::inducement_cash().is_some()
+        && std::env::var("FFB_COVERAGE_BIAS").ok().and_then(|s| s.trim().parse::<f32>().ok()).is_some_and(|b| b > 0.0)
+}
+
+/// A game `FFB_STARS_DIR` cannot matter to: no star on either side and the hire gate off.
+fn star_dir_free(spec: &GameSpec) -> bool {
+    spec.home.star.is_none() && spec.away.star.is_none() && !hire_gate()
 }
 
 /// A game played live and recorded (`Recorder`).
@@ -104,6 +126,9 @@ pub struct CacheStats {
     pub bytes_written: u64,
     /// Recordings that could not be kept (`Recorder::broken`).
     pub unkept: u64,
+    /// (m37 r19) Games answered from a recording found under the key with `FFB_STARS_DIR` the
+    /// other way (`Cache::star_dir_key`); counted in `hits` too.
+    pub star_dir_hits: u64,
 }
 
 impl CacheStats {
@@ -122,13 +147,15 @@ impl CacheStats {
         self.bytes_read += o.bytes_read;
         self.bytes_written += o.bytes_written;
         self.unkept += o.unkept;
+        self.star_dir_hits += o.star_dir_hits;
     }
 
     /// The summary lines (`CACHE`, `CACHEMISS`).
     pub fn lines(&self, cache: &Cache) -> String {
         let mut s = format!(
             "CACHE dir={} key={} conv={} games={} hits={} hit_pct={:.2} reconverted={} engine_side_pct={:.2} misses={} \
-             recorded={} failed={} bypass={} confirm={} confirmed={} mismatches={} unkept={} read_mb={:.1} written_mb={:.1}\n",
+             recorded={} failed={} bypass={} confirm={} confirmed={} mismatches={} unkept={} star_dir_hits={} read_mb={:.1} \
+             written_mb={:.1}\n",
             cache.dir.display(),
             &cache.key[..16],
             &cache.conv[..16],
@@ -145,6 +172,7 @@ impl CacheStats {
             self.confirmed,
             self.mismatches,
             self.unkept,
+            self.star_dir_hits,
             self.bytes_read as f64 / 1e6,
             self.bytes_written as f64 / 1e6,
         );
@@ -191,7 +219,14 @@ fn without_numbers(text: &str) -> String {
 
 impl Cache {
     pub fn new(dir: impl Into<PathBuf>, only: bool) -> Cache {
-        Cache { dir: dir.into(), only, confirm: false, key: cache_key(), conv: conv_key() }
+        let star_dir_key = only.then(|| {
+            let other = match std::env::var_os("FFB_STARS_DIR") {
+                Some(_) => None,
+                None => Some(stars_dir_value()),
+            };
+            crate::cache::cache_key_with(Some(("FFB_STARS_DIR", other)))
+        });
+        Cache { dir: dir.into(), only, confirm: false, key: cache_key(), conv: conv_key(), star_dir_key }
     }
 
     pub fn key(&self) -> &str {
@@ -199,18 +234,14 @@ impl Cache {
     }
 
     fn identity(&self, seed: u64, home: &str, away: &str, agent: AgentKind) -> String {
-        format!("{}|{home}|{away}|{}|{seed}", self.key, agent_tag(agent))
+        identity_under(&self.key, seed, home, away, agent)
     }
 
     /// The identity of a job: a plain job's is [`Cache::identity`]'s; another adds its spec
-    /// (`GameSpec::extra`).
+    /// (`GameSpec::extra`). (m37 r19) Both end in the digest of the two team files the game
+    /// reads (`jobs::team_files_digest`): the team directories are not in the key.
     fn spec_identity(&self, seed: u64, spec: &GameSpec, agent: AgentKind) -> String {
-        let base = self.identity(seed, &spec.home.name, &spec.away.name, agent);
-        if spec.is_plain() {
-            base
-        } else {
-            format!("{base}|{}", spec.extra())
-        }
+        spec_identity_under(&self.key, seed, spec, agent)
     }
 
     /// `DIR/KEY16/HOME-AWAY/AGENT-SEED.rec`.
@@ -220,11 +251,51 @@ impl Cache {
 
     /// A plain job's [`Cache::path`]; another lies in `HOME-AWAY~TAG` (`GameSpec::tag`).
     pub fn spec_path(&self, seed: u64, spec: &GameSpec, agent: AgentKind) -> PathBuf {
-        let (h, a) = (&spec.home.name, &spec.away.name);
-        if spec.is_plain() {
-            return self.path(seed, h, a, agent);
+        spec_path_under(&self.dir, &self.key, seed, spec, agent)
+    }
+}
+
+/// [`Cache::identity`] under a given key.
+fn identity_under(key: &str, seed: u64, home: &str, away: &str, agent: AgentKind) -> String {
+    format!("{key}|{home}|{away}|{}|{seed}", agent_tag(agent))
+}
+
+/// [`Cache::spec_path`] under a given key.
+fn spec_path_under(dir: &Path, key: &str, seed: u64, spec: &GameSpec, agent: AgentKind) -> PathBuf {
+    let (h, a) = (&spec.home.name, &spec.away.name);
+    let place = if spec.is_plain() { format!("{h}-{a}") } else { format!("{h}-{a}~{}", spec.tag()) };
+    dir.join(&key[..16]).join(place).join(format!("{}-{seed}.rec", agent_tag(agent)))
+}
+
+/// [`Cache::spec_identity`] under a given key.
+fn spec_identity_under(key: &str, seed: u64, spec: &GameSpec, agent: AgentKind) -> String {
+    let base = identity_under(key, seed, &spec.home.name, &spec.away.name, agent);
+    let teams = crate::jobs::team_files_digest(spec);
+    if spec.is_plain() {
+        format!("{base}|teams {teams}")
+    } else {
+        format!("{base}|{}|teams {teams}", spec.extra())
+    }
+}
+
+impl Cache {
+    /// The recording of a game as [`Cache::load`] reads it, and when that misses on a
+    /// `--cache-only` run, the same game under [`Cache::star_dir_key`] (only for a game
+    /// `FFB_STARS_DIR` cannot matter to, [`star_dir_free`]). The flag says the second was used.
+    fn load_game(&self, seed: u64, spec: &GameSpec, agent: AgentKind, stats: &mut CacheStats) -> Result<(GameRec, bool), String> {
+        let first = self.load(&self.spec_path(seed, spec, agent), &self.spec_identity(seed, spec, agent), stats);
+        let why = match first {
+            Ok(rec) => return Ok((rec, false)),
+            Err(why) => why,
+        };
+        let Some(other) = self.star_dir_key.as_deref().filter(|_| star_dir_free(spec)) else { return Err(why) };
+        let path = spec_path_under(&self.dir, other, seed, spec, agent);
+        match self.load(&path, &spec_identity_under(other, seed, spec, agent), stats) {
+            // Another conversion would be converted again and stored under this run's key with
+            // the other key's identity: left a miss.
+            Ok(rec) if rec.conv == self.conv => Ok((rec, true)),
+            _ => Err(why),
         }
-        self.dir.join(&self.key[..16]).join(format!("{h}-{a}~{}", spec.tag())).join(format!("{}-{seed}.rec", agent_tag(agent)))
     }
 
     fn load(&self, path: &Path, identity: &str, stats: &mut CacheStats) -> Result<GameRec, String> {
@@ -413,9 +484,13 @@ impl Cache {
     /// (another key, a job with a spec, a re-run that left the recording or found a difference).
     #[cfg(test)]
     pub(crate) fn replay_of(&self, rec: GameRec) -> Result<(u64, Replay), String> {
-        // `key|home|away|agent|seed` (`Cache::identity`); a sixth field is a spec.
+        // `key|home|away|agent|seed|teams DIGEST` (`Cache::spec_identity`); more fields are a
+        // spec.
         let parts: Vec<&str> = rec.identity.split('|').collect();
-        let [key, home, away, tag, seed] = parts[..] else { return Err(format!("not a plain job: {}", rec.identity)) };
+        let [key, home, away, tag, seed, teams] = parts[..] else { return Err(format!("not a plain job: {}", rec.identity)) };
+        if !teams.starts_with("teams ") {
+            return Err(format!("not a plain job: {}", rec.identity));
+        }
         if key != self.key {
             return Err("a recording of another key".into());
         }
@@ -550,16 +625,22 @@ impl Cache {
                 None => crate::forced::diff_game_spec(seed, spec, agent, ledger),
             };
         }
-        let path = self.spec_path(seed, spec, agent);
-        let identity = self.spec_identity(seed, spec, agent);
         let saved = ledger.clone();
-        let miss = match self.load(&path, &identity, stats) {
+        let miss = match self.load_game(seed, spec, agent, stats) {
             Err(why) => why,
-            Ok(rec) if rec.conv == self.conv => match self.replay(seed, spec, agent, rec, ledger, stats, cov.as_deref_mut()) {
-                None => return,
-                Some(why) => why,
-            },
-            Ok(rec) => match self.reconvert(seed, spec, agent, rec, ledger, stats, cov.as_deref_mut()) {
+            Ok((rec, other)) if rec.conv == self.conv => {
+                let hits = stats.hits;
+                match self.replay(seed, spec, agent, rec, ledger, stats, cov.as_deref_mut()) {
+                    None => {
+                        if other && stats.hits > hits {
+                            stats.star_dir_hits += 1;
+                        }
+                        return;
+                    }
+                    Some(why) => why,
+                }
+            }
+            Ok((rec, _)) => match self.reconvert(seed, spec, agent, rec, ledger, stats, cov.as_deref_mut()) {
                 None => return,
                 Some(why) => why,
             },
@@ -594,6 +675,23 @@ mod tests {
         assert_eq!(without_numbers("state 50: no view 7"), "state #: no view #");
     }
 
+    /// (m37 r19) A `--cache-only` run also knows the key of the other `FFB_STARS_DIR` state, and
+    /// uses it only for a game no star can reach; recording runs know none.
+    #[test]
+    fn a_cache_only_run_knows_the_key_with_the_stars_directory_the_other_way() {
+        assert_eq!(crate::cache::cache_key_with(None), cache_key());
+        let only = Cache::new("D:/x", true);
+        let other = only.star_dir_key.clone().expect("a --cache-only run has the other key");
+        assert_ne!(other, only.key);
+        assert!(Cache::new("D:/x", false).star_dir_key.is_none());
+        let agent = AgentKind::Random;
+        let plain = GameSpec::plain("orc", "human");
+        assert_eq!(star_dir_free(&plain), !hire_gate());
+        assert_ne!(spec_path_under(&only.dir, &other, 7, &plain, agent), only.spec_path(7, &plain, agent));
+        assert_eq!(spec_path_under(&only.dir, &only.key, 7, &plain, agent), only.spec_path(7, &plain, agent));
+        assert_eq!(spec_identity_under(&only.key, 7, &plain, agent), only.spec_identity(7, &plain, agent));
+    }
+
     /// A plain job keeps the place and identity of the matrix's recordings; a job with a star,
     /// a directory or options lies apart and names its spec.
     #[test]
@@ -602,12 +700,14 @@ mod tests {
         let agent = AgentKind::Random;
         let plain = GameSpec::plain("orc", "human");
         assert_eq!(cache.spec_path(12, &plain, agent), cache.path(12, "orc", "human", agent));
-        assert_eq!(cache.spec_identity(12, &plain, agent), cache.identity(12, "orc", "human", agent));
+        // (m37 r19) The identity ends in the team files' digest.
+        let teams = format!("|teams {}", crate::jobs::team_files_digest(&plain));
+        assert_eq!(cache.spec_identity(12, &plain, agent), format!("{}{teams}", cache.identity(12, "orc", "human", agent)));
         let star = GameSpec { home: crate::jobs::Side::parse("orc+star.morg_n_thorg").unwrap(), ..plain.clone() };
         let opts = GameSpec { opts: vec![("foulBonus".into(), "true".into())], ..plain.clone() };
         for s in [&star, &opts] {
             assert_ne!(cache.spec_path(12, s, agent), cache.path(12, "orc", "human", agent));
-            assert!(cache.spec_identity(12, s, agent).ends_with(&s.extra()));
+            assert!(cache.spec_identity(12, s, agent).ends_with(&format!("{}|teams {}", s.extra(), crate::jobs::team_files_digest(s))));
         }
         assert_ne!(cache.spec_path(12, &star, agent), cache.spec_path(12, &opts, agent));
     }
