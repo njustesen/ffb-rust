@@ -439,9 +439,31 @@ fn diff_run(
         std::fs::write(format!("{out_dir}/bridge.txt"), ffb_fast_bridge::legal_bridge::report()).expect("write bridge.txt");
         std::fs::write(format!("{out_dir}/engine_selfplay.txt"), ffb_fast_bridge::legal_bridge::selfplay_report()).expect("write engine_selfplay.txt");
     }
+    let mut cert_fail = false;
     if ffb_fast_bridge::legal_probe::on() {
         std::fs::write(format!("{out_dir}/legal.txt"), ffb_fast_bridge::legal_probe::report()).expect("write legal.txt");
         println!("fast-bench --diff: wrote {out_dir}/legal.txt");
+        // (12-29) The oracle checks the listed decisions only: the unlisted ones beside it.
+        let (lines, unlisted) = ffb_fast_bridge::legal_probe::coverage();
+        text.push_str(&lines);
+        if unlisted && ffb_fast_bridge::legal_probe::cert() {
+            text.push_str("FAIL a certification run with decisions that have no list (LEGAL-UNLISTED)\n");
+            cert_fail = true;
+        }
+        std::fs::write(format!("{out_dir}/summary.txt"), &text).expect("write summary.txt");
+    } else if ffb_fast_bridge::legal_probe::cert() && !ffb_fast_bridge::legal_bridge::on() {
+        text.push_str("FAIL a certification run (--cert) without the legal probe (--legal-oracle)\n");
+        std::fs::write(format!("{out_dir}/summary.txt"), &text).expect("write summary.txt");
+        cert_fail = true;
+    }
+    // (12-29) A certification engine self-play: every listed code played has an engine command,
+    // and the fast core stays with the engine (`legal_bridge::selfplay_cert_failure`).
+    if ffb_fast_bridge::legal_bridge::on() && ffb_fast_bridge::legal_probe::cert() {
+        if let Some(why) = ffb_fast_bridge::legal_bridge::selfplay_cert_failure() {
+            writeln!(text, "FAIL a certification engine self-play: {why}").unwrap();
+            std::fs::write(format!("{out_dir}/summary.txt"), &text).expect("write summary.txt");
+            cert_fail = true;
+        }
     }
     if ledger_mode {
         std::fs::write(format!("{out_dir}/ledger.tsv"), total.cov.tsv()).expect("write ledger.tsv");
@@ -452,6 +474,10 @@ fn diff_run(
         println!("{line}");
     }
     println!("fast-bench --diff: wrote {games_path} and {out_dir}/summary.txt");
+    if cert_fail {
+        // A non-zero exit (the fast crates name no process API: ground rule 2).
+        panic!("FAIL: a certification run (summary.txt: LEGAL-UNLISTED, LEGAL-TRUNCATED or the engine self-play)");
+    }
 }
 
 /// Lower-case letters and digits only (step ids `ALL_YOU_CAN_EAT` / `AllYouCanEat`, kick-off
@@ -724,6 +750,13 @@ fn main() {
                 if args[i] == "--legal-timing" {
                     ffb_fast_bridge::legal_probe::enable_timing();
                 }
+                i += 1;
+                continue;
+            }
+            // (12-29) A certification run: a decision without a list (unsupported, overflow)
+            // prints a FAIL line and the run exits non-zero (`legal_probe::coverage`).
+            "--cert" => {
+                ffb_fast_bridge::legal_probe::enable_cert();
                 i += 1;
                 continue;
             }

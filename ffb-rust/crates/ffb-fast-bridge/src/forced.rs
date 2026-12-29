@@ -110,6 +110,11 @@
 //!   is that team-mate when he is offered. With `lashball` (the ball to the Animal Savagery
 //!   player) and animalSavageryLashOutEndsActivation off, each such lash out resets the action
 //!   to its move (HAND_OVER_MOVE, PASS: ResetToMove). A new name, so [`VERSION`] stays.
+//! - `puntcrowd` (12-29): a ball carrier offered PUNT at the activation prompt declares it,
+//!   and the punt-to-crowd question is answered "yes", so StepPuntDirection's touchback
+//!   throw-in from the punter's (interior) square reaches StepCatchScatterThrowIn, where Java's
+//!   ThrowInMechanic throws ("Unable to determine throwInDirection"). Both engines must stall
+//!   there alike. A new name, so [`VERSION`] stays.
 //!
 //! This file is not part of the cache keys: the games it changes are named by their option,
 //! whose [`VERSION`] moves when a rewrite changes.
@@ -168,6 +173,8 @@ pub mod force {
     pub const WISDOM_GRANT: u32 = 1 << 28;
     /// (m37 lane T r16) `lashmate`. (merge: the start lane's 1 << 28 is WISDOM_GRANT's.)
     pub const LASH_MATE: u32 = 1 << 29;
+    /// (12-29) `puntcrowd`.
+    pub const PUNT_CROWD: u32 = 1 << 30;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -220,6 +227,7 @@ pub fn forces(spec: &GameSpec) -> u32 {
                 "zap2" => force::ZAP2,
                 "lashmate" => force::LASH_MATE,
                 "wisdomgrant" => force::WISDOM_GRANT,
+                "puntcrowd" => force::PUNT_CROWD,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
             };
         }
@@ -248,6 +256,24 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
     if f & force::SKILL_ECHO != 0 {
         if let Some(echo) = skill_echo(gs, &a) {
             return apply(f & !force::SKILL_ECHO, gs, echo);
+        }
+    }
+    // (12-29) The ball carrier punts, into the crowd (see the module doc).
+    if f & force::PUNT_CROWD != 0 {
+        match gs.current_prompt() {
+            Some(AgentPrompt::ActivatePlayer { eligible_players }) if matches!(a, EngineAction::ActivatePlayer { .. }) => {
+                let g = &gs.game;
+                let carrier = eligible_players.iter().find(|(id, acts)| {
+                    acts.contains(&ffb_model::enums::PlayerAction::Punt)
+                        && g.field_model.ball_coordinate.is_some()
+                        && g.field_model.ball_coordinate == g.field_model.player_coordinate(id)
+                });
+                if let Some((id, _)) = carrier {
+                    return EngineAction::ActivatePlayer { player_id: id.clone(), player_action: PlayerActionChoice::Punt, block_defender_id: None };
+                }
+            }
+            Some(AgentPrompt::PuntToCrowd { .. }) => return EngineAction::PuntToCrowd { punt_to_crowd: true },
+            _ => {}
         }
     }
     // (m37 r15) The column setup (see the module doc).

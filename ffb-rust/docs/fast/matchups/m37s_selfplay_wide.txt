@@ -1,0 +1,45 @@
+# The certification self-play job (12-29, after m37; COVERAGE_STATUS.md "12-29 After m37"):
+# `fast-bench --selfplay --cert --reps 0 --matchups THIS`, release and debug, once with
+# FFB_COVERAGE_BIAS=1 and once without (FFB_INDUCEMENT_CASH unset). Required: SELFPLAY-CERT ok
+# (every game over or JD-002's referee stall, no start error, no purchase without a list).
+# The 3 matchups of m37t_store_a (where the 4 biased stops were found), then every bb2025 roster
+# but the variant files (_fumbbl, numbered, league) as a mirror, 200 seeds each.
+dwarf human 970001-971000
+orc skaven 971001-972000
+amazon undead 972001-973000
+amazon amazon 990001-990200
+black_orc black_orc 990201-990400
+bretonnian bretonnian 990401-990600
+chaos chaos 990601-990800
+chaos_dwarf chaos_dwarf 990801-991000
+chaos_ogre chaos_ogre 991001-991200
+chaos_pact chaos_pact 991201-991400
+chaos_troll chaos_troll 991401-991600
+dark_elf dark_elf 991601-991800
+dwarf dwarf 991801-992000
+elf elf 992001-992200
+gnome gnome 992201-992400
+goblin goblin 992401-992600
+halfling halfling 992601-992800
+high_elf high_elf 992801-993000
+human human 993001-993200
+imperial_nobility imperial_nobility 993201-993400
+khemri khemri 993401-993600
+khorne khorne 993601-993800
+lizardman lizardman 993801-994000
+necromantic necromantic 994001-994200
+nippon nippon 994201-994400
+norse norse 994401-994600
+nurgle nurgle 994601-994800
+ogre ogre 994801-995000
+old_world_alliance_ogre old_world_alliance_ogre 995001-995200
+old_world_alliance_treeman old_world_alliance_treeman 995201-995400
+orc orc 995401-995600
+renegades renegades 995601-995800
+skaven skaven 995801-996000
+slann slann 996001-996200
+snotling snotling 996201-996400
+undead undead 996401-996600
+underworld underworld 996601-996800
+vampire vampire 996801-997000
+wood_elf wood_elf 997001-997200

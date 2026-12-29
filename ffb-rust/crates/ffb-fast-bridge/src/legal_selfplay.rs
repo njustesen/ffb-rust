@@ -81,6 +81,8 @@ pub struct Tally {
     pub out_steps: BTreeMap<String, u64>,
     /// Decisions per waiting step kind.
     pub per_step: Vec<u64>,
+    /// (12-29) Actions applied per action kind (`act`): what the self-play reaches.
+    pub per_kind: Vec<u64>,
 }
 
 /// The step of a `StepId` discriminant.
@@ -98,6 +100,10 @@ impl Tally {
         self.per_step.resize(p.per_step.len(), 0);
         for (i, n) in p.per_step.iter().enumerate() {
             self.per_step[i] += *n as u64;
+        }
+        self.per_kind.resize(p.per_kind.len(), 0);
+        for (i, n) in p.per_kind.iter().enumerate() {
+            self.per_kind[i] += *n as u64;
         }
         match p.end {
             End::Over(_) => self.over += 1,
@@ -123,6 +129,12 @@ impl Tally {
         }
         for (i, n) in o.per_step.iter().enumerate() {
             self.per_step[i] += n;
+        }
+        if self.per_kind.len() < o.per_kind.len() {
+            self.per_kind.resize(o.per_kind.len(), 0);
+        }
+        for (i, n) in o.per_kind.iter().enumerate() {
+            self.per_kind[i] += n;
         }
         self.over += o.over;
         self.refused += o.refused;
@@ -150,8 +162,19 @@ impl Tally {
                 step_of(*i).map(step_name).unwrap_or_else(|| i.to_string())
             ));
         }
+        // (12-29) The reach: every waiting step and every action kind played, and the numbers
+        // 1 to 101 (the highest `act` kind) never played (some numbers name no kind).
+        for (i, n) in steps.iter().skip(10) {
+            s.push_str(&format!("SELFPLAY-STEP-ALL {n:>9} {:?}\n", step_of(*i).map(step_name).unwrap_or_else(|| i.to_string())));
+        }
+        let top = self.per_kind.iter().rposition(|n| *n > 0).unwrap_or(0);
+        for (k, n) in self.per_kind.iter().enumerate().filter(|p| *p.1 > 0) {
+            s.push_str(&format!("SELFPLAY-KIND {k:>3} {n:>9}\n"));
+        }
+        let never: Vec<String> = (1..=top.max(101)).filter(|k| self.per_kind.get(*k).copied().unwrap_or(0) == 0).map(|k| k.to_string()).collect();
+        s.push_str(&format!("SELFPLAY-KIND-NEVER {}\n", never.join(" ")));
         s.push_str(&format!(
-            "SELFPLAY games={} over={} refused={} decisions={} codes/decision={:.1} buy-nothing fallbacks={}\n",
+            "SELFPLAY games={} over={} refused={} decisions={} codes/decision={:.1} purchase inputs={}\n",
             self.games,
             self.over,
             self.refused,
@@ -682,6 +705,7 @@ pub fn selfplay_bench(args: &[String]) {
     let mut by_action = false;
     let mut early_probe = false;
     let mut scaling: Vec<usize> = Vec::new();
+    let mut cert = false;
     let mut i = 0;
     while i < args.len() {
         let v = args.get(i + 1).cloned().unwrap_or_default();
@@ -707,6 +731,13 @@ pub fn selfplay_bench(args: &[String]) {
             // kind (a flag: no value).
             "--early-probe" => {
                 early_probe = true;
+                i += 1;
+                continue;
+            }
+            // (12-29) A certification run: a FAIL line and a non-zero exit unless every game ends over
+            // (`cert_failures`). A flag: no value.
+            "--cert" => {
+                cert = true;
                 i += 1;
                 continue;
             }
@@ -778,7 +809,21 @@ pub fn selfplay_bench(args: &[String]) {
         loop {
             let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let Some((h, a, o, seed, name)) = jobs.get(idx) else { break };
-            match play(h, a, &pairs(o), *seed, max, pick, true, &mut b) {
+            // (12-29) A panic (a debug assertion) ends its game, with its seed, not the run.
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| play(h, a, &pairs(o), *seed, max, pick, true, &mut b)));
+            let r = match r {
+                Ok(r) => r,
+                Err(e) => {
+                    let msg = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+                    let msg: String = msg.chars().take(160).collect();
+                    notes.push(format!("SELFPLAY-GAME {name} seed {seed}: PANIC {msg}"));
+                    *t.ends.entry(format!("PANIC {}", msg.chars().take(80).collect::<String>())).or_default() += 1;
+                    t.games += 1;
+                    b = Bufs::new();
+                    continue;
+                }
+            };
+            match r {
                 Ok(p) => {
                     if !matches!(p.end, End::Over(_)) {
                         notes.push(format!(
@@ -910,11 +955,45 @@ pub fn selfplay_bench(args: &[String]) {
             report.push_str(&early_report(&all, &blk));
         }
     }
+    // (12-29) `--cert`: every game ends over, or in one of the engine's own stalls (`cert_failures`:
+    // the step waits without a prompt, nothing is listed); no start error. The purchases are
+    // the start's input (empty lists), counted as `purchase inputs`.
+    let fail = cert_failures(&tally);
+    if cert {
+        if fail.is_empty() {
+            report.push_str("SELFPLAY-CERT ok\n");
+        } else {
+            report.push_str(&format!("FAIL {fail}\n"));
+        }
+    }
     print!("{report}");
     if let Some(d) = &out_dir {
         std::fs::create_dir_all(d).expect("--out DIR");
         std::fs::write(std::path::Path::new(d).join("selfplay.txt"), &report).expect("write selfplay.txt");
     }
+    if cert && !fail.is_empty() {
+        // A non-zero exit (the fast crates name no process API: ground rule 2).
+        panic!("FAIL: a certification self-play: {fail}");
+    }
+}
+
+/// The reasons a certification self-play fails (empty: none). See `selfplay_bench`.
+fn cert_failures(t: &Tally) -> String {
+    let mut why = Vec::new();
+    for (k, n) in &t.ends {
+        // The engine's own stalls, where its step waits without a prompt: the referee's JD-002
+        // and a throw-in from inside the pitch (catch_scatter_throw_in.rs, a punt into the crowd).
+        if k != "over" && k != "empty list Referee" && k != "empty list CatchScatterThrowIn" {
+            why.push(format!("{n} games end {k}"));
+        }
+    }
+    let starts: u64 = t.start_errors.values().sum();
+    if starts > 0 {
+        why.push(format!("{starts} games do not start"));
+    }
+    // (12-29, main's option 3) A purchase is a game-start input (the empty list here), not a
+    // decision without a list: `purchase inputs` does not fail.
+    why.join("; ")
 }
 
 #[cfg(test)]

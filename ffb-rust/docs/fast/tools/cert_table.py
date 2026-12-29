@@ -51,6 +51,11 @@ def legal(d):
         for line in f:
             if head is None and line.startswith("step\t"):
                 head = line.rstrip("\n").split("\t")
+            elif head is not None and line.startswith("BuyInducements\t"):
+                # (12-29) The purchase is a game-start input, not a listed decision: its
+                # unsupported decisions are the "input" column, not "unsupported".
+                row = dict(zip(head, line.rstrip("\n").split("\t")))
+                out["input"] = row.get("unsupported", "0")
             elif head is not None and line.startswith("TOTAL\t"):
                 row = dict(zip(head, line.rstrip("\n").split("\t")))
                 out["checks"] = row.get("oracle_checks", "-")
@@ -63,10 +68,17 @@ def legal(d):
                     out["extra"] = str(sum(int(row.get(k, "0")) for k in ("extra_refused", "extra_unported", "extra_accepted")))
                 except ValueError:
                     out["extra"] = "-"
+            elif line.startswith("TRUNCATED total "):
+                # (12-29) Lists cut at CAP (only Mvp past 17 eligible; listed, every code legal).
+                out["truncated"] = line.split()[2]
             elif line.startswith("EARLY stops "):
                 t = line.split()
                 out["early"] = t[2]
                 out["wrong"] = t[4]
+    try:
+        out["unsupported"] = str(int(out.get("unsupported", "0")) - int(out.get("input", "0")))
+    except ValueError:
+        pass
     return out
 
 
@@ -78,8 +90,8 @@ def num(v):
 
 
 def main():
-    print("| set | games | decisions | differences | panics | STOPs | OUTs | oracle equal / checks | missing | extra | unsupported | overflow | early stops | early wrong | cache hits |")
-    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    print("| set | games | decisions | differences | panics | STOPs | OUTs | oracle equal / checks | missing | extra | unsupported | overflow | input (purchases) | truncated (Mvp) | early stops | early wrong | cache hits |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for arg in sys.argv[1:]:
         label, d = arg.split("=", 1)
         s, l = summary(d), legal(d)
@@ -89,7 +101,7 @@ def main():
         cells = [label, num(s.get("games")), num(s.get("decisions")), num(s.get("differences")), num(s.get("panics")),
                  num(s.get("stops")), num(s.get("outs")), oracle,
                  num(l.get("missing")) if oracle != "-" else "-", num(l.get("extra")) if oracle != "-" else "-",
-                 num(l.get("unsupported")), num(l.get("overflow")),
+                 num(l.get("unsupported")), num(l.get("overflow")), num(l.get("input")), num(l.get("truncated")),
                  num(l.get("early")), num(l.get("wrong")), num(s.get("hits"))]
         print("| " + " | ".join(cells) + " |")
 

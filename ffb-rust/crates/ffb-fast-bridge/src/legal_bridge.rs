@@ -261,6 +261,86 @@ fn candidates(a: &Action, map: &SlotMap, game: &GameState) -> Vec<EngineAction> 
                 }
             }
         }
+        // (12-29) The kinds `runner::action_of` maps that had no inverse here ("no engine
+        // inverse" in the eng runs): each is the command action_of reads, by trial.
+        act::ARGUE_THE_CALL | act::USE_BRIBE => {
+            let ids: Vec<String> = if a.a == 0 { Vec::new() } else { id(a.a - 1).into_iter().collect() };
+            v.push(if a.kind == act::ARGUE_THE_CALL {
+                EngineAction::ArgueTheCall { player_ids: ids }
+            } else {
+                EngineAction::UseInducement { inducement_type: Some("bribes".to_string()), card_id: None, player_ids: ids }
+            });
+        }
+        act::ARGUE_PLAYERS | act::BRIBE_PLAYERS | act::MVP_NOMINATION | act::PICK_ME_UP | act::KICKOFF_CHOICE
+        | act::DWARFEN_WISDOM_CHOICE => {
+            let Some(ids) = a.path.as_slice().iter().map(|c| id(c.x as i16)).collect::<Option<Vec<String>>>() else { return v };
+            let choice = |mode: &str| EngineAction::PlayerChoice { player_id: None, player_ids: ids.clone(), mode: mode.to_string() };
+            match a.kind {
+                act::ARGUE_PLAYERS => v.push(EngineAction::ArgueTheCall { player_ids: ids.clone() }),
+                act::BRIBE_PLAYERS => v.push(EngineAction::UseInducement {
+                    inducement_type: Some("bribes".to_string()),
+                    card_id: None,
+                    player_ids: ids.clone(),
+                }),
+                act::MVP_NOMINATION => v.push(choice("MVP")),
+                act::PICK_ME_UP => v.push(choice("PICK_ME_UP")),
+                act::KICKOFF_CHOICE => v.push(choice(if a.b != 0 { "CHARGE" } else { "SOLID_DEFENCE" })),
+                _ => v.push(choice("DWARFEN_WISDOM")),
+            }
+        }
+        act::SHADOW_CHOICE => {
+            let player_id = if a.a == ffb_fast::steps::NO_PLAYER { None } else { id(a.a) };
+            let mode = if a.b != 0 { "TENTACLES" } else { "SHADOWING" };
+            v.push(EngineAction::PlayerChoice { player_id, player_ids: Vec::new(), mode: mode.to_string() });
+        }
+        act::SAVAGERY_TARGET => {
+            if let Some(p) = id(a.a) {
+                v.push(EngineAction::PlayerChoice { player_id: Some(p), player_ids: Vec::new(), mode: "ANIMAL_SAVAGERY".to_string() });
+            }
+        }
+        act::BLOODLUST_ACTION => v.push(EngineAction::BloodlustAction { change: a.a != 0 }),
+        act::PUNT => v.push(EngineAction::Punt { coord: sq(a.a) }),
+        act::PUNT_TO_CROWD => v.push(EngineAction::PuntToCrowd { punt_to_crowd: a.a != 0 }),
+        act::PLACE_BALL_SQUARE => v.push(EngineAction::PlaceBallSquare { coord: sq(a.a) }),
+        act::HIT_AND_RUN => v.push(EngineAction::HitAndRun { coord: Some(sq(a.a)) }),
+        act::TRICKSTER_MOVE => v.push(EngineAction::TricksterMove { coord: sq(a.a) }),
+        act::SWOOP => v.push(EngineAction::Swoop { coord: sq(a.a) }),
+        act::RAIDING_PARTY_TARGET => v.push(EngineAction::RaidingPartyTarget { coord: sq(a.a) }),
+        act::FOUL => {
+            if let Some(p) = id(a.a) {
+                v.push(EngineAction::Foul { target_id: p });
+            }
+        }
+        act::THROW_TEAM_MATE => {
+            if let Some(p) = id(a.a) {
+                v.push(EngineAction::ThrowTeamMate { player_id: p, coord: sq(a.b) });
+            }
+        }
+        act::SELECT_SKILL => {
+            for (engine, _) in crate::enum_maps::SKILL_IDS {
+                if engine as i16 == a.a {
+                    v.push(EngineAction::SelectSkill { skill_id: engine });
+                }
+            }
+        }
+        act::KEYWORD_SELECTION => {
+            use ffb_fast::state::keyword;
+            let k = a.b as usize;
+            let name = if k < keyword::OFFICIAL {
+                keyword::NAMES.get(k).map(|n| n.to_string())
+            } else {
+                map.customs.get(k - keyword::OFFICIAL).cloned()
+            };
+            if let (Some(p), Some(name)) = (id(a.a), name) {
+                v.push(EngineAction::KeywordSelection { player_id: p, keywords: vec![name] });
+            }
+        }
+        act::POSITION_SELECTION => {
+            let side = (a.b == 0) as usize;
+            if let Some(pos) = map.raise[side].get(a.a.max(0) as usize) {
+                v.push(EngineAction::PositionSelection { team_id: map.teams[side].clone(), positions: vec![pos.clone()] });
+            }
+        }
         act::KICKOFF_RESULT_CHOICE => {
             use ffb_model::enums::KickoffResult as K;
             for result in [
@@ -453,6 +533,9 @@ struct SelfplayStats {
     /// Decisions played with a listed code (the others with the agent's command).
     listed_played: u64,
     no_inverse: u64,
+    /// (12-29) The decisions of `no_inverse` by waiting step and the kinds of the list (none
+    /// of whose 20 picks had an engine command), with an example code.
+    no_inverse_at: BTreeMap<String, (u64, String)>,
     out_of_sync: u64,
     ends: BTreeMap<String, u64>,
     findings: Vec<String>,
@@ -545,7 +628,18 @@ fn selfplay_game(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledg
                 let code = picked.unwrap_or(buf.as_slice()[0]);
                 let a = decode(code, &buf);
                 match engine_action(&a, mp, &g) {
-                    None => st.no_inverse += 1,
+                    None => {
+                        st.no_inverse += 1;
+                        let mut kinds: Vec<u8> = buf.as_slice().iter().map(|&c| kind_of(c)).collect();
+                        kinds.sort_unstable();
+                        kinds.dedup();
+                        let key = format!("{step:?} kinds {kinds:?} prompt {:?}", g.current_prompt().map(|p| format!("{p:?}").chars().take(60).collect::<String>()));
+                        let e = st.no_inverse_at.entry(key).or_insert((0, String::new()));
+                        e.0 += 1;
+                        if e.1.is_empty() {
+                            e.1 = format!("seed {seed} decision {d} {}", crate::legal_probe::describe(&a));
+                        }
+                    }
                     Some(ea) => {
                         let mut f2 = Fast { m: f.m, ctx: ffb_fast::rules::Ctx { pos: f.ctx.pos, dice: f.ctx.dice.clone(), path: f.ctx.path } };
                         let halt = f2.m.apply::<Rules>(&mut f2.ctx, a, &mut fx);
@@ -726,6 +820,10 @@ fn selfplay_game(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledg
     t.decisions += st.decisions;
     t.listed_played += st.listed_played;
     t.no_inverse += st.no_inverse;
+    for (k, (n, ex)) in st.no_inverse_at {
+        let e = t.no_inverse_at.entry(k).or_insert((0, ex));
+        e.0 += n;
+    }
     t.out_of_sync += st.out_of_sync;
     for (k, v) in st.ends {
         *t.ends.entry(k).or_default() += v;
@@ -735,6 +833,18 @@ fn selfplay_game(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledg
             t.findings.push(f);
         }
     }
+}
+
+/// (12-29) What fails a certification engine self-play (`--legal-engine-selfplay --cert`): a
+/// listed code with no engine command ("no engine inverse"; the list of codes allowed to have
+/// none is empty), a fast core out of sync with the engine, or a game that ended on a fast-core
+/// fault. `None`: none of them.
+pub fn selfplay_cert_failure() -> Option<String> {
+    let all = SP.lock().unwrap();
+    let t = all.as_ref()?;
+    let faults: u64 = t.ends.iter().filter(|(k, _)| k.contains("fast-core fault")).map(|(_, v)| *v).sum();
+    (t.no_inverse + t.out_of_sync + faults > 0)
+        .then(|| format!("no engine inverse {} fast out of sync {} fast-core faults {faults}", t.no_inverse, t.out_of_sync))
 }
 
 /// The engine self-play report (`engine_selfplay.txt`).
@@ -747,6 +857,9 @@ pub fn selfplay_report() -> String {
         "games {} decisions {} played with a listed code {} no engine inverse {} fast out of sync {}",
         t.games, t.decisions, t.listed_played, t.no_inverse, t.out_of_sync
     );
+    for (k, (n, ex)) in &t.no_inverse_at {
+        let _ = writeln!(out, "NOINV {n:>8} {k} | {ex}");
+    }
     for (k, v) in &t.ends {
         let _ = writeln!(out, "END {v:>8} {k}");
     }

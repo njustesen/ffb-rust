@@ -191,6 +191,17 @@ pub fn enable_oracle() {
     ORACLE.store(true, Ordering::Relaxed);
 }
 
+/// (12-29) `fast-bench --diff --cert`: a certification run (see [`coverage`]).
+static CERT: AtomicBool = AtomicBool::new(false);
+
+pub fn enable_cert() {
+    CERT.store(true, Ordering::Relaxed);
+}
+
+pub fn cert() -> bool {
+    CERT.load(Ordering::Relaxed)
+}
+
 /// Times the lists only: no soundness trials, no oracle (a quiet measurement).
 pub fn enable_timing() {
     TIMING.store(true, Ordering::Relaxed);
@@ -208,6 +219,8 @@ pub struct StepStats {
     pub listed: u64,
     pub unsupported: u64,
     pub overflow: u64,
+    /// (12-29) Of `listed`: lists cut at CAP (`LegalBuf::truncated`, only Mvp).
+    pub truncated: u64,
     /// The agent's action has no fast-core command (the runner drops out there).
     pub agent_unmapped: u64,
     /// The agent's command reaches an unported branch of the fast core, or the fast core
@@ -264,6 +277,8 @@ pub struct StepStats {
 }
 
 static STATS: Mutex<BTreeMap<String, StepStats>> = Mutex::new(BTreeMap::new());
+/// (12-29) The unlisted decisions by step, status and team sizes (`coverage`).
+static UNLISTED: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
 /// (m37 r10) The agent's accepts that name their source (`reroll::named`), by step and name:
 /// which sets reach a Drive Bonus re-roll where (the NAMED lines of `legal.txt`).
 static NAMED: Mutex<BTreeMap<(String, u16), u64>> = Mutex::new(BTreeMap::new());
@@ -383,7 +398,7 @@ fn contains(buf: &LegalBuf, a: &Action, pos: &ffb_fast::state::Position) -> bool
             let d = decode(c, buf);
             d.kind == act::USE_SKILL && (d.a != 0) == (a.a != 0)
         }),
-        _ => encode(a).is_some_and(|c| codes.contains(&c)),
+        _ => ffb_fast::legal::encode_in(a, buf).is_some_and(|c| codes.contains(&c)),
     }
 }
 
@@ -550,6 +565,14 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
             Status::Overflow => st.overflow = 1,
             Status::NoDecision => return,
         }
+        st.truncated = (status == Status::Listed && buf.truncated()) as u64;
+        // (12-29) What an unlisted decision held, for the coverage table: the team's players
+        // and the eligible ones (an MVP nomination, a kick-off set).
+        if status != Status::Listed {
+            let pos = &ctx.pos;
+            let el = |t: usize| (0..(pos.g.team_players[t] as usize).min(ffb_fast::board::TEAM_SLOTS)).filter(|&i| pos.g.mvp_ineligible[t] & (1 << i) == 0).count();
+            *UNLISTED.lock().unwrap().entry(format!("{key} {status:?} players {}/{} mvp-eligible {}/{} nominations {}", pos.g.team_players[0], pos.g.team_players[1], el(0), el(1), pos.g.mvp_nominations)).or_default() += 1;
+        }
         let timing = TIMING.load(Ordering::Relaxed);
         // The dialog audit: the off-dialog codes and answers, and completeness; nothing else.
         if DIALOG.load(Ordering::Relaxed) {
@@ -575,6 +598,8 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
                         } else if ffb_fast::legal::client_never_sends(&ctx.pos, a) {
                             st.agent_off_dialog = 1;
                             sample(&mut st, format!("off-dialog agent {} (n {}) {}", describe(a), buf.n, why(ctx, buf, a)));
+                        } else if buf.truncated() {
+                            // (12-29) A legal set past the cut of a truncated list: not a gap.
                         } else {
                             st.agent_miss = 1;
                             let text = format!("miss {} (n {}) {}", describe(a), buf.n, why(ctx, buf, a));
@@ -629,22 +654,27 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
             let ostatus = legal::legal(m, ctx, obuf, scratch);
             scratch.oracle = false;
             st.oracle_checks = 1;
-            let mut d: Vec<u32> = buf.as_slice().to_vec();
-            let mut o: Vec<u32> = obuf.as_slice().to_vec();
-            d.sort_unstable();
-            d.dedup();
-            o.sort_unstable();
-            o.dedup();
+            // (12-29) Compared by `list_key`: an indexed player set's code depends on its list.
+            let keyed = |b: &LegalBuf| {
+                let mut v: Vec<(u64, u32)> = b.as_slice().iter().map(|&c| (legal::list_key(c, b), c)).collect();
+                v.sort_unstable();
+                v.dedup_by_key(|x| x.0);
+                v
+            };
+            let (dk, ok) = (keyed(buf), keyed(obuf));
+            let d: Vec<u64> = dk.iter().map(|x| x.0).collect();
+            let o: Vec<u64> = ok.iter().map(|x| x.0).collect();
             if ostatus == Status::Listed && m.current().is_some_and(|e| e.step == ffb_fast::enums::StepId::InitSelecting) {
-                declaration_census(&mut st, ctx, &o);
+                let oc: Vec<u32> = ok.iter().map(|x| x.1).collect();
+                declaration_census(&mut st, ctx, &oc);
             }
             if ostatus != Status::Listed {
                 st.oracle_samples.push(format!("oracle status {ostatus:?}"));
             } else if d == o {
                 st.oracle_equal = 1;
             } else {
-                for &c in &o {
-                    if d.binary_search(&c).is_err() {
+                for &(k, c) in &ok {
+                    if d.binary_search(&k).is_err() {
                         st.oracle_missing += 1;
                         *st.oracle_hist.entry(format!("missing kind {} arg {}", kind_of(c), c & 0xff)).or_default() += 1;
                         let a = decode(c, obuf);
@@ -653,8 +683,8 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
                         }
                     }
                 }
-                for &c in &d {
-                    if o.binary_search(&c).is_err() {
+                for &(k, c) in &dk {
+                    if o.binary_search(&k).is_err() {
                         let a = decode(c, buf);
                         let t = trial(m, ctx, a, scratch);
                         match t {
@@ -678,7 +708,7 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
                 let c = buf.codes[i];
                 let a = decode(c, buf);
                 let route = matches!(a.kind, act::MOVE | act::BLITZ_MOVE);
-                if route && a.path.is_empty() || !route && encode(&a) != Some(c) {
+                if route && a.path.is_empty() || !route && legal::encode_in(&a, buf) != Some(c) {
                     st.sound_bad_code += 1;
                     sample(&mut st, format!("bad code {c:#x} -> {}", describe(&a)));
                     continue;
@@ -716,6 +746,8 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
                     } else if ffb_fast::legal::client_never_sends(&ctx.pos, a) {
                         st.agent_off_dialog = 1;
                         sample(&mut st, format!("off-dialog agent {} (n {}) {}", describe(a), buf.n, why(ctx, buf, a)));
+                    } else if buf.truncated() {
+                        // (12-29) A legal set past the cut of a truncated list: not a gap.
                     } else {
                         st.agent_miss = 1;
                         let text = format!("miss {} (n {}) {}", describe(a), buf.n, why(ctx, buf, a));
@@ -922,6 +954,7 @@ fn merge(t: &mut StepStats, s: StepStats) {
     t.listed += s.listed;
     t.unsupported += s.unsupported;
     t.overflow += s.overflow;
+    t.truncated += s.truncated;
     t.agent_unmapped += s.agent_unmapped;
     t.agent_unported += s.agent_unported;
     t.agent_refused += s.agent_refused;
@@ -1049,6 +1082,51 @@ pub fn stats() -> BTreeMap<String, StepStats> {
     STATS.lock().unwrap().clone()
 }
 
+/// (12-29) The decisions `legal()` gave no list (unsupported or overflow): the oracle checks
+/// none of them, so "the lists are equal" holds for the listed ones only. One line
+/// `LEGAL-COVERAGE decisions=D listed=L unsupported=U overflow=O input=I` (I: the purchases at
+/// BuyInducements, a game-start input, not counted in U), then one `LEGAL-UNLISTED`
+/// line a step with such decisions; `Some(that text)` when there are any, for the FAIL line of
+/// a certification run (`fast-bench --diff --cert`).
+///
+/// `truncated=T` (of L): lists cut at CAP (`LegalBuf::truncated`); a certification run takes
+/// them at Mvp only (a `LEGAL-TRUNCATED` line names any other step, and fails the run).
+pub fn coverage() -> (String, bool) {
+    let all = stats();
+    let (mut d, mut l, mut u, mut o, mut input, mut tr) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    let mut bad_cut = false;
+    let mut lines = String::new();
+    for (k, s) in &all {
+        d += s.decisions;
+        l += s.listed;
+        o += s.overflow;
+        tr += s.truncated;
+        if s.truncated > 0 && k != "Mvp" {
+            bad_cut = true;
+            writeln!(lines, "LEGAL-TRUNCATED {k} decisions={} truncated={} (only Mvp may cut)", s.decisions, s.truncated).unwrap();
+        }
+        // (12-29, main's option 3) The purchase is a game-start input like the roster, not a
+        // listed decision: the engine agent's command drives it ("input, not listed").
+        if k == "BuyInducements" {
+            input += s.unsupported;
+            if s.overflow > 0 {
+                writeln!(lines, "LEGAL-UNLISTED {k} decisions={} unsupported=0 overflow={}", s.decisions, s.overflow).unwrap();
+            }
+            continue;
+        }
+        u += s.unsupported;
+        if s.unsupported + s.overflow > 0 {
+            writeln!(lines, "LEGAL-UNLISTED {k} decisions={} unsupported={} overflow={}", s.decisions, s.unsupported, s.overflow).unwrap();
+        }
+    }
+    for (k, n) in UNLISTED.lock().unwrap().iter() {
+        if !k.starts_with("BuyInducements Unsupported") {
+            writeln!(lines, "LEGAL-UNLISTED-AT {n:>7} {k}").unwrap();
+        }
+    }
+    (format!("LEGAL-COVERAGE decisions={d} listed={l} unsupported={u} overflow={o} input={input} truncated={tr}\n{lines}"), u + o > 0 || bad_cut)
+}
+
 /// The report `fast-bench --diff --legal` writes (`legal.txt`).
 pub fn report() -> String {
     let all = stats();
@@ -1077,6 +1155,13 @@ pub fn report() -> String {
     }
     row(&mut out, "TOTAL", &total);
     // The agent's off-dialog answers (not in agent_miss), per step.
+    // (12-29) The lists cut at CAP (only Mvp past 17 eligible), per step.
+    writeln!(out, "TRUNCATED total {}", total.truncated).unwrap();
+    for (k, s) in &rows {
+        if s.truncated != 0 {
+            writeln!(out, "TRUNCATED {k}: {}", s.truncated).unwrap();
+        }
+    }
     writeln!(out, "AGENT_OFF_DIALOG total {}", total.agent_off_dialog).unwrap();
     for (k, s) in &rows {
         if s.agent_off_dialog != 0 {
