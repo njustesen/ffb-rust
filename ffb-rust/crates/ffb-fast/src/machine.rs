@@ -346,6 +346,12 @@ pub trait Steps {
     fn on_push(ctx: &mut Self::Ctx, seq: &[Entry]);
     /// `Game::is_finished`.
     fn finished(ctx: &Self::Ctx) -> bool;
+    /// (12-29) The main-stream dice drawn so far, for the debug check of
+    /// [`Machine::apply`]: a command refused after a die (0 here: no check).
+    #[inline]
+    fn dice_drawn(_ctx: &Self::Ctx) -> u64 {
+        0
+    }
 }
 
 /// The answer of `Steps::tail`.
@@ -506,8 +512,20 @@ impl<A: Copy> Machine<A> {
         self.take_conts(&e, fx);
         counters::add(counters::STEPS, 1);
         let t0 = counters::now();
+        #[cfg(debug_assertions)]
+        let drawn = R::dice_drawn(ctx);
         let flow = R::command(ctx, &mut e, &a, fx);
         counters::lap_kind(e.step as usize, t0);
+        // (12-29) A command the step refuses is refused at the decision (a class-d site of
+        // docs/fast/UNPORTED_SITES.md), before any die: a refusal after the command drew one
+        // is a post-die site (the trials' early stop would accept the command at that die).
+        // The MoveDodge site of m37 was one; this finds the next in every debug run.
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            !(flow == Flow::Unported && R::dice_drawn(ctx) != drawn),
+            "{:?}: a command refused after it drew a die (a post-die site classed d)",
+            e.step
+        );
         if let Err(h) = self.finish::<R>(ctx, e, flow, Some(&a), fx) {
             return h;
         }

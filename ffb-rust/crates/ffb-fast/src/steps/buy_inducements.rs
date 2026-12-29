@@ -610,6 +610,13 @@ fn apply_purchase(pos: &mut Position, e: &mut Entry, a: &Action) -> bool {
     if cost > i16::MAX as i32 {
         return false;
     }
+    // (12-29) `handleTeamInducements`: `usedInducementGold > availableInducementGold` throws
+    // "spent more gold than should be available" (StepBuyInducements.java:179-183); a team
+    // whose gold is not set unboxes a null Integer there (the same refusal).
+    let (gold, set) = if home { (GOLD_HOME, PH_GOLD_HOME) } else { (GOLD_AWAY, PH_GOLD_AWAY) };
+    if e.phase & set == 0 || cost > e.p[gold] as i32 {
+        return false;
+    }
     let (shift, josef) = if home { (PRAYERS_HOME_SHIFT, JOSEF_HOME) } else { (PRAYERS_AWAY_SHIFT, JOSEF_AWAY) };
     e.p[PARALLEL] = e.p[PARALLEL] & !(PRAYERS_MASK << shift | josef)
         | prayers << shift
@@ -985,6 +992,31 @@ mod tests {
         assert_eq!(fx.pushed()[22].p[init_inducement::HOME_TEAM], 0);
     }
 
+    /// StepBuyInducements.java `handleTeamInducements` (:178-183): a purchase that costs more
+    /// than the team's available gold throws "spent more gold than should be available"; the
+    /// fast step refuses it with nothing changed. Exactly the gold is taken; a team whose gold is
+    /// not set (a null `availableInducementGold`) is refused too.
+    #[test]
+    fn a_purchase_over_the_available_gold_is_refused() {
+        let mut fx = Box::new(Fx::new());
+        // 2 bribes = 200k against 150k.
+        let mut c = priced();
+        let mut e = waiting(HOME, Some(150), Some(0));
+        let before = e;
+        assert_eq!(command(&mut c, &mut e, &buy(true, &[(ity::BRIBES, 2)]), &mut fx), Flow::Unported);
+        assert_eq!((e.p, e.phase), (before.p, before.phase));
+        assert_eq!(c.pos.turn[0].bribes, 0);
+        // 150k of 150k is taken.
+        let mut c = priced();
+        let mut e = waiting(HOME, Some(150), Some(0));
+        assert_eq!(command(&mut c, &mut e, &buy(true, &[(ity::WIZARD, 1)]), &mut fx), Flow::Next);
+        assert_eq!(e.p[USED_HOME], 150);
+        // The away team's purchase while only the home gold is set.
+        let mut c = priced();
+        let mut e = waiting(HOME, Some(300), None);
+        assert_eq!(command(&mut c, &mut e, &buy(false, &[(ity::BRIBES, 1)]), &mut fx), Flow::Unported);
+    }
+
     /// `prayers_purchase_tracked_separately_from_inducement_set`, `prayers_purchase_value_is_taken_as_sent`,
     /// `leave_step_publishes_prayers_bought_parameters`: prayers are charged (2 × 50k) and leave
     /// the set as the prayers bought, published at the leave.
@@ -1119,8 +1151,8 @@ mod tests {
             assert_eq!(e, before_e);
             assert!(c.pos.turn == before_pos.turn && c.pos.g == before_pos.g);
         }
-        // A wizard is held for the away team (its cost is).
-        let mut e = waiting(HOME, Some(300), Some(0));
+        // A wizard is held for the away team (its cost is; 150k of its 300k gold).
+        let mut e = waiting(HOME, Some(300), Some(300));
         assert_eq!(command(&mut c, &mut e, &buy(false, &[(ity::WIZARD, 1)]), &mut Box::new(Fx::new())), Flow::Next);
     }
 

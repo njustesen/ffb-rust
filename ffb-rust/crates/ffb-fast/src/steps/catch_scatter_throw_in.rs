@@ -899,9 +899,18 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             } else {
                 let from = Coord::unpack(e.p[THROW_IN] - 1);
                 if !is_edge(from) || !from.is_on_pitch() {
-                    // A throw-in from inside the pitch has no direction: the engine step
-                    // rolls and then waits without a question.
-                    return Flow::Unported;
+                    // A throw-in from inside the pitch has no direction: the engine step rolls
+                    // the direction (a D6: no corner) and then throws ("Unable to determine
+                    // throwInDirection", ThrowInMechanic.interpretThrowInDirectionRoll), so it
+                    // waits without a question. (12-29, wide self-play: dark elf mirror seed
+                    // 991685) A punt into the crowd reaches it: StepPuntDirection's TOUCHBACK
+                    // throws in from the ball's square, the punter's, inside the pitch. Was
+                    // refused after the die (classed a); now the engine's wait: the die, then
+                    // the step waits with nothing to answer (every command refused, as
+                    // `command` does with no offer open), as at the referee's JD-002.
+                    // `from` is on the pitch here: THROW_IN_COORDINATE holds squares on it.
+                    let _ = ctx.dice.d6(RollKind::ThrowIn);
+                    return Flow::Continue;
                 }
                 throw_in_ball(ctx, e, from)
             }
@@ -1986,15 +1995,30 @@ pub(crate) mod tests {
         assert_eq!(throw(Coord::new(12, 0), &[1, 6, 6]), (mode::CATCH_THROW_IN, 0, last, false));
         let (m, word, ball, out) = throw(Coord::new(20, 0), &[1, 6, 6]);
         assert_eq!((m, word, ball, out), (mode::THROW_IN, Coord::new(25, 5).pack() + 1, Coord::NONE, true));
-        // Without a coordinate the ball bounces; a coordinate inside the pitch is not held.
+        // Without a coordinate the ball bounces.
         let mut r = rig(0);
         r.c.pos.g.ball = Coord::new(5, 5);
         let mut e = step(mode::THROW_IN);
         let mut fx = Box::new(Fx::new());
         assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Repeat);
         assert_eq!((e.p[MODE], r.c.dice.calls), (mode::SCATTER_BALL, 0));
+    }
+
+    /// (12-29) ThrowInMechanic.interpretThrowInDirectionRoll throws for a square inside the
+    /// pitch ("Unable to determine throwInDirection") after StepCatchScatterThrowIn rolled the
+    /// direction D6: the engine step waits without a question. A punt into the crowd reaches it
+    /// (StepPuntDirection's TOUCHBACK throws in from the punter's square). One die, then the
+    /// wait; no command is taken (no offer is open).
+    #[test]
+    fn a_throw_in_from_inside_the_pitch_rolls_and_waits() {
+        let mut r = rig(0);
+        r.c.pos.g.ball_in_play = true;
         let mut e = step(mode::THROW_IN).with(THROW_IN, Coord::new(5, 5).pack() + 1);
-        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Unported);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut r.c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(r.c.dice.calls, 1);
+        let a = Action::new(act::DECLINE_RE_ROLL, 0, 0);
+        assert_eq!(command(&mut r.c, &mut e, &a, &mut fx), Flow::Unported);
     }
 
     /// A kick-off bounce over the half-way line: TOUCHBACK from the bounce, CATCHER_ID (the

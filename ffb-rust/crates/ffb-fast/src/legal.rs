@@ -79,11 +79,49 @@ pub struct LegalBuf {
     pub unported: u32,
     /// Candidates the last list tried (applies made).
     pub trials: u32,
+    /// (12-29) The side table of the indexed player sets ([`PLAYERS_INDEXED`]): the masks of
+    /// the sets the last list named by index, `n_sets` of them, in the order they were listed
+    /// (within one set of subsets, rising mask value). Empty for every list that holds no
+    /// indexed code.
+    pub sets: [u32; CAP],
+    pub n_sets: usize,
+    /// (12-29) The last list holds only the first [`CAP`] answers in the set order: only at
+    /// Mvp with more than 17 eligible players (C(18, 6) > CAP). Every listed code is legal, and
+    /// so is every unlisted set of the size asked. See [`LegalBuf::truncated`].
+    pub truncated: bool,
 }
 
 impl LegalBuf {
     pub fn new() -> LegalBuf {
-        LegalBuf { codes: [0; CAP], n: 0, routes: Routes::new(), unported: 0, trials: 0 }
+        LegalBuf {
+            codes: [0; CAP],
+            n: 0,
+            routes: Routes::new(),
+            unported: 0,
+            trials: 0,
+            sets: [0; CAP],
+            n_sets: 0,
+            truncated: false,
+        }
+    }
+
+    /// Whether the last list is cut at [`CAP`] (the field `truncated`): only an Mvp nomination
+    /// over more than 17 eligible players; the MVP choice moves star player points only, never
+    /// the match result.
+    pub fn truncated(&self) -> bool {
+        self.truncated
+    }
+
+    /// The indexed code of the set `mask` of team `team`, its mask added to the side table;
+    /// `None` when the table is full (an index past the table is never made).
+    fn indexed(&mut self, kind: u8, team: u32, b: u32, mask: u32) -> Option<Code> {
+        if self.n_sets == CAP {
+            return None;
+        }
+        let i = self.n_sets;
+        self.sets[i] = mask;
+        self.n_sets += 1;
+        Some((kind as u32) << 24 | (team & 1) << 23 | (b & 1) << 20 | PLAYERS_INDEXED | i as u32)
     }
 
     /// The listed codes.
@@ -274,6 +312,20 @@ pub const PLAYERS_HIGH: u32 = 1 << 21;
 pub const PLAYERS_SPARSE: u32 = 1 << 22;
 /// The first slot of the [`PLAYERS_HIGH`] form's mask.
 pub const HIGH_BASE: usize = TEAM_SLOTS - PLAYER_BITS;
+/// (12-29) Player-set code, bits 21 and 22 both set (a combination no other form uses): the
+/// indexed set. Bits 0-19 are an index into the list's side table [`LegalBuf::sets`], which
+/// holds the set's mask (a bit a team slot, all [`TEAM_SLOTS`]); team in bit 23 and `b` in bit
+/// 20 as in the other forms. Only a set no plain form can hold gets one (five or more players
+/// spanning slots below [`HIGH_BASE`] and at or past [`PLAYER_BITS`]): a team of at most
+/// [`PLAYER_BITS`] players never sees one. The code is valid with its own list only
+/// ([`decode`], [`encode_in`]).
+pub const PLAYERS_INDEXED: u32 = PLAYERS_HIGH | PLAYERS_SPARSE;
+
+/// Whether `c` is a player-set code of the indexed form ([`PLAYERS_INDEXED`]).
+#[inline]
+pub const fn is_indexed(c: Code) -> bool {
+    matches!(form(kind_of(c)), Form::Players) && c & PLAYERS_INDEXED == PLAYERS_INDEXED
+}
 
 /// The code of the set `mask` (a bit a team slot, all [`TEAM_SLOTS`]) of team `team`, `b` 0 or 1.
 /// A set within the first [`PLAYER_BITS`] slots keeps the low form ([`players_form`], the only
@@ -308,7 +360,8 @@ pub const fn players_code(kind: u8, team: u32, b: u32, mask: u32) -> Option<Code
     Some(head | PLAYERS_SPARSE | fields)
 }
 
-/// The team (0 home, 1 away) and the set (a bit a team slot) of a player-set code, any form.
+/// The team (0 home, 1 away) and the set (a bit a team slot) of a player-set code, any plain
+/// form (an indexed code, [`PLAYERS_INDEXED`], needs its list: [`decode`]).
 #[inline]
 pub const fn players_of(c: Code) -> (u32, u32) {
     let team = (c >> 23) & 1;
@@ -512,6 +565,42 @@ pub fn encode(a: &Action) -> Option<Code> {
     Some(c)
 }
 
+/// A key of `c` that does not depend on its list: the code itself, or for an indexed player
+/// set its head and its mask (two lists of the same sets compare equal by it).
+pub fn list_key(c: Code, buf: &LegalBuf) -> u64 {
+    if is_indexed(c) {
+        let i = (c & 0xfffff) as usize;
+        let mask = if i < buf.n_sets { buf.sets[i] } else { 0 };
+        (c & !0xfffff) as u64 | (mask as u64) << 32
+    } else {
+        c as u64
+    }
+}
+
+/// [`encode`] against the list `buf`: a player set no plain form holds gets the indexed code
+/// of `buf`'s side table that holds it ([`PLAYERS_INDEXED`]), `None` when the table does not.
+pub fn encode_in(a: &Action, buf: &LegalBuf) -> Option<Code> {
+    if let Some(c) = encode(a) {
+        return Some(c);
+    }
+    if form(a.kind) != Form::Players || a.a != 0 || !(0..2).contains(&a.b) || buf.n_sets == 0 {
+        return None;
+    }
+    let mut mask = 0u32;
+    let mut team = 0u32;
+    for (k, c) in a.path.as_slice().iter().enumerate() {
+        let s = player6(c.x as i16)? as usize;
+        let (t, i) = ((s / TEAM_SLOTS) as u32, s % TEAM_SLOTS);
+        if k > 0 && t != team || mask & 1 << i != 0 {
+            return None;
+        }
+        team = t;
+        mask |= 1 << i;
+    }
+    let head = (a.kind as u32) << 24 | team << 23 | (a.b as u32) << 20 | PLAYERS_INDEXED;
+    buf.as_slice().iter().copied().find(|&c| c & !0xfffff == head && buf.sets.get((c & 0xfffff) as usize) == Some(&mask) && ((c & 0xfffff) as usize) < buf.n_sets)
+}
+
 /// The action of a code from this buffer's last list.
 pub fn decode(c: Code, buf: &LegalBuf) -> Action {
     let kind = kind_of(c);
@@ -538,7 +627,15 @@ pub fn decode(c: Code, buf: &LegalBuf) -> Action {
         Form::Small => Action::new(kind, ((c >> 12) & 0xfff) as i16, (c & 0xfff) as i16),
         Form::Players => {
             let mut a = Action::new(kind, 0, ((c >> 20) & 1) as i16);
-            let (team, mask) = players_of(c);
+            let (team, mask) = if c & PLAYERS_INDEXED == PLAYERS_INDEXED {
+                // The indexed form: the mask from the list's side table (an index past it, a
+                // code of another list, decodes to the empty list).
+                let i = (c & 0xfffff) as usize;
+                debug_assert!(i < buf.n_sets, "an indexed player set past its list's table");
+                ((c >> 23) & 1, if i < buf.n_sets { buf.sets[i] } else { 0 })
+            } else {
+                players_of(c)
+            };
             let base = team as usize * TEAM_SLOTS;
             let mut slots = [NO_SLOT; TEAM_SLOTS];
             let mut n = 0;
@@ -746,6 +843,10 @@ impl<D: Dice> crate::machine::Steps for Early<D> {
     fn finished(ctx: &Ctx<D>) -> bool {
         <Bb25<D> as crate::machine::Steps>::finished(ctx)
     }
+    #[inline]
+    fn dice_drawn(ctx: &Ctx<D>) -> u64 {
+        ctx.dice.main_calls()
+    }
 }
 
 /// [`trial_inner`] on [`Early`], and whether the run stopped early.
@@ -865,6 +966,9 @@ impl<D: Dice> crate::machine::Steps for UpToThrow<D> {
     }
     fn finished(ctx: &Ctx<D>) -> bool {
         <Bb25<D> as crate::machine::Steps>::finished(ctx)
+    }
+    fn dice_drawn(ctx: &Ctx<D>) -> u64 {
+        ctx.dice.main_calls()
     }
 }
 
@@ -1015,6 +1119,50 @@ impl<D: Dice + Clone> Lister<'_, D> {
         }
     }
 
+    /// (12-29) The first sets of `k` players of `eligible` in the set order (rising mask value),
+    /// as many as the buffer holds, and the list marked [`LegalBuf::truncated`]: for a list whose
+    /// sets [`Self::put_subsets`] found too many (only Mvp). [`Subsets::Unencodable`] (nothing
+    /// listed) when a set has no code.
+    fn put_first_subsets(&mut self, kind: u8, team: u32, b: u32, eligible: u32, k: u32) -> Subsets {
+        let first = self.buf.n;
+        let first_set = self.buf.n_sets;
+        let mut bits = [0u32; TEAM_SLOTS];
+        let mut m = 0;
+        for i in 0..TEAM_SLOTS {
+            if eligible & 1 << i != 0 {
+                bits[m] = 1 << i;
+                m += 1;
+            }
+        }
+        let low = eligible >> PLAYER_BITS == 0;
+        let end = 1u64 << m;
+        let mut comb: u64 = (1 << k) - 1;
+        while comb < end && self.buf.n < CAP {
+            let mut mask = 0;
+            for (j, bit) in bits.iter().enumerate().take(m) {
+                if comb & 1 << j != 0 {
+                    mask |= bit;
+                }
+            }
+            let code = if low {
+                Some(players_form(kind, team, b, mask))
+            } else {
+                players_code(kind, team, b, mask).or_else(|| self.buf.indexed(kind, team, b, mask))
+            };
+            let Some(c) = code else {
+                self.buf.n = first;
+                self.buf.n_sets = first_set;
+                return Subsets::Unencodable;
+            };
+            self.buf.push(c);
+            let c = comb & comb.wrapping_neg();
+            let r = comb + c;
+            comb = (((r ^ comb) >> 2) >> c.trailing_zeros()) | r;
+        }
+        self.buf.truncated = true;
+        Subsets::Listed
+    }
+
     /// Lists the player-list answers of `kind` naming a subset of `eligible` (a bit a slot of
     /// team `team`, all [`TEAM_SLOTS`]): every subset, or those of `size` players.
     /// [`Subsets::Full`] when the subsets do not fit in the buffer, [`Subsets::Unencodable`]
@@ -1064,6 +1212,7 @@ impl<D: Dice + Clone> Lister<'_, D> {
             return Subsets::Listed;
         }
         let first = self.buf.n;
+        let first_set = self.buf.n_sets;
         // The eligible bits in order; subsets over their positions.
         let mut bits = [0u32; TEAM_SLOTS];
         let mut m = 0;
@@ -1107,7 +1256,8 @@ impl<D: Dice + Clone> Lister<'_, D> {
             if low {
                 l.put(players_form(kind, team, b, mask));
             } else {
-                match players_code(kind, team, b, mask) {
+                // (12-29) A set no plain form holds gets the indexed form.
+                match players_code(kind, team, b, mask).or_else(|| l.buf.indexed(kind, team, b, mask)) {
                     Some(c) => l.put(c),
                     None => ok = false,
                 }
@@ -1137,6 +1287,7 @@ impl<D: Dice + Clone> Lister<'_, D> {
         }
         if !ok {
             self.buf.n = first;
+            self.buf.n_sets = first_set;
             return Subsets::Unencodable;
         }
         Subsets::Listed
@@ -2123,8 +2274,12 @@ impl<D: Dice + Clone> Lister<'_, D> {
                     // same arm as the PASS below, which lists `pass_state || stalling`).
                     // (F13 tried it, for a position change met once in 67,683 decisions then;
                     // the oracle and the debug assertion below check the verdict.)
+                    // (12-29) Tried again: the wide debug self-play (chaos_pact, gnome, goblin,
+                    // halfling, ogre mirrors; 338 games) met such a declaration accepted (the
+                    // put_alike assertion), so the verdict is not always "refused"; until the
+                    // changing branch is named, each is tried (one trial a thrower).
                     PlayerAction::ThrowTeamMate | PlayerAction::KickTeamMate if !(pass_state || pos.g.stalling) => {
-                        self.put_alike(Action::new(act::ACTIVATE, slot as i16, a as i16), Trial::Refused);
+                        self.try_kind(act::ACTIVATE, slot as i16, a as i16);
                         false
                     }
                     // A bomb by a player without Bombardier (the agents never declare one; the
@@ -2511,8 +2666,30 @@ pub fn client_never_sends(pos: &Position, a: &Action) -> bool {
                     && (a.a < 0 || a.a as usize >= SLOTS || !hail_mary_offered(pos, a.a as Slot))
         }
         act::ACTIVATE_BLOCK => move_only_turn(pos),
+        // (12-29) StepMvp's dialog (PlayerChoiceMode.MVP) asks for exactly
+        // k = min(mvpNominations, eligible) players: another number of nominees (the step
+        // takes any non-empty list) is never sent. The team is the first nominee's.
+        act::MVP_NOMINATION => {
+            let Some(first) = a.path.as_slice().first() else { return false };
+            let t = (first.x as usize / TEAM_SLOTS).min(1);
+            let k = (pos.g.mvp_nominations.max(0) as u32).min(mvp_eligible(pos, t).count_ones());
+            a.path.len() as u32 != k
+        }
         _ => false,
     }
+}
+
+/// StepMvp's `find_eligible_player_ids` for team `t` (0 home, 1 away): not a star, mercenary
+/// or infamous staff (`mvp_ineligible`), not dead or missing; a bit a team slot.
+fn mvp_eligible(pos: &Position, t: usize) -> u32 {
+    let mut eligible = 0u32;
+    for i in 0..(pos.g.team_players[t] as usize).min(TEAM_SLOTS) {
+        let dead = pos.board.state((t * TEAM_SLOTS + i) as Slot).is_some_and(|s| matches!(s.base(), crate::pstate::RIP | crate::pstate::MISSING));
+        if pos.g.mvp_ineligible[t] & (1 << i) == 0 && !dead {
+            eligible |= 1 << i;
+        }
+    }
+    eligible
 }
 
 /// The dialog rule (m37 r7): the client offers HAIL_MARY_PASS to a player who can pass to any
@@ -3053,6 +3230,8 @@ fn fumblerooskie_drops(pos: &Position) -> bool {
 /// Every legal action at the decision `m` waits for, in `buf` (`buf.n` codes).
 pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut LegalBuf, s: &mut Scratch) -> Status {
     buf.n = 0;
+    buf.n_sets = 0;
+    buf.truncated = false;
     buf.unported = 0;
     buf.trials = 0;
     let Some(e) = m.current() else { return Status::NoDecision };
@@ -3955,23 +4134,23 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             let pos = &ctx.pos;
             let home = e.p[mvp::HOME_CHOICES] < e.p[mvp::HOME_MVPS];
             let t = !home as usize;
-            let mut eligible = 0u32;
-            for i in 0..(pos.g.team_players[t] as usize).min(TEAM_SLOTS) {
-                let dead = pos.board.state((t * TEAM_SLOTS + i) as Slot).is_some_and(|s| matches!(s.base(), crate::pstate::RIP | crate::pstate::MISSING));
-                if pos.g.mvp_ineligible[t] & (1 << i) == 0 && !dead {
-                    eligible |= 1 << i;
-                }
-            }
-            // The dialog asks for k = min(mvpNominations, eligible) players; the step takes any
-            // non-empty list (the agents name one): every set of 1 to k players.
+            let eligible = mvp_eligible(pos, t);
+            // The dialog asks for k = min(mvpNominations, eligible) players (StepMvp's
+            // DialogPlayerChoiceParameter, PlayerChoiceMode.MVP, min = max = k): its answers are
+            // the sets of exactly k players. (12-29) The step takes any non-empty list, but the
+            // client sends only those; the other sizes are `client_never_sends` (before: every
+            // set of 1 to k players, which overflowed past 16 eligible).
             let k = (pos.g.mvp_nominations.max(0) as u32).min(eligible.count_ones());
-            for size in 1..=k {
-                match l.put_subsets(act::MVP_NOMINATION, t as u32, 0, eligible, Some(size)) {
+            if k > 0 {
+                // (12-29) Past 17 eligible the sets do not fit: the first CAP of them in the
+                // set order, the list marked truncated (the choice moves SPP only).
+                let r = match l.put_subsets(act::MVP_NOMINATION, t as u32, 0, eligible, Some(k)) {
+                    Subsets::Full => l.put_first_subsets(act::MVP_NOMINATION, t as u32, 0, eligible, k),
+                    r => r,
+                };
+                match r {
                     Subsets::Listed => {}
-                    Subsets::Full => {
-                        l.overflow = true;
-                        break;
-                    }
+                    Subsets::Full => l.overflow = true,
                     Subsets::Unencodable => return Status::Unsupported(step),
                 }
             }
@@ -4838,6 +5017,7 @@ impl<D: Dice + Clone> crate::game::Game<D> {
             buf.n = 0;
             buf.unported = 0;
             buf.trials = 0;
+            buf.truncated = false;
             return Status::NoDecision;
         }
         legal(self.machine(), self.ctx(), buf, s)
@@ -6367,15 +6547,163 @@ mod tests {
         let m = Machine::at_decision(Stack::new(), e);
         let ctx = Ctx { pos, dice: SeededDice::new(3), path: crate::geom::Path::EMPTY };
         let list = listed(&m, &ctx);
-        // The four singles and the six pairs.
-        assert_eq!(list.len(), 10);
-        assert!(list.iter().all(|a| a.kind == act::MVP_NOMINATION && (1..=2).contains(&a.path.len())));
+        // (12-29) The six pairs: the dialog asks for exactly two; a single is never sent.
+        assert_eq!(list.len(), 6);
+        assert!(list.iter().all(|a| a.kind == act::MVP_NOMINATION && a.path.len() == 2));
+        let mut single = list[0].clone();
+        single.path = crate::steps::pick_me_up::selection(&[0]).unwrap();
+        assert!(client_never_sends(&ctx.pos, &single));
+        assert!(!client_never_sends(&ctx.pos, &list[0]));
         assert_eq!(binomial(16, 6), 8008);
         // (m37 r10) The parked wait (the engine waits without a prompt): nothing listed.
         let mut e = e;
         e.phase |= mvp::PH_PARKED;
         let m = Machine::at_decision(Stack::new(), e);
         assert!(listed(&m, &ctx).is_empty());
+    }
+
+    /// (12-29) StepMvp for a team of 25 whose eligible players are slots 0-3 and 20-24: the
+    /// sets of six that span both ends have no plain code and get the indexed form; each
+    /// decodes to its own six eligible players and encodes back against its list.
+    #[test]
+    fn an_mvp_nomination_over_a_wide_roster_uses_the_indexed_form() {
+        use crate::pstate::{PState, STANDING};
+        use crate::steps::end_game::mvp;
+        let mut pos = two_players();
+        for s in 0..25u8 {
+            pos.board.set_state(s, PState(STANDING));
+        }
+        pos.g.team_players = [25, 1];
+        pos.g.mvp_nominations = 6;
+        pos.g.mvp_ineligible[0] = 0xffff << 4;
+        let mut e = Entry::new(StepId::Mvp);
+        e.p[mvp::HOME_MVPS] = 1;
+        e.p[mvp::AWAY_MVPS] = 1;
+        let m = Machine::at_decision(Stack::new(), e);
+        let ctx = Ctx { pos, dice: SeededDice::new(3), path: crate::geom::Path::EMPTY };
+        let mut buf = Box::new(LegalBuf::new());
+        let mut s = Box::new(Scratch::new());
+        assert_eq!(legal(&m, &ctx, &mut buf, &mut s), Status::Listed);
+        assert_eq!(buf.n, binomial(9, 6) as usize);
+        let eligible = 0xf | 0x1f << 20;
+        let mut masks = std::collections::BTreeSet::new();
+        let mut indexed = 0;
+        for &c in buf.as_slice() {
+            let a = decode(c, &buf);
+            assert_eq!(a.path.len(), 6);
+            let mask = a.path.as_slice().iter().fold(0u32, |m, p| m | 1 << p.x);
+            assert_eq!(mask & !eligible, 0);
+            assert!(masks.insert(mask));
+            assert_eq!(encode_in(&a, &buf), Some(c));
+            if is_indexed(c) {
+                indexed += 1;
+                assert_eq!(encode(&a), None);
+            } else {
+                assert_eq!(encode(&a), Some(c));
+            }
+        }
+        // Four low and five high eligible slots: every set of six holds both, and six players
+        // spanning slots below HIGH_BASE and past PLAYER_BITS have no plain code.
+        assert_eq!(indexed, buf.n);
+        assert_eq!(buf.n_sets, buf.n);
+        // Indexes in rising mask value within the set of subsets.
+        assert!(buf.sets[..buf.n_sets].windows(2).all(|w| w[0] < w[1]));
+        assert!(!buf.truncated());
+    }
+
+    /// (12-29) StepMvp over 20 eligible players (C(20, 6) = 38,760 > CAP): the first CAP sets
+    /// of six in rising mask value, the list marked truncated; every listed code is a set of
+    /// six eligible players. A list that fits is not marked.
+    #[test]
+    fn an_mvp_nomination_over_twenty_eligible_lists_the_first_sets_truncated() {
+        use crate::pstate::{PState, STANDING};
+        use crate::steps::end_game::mvp;
+        let mut pos = two_players();
+        for s in 0..20u8 {
+            pos.board.set_state(s, PState(STANDING));
+        }
+        pos.g.team_players = [20, 1];
+        pos.g.mvp_nominations = 6;
+        pos.g.mvp_ineligible[0] = 0;
+        let mut e = Entry::new(StepId::Mvp);
+        e.p[mvp::HOME_MVPS] = 1;
+        e.p[mvp::AWAY_MVPS] = 1;
+        let m = Machine::at_decision(Stack::new(), e);
+        let ctx = Ctx { pos, dice: SeededDice::new(3), path: crate::geom::Path::EMPTY };
+        let mut buf = Box::new(LegalBuf::new());
+        let mut s = Box::new(Scratch::new());
+        assert_eq!(legal(&m, &ctx, &mut buf, &mut s), Status::Listed);
+        assert!(buf.truncated());
+        assert_eq!(buf.n, CAP);
+        let masks: Vec<u32> = buf
+            .as_slice()
+            .iter()
+            .map(|&c| decode(c, &buf).path.as_slice().iter().fold(0u32, |m, p| m | 1 << p.x))
+            .collect();
+        assert!(masks.iter().all(|m| m.count_ones() == 6 && m & !0xfffff == 0));
+        assert!(masks.windows(2).all(|w| w[0] < w[1]));
+        assert_eq!(masks[0], 0x3f);
+        // The next list resets the mark.
+        let mut pos = ctx.pos;
+        pos.g.mvp_nominations = 2;
+        let ctx = Ctx { pos, ..ctx };
+        assert_eq!(legal(&m, &ctx, &mut buf, &mut s), Status::Listed);
+        assert!(!buf.truncated());
+        assert_eq!(buf.n, binomial(20, 2) as usize);
+    }
+
+    /// (12-29) The indexed form changes no existing code: every plain player-set code decodes
+    /// the same whatever the side table holds, no plain code has both bits 21 and 22, and a
+    /// code of every other form decodes the same with a full table.
+    #[test]
+    fn the_indexed_form_leaves_every_existing_code_unchanged() {
+        let empty = Box::new(LegalBuf::new());
+        let mut full = Box::new(LegalBuf::new());
+        full.n_sets = CAP;
+        for (i, s) in full.sets.iter_mut().enumerate() {
+            *s = (i as u32).wrapping_mul(0x9e37_79b9);
+        }
+        let mut x = 0x1234_5678u32;
+        for kind in 0..=255u8 {
+            if matches!(form(kind), Form::Route | Form::NoCode) {
+                continue;
+            }
+            for _ in 0..2000 {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                let mut c = (kind as u32) << 24 | (x & 0xff_ffff);
+                if form(kind) == Form::Players && c & PLAYERS_INDEXED == PLAYERS_INDEXED {
+                    c &= !PLAYERS_HIGH;
+                }
+                assert!(!is_indexed(c));
+                let (a, b) = (decode(c, &empty), decode(c, &full));
+                assert_eq!(a, b, "kind {kind} code {c:#x}");
+            }
+        }
+        // players_code never makes the indexed combination.
+        for mask in [0u32, 1, 0xfffff, 0xfff << 20, 0xf | 1 << 25, 1 << 31 | 1, 0x7 << 18] {
+            if let Some(c) = players_code(act::MVP_NOMINATION, 1, 0, mask) {
+                assert!(!is_indexed(c), "{mask:#x}");
+            }
+        }
+        for mask in 0u32..(1 << 12) {
+            let spread = (mask & 0x3f) | (mask >> 6) << 22;
+            if let Some(c) = players_code(act::ARGUE_PLAYERS, 0, 1, spread) {
+                assert!(!is_indexed(c));
+                assert_eq!(players_of(c), (0, spread));
+            }
+        }
+    }
+
+    /// (12-29) A fixed roster of at most PLAYER_BITS players never sees an indexed code: every
+    /// player set of such a team has a plain code.
+    #[test]
+    fn a_roster_of_twenty_has_no_indexed_set() {
+        for mask in (0u32..(1 << 20)).step_by(7) {
+            let c = players_code(act::KICKOFF_CHOICE, 1, 0, mask).expect("a plain code");
+            assert!(!is_indexed(c));
+        }
     }
 
     /// (m37 r12) StepDoubleStrength with two Dauntless successes: the INDOMITABLE player

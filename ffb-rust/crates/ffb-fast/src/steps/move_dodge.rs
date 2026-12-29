@@ -391,14 +391,15 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 // ignore the dodge modifiers): when the dodger holds one, the answer is refused
                 // here, before any die, so that it is refused at the decision (class d) and not
                 // after the re-roll's die.
-                if modifier_option_possible(&ctx.pos) {
+                // (12-29) Or the Arm Bar choice of a failed re-roll (`arm_bar_wait_possible`).
+                if modifier_option_possible(&ctx.pos) || arm_bar_wait_possible(&ctx.pos, e) {
                     return Flow::Unported;
                 }
                 let flow = re_roll_answer(ctx, e, fx, offered, decided, use_src, use_src);
                 if flow == Flow::Continue {
                     // (class a) The step waits again only for the modifier choice, which needs
                     // a skill `modifier_option_possible` found unused before the re-roll.
-                    debug_assert!(false, "MoveDodge: an unrecorded source waits again with no modifier skill");
+                    debug_assert!(false, "MoveDodge: an unrecorded source waits again with no modifier skill and no Arm Bar choice (entry {:?} phase {})", e.p, e.phase);
                     return Flow::Unported;
                 }
                 return flow;
@@ -639,6 +640,33 @@ fn succeed(e: &Entry, fx: &mut Fx) -> Flow {
 
 /// `fail_dodge`, reached through `handle_status` ([`failure`]) or straight from a declined or
 /// unusable re-roll (which falls whatever the option says).
+/// (12-29) Whether a failed dodge can wait for the other coach's Arm Bar choice
+/// ([`fail_dodge`]'s "several"): two or more opponents next to the square left that would be
+/// candidates. Read before a re-roll (the wide debug self-play, chaos mirror seed 990665 and
+/// chaos_ogre mirror seed 991027: an unrecorded source, then this wait after the re-roll's die).
+fn arm_bar_wait_possible(pos: &Position, e: &Entry) -> bool {
+    if e.p[ROLL] & (ARM_BAR_MASK | ARM_BAR_CHOICE) != 0 || e.p[FROM] == 0 || pos.acting.slot == NO_SLOT {
+        return false;
+    }
+    let opp_home = !is_home_slot(pos.acting.slot);
+    let mut n = 0;
+    for c in word_sq(e.p[FROM]).neighbours() {
+        if !c.is_on_pitch() {
+            continue;
+        }
+        let s = pos.board.player_at(c);
+        if s != NO_SLOT
+            && is_home_slot(s) == opp_home
+            && s != pos.g.thrower
+            && pos.board.state(s).is_some_and(|st| st.has_tacklezones() && st.is_able_to_move())
+            && pos.players[s as usize].has_prop(prop::AFFECTS_EITHER_ARMOUR_OR_INJURY_ON_DODGE)
+        {
+            n += 1;
+        }
+    }
+    n >= 2
+}
+
 fn fail_dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &ctx.pos;
     // `find_adjacent_opposing_players_with_property(game, acting, from, ARM_BAR, true)` less

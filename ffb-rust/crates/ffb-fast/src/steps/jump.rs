@@ -977,11 +977,21 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         act::USE_RE_ROLL => {
             reroll::set_source(&mut e.p[RR], 0, source::TEAM);
             let recorded = recorded_source(ctx.pos.g.named_re_roll);
+            // (12-29, class d) A name the payload cannot record is refused here, before the
+            // re-roll's die, when the step could wait again after it (the wide debug self-play,
+            // dwarf v human seed 970687 and old_world_alliance_ogre mirror seed 995121: a skill
+            // name, then the Diving Tackle or free-skill wait after the die).
+            if recorded.is_none() && wait_possible_after_roll(&ctx.pos, e) {
+                return Flow::Unported;
+            }
             let flow = start(ctx, e, fx);
             if flow == Flow::Continue && reroll::action_of(e.p[RR], 0) == action::JUMP {
                 match recorded {
                     Some(s) => reroll::set_source(&mut e.p[RR], 0, s),
-                    None => return Flow::Unported,
+                    None => {
+                        debug_assert!(false, "Jump: an unrecorded source waits again (wait_possible_after_roll said no)");
+                        return Flow::Unported;
+                    }
                 }
             }
             return flow;
@@ -990,6 +1000,33 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         _ => return Flow::Continue,
     }
     start(ctx, e, fx)
+}
+
+/// (12-29) Whether the step can wait again after a re-rolled jump die (an over-approximation,
+/// read before the re-roll): a jump tackler is eligible (the Diving Tackle choice or its
+/// re-roll offer), an unused free modifier skill can be asked, or the after-roll
+/// modifier-ignoring skill (Swift as the Breeze) can be offered.
+fn wait_possible_after_roll(pos: &Position, e: &Entry) -> bool {
+    let slot = pos.acting.slot;
+    if slot == NO_SLOT {
+        return false;
+    }
+    let to = pos.board.coord(slot);
+    let start = crate::steps::word_sq(e.p[MOVE_START]);
+    let from = if start == Coord::NONE { to } else { start };
+    if jump_tackle_pending(pos, from, to) {
+        return true;
+    }
+    // (On a copy: `free_optional` caches its answer in the entry.)
+    let mut copy = *e;
+    if free_optional(pos, &mut copy) != Some(false) {
+        if let Some(free) = free_skills(pos) {
+            if free.iter().flatten().any(|&s| !pos.used[slot as usize].has(s) && !pos.acting.used_skills.has(s)) {
+                return true;
+            }
+        }
+    }
+    !matches!(swift_skill(pos), Some(None))
 }
 
 /// `set_parameter`; nothing is consumed.

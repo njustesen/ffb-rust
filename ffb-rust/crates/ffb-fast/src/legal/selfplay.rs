@@ -7,9 +7,9 @@
 //! (same position, machine, dice calls and path: what [`super::trial`] calls refused) ends
 //! the game as [`End::Refused`], which must never happen. Nothing here allocates.
 //!
-//! The purchase dialog (StepBuyInducements) has no list yet ([`Status::Unsupported`]); the
-//! loop answers it with the empty purchase (`act::BUY_NOTHING`) and counts it
-//! ([`Played::fallbacks`]), so that games between teams of different value can be played.
+//! The purchase (StepBuyInducements) is a game-start input like the roster, not a listed
+//! decision ([`Status::Unsupported`], 12-29): the loop gives the start's purchase list, empty
+//! here (`act::BUY_NOTHING`, a valid input), and counts it ([`Played::fallbacks`]).
 
 use super::{kind_of, Code, LegalBuf, Scratch, Status};
 use crate::dice::{Dice, SeededDice};
@@ -69,12 +69,14 @@ pub struct Played {
     pub decisions: u32,
     /// Codes listed over all decisions.
     pub listed: u64,
-    /// Purchase dialogs answered with the empty purchase (no list there yet).
+    /// Purchases given as the start input (the empty purchase list), not listed decisions.
     pub fallbacks: u32,
     /// The last action applied (the refused one for [`End::Refused`]).
     pub last: Action,
     /// Decisions per waiting step kind (`StepId as usize`).
     pub per_step: [u32; STEP_KINDS],
+    /// (12-29) Actions applied per action kind (`act`, a `u8`): the self-play's reach.
+    pub per_kind: [u32; STEP_KINDS],
 }
 
 /// The size of [`Played::per_step`] (`StepId` is a `u8`).
@@ -239,7 +241,15 @@ pub fn play_random(
 ) -> Played {
     let mut rng = Rng(seed);
     let mut out =
-        Played { end: End::Capped, decisions: 0, listed: 0, fallbacks: 0, last: Action::new(0, 0, 0), per_step: [0; STEP_KINDS] };
+        Played {
+            end: End::Capped,
+            decisions: 0,
+            listed: 0,
+            fallbacks: 0,
+            last: Action::new(0, 0, 0),
+            per_step: [0; STEP_KINDS],
+            per_kind: [0; STEP_KINDS],
+        };
     loop {
         let step = match g.status() {
             GameStatus::Decision(d) => d.step,
@@ -290,6 +300,7 @@ pub fn play_random(
         };
         out.decisions += 1;
         out.per_step[step as usize] += 1;
+        out.per_kind[action.kind as usize] += 1;
         out.last = action;
         *g.dice_mut() = SeededDice::new(dice_seed);
         if check {

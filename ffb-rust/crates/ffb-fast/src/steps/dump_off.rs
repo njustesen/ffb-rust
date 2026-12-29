@@ -123,6 +123,21 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if a.kind != act::USE_SKILL {
         return Flow::Unported;
     }
+    // (12-29, class d) A dump-off by a player of the active team (a block on a team-mate who
+    // holds the ball and has Dump-Off; DumpOffBehaviour checks no team): the Pass sequence's
+    // dump-off branch is ported for the defender of the opposing team only (pass_steps
+    // `run`). Refused here, before any die (the eng self-play, black_orc v dark_elf 61559).
+    if a.a != 0 && e.p[USING] == NOT_ASKED && ctx.pos.g.turn_mode != TurnMode::DumpOff {
+        let mut p = ctx.pos;
+        p.commit_target();
+        let thrower = match p.target {
+            Some(t) => t.selected,
+            None => p.g.defender,
+        };
+        if thrower == NO_SLOT || thrower == p.acting.slot || p.is_active_team(thrower) {
+            return Flow::Unported;
+        }
+    }
     e.p[USING] = if a.a != 0 { USING_IT } else { NOT_USING };
     start(ctx, e, fx)
 }
@@ -253,16 +268,31 @@ mod tests {
         crate::seqs::pass(&mut want, &crate::seqs::PassParams { target_coordinate: Coord::NONE });
         assert_eq!(fx.pushed(), want.pushed());
         assert_eq!(fx.pushed()[0].step, StepId::InitPassing);
-        // A target selection names the thrower and is committed.
+        // A target selection names the thrower and is committed. (12-29: a player of the
+        // opposing team; the engine test's selection of the attacker is refused below.)
         let mut ctx = game(&[SkillId::DumpOff]);
         ctx.pos.g.ball = Coord::new(6, 5);
         let mut t = TargetSel::NEW;
-        t.selected = ATT;
+        t.selected = DEF + 1;
         ctx.pos.target = Some(t);
         let mut e = entry();
         assert_eq!(command(&mut ctx, &mut e, &yes, &mut Box::new(Fx::new())), Flow::Next);
-        assert_eq!(ctx.pos.g.thrower, ATT);
+        assert_eq!(ctx.pos.g.thrower, DEF + 1);
         assert!(ctx.pos.target.is_some_and(|t| t.committed));
+        // (12-29, class d) A thrower of the active team (the acting player, or a team-mate
+        // defender: DumpOffBehaviour checks no team) is refused before anything changes: the
+        // Pass sequence's dump-off is ported for the opposing team's defender only.
+        for thrower in [ATT, ATT + 1] {
+            let mut ctx = game(&[SkillId::DumpOff]);
+            ctx.pos.g.ball = Coord::new(6, 5);
+            let mut t = TargetSel::NEW;
+            t.selected = thrower;
+            ctx.pos.target = Some(t);
+            let mut e = entry();
+            let before = (e, ctx.pos.g);
+            assert_eq!(command(&mut ctx, &mut e, &yes, &mut Box::new(Fx::new())), Flow::Unported);
+            assert_eq!((e, ctx.pos.g), before);
+        }
         // No.
         let mut ctx = game(&[SkillId::DumpOff]);
         ctx.pos.g.ball = Coord::new(6, 5);

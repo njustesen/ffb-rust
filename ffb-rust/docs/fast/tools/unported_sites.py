@@ -276,6 +276,9 @@ def parse_file(rel, text):
     # for its parent too: an over-approximation).
     for f in fns:
         body = m[f.start : f.end]
+        f.body = body
+        # (12-29) The function draws a die itself (any use of a `dice` value).
+        f.rolls = re.search(r"\bdice\b", body) is not None
         for cm in CALL.finditer(body):
             segs = [x for x in re.split(r"\s*::\s*", cm.group(1)) if x]
             q, name = (segs[-1] if segs else None), cm.group(2)
@@ -315,6 +318,7 @@ def parse_file(rel, text):
                 owner = f
         ln = line_of(off)
         site = Site(rel, owner, kind, ln, condition(code_lines, ln), context_comment(raw_lines, ln))
+        site.off = off
         # (m37) A class-c site the entry refuses (`entry::class_c`): a `debug_assert!` whose
         # message says "refused at entry" within the six lines above the site (or on its line).
         window = "\n".join(raw_lines[max(0, ln - 7) : ln])
@@ -912,8 +916,90 @@ def render_rs(early, n_blocking):
     return "\n".join(L)
 
 
+RETURN_TAIL = re.compile(r"(?:^|[;}])\s*return\b[^;]*;?\s*$", re.S)
+RETURN_ARM = re.compile(r"=>\s*return\b[^,;{}]*(?:\([^;{}]*\))?[^,;{}]*,")
+
+
+def drop_returning_blocks(text):
+    """(12-29) The text before a site without the blocks closed before it that end in a
+    `return` (no `break` / `continue` inside), and without the match arms `=> return f(..),`:
+    a call there leaves the function, so no path through it reaches the site. Blocks still open
+    at the site are kept (the site lies inside them)."""
+    stack = [[]]
+    for ch in text:
+        if ch == "{":
+            stack.append([])
+        elif ch == "}" and len(stack) > 1:
+            inner = "".join(stack.pop())
+            flat = re.sub(r"\{[^{}]*\}", "{}", inner)
+            if RETURN_TAIL.search(flat) and not re.search(r"\b(break|continue)\b", inner):
+                stack[-1].append("{}")
+            else:
+                stack[-1].append("{" + inner + "}")
+        else:
+            stack[-1].append(ch)
+    out = "".join("".join(level) + ("{" if i + 1 < len(stack) else "") for i, level in enumerate(stack))
+    return RETURN_ARM.sub("=> {},", out)
+
+
+def d_after_die(fns, sites):
+    """(12-29) The class-d sites (refused at the decision, so not blocking the early stop) that a
+    die may precede within the same apply: the site's function draws a die, or calls a function
+    that may, in its text before the site; or the site lies in a helper of the decision closure
+    that a die-drawing caller reaches. Such a site is post-die in truth when the die comes first
+    (the MoveDodge site of m37: the re-roll's die inside `command`, then the refusal). A site is
+    cleared by a hand row of unported_classes.tsv whose reason says "before any die" (read
+    against the code). Over-approximate: the regular expressions see calls by name."""
+    edges = resolve(fns)
+    by_id = {id(f): f for f in fns}
+    rolls = {id(f) for f in fns if getattr(f, "rolls", False)}
+    callers = {}
+    for a, outs in edges.items():
+        for b in outs:
+            callers.setdefault(b, set()).add(a)
+    changed = True
+    while changed:
+        changed = False
+        for a, outs in edges.items():
+            if a not in rolls and outs & rolls:
+                rolls.add(a)
+                changed = True
+    out = []
+    for s in sites:
+        if s.cls != "d" or s.phase != "decision" or s.fn is None or "before any die" in s.rule:
+            continue
+        # The names of the functions this one calls (resolved edges, so a constructor `X::new`
+        # is not taken for another type's rolling `new`) that may draw a die.
+        rolling_names = {by_id[b].name for b in edges.get(id(s.fn), ()) if b in rolls}
+        prefix = drop_returning_blocks(s.fn.body[: max(0, s.off - s.fn.start)])
+        why = None
+        if re.search(r"\bdice\b", prefix):
+            why = "draws a die before the site"
+        else:
+            for cm in list(CALL.finditer(prefix)) + list(METHOD.finditer(prefix)):
+                name = cm.group(2) if cm.re is CALL else cm.group(1)
+                if name in rolling_names and name not in KEYWORDS:
+                    why = f"calls {name}() before the site, which may draw a die"
+                    break
+        if why is None and s.fn.name not in ("command", "command_bare"):
+            up = [by_id[c] for c in callers.get(id(s.fn), ()) if c in rolls]
+            if up:
+                why = f"a helper; its caller {up[0].qual} may draw a die"
+        if why:
+            out.append((s, why))
+    return out
+
+
 def main(argv):
     fns, sites, per_step, clean, early, ported = analyse()
+    if "--d-after-die" in argv:
+        # --d-after-die: the class-d sites a die may precede (see d_after_die).
+        found = d_after_die(fns, sites)
+        n_d = sum(1 for s in sites if s.cls == "d" and s.phase == "decision")
+        print(len(found), "of", n_d, "class-d decision sites may follow a die")
+        for s, why in sorted(found, key=lambda x: (x[0].path, x[0].line)):
+            print(f"{s.path}:{s.line} {s.fn_name}: {why} | {s.cond[:110]}")
+        return 0
     text = render(fns, sites, per_step, clean, early)
     rs = render_rs(early, len(blocking_post_die(sites)))
     if "--blocking" in argv:
@@ -951,6 +1037,14 @@ def main(argv):
             print("stale:", ", ".join(stale), "- run python -I docs/fast/tools/unported_sites.py")
             return 1
         print("UNPORTED_SITES.md and legal/early_stop.rs up to date:", len(sites), "sites,", len(early), "early-stop kinds")
+        # (12-29) The class-d sites a die may precede, not cleared by a "before any die" reason
+        # (`--d-after-die` lists them). Flagged on every check; with --strict-d the check fails
+        # while any is left (the runtime check is the debug assertion in Machine::apply_command).
+        found = d_after_die(fns, sites)
+        if found:
+            print("FLAG", len(found), "class-d decision sites may follow a die (--d-after-die lists them)")
+            if "--strict-d" in argv:
+                return 1
         return 0
     if "--file" in argv:
         rel = argv[argv.index("--file") + 1]

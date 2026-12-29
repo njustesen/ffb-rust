@@ -12,7 +12,8 @@
 //! ball he holds, PLAYER_ENTERING_SQUARE is published and the move squares are updated.
 //!
 //! Unported: the search without an acting player; a fifth shadower in one turn; a failed roll
-//! of a shadower the engine may offer a re-roll (`failed_roll_stands`, after the die); any
+//! of a shadower the engine may offer a re-roll (`failed_roll_stands`; since 12-29 refused
+//! before the die, whatever it shows); any
 //! other command (`SelectPlayer`, which the engine also takes as an answer, among them).
 //!
 //! Payload: the defender position and the square left (`Coord::pack`, 0 = none), using diving
@@ -111,15 +112,18 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
     let shadower = pos.g.defender;
     if shadowing_is_on(pos, e) && using && shadower != NO_SLOT {
+        // (12-29) A failure that could be offered a re-roll is not held: refused before the
+        // die, not after it (`failed_roll_stands` reads the position only; the roll fails on
+        // a 1 always).
+        if !failed_roll_stands(pos, shadower) {
+            return Flow::Unported;
+        }
         // `add_shadower`, then the roll: one d6, 4 or more (a 6 always, a 1 never).
         if !pos.add_shadower(shadower) {
             return Flow::Unported;
         }
         let roll = ctx.dice.d6(RollKind::Other);
         if !skill_roll_successful(roll, 4) {
-            if !failed_roll_stands(pos, shadower) {
-                return Flow::Unported;
-            }
             using = false;
         }
         if using {
@@ -354,7 +358,11 @@ mod tests {
         let mut skills = *c.pos.players[40].skills();
         skills.insert(SkillId::HalflingLuck);
         c.pos.players[40].set_skills(skills);
-        assert_eq!((answer(&mut c, &mut entry(), 40).0, c.dice.1), (Flow::Unported, 1));
+        // (12-29) Refused before the die, whatever it would show.
+        assert_eq!((answer(&mut c, &mut entry(), 40).0, c.dice.1), (Flow::Unported, 0));
+        let mut c = rolling(6);
+        c.pos.players[40].set_skills(skills);
+        assert_eq!((answer(&mut c, &mut entry(), 40).0, c.dice.1), (Flow::Unported, 0));
         // Pro is the acting player's only: the failed roll of a shadower with Pro stands.
         let mut c = rolling(1);
         let mut skills = *c.pos.players[40].skills();

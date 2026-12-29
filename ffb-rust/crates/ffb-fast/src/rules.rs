@@ -402,6 +402,11 @@ impl<D: Dice> Steps for Bb25<D> {
     fn finished(ctx: &Ctx<D>) -> bool {
         ctx.pos.g.status == GameStatus::Finished
     }
+
+    #[inline]
+    fn dice_drawn(ctx: &Ctx<D>) -> u64 {
+        ctx.dice.main_calls()
+    }
 }
 
 #[cfg(test)]
