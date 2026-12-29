@@ -2999,7 +2999,26 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             let mut pro = None;
             for i in 0..3 {
                 if own_die {
-                    l.try_kind(act::BLOCK_CHOICE, i, 0);
+                    // (m37 r20) BLOCK_CHOICE naming a die that was rolled: `block_roll::command`
+                    // sets the block result from it, and the run (a waiting step holds no result:
+                    // with one it goes Next at once) goes Next without a die, the step's entry
+                    // gone; nothing after it is unported in an entered game (the site table:
+                    // class a impossible, c refused at entry, b and d at a decision only), so the
+                    // wait it reaches, or its first die, accepts it. Listed without a trial when
+                    // the early stop is settled (debug builds and the oracle try each). An index
+                    // past the dice rolled leaves the result unset: with no re-roll of the block
+                    // held (the re-rolled action is not BLOCK) and a dice count, `roll_pass`
+                    // falls through to a fresh roll of the dice, whose first die accepts it;
+                    // else (a re-roll held: the run may come back to the same wait) tried.
+                    use crate::steps::block_roll::{BLOCK_RESULT, BLOCK_ROLL, NR_OF_DICE, RR_SHIFT, STATE};
+                    let rolled = crate::steps::packed_die(e.p[BLOCK_ROLL], i as usize) != 0;
+                    let fresh = crate::reroll::action_of(e.p[STATE], RR_SHIFT) != crate::reroll::action::BLOCK && e.p[NR_OF_DICE] > 0;
+                    debug_assert!(!direct || e.p[BLOCK_RESULT] == 0, "a waiting BlockRoll holds a result");
+                    if direct && (rolled || fresh) && early_stop::EARLY_STOP_ALL {
+                        l.put_alike(Action::new(act::BLOCK_CHOICE, i, 0), Trial::Accepted);
+                    } else {
+                        l.try_kind(act::BLOCK_CHOICE, i, 0);
+                    }
                 }
                 if alike {
                     l.try_alike(Action::new(act::USE_PRO_BLOCK, i, 0), &mut pro);
