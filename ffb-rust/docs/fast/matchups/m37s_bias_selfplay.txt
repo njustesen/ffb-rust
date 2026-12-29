@@ -1,0 +1,6 @@
+# The biased fast self-play job (12-29, after m37): lane T's m37t_store_a games, 3 matchups x
+# 1,000 seeds, played by `fast-bench --selfplay` with FFB_COVERAGE_BIAS=1 (FFB_INDUCEMENT_CASH
+# unset). Certification requires 0 stops, release and debug (COVERAGE_STATUS.md, 12-29).
+dwarf human 970001-971000
+orc skaven 971001-972000
+amazon undead 972001-973000
