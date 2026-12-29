@@ -270,7 +270,14 @@ fn spec_path_under(dir: &Path, key: &str, seed: u64, spec: &GameSpec, agent: Age
 /// [`Cache::spec_identity`] under a given key.
 fn spec_identity_under(key: &str, seed: u64, spec: &GameSpec, agent: AgentKind) -> String {
     let base = identity_under(key, seed, &spec.home.name, &spec.away.name, agent);
-    let teams = crate::jobs::team_files_digest(spec);
+    // Under the team lock: a side without its own directory reads `FFB_TEAMS_DIR`, which
+    // `jobs::side_team_locked` points at another side's directory for a moment while it builds
+    // a team on another thread (m37 r19: guffle v elf 46031 was recorded with the digest of the
+    // wrong file and then missed).
+    let teams = {
+        let _lock = crate::jobs::TEAMS.lock().unwrap_or_else(|e| e.into_inner());
+        crate::jobs::team_files_digest(spec)
+    };
     if spec.is_plain() {
         format!("{base}|teams {teams}")
     } else {
