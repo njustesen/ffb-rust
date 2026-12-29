@@ -980,6 +980,27 @@ const _: () = assert!(
         && FORMS <= 256
 );
 
+/// Whether `f` names a form of a table ([`FORMS`]). Every writer of a position's form byte
+/// checks it ([`Players`]' setter), and so must any path that takes form bytes from outside.
+#[inline]
+pub const fn valid_form(f: usize) -> bool {
+    f < FORMS
+}
+
+/// The table's form `f` ([`CAND_FORM`]): the one read of a form, for [`Players`]' `Index`.
+/// A form out of range reads the table's first player (never reached: every writer checks
+/// [`valid_form`]), so the read never leaves the table.
+#[inline]
+#[cfg_attr(test, allow(dead_code))]
+fn form_at(x: &TableX, f: usize) -> &PlayerData {
+    debug_assert!(valid_form(f), "a form out of range");
+    let f = if valid_form(f) { f } else { 0 };
+    // SAFETY: `f < FORMS`, and the `FORMS` players lie one after the other from the start of
+    // the `repr(C)` table (`t`, then `raise.cands`, asserted at compile time above). The
+    // pointer is derived from the whole table, so it may reach the candidates.
+    unsafe { &*(x as *const TableX as *const PlayerData).add(f) }
+}
+
 impl TableX {
     /// Whether two tables hold the same: players, raise candidates, grants and the table
     /// without the grant (by address: the tables without a grant are kept once per content
@@ -1383,8 +1404,21 @@ impl Players {
         if (slot as usize) >= SLOTS || [self.x.grant, self.x.wisdom].iter().flatten().any(|g| g.slot == slot) {
             return false;
         }
+        if !self.set_form(slot, CAND_FORM + team * RAISE_CANDIDATES + choice) {
+            return false;
+        }
         self.cell[team] = choice as u8 + 1;
-        self.form[slot as usize] = (CAND_FORM + team * RAISE_CANDIDATES + choice) as u8;
+        true
+    }
+
+    /// The one writer of a slot's form byte: `false` (nothing changed) for a slot or a form out
+    /// of range ([`valid_form`]).
+    fn set_form(&mut self, slot: Slot, f: usize) -> bool {
+        debug_assert!(valid_form(f) && (slot as usize) < SLOTS, "a form out of range");
+        if !valid_form(f) || (slot as usize) >= SLOTS {
+            return false;
+        }
+        self.form[slot as usize] = f as u8;
         true
     }
 
@@ -1427,12 +1461,7 @@ impl core::ops::Index<usize> for Players {
     #[inline]
     fn index(&self, slot: usize) -> &PlayerData {
         // Branch-free: the slot's form among the table's forms.
-        let f = self.form[slot] as usize;
-        // SAFETY: `f < FORMS` (`form` holds `IDENT` entries or a candidate's index, set by
-        // `add`), and the `FORMS` players lie one after the other from the start of the
-        // `repr(C)` table (`t`, then `raise.cands`: asserted at compile time beside `FORMS`).
-        // The pointer comes from the whole table, so it may reach the candidates.
-        unsafe { &*(self.x as *const TableX as *const PlayerData).add(f) }
+        form_at(self.x, self.form[slot] as usize)
     }
 }
 
@@ -1890,6 +1919,31 @@ mod tests {
 
     fn cand(ma: i8) -> PlayerData {
         PlayerData::new([ma, 3, 3, 4, 8], SkillSet::EMPTY, crate::props::PropSet::EMPTY)
+    }
+
+    /// (m37 r18 step 3a) The form read: every form of a full table (32 players a side, five
+    /// candidates a team, each player told apart by his stats) is read through the pointer as
+    /// the table holds it; a form out of range is refused ([`valid_form`]).
+    #[test]
+    fn every_form_of_a_full_table_reads_its_player() {
+        let p = |i: usize| PlayerData::new([(i % 100) as i8, (i / 100) as i8 + 1, 3, 4, 8], SkillSet::EMPTY, crate::props::PropSet::EMPTY);
+        let mut t = [PlayerData::EMPTY; SLOTS];
+        for (i, d) in t.iter_mut().enumerate() {
+            *d = p(i);
+        }
+        let mut x = std::boxed::Box::new(TableX::plain(t));
+        for team in 0..2 {
+            for c in 0..RAISE_CANDIDATES {
+                x.raise.cands[team][c] = p(CAND_FORM + team * RAISE_CANDIDATES + c);
+            }
+        }
+        for f in 0..FORMS {
+            assert!(valid_form(f));
+            let want = if f < CAND_FORM { x.t[f] } else { x.raise.cands[(f - CAND_FORM) / RAISE_CANDIDATES][(f - CAND_FORM) % RAISE_CANDIDATES] };
+            assert_eq!(*form_at(&x, f), want, "form {f}");
+            assert_eq!(*form_at(&x, f), p(f), "form {f}");
+        }
+        assert!(!valid_form(FORMS) && !valid_form(255));
     }
 
     /// Home (index 0) raises into slot 12 from two candidates, away into slot 40 from one.

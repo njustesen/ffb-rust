@@ -674,6 +674,14 @@ the centre line) when the away team kicks (`steps/kickoff.rs`). Per kind
   the differential cache's key).
 - In one process, `Game` is a plain value: `Clone` / `copy_from` copy its parts (7,904 bytes).
   `Position` points to the match's `&'static` player table.
+- (m37 r18) A caller cannot build a `Position`'s players from bytes. `Players` has private
+  fields. It is made only by `Players::shared` / `with_grants`, where every slot reads its own
+  table player, and it is changed only by the steps. Each slot's form byte goes through one
+  checked setter (`players::valid_form`). The read of a form never leaves the table, and a
+  form out of range is never written. `Game::new` / `at_decision` take a `Position` made that
+  way, by `start_game`, by the bridge's conversion, or by a copy. Any later path that takes
+  form bytes from outside (the codec, once it writes them) validates them and returns an
+  error.
 - To resume, use the seed and the actions: `start_game(home, away, BASELINE_OPTIONS, seed)`,
   then replay. The replay is exact, dice order included. `apply_seeded(a, s)` / `apply_code(c,
   buf, s)` reset the dice to `SeededDice::new(s)` before each apply (`game.rs`), so keep each
