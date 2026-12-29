@@ -229,6 +229,85 @@ fn tsc() -> u64 {
     }
 }
 
+/// (m37 r21) The parts of a self-play decision, in time stamp counter ticks.
+#[derive(Default)]
+struct Split {
+    games: u64,
+    decisions: u64,
+    start: u64,
+    status: u64,
+    legal: u64,
+    pick: u64,
+    apply: u64,
+    total: u64,
+}
+
+impl Split {
+    fn line(&self) -> String {
+        let tpn = ticks_per_ns();
+        let d = self.decisions.max(1) as f64;
+        let ns = |t: u64| t as f64 / tpn / d;
+        let rest = self.total.saturating_sub(self.start + self.status + self.legal + self.pick + self.apply);
+        format!(
+            "SELFPLAY-SPLIT games={} decisions={} ns/decision={:.0}: start={:.0} status={:.0} legal={:.0} pick={:.0} apply={:.0} rest={:.0}\n",
+            self.games,
+            self.decisions,
+            ns(self.total),
+            ns(self.start),
+            ns(self.status),
+            ns(self.legal),
+            ns(self.pick),
+            ns(self.apply),
+            ns(rest)
+        )
+    }
+}
+
+/// `play` with its parts timed into `sp` (no check; the loop of `play_random`).
+#[allow(clippy::too_many_arguments)]
+fn split_game(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed: u64, max: u32, pick: Pick, b: &mut Bufs, sp: &mut Split) {
+    use ffb_fast::dice::SeededDice;
+    use ffb_fast::game::Status as GameStatus;
+    use ffb_fast::legal::selfplay::{pick_at, Rng};
+    use ffb_fast::legal::Status;
+    let k0 = tsc();
+    let Ok((mut g, _)) = ffb_fast_start::start_game(home, away, options, seed) else { return };
+    let k1 = tsc();
+    sp.start += k1 - k0;
+    sp.games += 1;
+    let mut rng = Rng(seed ^ 0x5e1f_91a7);
+    for _ in 0..max {
+        let a0 = tsc();
+        let step = match g.status() {
+            GameStatus::Decision(d) => d.step,
+            _ => break,
+        };
+        let a1 = tsc();
+        let dice_seed = rng.next();
+        let st = g.legal(&mut b.buf, &mut b.s);
+        let a2 = tsc();
+        let action = match st {
+            Status::Listed if b.buf.n > 0 => {
+                let code = pick_at(b.buf.as_slice(), g.pos(), step, pick, &mut rng);
+                ffb_fast::legal::decode(code, &b.buf)
+            }
+            Status::Unsupported(StepId::BuyInducements) => ffb_fast::rules::Action::new(ffb_fast::rules::act::BUY_NOTHING, 0, 0),
+            _ => break,
+        };
+        let a3 = tsc();
+        *g.dice_mut() = SeededDice::new(dice_seed);
+        g.apply(action, &mut b.fx);
+        let a4 = tsc();
+        sp.status += a1 - a0;
+        sp.legal += a2 - a1;
+        sp.pick += a3 - a2;
+        sp.apply += a4 - a3;
+        sp.decisions += 1;
+    }
+    drop(g);
+    sp.total += tsc() - k0;
+}
+
 #[allow(clippy::too_many_arguments)]
 fn kinds_game(
     home: &TeamSpec,
@@ -696,6 +775,18 @@ pub fn selfplay_bench(args: &[String]) {
             s * 1e6 / games.max(1) as f64,
             s * 1e9 / decisions.max(1) as f64
         ));
+    }
+    // Pass 2a (m37 r21): the same loop once more with its parts timed by the time stamp counter:
+    // the game's start, `g.status()`, `legal()`, the pick (with the decode), the apply.
+    if reps > 0 && !jobs.is_empty() {
+        let mut b = Bufs::new();
+        let mut sp = Split::default();
+        for _ in 0..reps {
+            for (h, a, o, seed, _) in &jobs {
+                split_game(h, a, &pairs(o), *seed, max, pick, &mut b, &mut sp);
+            }
+        }
+        report.push_str(&sp.line());
     }
     // Pass 2b (`--scaling N,N,..`): the same loop on N threads at once; decisions per second.
     let mut base_rate = 0f64;

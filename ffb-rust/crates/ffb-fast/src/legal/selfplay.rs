@@ -108,11 +108,9 @@ fn guided(codes: &[Code], pos: &crate::state::Position, step: StepId, rng: &mut 
     if !matches!(step, StepId::Setup | StepId::ApplyKickoffResult | StepId::Swarming) {
         return None;
     }
-    if let Some(&c) = codes.iter().find(|&&c| kind_of(c) == act::CONFIRM_SETUP) {
-        return Some(c);
-    }
+    let confirm = |codes: &[Code]| codes.iter().copied().find(|&c| kind_of(c) == act::CONFIRM_SETUP);
     if step == StepId::ApplyKickoffResult {
-        return codes.iter().copied().find(|&c| kind_of(c) == act::END_TURN);
+        return confirm(codes).or_else(|| codes.iter().copied().find(|&c| kind_of(c) == act::END_TURN));
     }
     let home = pos.g.home_playing;
     let mut on_pitch = 0;
@@ -130,29 +128,53 @@ fn guided(codes: &[Code], pos: &crate::state::Position, step: StepId, rng: &mut 
             }
         }
     }
-    // The wanted move: (from the reserve?, to which squares).
+    // The wanted move: (from the reserve?, to which squares). (m37 r21) Which players may move
+    // is decided once a pick, per slot (`from`), so that the walk over the thousands of
+    // placements reads a bit and the square only.
+    let rule = if on_pitch > 11 {
+        0
+    } else if on_los < 3 {
+        1
+    } else if on_pitch < 11 {
+        2
+    } else {
+        return confirm(codes);
+    };
+    let mut from = [false; crate::board::SLOTS];
+    for (s, f) in from.iter_mut().enumerate() {
+        let at = pos.board.coord(s as u8);
+        let from_reserve = !at.is_on_pitch();
+        *f = match rule {
+            0 => !from_reserve,
+            // (The frame of a square on the pitch only: an empty slot has no square.)
+            1 => from_reserve || (if home { at } else { at.transform() }).x != 12,
+            _ => from_reserve,
+        };
+    }
     let want = |c: Code| -> bool {
         if kind_of(c) != act::PLACE_PLAYER {
             return false;
         }
+        let slot = super::slot_of(c) as usize;
+        if slot >= from.len() || !from[slot] {
+            return false;
+        }
         // (A placement's square is in the home team's frame.)
-        let slot = super::slot_of(c);
         let to = super::square_or_reserve_of(super::sq_of(c));
-        let at = pos.board.coord(slot);
-        let from_reserve = !at.is_on_pitch();
-        let framed_at = if home { at } else { at.transform() };
-        if on_pitch > 11 {
-            return !from_reserve && !to.is_on_pitch();
+        match rule {
+            0 => !to.is_on_pitch(),
+            1 => to.x == 12 && (4..=10).contains(&to.y),
+            _ => to.is_on_pitch() && to.x < 12 && (4..=10).contains(&to.y),
         }
-        if on_los < 3 {
-            return to.x == 12 && (4..=10).contains(&to.y) && (from_reserve || framed_at.x != 12);
-        }
-        if on_pitch < 11 {
-            return from_reserve && to.is_on_pitch() && to.x < 12 && (4..=10).contains(&to.y);
-        }
-        false
     };
-    let n = codes.iter().filter(|&&c| want(c)).count();
+    // One walk finds the confirm (which wins wherever it stands) and counts the wanted moves.
+    let mut n = 0;
+    for &c in codes {
+        if kind_of(c) == act::CONFIRM_SETUP {
+            return Some(c);
+        }
+        n += want(c) as usize;
+    }
     if n == 0 {
         return None;
     }
@@ -175,31 +197,22 @@ pub fn pick_code(codes: &[Code], pick: Pick, rng: &mut Rng) -> Code {
     match pick {
         Pick::Uniform => codes[rng.below(codes.len())],
         Pick::ByKind | Pick::Guided => {
-            let mut seen = [false; 256];
+            // (m37 r21) One walk: the codes of each kind and the kinds in code order of first
+            // appearance.
+            let mut count = [0u32; 256];
+            let mut order = [0u8; 256];
             let mut kinds = 0;
             for &c in codes {
                 let k = kind_of(c) as usize;
-                if !seen[k] {
-                    seen[k] = true;
+                if count[k] == 0 {
+                    order[kinds] = k as u8;
                     kinds += 1;
                 }
+                count[k] += 1;
             }
             // The k-th kind in code order of first appearance, then the j-th code of it.
-            let mut want = rng.below(kinds);
-            let mut first_seen = [false; 256];
-            let mut kind = 0u8;
-            for &c in codes {
-                let k = kind_of(c);
-                if !first_seen[k as usize] {
-                    first_seen[k as usize] = true;
-                    if want == 0 {
-                        kind = k;
-                        break;
-                    }
-                    want -= 1;
-                }
-            }
-            let n = codes.iter().filter(|&&c| kind_of(c) == kind).count();
+            let kind = order[rng.below(kinds)];
+            let n = count[kind as usize] as usize;
             let j = rng.below(n);
             codes.iter().copied().filter(|&c| kind_of(c) == kind).nth(j).unwrap_or(codes[0])
         }
