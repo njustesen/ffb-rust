@@ -1,0 +1,9 @@
+# m37 lane T round 15: several zaps in one game, a frog zapped again (harnessForce=zap2, two
+# wizards a team allowed and bought; run with --coverage-bias 1 --inducement-cash 2000000 so the
+# teams have the gold).
+# (Seeds moved from 944001-944160 when zap2 began to buy the two wizards: the first recordings in
+# cache_m37t hold the games without the purchase.)
+human orc 944801-944840 opts=inducementWizardsMax=2,harnessForce=zap2@3
+orc human 944841-944880 opts=inducementWizardsMax=2,harnessForce=zap2@3
+dwarf skaven 944881-944920 opts=inducementWizardsMax=2,harnessForce=zap2@3
+skaven dwarf 944921-944960 opts=inducementWizardsMax=2,harnessForce=zap2@3

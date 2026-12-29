@@ -1,0 +1,7 @@
+# m37 lane T: StepInitFeeding's bite and StepEndFeeding's pass continuation, with the forced action feed (forced.rs).
+vampire human 937701-937730 opts=harnessForce=feed@3
+human vampire 937731-937760 opts=harnessForce=feed@3
+vampire dwarf 937761-937790 opts=harnessForce=feed@3
+dwarf vampire 937791-937820 opts=harnessForce=feed@3
+vampire orc 937821-937850 opts=harnessForce=feed@3
+orc vampire 937851-937880 opts=harnessForce=feed@3

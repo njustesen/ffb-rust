@@ -1,0 +1,5 @@
+# m37 lane T round 9: EndFuriousOutburst without a target (JD-006). Swiftvine Glimmershard (the one
+# bb2025 Furious Outburst player); foendturn answers the target dialog with END_TURN (forced.rs).
+wood_elf+star.swiftvine_glimmershard human 938201-938240 opts=harnessForce=foendturn@3
+gnome+star.swiftvine_glimmershard orc 938241-938280 opts=harnessForce=foendturn@3
+halfling+star.swiftvine_glimmershard dwarf 938281-938300

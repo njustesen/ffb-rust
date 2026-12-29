@@ -1,0 +1,11 @@
+# m37 lane T round 13: a mercenary of an Agility position hired with Very Long Legs (mercvll),
+# three prayers and Intensive Training's Leap for a Very Long Legs player (itpick): the jump order
+# of a learned Leap next to Very Long Legs.
+underworld human 941901-941960 opts=harnessForce=mercvll+itpick@3
+human underworld 941961-942020 opts=harnessForce=mercvll+itpick@3
+skaven orc 942021-942080 opts=harnessForce=mercvll+itpick@3
+orc skaven 942081-942140 opts=harnessForce=mercvll+itpick@3
+goblin human 942141-942200 opts=harnessForce=mercvll+itpick@3
+human goblin 942201-942260 opts=harnessForce=mercvll+itpick@3
+wood_elf orc 942261-942320 opts=harnessForce=mercvll+itpick@3
+orc wood_elf 942321-942380 opts=harnessForce=mercvll+itpick@3

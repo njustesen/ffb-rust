@@ -1,0 +1,8 @@
+# m37 lane T round 12: Animal Savagery lashing out at a team-mate inside a hand-off or a pass
+# (harnessForce=lashout), with animalSavageryLashOutEndsActivation off: the action goes on
+# (ResetToMove); the runner converts the engine's view again there (reconversion check).
+skaven human 939801-939860 opts=animalSavageryLashOutEndsActivation=false,harnessForce=lashout@3
+human skaven 939861-939920 opts=animalSavageryLashOutEndsActivation=false,harnessForce=lashout@3
+underworld orc 939921-939980 opts=animalSavageryLashOutEndsActivation=false,harnessForce=lashout@3
+renegades dwarf 939981-940040 opts=animalSavageryLashOutEndsActivation=false,harnessForce=lashout@3
+lizardman+star.glotl_stop human 940041-940100 opts=animalSavageryLashOutEndsActivation=false,harnessForce=lashout@3

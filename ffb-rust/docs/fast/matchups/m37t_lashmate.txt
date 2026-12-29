@@ -1,0 +1,12 @@
+# m37 lane T round 16: Animal Savagery lashing out at the team-mate the ball goes to
+# (harnessForce=lashball+lashmate: a ball carrier hands the ball to an Animal Savagery team-mate;
+# that player, holding the ball, declares a hand-off or a pass with a team-mate next to him as
+# the receiver, so his Animal Savagery is rolled in the pass sequence that knows the catcher, and
+# the lash-out choice names the receiver), with animalSavageryLashOutEndsActivation off: the
+# action is reset to its move (ResetToMove).
+# (Seeds 945001-945300 held the first form, lashout+lashmate; their recordings are not read.)
+skaven human 945301-945360 opts=animalSavageryLashOutEndsActivation=false,harnessForce=lashball+lashmate@3
+human skaven 945361-945420 opts=animalSavageryLashOutEndsActivation=false,harnessForce=lashball+lashmate@3
+underworld orc 945421-945480 opts=animalSavageryLashOutEndsActivation=false,harnessForce=lashball+lashmate@3
+renegades dwarf 945481-945540 opts=animalSavageryLashOutEndsActivation=false,harnessForce=lashball+lashmate@3
+lizardman+star.glotl_stop human 945541-945600 opts=animalSavageryLashOutEndsActivation=false,harnessForce=lashball+lashmate@3

@@ -1,0 +1,11 @@
+# m37 lane T round 13: a mercenary with a special action's skill hired with Violent Innovator
+# (mercvi), three prayers and Intensive Training's Violent Innovator (itpick): a special action's
+# casualty gives the SPP of grantsSppFromSpecialActionsCas.
+goblin human 941401-941460 opts=harnessForce=mercvi+itpick@3
+human goblin 941461-941520 opts=harnessForce=mercvi+itpick@3
+goblin orc 941521-941580 opts=harnessForce=mercvi+itpick@3
+orc goblin 941581-941640 opts=harnessForce=mercvi+itpick@3
+dark_elf human 941641-941700 opts=harnessForce=mercvi+itpick@3
+human dark_elf 941701-941760 opts=harnessForce=mercvi+itpick@3
+nurgle human 941761-941820 opts=harnessForce=mercvi+itpick@3
+human nurgle 941821-941880 opts=harnessForce=mercvi+itpick@3
