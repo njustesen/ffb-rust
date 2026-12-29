@@ -6,6 +6,37 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## 12-29 m37 certified
+
+Both halves are green on source `886f5ca35`. The report for sign-off is
+[CERTIFICATION.md](CERTIFICATION.md); the record is `docs/fast_cert_manifest.json`.
+- Frozen exes: `D:/ffb_fast/m37.exe` (release, sha256 `35bc07a63673b29b…1aab0`) and
+  `D:/ffb_fast/m37_debug.exe` (debugopt, `36de831793d6cd9e…375e1`).
+- Lane S: the eleven sets with the skill echo, 24,966 games, 18,647,961 decisions. Scenes,
+  wisdom_forced, setup, bc1 and rg1 add 206 games. The debug scenes and debug wisdom_forced
+  ran too. Every set had 0 differences, 0 panics, 0 STOPs and 0 OUTs. The oracle had 0 missing
+  and 0 extra, and the early stop gave 0 wrong verdicts. Outputs are in `D:/ffb_fast/cert_m37/`.
+  `docs/fast/tools/cert_table.py` prints the table from the run directories.
+- Lane T: twelve forced sets, 6,240 games, 4,297,895 decisions, 0 differences. Its 119 STOPs
+  are the engine random agent's skill loops plus fo's 64 no-prompt ends. bncrush ran 320 games
+  with the oracle 208,117 equal. The oracle also ran on skill_dir, forced2, zapwisdom and
+  lashout, with 0 missing and 0 extra. legal, dialog, engine self-play and the debug runs were
+  all clean. Outputs are in `D:/ffb_fast/runs_legal/m37t_c17_*`.
+- Sites: 748, 0 blocking, early stop on by default (178 of 178 kinds). Unit tests pass on the
+  candidate and on the finalize tip: ffb-fast 1,616 debug / 1,610 release, bridge 122,
+  start 9.
+- The harness race is fixed in `0e1ca7bba` (CERTIFICATION.md §5). `cache_m37_cert` had 0 wrong
+  digests in all six keys.
+- Cache consolidation: `D:/ffb_fast/cache_m37` holds the certified recordings of both lanes.
+  - Sources, in order of precedence: `cache_m37_cert`, `cache_m37t`, then cache2's six r19
+    keys. `docs/fast/tools/merge_cache.py` copied 56,292 recordings.
+  - 862 paths were in both: cache2's copies of the echo skill_dir games. The cert copies were
+    kept. 827 of cache2's differ only in an older conversion key, and 35 in a `playerIds` order
+    (Pick-me-up).
+  - Digest check of `cache_m37` (`check_digests.py`): 56,292 recordings, 0 wrong digests.
+    By key: 1c9e00 29,224, 433d3c 14,964, 673c14 40, a7efc6 1,704, b5a2e9 6,280,
+    b8325c 4,080.
+
 ## 12-27 The unported sites, inventoried (m37, in progress)
 
 Goal of m37: remove the reason `legal()` cannot stop a trial at its first die (SPEED.md round 5

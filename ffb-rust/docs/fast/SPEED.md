@@ -9,6 +9,35 @@ runs on the same code, so read the ratios and the per-kind rows, not the absolut
 Executables (kept under `D:/ffb_fast/runs_start/`): `p1_bench_A.exe` is m31 as merged,
 `p1_bench_F.exe` is the kept state. `B` to `E` are the intermediate builds named below.
 
+## State at m37 (12-29, the certified source `886f5ca35`, exe `D:/ffb_fast/m37.exe`)
+
+The early stop is on by default (every trial stops at its first die; CERTIFICATION.md §1, §6),
+plus the r19 cuts (BlockRoll's USE_PRO_BLOCK by class, a jumping player's routes by jump
+square). Release profile, not the `fast` profile of m36. One thread, three repeats
+(`docs/fast/tools/speed_m37s.sh`).
+
+**Shared machine**: both lanes' certification runs used most cores during these runs.
+
+| measure | lineman | k1_scope | star (Morg v Varag) |
+|---|---|---|---|
+| self-play ns per decision | 12,175 / 10,682 / 10,672 | 14,045 / 13,158 / 13,734 | 15,846 / 15,510 / 13,830 |
+| `legal_hot` TOTAL ns | 3,882 / 3,800 / 4,198 | 5,639 / 5,600 / 5,417 | 5,945 / 6,190 / 5,541 |
+| `--speed` fast copy + apply ns | 346.5 / 329.9 / 319.3 | (nurgle_sk) 397.8 / 386.2 / 377.6 | 356.6 / 350.3 / 351.6 |
+| `--speed` existing engine ns | 113,029 / 106,139 / 100,382 | (nurgle_sk) 120,377 / 112,260 / 110,837 | 116,064 / 111,163 / 112,665 |
+
+**Quiet machine, interleaved (lane T, round 17)**: copy + apply (min) **170.9 ns**, `legal_hot`
+**2,858 ns** (lineman). Lane T's build `s1` is `886f5ca35` plus a change to a read API (its
+table / Position split work), not the frozen exe; the rules code and `legal()` are the same.
+So the lineman `legal()` target of 3 µs is met on a quiet machine; k1_scope's 5 µs was only
+measured shared (5.4-5.6 µs).
+
+Against m36 (r19's back-to-back runs, no early stop, shared): `legal_hot` about 6,800 → 3,900 ns
+on lineman, 13,300 → 5,600 on k1_scope, 10,100 → 6,000 on star. The top costs left, the input
+of the F15 tuning rounds (share of decisions × ns per decision of the kind, lineman / k1_scope /
+star): the select lister of InitSelecting (no trials) about 800 / 1,330 / 1,520 ns;
+InitThrowTeamMate, 83-112 trials, - / 1,110 / 1,100; InitBlocking, 23 trials, 570 / 740 /
+1,000; BlockRoll, 8 trials, 1,000 / 770 / 600; InitSelecting (declared) 350-430.
+
 ## m37 round 1 (12-27): what early stop could give, no speed change yet
 
 Round 1 of m37 inventoried the unported sites (COVERAGE_STATUS "m37",
