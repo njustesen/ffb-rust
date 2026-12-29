@@ -1031,6 +1031,38 @@ impl<D: Dice + Clone> Lister<'_, D> {
         // The low form holds every subset of the first PLAYER_BITS slots (the common case: one
         // test a code); past them a subset may have no code.
         let low = eligible >> PLAYER_BITS == 0;
+        // (m37 r22) The eligible players a run of slots from the first (a team's players with
+        // none left out, the common case): a combination over the positions is the set itself.
+        // Written straight into the buffer (the count fits: checked above), in the same order.
+        if low && eligible & eligible.wrapping_add(1) == 0 {
+            let codes = &mut self.buf.codes;
+            let mut j = self.buf.n;
+            match size {
+                None => {
+                    for comb in 0..(1u32 << n) {
+                        codes[j] = players_form(kind, team, b, comb);
+                        j += 1;
+                    }
+                }
+                Some(0) => {
+                    codes[j] = players_form(kind, team, b, 0);
+                    j += 1;
+                }
+                Some(k) => {
+                    let end = 1u64 << n;
+                    let mut comb: u64 = (1 << k) - 1;
+                    while comb < end {
+                        codes[j] = players_form(kind, team, b, comb as u32);
+                        j += 1;
+                        let c = comb & comb.wrapping_neg();
+                        let r = comb + c;
+                        comb = (((r ^ comb) >> 2) >> c.trailing_zeros()) | r;
+                    }
+                }
+            }
+            self.buf.n = j;
+            return Subsets::Listed;
+        }
         let first = self.buf.n;
         // The eligible bits in order; subsets over their positions.
         let mut bits = [0u32; TEAM_SLOTS];
@@ -1097,7 +1129,9 @@ impl<D: Dice + Clone> Lister<'_, D> {
                     put(self, spread(comb as u32));
                     let c = comb & comb.wrapping_neg();
                     let r = comb + c;
-                    comb = (((r ^ comb) >> 2) / c) | r;
+                    // (m37 r22) `c` is a power of two: the division of Gosper's step is a
+                    // shift by its exponent (the same quotient, without the divider).
+                    comb = (((r ^ comb) >> 2) >> c.trailing_zeros()) | r;
                 }
             }
         }
@@ -4779,6 +4813,44 @@ mod tests {
         let mut mvp = Action::new(act::MVP_NOMINATION, 0, 0);
         mvp.path = crate::steps::pick_me_up::selection(&[45]).unwrap();
         assert_eq!(decode(encode(&mvp).unwrap(), &buf), mvp);
+    }
+
+    /// (m37 r22) `put_subsets` lists every subset of the eligible players (of one size, or
+    /// all), in increasing order of the set: for eligible players a run from the first slot (the
+    /// sets written straight) and for others (the positions spread over the eligible bits).
+    #[test]
+    fn player_sets_list_every_subset_in_order() {
+        use crate::dice::SeededDice;
+        use crate::stack::{Entry, Stack};
+        let ctx = Ctx { pos: Position::blank(), dice: SeededDice::new(1), path: crate::geom::Path::EMPTY };
+        let m: Machine<Action> = Machine::at_decision(Stack::new(), Entry::new(StepId::Mvp));
+        let mut buf = Box::new(LegalBuf::new());
+        let mut s = Box::new(Scratch::new());
+        for n in 0..=16u32 {
+            let run = if n == 0 { 0 } else { (1u32 << n) - 1 };
+            for elig in [run, run << 1, run << 3 & 0xfffff, 0b1011_0110_1101 & run] {
+                let sizes: Vec<Option<u32>> =
+                    if elig.count_ones() <= 12 { vec![None] } else { vec![] }.into_iter().chain((0..=elig.count_ones().min(5)).map(Some)).collect();
+                for size in sizes {
+                    buf.n = 0;
+                    let mut l = Lister { m: &m, ctx: &ctx, buf: &mut buf, s: &mut s, overflow: false, direct: true, searched: None, route_block: None, step: StepId::Mvp };
+                    assert!(l.put_subsets(act::MVP_NOMINATION, 1, 0, elig, size) == Subsets::Listed, "{elig:b} {size:?}");
+                    // The subsets of `elig` in increasing order (`x - elig & elig` steps to the next).
+                    let mut want: Vec<Code> = Vec::new();
+                    let mut x = 0u32;
+                    loop {
+                        if size.is_none_or(|k| x.count_ones() == k) {
+                            want.push(players_form(act::MVP_NOMINATION, 1, 0, x));
+                        }
+                        if x == elig {
+                            break;
+                        }
+                        x = x.wrapping_sub(elig) & elig;
+                    }
+                    assert_eq!(buf.as_slice(), &want[..], "{elig:b} {size:?}");
+                }
+            }
+        }
     }
 
     /// No allocation outside the tests: the sources of the module name no heap type.
