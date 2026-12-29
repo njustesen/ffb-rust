@@ -1702,6 +1702,34 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
       candidate's certification runs star in full.
     - `--speed --verify-fastpath` lineman: 18,885 decisions, 87.5 % fast, 0 mismatches.
 
+#### The m37 candidate (886f5ca35): the early stop on by default, its speed
+
+lane T's c32cba6f4 left no blocking post-die site, so `EARLY_STOP_ALL` is true and every run
+stops trials at their first die (the two early-stop tests now check the on state; the refusal
+stays under a test-only table). Speed of the frozen candidate exe (`m37s_cert.exe`), one thread,
+three repeats (`docs/fast/tools/speed_m37s.sh`). The machine was shared with this lane's
+certification run (6 threads) and the other lane's.
+
+| measure | lineman | k1_scope | star (Morg v Varag) |
+|---|---|---|---|
+| self-play ns/decision, 3 runs | 12,175 / 10,682 / 10,672 | 14,045 / 13,158 / 13,734 | 15,846 / 15,510 / 13,830 |
+| legal_hot TOTAL ns, 3 runs | 3,882 / 3,800 / 4,198 | 5,639 / 5,600 / 5,417 | 5,945 / 6,190 / 5,541 |
+| `--speed` fast copy+apply ns, 3 runs | 346.5 / 329.9 / 319.3 | (nurgle_sk) 397.8 / 386.2 / 377.6 | 356.6 / 350.3 / 351.6 |
+| `--speed` engine ns, 3 runs | 113,029 / 106,139 / 100,382 | (nurgle_sk) 120,377 / 112,260 / 110,837 | 116,064 / 111,163 / 112,665 |
+
+Against r19's back-to-back A off (no early stop, no cuts), legal_hot drops from about 6,800 to
+about 3,900 ns on lineman and from 13,300 to 5,600 on k1_scope.
+
+The top costs left for the tuning rounds after certification, as share × ns per decision
+(legal_hot):
+1. InitSelecting (select), the lister itself with no trials: lineman 22 % × 3,600 = about 800 ns;
+   k1_scope 25 % × 5,300 = 1,330; star 26 % × 5,800 = 1,520.
+2. InitThrowTeamMate, 83-112 trials a decision: k1_scope 4.3 % × 26,000 = about 1,110 ns;
+   star 3.9 % × 28,000 = 1,100.
+3. InitBlocking, 23 trials: lineman 1.9 % × 30,000 = 570 ns; k1_scope 740; star 1,000.
+4. BlockRoll, 8 trials: lineman 36 % × 2,800 = about 1,000 ns; k1_scope 770; star 600.
+5. InitSelecting (declared), 22-68 trials: 350-430 ns.
+
 #### The m37 certification command list (run once by the final merge)
 
 Use one frozen exe, `D:/ffb_fast/m37_cert.exe`, a copy of the final
