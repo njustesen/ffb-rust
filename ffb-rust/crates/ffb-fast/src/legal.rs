@@ -1869,7 +1869,23 @@ impl<D: Dice + Clone> Lister<'_, D> {
                 team_allowed
             };
             debug_assert_eq!(allowed, declarable_mask(pos, slot, move_only));
-            let mut left = allowed;
+            // (m37 r20) The skill declarations of a player without any of their skills list
+            // nothing: left out without walking their arms.
+            let mut left = if pos.players[slot as usize].skills().intersects(&SKILL_ONLY_SKILLS) { allowed } else { allowed & !SKILL_ONLY_DECL };
+            #[cfg(debug_assertions)]
+            {
+                // Each declaration left out reaches no arm below that lists: no composite form,
+                // and the skill its bare form needs is not held.
+                let mut out = allowed & !left;
+                while out != 0 {
+                    let a = DECLARABLE[out.trailing_zeros() as usize];
+                    out &= out - 1;
+                    let p = &pos.players[slot as usize];
+                    debug_assert!(composite_side(pos, slot, a).is_none(), "skill-only {:?} has a composite form", a);
+                    debug_assert!(a != PlayerAction::AllYouCanEat || !p.has_skill(SkillId::AllYouCanEat));
+                    debug_assert!(skill_action_skill(a).is_none_or(|s| !has_action_skill(p, a, s)), "skill-only {:?} held", a);
+                }
+            }
             while left != 0 {
                 let a = DECLARABLE[left.trailing_zeros() as usize];
                 left &= left - 1;
@@ -2439,6 +2455,46 @@ const DECLARABLE: &[PlayerAction] = &[
     PlayerAction::CatchOfTheDay,
 ];
 
+/// (m37 r20) Bit `i`: `DECLARABLE[i]` lists nothing for a player without its skill in
+/// [`Lister::activations_direct`]: the skill declarations ([`skill_action_skill`]; their
+/// composite forms, The Flashing Blade, Kick 'Em Block and Vicious Vines, need the same skill in
+/// [`composite_side`]) and ALL_YOU_CAN_EAT (composite and bare, both with the skill).
+const SKILL_ONLY_DECL: u64 = {
+    let mut m = 0u64;
+    let mut i = 0;
+    while i < DECLARABLE.len() {
+        let a = DECLARABLE[i];
+        if skill_action_skill(a).is_some() || matches!(a, PlayerAction::AllYouCanEat) {
+            m |= 1 << i;
+        }
+        i += 1;
+    }
+    m
+};
+
+/// The skills of [`SKILL_ONLY_DECL`]'s declarations (with Blastin' Solves Everything, which
+/// [`has_action_skill`] takes for THEN_I_STARTED_BLASTIN): a player who holds none of them
+/// lists none of those declarations.
+const SKILL_ONLY_SKILLS: SkillSet = {
+    let mut s = [0u64; 4];
+    let mut i = 0;
+    while i < DECLARABLE.len() {
+        let a = DECLARABLE[i];
+        let k = match skill_action_skill(a) {
+            Some(k) => Some(k),
+            None if matches!(a, PlayerAction::AllYouCanEat) => Some(SkillId::AllYouCanEat),
+            None => None,
+        };
+        if let Some(k) = k {
+            s[k as usize >> 6] |= 1 << (k as usize & 63);
+        }
+        i += 1;
+    }
+    let b = SkillId::BlastinSolvesEverything as usize;
+    s[b >> 6] |= 1 << (b & 63);
+    SkillSet(s)
+};
+
 /// Bit `i`: `DECLARABLE[i]` is allowed to `slot` by `limits::allows` (and is MOVE in a
 /// move-only turn).
 #[inline]
@@ -2562,7 +2618,7 @@ fn foul_target(pos: &Position, slot: Slot, t: Slot) -> bool {
 }
 
 /// The skill a skill's own declaration needs (the client offers it to its players only).
-fn skill_action_skill(a: PlayerAction) -> Option<SkillId> {
+const fn skill_action_skill(a: PlayerAction) -> Option<SkillId> {
     Some(match a {
         PlayerAction::RaidingParty => SkillId::RaidingParty,
         PlayerAction::AutoGazeZoat => SkillId::ExcuseMeAreYouAZoat,
