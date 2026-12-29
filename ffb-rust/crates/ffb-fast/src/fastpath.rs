@@ -2240,7 +2240,7 @@ pub fn same_position(a: &Position, b: &Position) -> bool {
     }
     // (The players of one shared table are the same without a look: `trial` compares a fork
     // with its source, and they share the table unless a step changed it.)
-    let shared = core::ptr::eq::<crate::players::Table>(&**players, &*b.players);
+    let shared = players.shares_table(&b.players);
     // F15 round 3: a board equal word for word answers every reader the same (the refused
     // trial's case: a copy nothing wrote to), so only the players remain to be compared. A
     // board that differs in some word goes through the readers, as before.

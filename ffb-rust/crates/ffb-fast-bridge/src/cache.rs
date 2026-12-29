@@ -609,13 +609,9 @@ fn shared_table_of_bytes(b: &[u8]) -> Result<&'static TableX, String> {
     if let Some(t) = tables.get(b) {
         return Ok(t);
     }
-    let (t, r, g, w) = crate::codec::table_of_bytes(b)?;
-    let t = match (g, w) {
-        // (m37 r18) Both entries of the grant list, as `convert::shared_table` makes them.
-        (Some(g), Some(w)) => crate::convert::keep_both_table(&t, &r, g, w)?,
-        (_, Some(w)) => crate::convert::keep_wisdom_table(&t, &r, w)?,
-        (g, None) => crate::convert::keep_table(&t, &r, g)?,
-    };
+    let (t, r) = crate::codec::table_of_bytes(b)?;
+    // (m37 r18 step 4) The grant list is the position's bytes.
+    let t = crate::convert::keep_table(&t, &r)?;
     tables.insert(b.to_vec(), t);
     Ok(t)
 }
@@ -629,7 +625,7 @@ fn comes_back(p: &Position, back: &Position, bytes: &[u8], map: &SlotMap) -> boo
     want.move_squares.replace(&p.move_squares.sorted()[..n]);
     ffb_fast::fastpath::same_position(&want, back)
         && back.players.raise() == p.players.raise()
-        && back.players.cell() == p.players.cell()
+        && back.players.canon() == p.players.canon()
         && back.board.check().is_ok()
         && diff(p, back, map) == diff(p, p, map)
         && position_bytes(back) == bytes
@@ -1509,8 +1505,8 @@ mod tests {
 
     /// (m37 r18) A game whose position holds both entries of the grant list (a tracked grant
     /// made while a Wisdom grant is held: `harnessForce=wisdomgrant` with Grombrindal and the
-    /// tracked skills of `data/teams_grants`) is kept (the table comes back from its bytes) and
-    /// replays to the live ledger.
+    /// tracked skills of `data/teams_grants`) is kept (step 4: the grant list comes back from
+    /// the position's bytes, its last four) and replays to the live ledger.
     #[test]
     fn a_game_with_both_grant_entries_is_kept_and_replays_equal() {
         let spec = GameSpec {
@@ -1521,7 +1517,12 @@ mod tests {
         let forces = crate::forced::forces(&spec);
         let tweak = move |g: &GameState, _: usize, a: EngineAction| crate::forced::apply(forces, g, a);
         let both = |rec: &GameRec| {
-            rec.tables.iter().filter(|b| crate::codec::table_of_bytes(b).is_ok_and(|(_, _, g, w)| g.is_some() && w.is_some())).count()
+            let no = ffb_fast::board::NO_SLOT;
+            rec.states
+                .iter()
+                .filter_map(|s| s.view.as_ref().and_then(|v| v.pos.as_ref().ok()))
+                .filter(|(_, b)| b.len() >= 4 && b[b.len() - 4] != no && b[b.len() - 2] != no)
+                .count()
         };
         let mut found = None;
         // (The heuristic agent puts Grombrindal next to his team-mates; the random one did not
@@ -1538,7 +1539,7 @@ mod tests {
             }
         }
         let (seed, rec, live) = found.expect("a game with both grant entries in seeds 1..=10");
-        println!("BOTH ENTRIES seed {seed}: {} tables with both", both(&rec));
+        println!("BOTH ENTRIES seed {seed}: {} positions with both", both(&rec));
         let rec = decode(&encode(&rec)).unwrap();
         let mut replay = Replay::new(rec).unwrap();
         let mut ledger = Ledger::default();
@@ -1839,7 +1840,13 @@ mod tests {
         assert_eq!(
             (&MAGIC[..], env!("FFB_CACHE_GUARD_CACHE")),
             // r19: `cache_key_with` split out of `cache_key` (the same key, no recording change).
-            (&b"FFBDIFF4"[..], "edf56f92f4cce5d9"),
+            // m37 r18 step 3b: `comes_back` compares the players' forms and zap entries
+            // (`Players::canon`; a check of the decode, no recording change).
+            // m37 r18 step 4: the table of a cached position has no grant (`table_of_bytes`
+            // gives the table and its raise; the grants are the position's bytes) and the
+            // both-grants test reads the grant bytes (the codec is in the conversion key: no
+            // recording change).
+            (&b"FFBDIFF4"[..], "b729c6179c88ef77"),
             "cache.rs changed: bump MAGIC if a recording's content can change, then update the pair"
         );
     }

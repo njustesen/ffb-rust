@@ -544,13 +544,6 @@ fn inducement_costs(game: &Game, team: &ffb_model::model::team::Team) -> [u16; f
     costs
 }
 
-/// The table maker of the fast core (`ffb_fast::players::set_remake`): the table of
-/// [`shared_table`] (one per distinct content, kept for the life of the process) with its
-/// grants.
-fn remake(t: &Table, raise: &ffb_fast::players::Raise) -> Option<Players> {
-    shared_table(*t, *raise, None, None).ok().map(players_of)
-}
-
 /// The engine's game as a fast-core position.
 pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
     // `evaluateHatredAvailability` compares `keyword.to_lowercase()`, the fast core the keyword
@@ -1014,21 +1007,43 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
     let mut used = [ffb_fast::state::UsedSet::EMPTY; SLOTS];
     let mut grant: Option<(ffb_fast::players::Grant, PlayerData)> = None;
     let mut wisdom: Option<(ffb_fast::players::Grant, PlayerData)> = None;
+    // (m37 r18 step 5) Each player without his temporaries (the table's), the grants' players
+    // without them, and the temporaries (the position's).
+    let mut players0 = [PlayerData::EMPTY; SLOTS];
+    let (mut grant0, mut wisdom0) = (None, None);
+    let mut temps = [0u16; SLOTS];
     for s in 0..SLOTS {
         let Some(id) = map.id(s as Slot) else { continue };
         let p = game.player(id).ok_or_else(|| format!("player {id} not found"))?;
         let (data, over, granted) = player_split(p, map)?;
+        let wise = wisdom_split(p, map)?;
+        let code = temp_code(p).map_or(0, |c| c.0);
+        let (data0, granted0, wise0) = if code == 0 {
+            (data, granted, wise)
+        } else {
+            let q = without_temps(p);
+            let (d, _, gq) = player_split(&q, map)?;
+            (d, gq, wisdom_split(&q, map)?)
+        };
+        temps[s] = code;
+        players0[s] = data0;
         if let Some((skill, base)) = granted {
             if grant.is_some() {
                 return Err("tracked skill enhancements of two players".into());
             }
             grant = Some((ffb_fast::players::Grant { slot: s as Slot, skill }, base));
         }
-        if let Some((skill, base)) = wisdom_split(p, map)? {
+        if let Some((skill, base)) = wise {
             if wisdom.is_some() {
                 return Err("Wisdom of the White Dwarf grants of two players".into());
             }
             wisdom = Some((ffb_fast::players::Grant { slot: s as Slot, skill }, base));
+        }
+        if let Some((skill, base)) = granted0 {
+            grant0 = Some((ffb_fast::players::Grant { slot: s as Slot, skill }, base));
+        }
+        if let Some((skill, base)) = wise0 {
+            wisdom0 = Some((ffb_fast::players::Grant { slot: s as Slot, skill }, base));
         }
         players[s] = data;
         for (kind, value) in over {
@@ -1040,6 +1055,53 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         used[s] = ffb_fast::state::UsedSet::of(&all).ok_or_else(|| format!("used skills without a used-set bit: {all:?}"))?;
     }
     let raise = raise_of(game, map, &players, &g)?;
+    // (m37 r18 step 3b) The zapped players are the position's: the table holds each one's
+    // original, the position his frog form and the entries (`zapped_forms`). Checked: every
+    // slot reads the engine's player; else the table as the engine holds it and the drive end's
+    // unzap not held, as for entries the conversion does not hold.
+    // (Step 4) The grants are the position's too: the table holds each holder without them,
+    // the position the grant list (`Players::set_grants`); checked the same way.
+    // (Step 5) The temporaries are the position's: the table holds each player without them
+    // (`without_temps`), the position the code per slot (`Players::set_temps`); checked the same
+    // way, with each slot's jump order (`Players::jump`, a trained jump skill's place).
+    let root = without_grants(&players0, grant0, wisdom0);
+    let (gs, ws) = (grant.map(|(g, _)| g), wisdom.map(|(w, _)| w));
+    let jumps_as = |p: &Players| {
+        (0..SLOTS).all(|s| {
+            let Some(q) = map.id(s as Slot).and_then(|id| game.player(id)) else { return true };
+            let j = p.jump(s as Slot);
+            j == ffb_fast::players::jump::FROG || j == jump_code(q)
+        })
+    };
+    let mut unheld = false;
+    let mut zapped = None;
+    if !g.drive_end_unheld {
+        let mut zr = raise;
+        if let Some((base, entries, frogs)) = zapped_forms(game, map, &root, &mut zr) {
+            let mut zp = players_of(shared_table(base, zr)?);
+            if zp.set_temps(&temps) && zp.with_zaps(&entries, frogs) && zp.set_grants(gs, ws) && reads_as(&zp, &players, grant, wisdom) && jumps_as(&zp) {
+                zapped = Some(zp);
+            } else {
+                unheld = true;
+            }
+        }
+    }
+    let pl = match zapped {
+        Some(p) => p,
+        None => {
+            let mut p = players_of(shared_table(root, raise)?);
+            if !p.set_temps(&temps) {
+                return Err("temporaries the fast core does not hold".into());
+            }
+            if !p.set_grants(gs, ws) || !reads_as(&p, &players, grant, wisdom) {
+                return Err("a tracked skill enhancement or a Wisdom grant the fast core does not hold".into());
+            }
+            if !jumps_as(&p) {
+                return Err("a free jump skill order the fast core does not hold".into());
+            }
+            p
+        }
+    };
     let mut pos = Position {
         target,
         folded_blitz_target,
@@ -1047,13 +1109,16 @@ pub fn position_of(game: &Game, map: &SlotMap) -> Result<Position, String> {
         acting: acting(&game.acting_player, map)?,
         turn: [turn_data(&game.turn_data_home, map)?, turn_data(&game.turn_data_away, map)?],
         board,
-        players: players_of(shared_table(players, raise, grant, wisdom)?),
+        players: pl,
         used,
         move_squares,
         // `StepPassBlock`'s saved states are on the step, not in the game: the runner fills them
         // from the step's JSON (`runner::pass_block_states`).
         pass_block: ffb_fast::state::PassBlockSave::EMPTY,
     };
+    if unheld {
+        pos.g.drive_end_unheld = true;
+    }
     if all_squares.len() > MoveSquares::CAP {
         pos.move_squares = furious_outburst_form(&pos, &all_squares)
             .ok_or_else(|| format!("{} move squares", all_squares.len()))?;
@@ -1145,6 +1210,8 @@ pub fn zap_entries(game: &Game, map: &SlotMap) -> Option<ZapEntries> {
         orig.temporary_modifiers_map = live.temporary_modifiers_map.clone();
         orig.temporary_properties = live.temporary_properties.clone();
         orig.temporary_properties_map = live.temporary_properties_map.clone();
+        // (m37 r18 step 5) Without his temporaries: the position's, on his forms.
+        let mut orig = without_temps(&orig);
         // (m37 r14) A frog with a Wisdom grant: the grant is the table's (`Players::keep_wisdom`)
         // and the turn start takes it from the frog before the unzap, so the original is held
         // without it. A tracked skill enhancement on a frog is not held (its table has no base
@@ -1162,6 +1229,46 @@ pub fn zap_entries(game: &Game, map: &SlotMap) -> Option<ZapEntries> {
         e.jump[i] = jump_code(&orig);
     }
     Some(e)
+}
+
+/// (m37 r18 step 3b) The zapped players as the position holds them: the table with each zapped
+/// player's original (his first entry's player, when that is not a frog: the slot reads the
+/// frog of it now) and his jump order, the entries (slot; whether the player the entry puts
+/// back is a frog: a frog zapped again, or a slot whose first entry was already put back), and
+/// the slots that read their frog. `live` is the table without the grants (step 4: a Wisdom
+/// grant on a frog is the position's, on his frog form). `None`: no entries held.
+pub fn zapped_forms(game: &Game, map: &SlotMap, live: &Table, raise: &mut ffb_fast::players::Raise) -> Option<(Table, Vec<(Slot, bool)>, u64)> {
+    use ffb_fast::players::ZAP_HELD;
+    if game.zapped_players.is_empty() {
+        return None;
+    }
+    let z = zap_entries(game, map)?;
+    let mut base = *live;
+    let mut entries = Vec::new();
+    let (mut frogs, mut seen) = (0u64, 0u64);
+    for i in 0..ZAP_HELD {
+        let s = z.slots[i];
+        let su = s as usize;
+        if su >= SLOTS {
+            continue;
+        }
+        if seen >> su & 1 != 0 {
+            entries.push((s, true));
+            continue;
+        }
+        seen |= 1u64 << su;
+        let d = z.data[i];
+        // (step 5) The entries' players are without their temporaries (the position's).
+        if ffb_fast::players::frog(&d) == d {
+            entries.push((s, true));
+            continue;
+        }
+        base[su] = d;
+        raise.jump[su] = z.jump[i];
+        frogs |= 1u64 << su;
+        entries.push((s, false));
+    }
+    Some((base, entries, frogs))
 }
 
 /// (m37 r14) The zapped players as [`zap_entries`] gives them: per entry the slot, the original
@@ -1202,6 +1309,17 @@ const PRAYER_TEMPS: [(&str, u16); 7] = [
 ];
 /// The Intensive Training enhancement source.
 const INTENSIVE_TRAINING: &str = "Intensive Training";
+
+/// (m37 r18 step 5) The player without his temporaries as the position holds them ([`temp_code`]:
+/// the prayers' enhancements and Intensive Training's skill), what the table holds of him.
+fn without_temps(p: &ffb_model::model::player::Player) -> ffb_model::model::player::Player {
+    let mut q = p.clone();
+    for (s, _) in PRAYER_TEMPS {
+        strip_source(&mut q, s);
+    }
+    strip_source(&mut q, INTENSIVE_TRAINING);
+    q
+}
 
 /// The temporaries of a player as the table holds them (`players::Raise::temps`, 12-26): the
 /// code of his prayer enhancements, apart from what the table does not hold as the player's
@@ -1298,12 +1416,6 @@ pub fn raise_of(game: &Game, map: &SlotMap, players: &Table, g: &Scalars) -> Res
         return Err("a player that raises infected players in a revision without PLAGUE_RIDDEN_BLOCK_ONLY".into());
     }
     let mut r = Raise::NONE;
-    // The zapped players' originals (12-26).
-    if let Some(z) = zap_entries(game, map) {
-        r.zap_slot = z.slots;
-        r.zap_orig = z.data;
-        r.zap_jump = z.jump;
-    }
     for (t, home) in [(0, true), (1, false)] {
         if !(g.masters_of_undeath[t] || infected) || g.raised[t] {
             continue;
@@ -1348,20 +1460,18 @@ pub fn raise_of(game: &Game, map: &SlotMap, players: &Table, g: &Scalars) -> Res
             // otherwise.
             // (m37 r14) Held for real (`Raise::jump`): the engine's order where it is not the
             // rule's (a frog's, a team file's, a trained skill's).
-            r.jump[s] = jump_code(p);
+            // (m37 r18 step 5) The order of the player without his temporaries: a trained jump
+            // skill's place is the position's (`Players::jump`), checked in `position_of`.
             r.hires.trainable_slots[s] = trainable(p);
             r.hires.categories_slots[s] = categories_of(p);
             // `players::Raise::zap_plain`: nothing temporary on the player as the table holds
             // him (the overlay, a tracked skill enhancement and a Wisdom grant apart: the table
-            // of the grant shares its root's raise); else `Raise::temps`, his prayers' code.
+            // of the grant shares its root's raise). (Step 5) Always: the table holds him
+            // without his temporaries, the position holds them (`Players::temps`).
             match temp_code(p) {
                 Some((code, _)) => {
-                    r.temps[s] = code;
-                    // (m37 r14) A frog with a zap entry carries his original's code, known (his
-                    // bit, as the zap sets it, `Players::remade_plain`), whatever the code.
-                    if code == 0 || r.zap_slot.contains(&(s as Slot)) {
-                        r.zap_plain |= 1u64 << s;
-                    }
+                    r.jump[s] = if code == 0 { jump_code(p) } else { jump_code(&without_temps(p)) };
+                    r.zap_plain |= 1u64 << s;
                 }
                 // (m37 lane T r16) Every temporary a bb2025 player can hold is a code bit or
                 // apart (the six player prayers, Intensive Training's one skill, the overlay's
@@ -1390,150 +1500,72 @@ pub fn raise_of(game: &Game, map: &SlotMap, players: &Table, g: &Scalars) -> Res
 /// The table of a position's players with the raise candidates of its match, kept for the life
 /// of the process: one per distinct content (a match has one, and a new one whenever a skill,
 /// a stat or a property of a player changes in the engine), with the tables a raise leads to
-/// (`TableX::build`). The newest are looked at first.
-/// With a tracked skill enhancement (`grant`: the grant and the player of its slot without it)
-/// the table names it and leads to the table without it (`TableX::build_granted`).
-fn shared_table(
-    players: Table,
-    raise: ffb_fast::players::Raise,
-    grant: TableGrant,
-    wisdom: TableGrant,
-) -> Result<&'static TableX, String> {
+/// (`TableX::build`). The newest are looked at first. (m37 r18 step 4) A table holds no grant:
+/// the position holds the grant list, its holders read the table's variant forms.
+fn shared_table(players: Table, raise: ffb_fast::players::Raise) -> Result<&'static TableX, String> {
     static TABLES: std::sync::Mutex<Vec<&'static TableX>> = std::sync::Mutex::new(Vec::new());
-    let base = |g: &ffb_fast::players::Grant, d: &PlayerData| {
-        let mut t = players;
-        t[g.slot as usize] = *d;
-        t
-    };
     let mut tables = TABLES.lock().unwrap_or_else(|e| e.into_inner());
-    // (m37 r18) Both entries of the grant list: each leads to the table without it.
-    if let (Some((g, dg)), Some((w, dw))) = (grant, wisdom) {
-        let same = |t: &&'static TableX| {
-            t.t == players
-                && t.raise == raise
-                && t.grant == Some(g)
-                && t.wisdom == Some(w)
-                && t.base().is_some_and(|b| b.t == base(&g, &dg))
-                && t.wbase().is_some_and(|b| b.t == base(&w, &dw))
-        };
-        if let Some(t) = tables.iter().rev().find(|t| same(t)) {
-            return Ok(t);
-        }
-        let t = keep_both_table(&players, &raise, (g, dg), (w, dw))?;
-        tables.push(t);
+    if let Some(t) = tables.iter().rev().find(|t| t.t == players && t.raise == raise) {
         return Ok(t);
     }
-    let either = grant.or(wisdom);
-    let same = |t: &&'static TableX| {
-        t.t == players
-            && t.raise == raise
-            && t.grant == grant.map(|(g, _)| g)
-            && t.wisdom == wisdom.map(|(g, _)| g)
-            && match (either, if grant.is_some() { t.base() } else { t.wbase() }) {
-                (None, None) => t.base().is_none() && t.wbase().is_none(),
-                (Some((g, d)), Some(b)) => b.t == base(&g, &d),
-                _ => false,
-            }
-    };
-    if let Some(t) = tables.iter().rev().find(|t| same(t)) {
-        return Ok(t);
-    }
-    let t = match wisdom {
-        Some(w) => keep_wisdom_table(&players, &raise, w)?,
-        None => keep_table(&players, &raise, grant)?,
-    };
+    let t = keep_table(&players, &raise)?;
     tables.push(t);
     Ok(t)
 }
 
-/// A tracked skill enhancement or a Wisdom grant of a table: the grant and the player of its
+/// A tracked skill enhancement or a Wisdom grant of a position: the grant and the player of its
 /// slot without it.
 pub(crate) type TableGrant = Option<(ffb_fast::players::Grant, PlayerData)>;
 
-/// `TableX::build` (or `build_granted` over the table without the enhancement) with every table
-/// kept for the life of the process, once per content (`ffb_fast_start::game_start::keep_table`,
-/// the store the fast core's own tables go to: `players::derive`).
-pub(crate) fn keep_table(
-    players: &Table,
-    raise: &ffb_fast::players::Raise,
-    grant: TableGrant,
-) -> Result<&'static TableX, String> {
+/// `TableX::build` with every table kept for the life of the process, once per content
+/// (`ffb_fast_start::game_start::keep_table`, which makes its frogs and variant forms).
+pub(crate) fn keep_table(players: &Table, raise: &ffb_fast::players::Raise) -> Result<&'static TableX, String> {
     let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut ffb_fast_start::game_start::keep_table;
-    match grant {
-        None if *raise == ffb_fast::players::Raise::NONE => Ok(keep(TableX::plain(*players))),
-        None => TableX::build(players, raise, keep).ok_or_else(|| "raise candidates out of range".to_string()),
-        Some((g, d)) => {
-            let mut t = *players;
-            t[g.slot as usize] = d;
-            let base = keep_table(&t, raise, None)?;
-            // A match that raises nobody keeps no candidates (`TableX::plain`).
-            TableX::build_granted(players, &base.raise, g, base, keep).ok_or_else(|| "a tracked skill enhancement out of range".to_string())
+    if *raise == ffb_fast::players::Raise::NONE {
+        Ok(keep(TableX::plain(*players)))
+    } else {
+        TableX::build(players, raise, keep).ok_or_else(|| "raise candidates out of range".to_string())
+    }
+}
+
+/// (m37 r18 step 4) The table players of a position with grants: each holder without his
+/// grants (on one player the tracked grant's player without the Wisdom grant's skill too,
+/// `players::without_wisdom`).
+pub(crate) fn without_grants(players: &Table, grant: TableGrant, wisdom: TableGrant) -> Table {
+    let mut t = *players;
+    if let Some((w, dw)) = wisdom {
+        if let Some(s) = t.get_mut(w.slot as usize) {
+            *s = dw;
         }
     }
-}
-
-/// `TableX::build_wisdom` over the table without the Wisdom grant, every table kept as
-/// [`keep_table`] keeps them.
-pub(crate) fn keep_wisdom_table(
-    players: &Table,
-    raise: &ffb_fast::players::Raise,
-    (w, d): (ffb_fast::players::Grant, PlayerData),
-) -> Result<&'static TableX, String> {
-    let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut ffb_fast_start::game_start::keep_table;
-    let mut t = *players;
-    t[w.slot as usize] = d;
-    let base = keep_table(&t, raise, None)?;
-    TableX::build_wisdom(players, w, base, keep).ok_or_else(|| "a Wisdom of the White Dwarf grant out of range".to_string())
-}
-
-/// (m37 r18) A table with both entries of the grant list: the table without the tracked grant
-/// (it holds the Wisdom grant: [`keep_wisdom_table`]) with the tracked grant made in it
-/// (`players::derive`, the table the fast core reaches the same way). `dg` is the player of the
-/// tracked grant's slot without it, `dw` the Wisdom grant's without it; on one player the table
-/// without both holds him without the Wisdom grant's skill too (`players::without_wisdom`).
-pub(crate) fn keep_both_table(
-    players: &Table,
-    raise: &ffb_fast::players::Raise,
-    (g, dg): (ffb_fast::players::Grant, PlayerData),
-    (w, dw): (ffb_fast::players::Grant, PlayerData),
-) -> Result<&'static TableX, String> {
-    let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut ffb_fast_start::game_start::keep_table;
-    let refused = || "a tracked skill enhancement and a Wisdom grant the fast core does not hold together".to_string();
-    if g.slot as usize >= SLOTS || w.slot as usize >= SLOTS {
-        return Err(refused());
+    if let Some((g, dg)) = grant {
+        let d = match wisdom {
+            Some((w, _)) if w.slot == g.slot => ffb_fast::players::without_wisdom(&dg, w.skill),
+            _ => dg,
+        };
+        if let Some(s) = t.get_mut(g.slot as usize) {
+            *s = d;
+        }
     }
-    let mut without = *players;
-    without[g.slot as usize] = dg;
-    let wd = if g.slot == w.slot { ffb_fast::players::without_wisdom(&dg, w.skill) } else { dw };
-    let wt = keep_wisdom_table(&without, raise, (w, wd))?;
-    let t = ffb_fast::players::derive(wt, ffb_fast::players::Change::Tracked(g.slot), keep).ok_or_else(refused)?;
-    if t.t != *players || t.grant != Some(g) || t.wisdom != Some(w) || t.wbase().map(|b| b.t[w.slot as usize]) != Some(dw) {
-        return Err(refused());
-    }
-    Ok(t)
+    t
 }
 
-/// The players of a table with the grants of its root (the table, or the table without its
-/// grant: `ffb_fast::players::build_grants`), made once per root for the life of the process.
-/// Every position the bridge makes goes through here, so the fast core's table maker is set
-/// here ([`remake`]).
+/// (m37 r18 step 4) Whether players read what the engine holds: every slot's player, and each
+/// grant with its player without it.
+pub(crate) fn reads_as(p: &Players, players: &Table, grant: TableGrant, wisdom: TableGrant) -> bool {
+    (0..SLOTS).all(|s| p[s] == players[s])
+        && p.grant() == grant.map(|(g, _)| g)
+        && p.wisdom() == wisdom.map(|(w, _)| w)
+        && grant.is_none_or(|(_, d)| p.base_player() == Some(&d))
+        && wisdom.is_none_or(|(_, d)| p.wisdom_base_player() == Some(&d))
+}
+
+/// The players of a table. Every position the bridge makes goes through here, so the fast
+/// core's form store is set here (m37 r18 step 7: a game keeps its table, no table maker).
 pub(crate) fn players_of(t: &'static TableX) -> Players {
-    use std::collections::HashMap;
-    if !ffb_fast::players::remake_set() {
-        ffb_fast::players::set_remake(remake);
-    }
-    ffb_fast::players::set_keep(ffb_fast_start::game_start::keep_table);
     ffb_fast::players::set_trainable_count(ffb_fast_start::game_start::trainable_count);
-    static GRANTS: std::sync::Mutex<Option<HashMap<usize, Option<&'static ffb_fast::players::Grants>>>> = std::sync::Mutex::new(None);
-    let root = t.root();
-    let Some(root) = root else { return Players::shared(t) };
-    let mut all = GRANTS.lock().unwrap_or_else(|e| e.into_inner());
-    let all = all.get_or_insert_with(HashMap::new);
-    let g = *all.entry(root as *const TableX as usize).or_insert_with(|| {
-        let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut ffb_fast_start::game_start::keep_table;
-        ffb_fast::players::build_grants(root, keep).map(|g| &*Box::leak(Box::new(g)))
-    });
-    Players::with_grants(t, g)
+    ffb_fast::players::set_append(ffb_fast_start::game_start::append_forms);
+    Players::shared(t)
 }
 
 /// The Wisdom of the White Dwarf grant a player holds (the enhancement `WISDOM_SOURCE`): the
@@ -2684,7 +2716,10 @@ mod tests {
         p.begin_enhancement("Iron Man");
         p.add_temporary_stat_mod_limited("Iron Man", ffb_model::model::player::STAT_AV, 1, (3, 11));
         let prayed = position_of(&game, &map).unwrap();
-        assert_eq!((prayed.players.raise().temps[slot], prayed.players.raise().zap_plain >> slot & 1), (temp::AV_UP, 0));
+        // (m37 r18 step 5) The temporaries are the position's: the table stays.
+        assert_eq!(prayed.players.identity(), base.players.identity());
+        assert_eq!(prayed.players.temps(slot as Slot), temp::AV_UP);
+        assert_eq!((prayed.players.raise().temps[slot], prayed.players.raise().zap_plain >> slot & 1), (0, 1));
         assert_eq!(Some(prayed.players[slot]), temp::apply(&base.players[slot], temp::AV_UP));
         game.player_mut(&id).unwrap().add_prayer_skill(ffb_fast::players::WISDOM_SOURCE, ffb_model::enums::SkillId::Dauntless, None);
         let original = game.player(&id).unwrap().clone();
@@ -2692,18 +2727,22 @@ mod tests {
         game.add_zapped_player(ZappedPlayer::new(original, ZappedPosition::new_bb2020(pid, name)));
         game.player_mut(&id).unwrap().remove_enhancements(ffb_fast::players::WISDOM_SOURCE);
         let zapped = position_of(&game, &map).unwrap();
-        let r = zapped.players.raise();
-        assert_eq!((r.zap_slot[0] as usize, r.zap_orig[0]), (slot, prayed.players[slot]));
-        // (m37 r14) The frog carries his original's code, known: his bit set, as the zap sets it.
-        assert_eq!((r.temps[slot], r.zap_plain >> slot & 1), (temp::AV_UP, 1));
-        let frog = temp::apply(&ffb_fast::steps::special_effect::zapped(&base.players[slot]), temp::AV_UP);
+        // (m37 r18 step 3b) The table holds the original (the prayed game's table), the
+        // position his frog form and the entry; the frog's code is his original's, known.
+        assert_eq!(zapped.players.identity(), prayed.players.identity());
+        assert_eq!(zapped.players.zap_held(), 1);
+        assert!(zapped.players.has_zap_entry(slot as Slot));
+        assert_eq!(zapped.players.temps(slot as Slot), temp::AV_UP);
+        let frog = temp::apply(&ffb_fast::players::frog(&base.players[slot]), temp::AV_UP);
         assert_eq!(Some(zapped.players[slot]), frog);
         assert!(!zapped.g.drive_end_unheld);
-        let fast = zapped.players.unzapped().unwrap();
+        let mut fast = zapped.players;
+        assert_eq!(fast.unzap_all(), (1u64 << slot, 0));
         assert!(game.unzap_player(&id));
         let unzapped = position_of(&game, &map).unwrap();
         assert_eq!(fast.identity(), unzapped.players.identity());
-        assert_eq!(fast.identity(), prayed.players.identity());
+        assert_eq!(fast.canon(), unzapped.players.canon());
+        assert_eq!(fast[slot], prayed.players[slot]);
     }
 
     #[test]

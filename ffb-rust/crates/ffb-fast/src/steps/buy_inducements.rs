@@ -8,7 +8,7 @@
 //! bought. The hires (`add_star_players`, `add_staff`, `add_mercenaries`, [`hire_players`]): each
 //! candidate (`players::Hires`, the player the engine's `Player::from_position` makes, a
 //! mercenary with Loner and his extra skill) takes the team's next slot as a RESERVE in his box,
-//! and the table is remade (`Players::remade`); a star or staff member whose name a player of
+//! (m37 r18 step 7: the position's, `Players::hire`; the table stays); a star or staff member whose name a player of
 //! that type on the other team has is, without `allowStarOnBothTeams` / `allowStaffOnBothTeams`,
 //! removed from the other team instead (charged all the same), the slots of that team's later
 //! players closing up. Then `execute_step` swaps to the team not asked yet (its gold, with the
@@ -45,7 +45,7 @@
 //! players into a match where none did, of a mercenary skill
 //! [`merc_skill`] refuses; a double hire whose removal meets an overlay entry, a used skill, a
 //! chomp or the acting player among the slots that move, takes the match's last player that
-//! raises infected players, or frees a slot of a full team that could raise; a table that cannot be remade;
+//! raises infected players, or frees a slot of a full team that could raise; a hire the position cannot hold;
 //! a `start` with a gold already set or a phase other than INIT; a
 //! phase other than HOME or AWAY at a command; gold that is no whole thousand or does not fit
 //! the payload word; a purchase of a count of 0 (the type joins the set without a use), of a
@@ -68,7 +68,7 @@
 use crate::dice::Dice;
 use crate::enums::{ParamKey, SkillId, StepId};
 use crate::machine::{Flow, Fx, Param, Recv};
-use crate::players::{hire, TRAINABLE_UNKNOWN};
+use crate::players::hire;
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
 use crate::state::{ind, ity, opt, pg, PlayerData, Position};
@@ -336,30 +336,19 @@ fn hires_of(a: &Action) -> Option<(usize, [Hire; HIRES_CAP])> {
 /// The most hires a path holds.
 const HIRES_CAP: usize = crate::geom::Path::CAP / 2;
 
-/// A mercenary's extra skill (`Player::add_skill`: nothing when he has it, else the skill
-/// without a value). `None`: a skill whose valueless form the fast core does not read as the
-/// engine's conversion does (Animosity: "all"; Loner: its value).
-pub fn merc_skill(p: &PlayerData, k: SkillId) -> Option<PlayerData> {
-    if p.has_skill(k) {
-        return Some(*p);
-    }
-    if matches!(k, SkillId::Animosity | SkillId::Loner) {
-        return None;
-    }
-    let mut d = *p;
-    let mut skills = *d.skills();
-    skills.insert(k);
-    d.set_skills(skills);
-    Some(d)
-}
+/// A mercenary's extra skill (m37 r18 step 7: in `players.rs`, which makes a hired player from
+/// his origin).
+pub use crate::players::merc_skill;
 
 /// `add_star_players`, `add_staff`, `add_mercenaries` (in that order, each kind's double hires
 /// removed at its end) for team `t` on copies: the gold in thousands. `None`: a hire the fast
 /// core does not play.
 fn hire_players(pos: &mut Position, t: usize, n: usize, hires: &[Hire; HIRES_CAP]) -> Option<i32> {
     use crate::board::{Slot, TEAM_SLOTS};
-    let mut table = *pos.players;
-    let mut raise = *pos.players.raise();
+    use crate::players::origin;
+    // (m37 r18 step 7) The table stays: a hired player is the position's (`Players::hire`), a
+    // double hire leaves the other team's list (`Players::remove_shift`).
+    let raise = *pos.players.raise();
     let o = 1 - t;
     let mut gold = 0i32;
     for kind in [hire::STAR, hire::STAFF, hire::MERCENARY] {
@@ -380,7 +369,7 @@ fn hire_players(pos: &mut Position, t: usize, n: usize, hires: &[Hire; HIRES_CAP
                 let mut hit = None;
                 while s > base {
                     s -= 1;
-                    if raise.hires.kind_slots[s] == kind && raise.hires.name_slots[s] == name {
+                    if pos.players.hire_kind(s as Slot) == kind && pos.players.hire_name(s as Slot) == name {
                         hit = Some(s as Slot);
                         break;
                     }
@@ -398,28 +387,21 @@ fn hire_players(pos: &mut Position, t: usize, n: usize, hires: &[Hire; HIRES_CAP
                 return None;
             }
             let mut d = raise.hires.data[t][c];
-            let mut trainable = raise.hires.trainable[t][c];
+            let mut extra = None;
             if let Some(k) = h.skill {
                 if kind != hire::MERCENARY {
                     return None;
                 }
                 gold += raise.hires.merc_skill_cost as i32;
                 d = merc_skill(&d, k)?;
+                // The extra skill is his origin's where it changes him (his count then the one
+                // the conversion worked out, `Players::trainable`).
                 if d != raise.hires.data[t][c] {
-                    // The count with the extra skill, where the conversion worked it out.
-                    trainable = if raise.hires.merc_drop[t][c].has(k) {
-                        trainable - 1
-                    } else if raise.hires.merc_keep[t][c].has(k) {
-                        trainable
-                    } else {
-                        TRAINABLE_UNKNOWN
-                    };
+                    extra = Some(k);
                 }
             }
-            let categories = raise.hires.categories[t][c];
-            let slot = add_player(pos, &mut table, &mut raise, t, &d, trainable, categories)? as usize;
-            raise.hires.kind_slots[slot] = if kind == hire::MERCENARY { 0 } else { kind };
-            raise.hires.name_slots[slot] = if kind == hire::MERCENARY { 0 } else { name };
+            // (His kind and name: a star's and a staff member's, a mercenary none, by origin.)
+            let slot = add_player(pos, t, origin::hire(t, c, extra), &d)? as usize;
             // `StepMvp::find_eligible_player_ids`: a star, a mercenary, a staff member is none.
             pos.g.mvp_ineligible[t] |= 1 << (slot % TEAM_SLOTS);
         }
@@ -427,61 +409,51 @@ fn hire_players(pos: &mut Position, t: usize, n: usize, hires: &[Hire; HIRES_CAP
         // players after one move down as the list closes up).
         removed[..n_removed].sort_unstable();
         for &s in removed[..n_removed].iter().rev() {
-            remove_player(pos, &mut table, &mut raise, o, s)?;
+            remove_player(pos, o, s)?;
         }
     }
-    remake_with(pos, &table, raise)?;
+    set_raise_slots(pos)?;
     Some(gold)
 }
 
 /// A player joins team `t` (`team.players.push`, `set_player_state(RESERVE)`,
-/// `put_player_into_box`): the team's next slot holds `d` with the Intensive Training count
-/// `trainable`, a RESERVE in his box. `None`: a full team, or a player that raises infected
-/// players in a match where none did (the raise candidates the engine's conversion holds would
-/// be another set).
-pub(crate) fn add_player(
-    pos: &mut Position,
-    table: &mut crate::players::Table,
-    raise: &mut crate::players::Raise,
-    t: usize,
-    d: &PlayerData,
-    trainable: u8,
-    categories: u16,
-) -> Option<crate::board::Slot> {
+/// `put_player_into_box`): the team's next slot holds `d`, made from origin `o` (m37 r18 step 7:
+/// [`Players::hire`](crate::players::Players::hire), his Intensive Training count, categories,
+/// hire kind and name by his origin), a RESERVE in his box. `None`: a full team, a player that
+/// raises infected players in a match where none did (the raise candidates the engine's
+/// conversion holds would be another set), or a player the position cannot hold.
+pub(crate) fn add_player(pos: &mut Position, t: usize, o: u16, d: &PlayerData) -> Option<crate::board::Slot> {
     use crate::board::{Slot, TEAM_SLOTS};
     // (A match that has such a player already holds its raise candidates, `raise_of`.)
     let raises = |p: &PlayerData| p.has_prop(crate::props::prop::ALLOWS_RAISING_LINEMAN);
-    if raises(d) && !table.iter().any(raises) {
+    if raises(d) && !pos.players.iter().any(raises) {
         return None;
     }
     let k = pos.g.team_players[t] as usize;
     if k >= TEAM_SLOTS {
         return None;
     }
-    let slot = t * TEAM_SLOTS + k;
+    let slot = (t * TEAM_SLOTS + k) as Slot;
+    if !pos.players.hire(slot, o) || pos.players[slot as usize] != *d {
+        return None;
+    }
     // (m37 lane T r16, class a) A held candidate's categories are made by the start or the
     // conversion from the roster data (`categories_of`: always known).
-    debug_assert!(categories != crate::players::CATEGORIES_UNKNOWN, "a hire or rookie whose categories are not known");
-    table[slot] = *d;
-    raise.hires.trainable_slots[slot] = trainable;
-    raise.hires.categories_slots[slot] = categories;
-    raise.hires.kind_slots[slot] = 0;
-    raise.hires.name_slots[slot] = 0;
-    pos.board.set_state(slot as Slot, RESERVE_STATE);
-    crate::injury::put_into_box(pos, slot as Slot);
+    debug_assert!(pos.players.categories(slot) != crate::players::CATEGORIES_UNKNOWN, "a hire or rookie whose categories are not known");
+    pos.board.set_state(slot, RESERVE_STATE);
+    crate::injury::put_into_box(pos, slot);
     pos.g.team_players[t] += 1;
-    Some(slot as Slot)
+    Some(slot)
 }
 
-/// The position's players become `table` with `raise` (`Players::remade`), the raise
-/// candidates' slot first moved to each team's first slot after its players (`raise_of`).
-/// `None`: no table, or (m37 r15) a team that can raise filled to 32 players (the position's
-/// players are not changed; the caller is unported).
-pub(crate) fn remake_with(pos: &mut Position, table: &crate::players::Table, mut raise: crate::players::Raise) -> Option<()> {
+/// Each team that can still raise has its raise slot at its first slot after its players
+/// (`raise_of`; m37 r18 step 7: the position's, [`Players::set_raise_slot`](crate::players::Players::set_raise_slot)).
+/// `None`: (m37 r15) a team that can raise filled to 32 players (the caller is unported).
+pub(crate) fn set_raise_slots(pos: &mut Position) -> Option<()> {
     use crate::board::{Slot, TEAM_SLOTS};
     for u in 0..2 {
         let k = pos.g.team_players[u] as usize;
-        if !raise.held[u] {
+        if !pos.players.raise().held[u] || pos.players.cell()[u] != 0 {
             continue;
         }
         if k >= TEAM_SLOTS {
@@ -490,22 +462,21 @@ pub(crate) fn remake_with(pos: &mut Position, table: &crate::players::Table, mut
             // be the 33rd player. Refused (class c, as `entry::raise_unheld` at entry).
             return None;
         }
-        raise.slot[u] = (u * TEAM_SLOTS + k) as Slot;
+        if !pos.players.set_raise_slot(u, (u * TEAM_SLOTS + k) as Slot) {
+            return None;
+        }
     }
-    // (m37 lane T r16) The known-temporaries bits as `raise` holds them (a player moved down by
-    // `remove_player` keeps his; an added one is plain), set again after `Raise::changed`.
-    let plain = raise.zap_plain;
-    pos.players = pos.players.remade_plain(table, &raise, plain)?;
     Some(())
 }
 
 const RESERVE_STATE: crate::pstate::PState = crate::pstate::PState(crate::pstate::RESERVE);
 
 /// The player of slot `s` of team `o` leaves (`players.retain`, `remove_player`): the team's
-/// later players move down a slot. `None`: something of a later slot the fast core does not
-/// move (an overlay entry, a used skill, a chomp, the acting player), or the match's last
+/// later players move down a slot (m37 r18 step 7: [`Players::remove_shift`](crate::players::Players::remove_shift),
+/// each with his temporaries and metadata). `None`: something of a later slot the fast core does
+/// not move (an overlay entry, a used skill, a chomp, the acting player), or the match's last
 /// player that raises infected players.
-fn remove_player(pos: &mut Position, table: &mut crate::players::Table, raise: &mut crate::players::Raise, o: usize, s: crate::board::Slot) -> Option<()> {
+fn remove_player(pos: &mut Position, o: usize, s: crate::board::Slot) -> Option<()> {
     use crate::board::{Slot, NO_SLOT, TEAM_SLOTS};
     let end = o * TEAM_SLOTS + pos.g.team_players[o] as usize;
     let s = s as usize;
@@ -517,47 +488,20 @@ fn remove_player(pos: &mut Position, table: &mut crate::players::Table, raise: &
     }
     // The match's last player that raises infected players (its raise candidates would go).
     let raises = |p: &PlayerData| p.has_prop(crate::props::prop::ALLOWS_RAISING_LINEMAN);
-    if raises(&table[s]) && table.iter().filter(|p| raises(p)).count() == 1 {
+    if raises(&pos.players[s]) && pos.players.iter().filter(|p| raises(p)).count() == 1 {
         return None;
     }
     // A full team that could raise gets its raise candidates back (`raise_of` holds none for it).
-    let could_raise = (pos.g.masters_of_undeath[o] || table.iter().any(raises)) && !pos.g.raised[o];
+    let could_raise = (pos.g.masters_of_undeath[o] || pos.players.iter().any(raises)) && !pos.g.raised[o];
     if end == (o + 1) * TEAM_SLOTS && could_raise {
         return None;
     }
     if !pos.board.remove_and_close(s as Slot, end as Slot) {
         return None;
     }
-    let h = &mut raise.hires;
-    let mut k = s;
-    while k + 1 < end {
-        table[k] = table[k + 1];
-        h.trainable_slots[k] = h.trainable_slots[k + 1];
-        h.categories_slots[k] = h.categories_slots[k + 1];
-        h.kind_slots[k] = h.kind_slots[k + 1];
-        h.name_slots[k] = h.name_slots[k + 1];
-        k += 1;
+    if !pos.players.remove_shift(s as Slot, end) {
+        return None;
     }
-    table[end - 1] = PlayerData::EMPTY;
-    h.trainable_slots[end - 1] = 0;
-    h.categories_slots[end - 1] = crate::players::CATEGORIES_UNKNOWN;
-    h.kind_slots[end - 1] = 0;
-    h.name_slots[end - 1] = 0;
-    // (m37 lane T r16) Each later player keeps his temporaries as the list closes up: his
-    // known-temporaries bit (`Raise::zap_plain`), his code and his jump order move down with him
-    // (`remake_with` puts the bits back after `Raise::changed` clears those of the moved slots).
-    // No zap entry exists in a pre-game (the wizard zaps in play).
-    let mut k = s;
-    while k + 1 < end {
-        let b = raise.zap_plain >> (k + 1) & 1;
-        raise.zap_plain = raise.zap_plain & !(1u64 << k) | b << k;
-        raise.temps[k] = raise.temps[k + 1];
-        raise.jump[k] = raise.jump[k + 1];
-        k += 1;
-    }
-    raise.zap_plain &= !(1u64 << (end - 1));
-    raise.temps[end - 1] = 0;
-    raise.jump[end - 1] = 0;
     pos.g.team_players[o] -= 1;
     // The team's slot masks close up as its list does.
     let k = s % TEAM_SLOTS;
@@ -1411,7 +1355,7 @@ mod tests {
         assert!(c.pos.players[0].has_skill(SkillId::Block) && c.pos.players[0].has_skill(SkillId::Loner));
         assert_eq!(c.pos.players[1], merc_lineman());
         let h = &c.pos.players.raise().hires;
-        assert_eq!((h.trainable_slots[0], h.trainable_slots[1], h.kind_slots[0]), (TRAINABLE_UNKNOWN, 10, 0));
+        assert_eq!((h.trainable_slots[0], h.trainable_slots[1], h.kind_slots[0]), (crate::players::TRAINABLE_UNKNOWN, 10, 0));
         // The count the conversion worked out for the extra skill (`Hires::merc_drop`,
         // `merc_keep`): one fewer, or the same.
         for (drop, want) in [(true, 9), (false, 10)] {

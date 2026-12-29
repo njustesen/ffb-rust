@@ -1336,7 +1336,7 @@ fn casualty<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> u32 {
     let listed = if ctx.pos.g.drive_end_unheld {
         is_zapped(&ctx.pos, defender)
     } else {
-        ctx.pos.players.raise().zap_slot.contains(&defender)
+        ctx.pos.players.has_zap_entry(defender)
     };
     if listed {
         return BADLY_HURT;
@@ -5097,8 +5097,7 @@ mod tests {
             let mut c = ctx(&[16, 6], 8);
             if entry {
                 let orig = c.pos.players[P as usize];
-                let r = c.pos.players.raise().with_zapped(P, orig).unwrap();
-                c.pos.players.set_raise(r);
+                c.pos.players.set_zap_entry(P, orig, false);
             }
             if flag {
                 c.pos.g.zapped = [1 << P, 0];

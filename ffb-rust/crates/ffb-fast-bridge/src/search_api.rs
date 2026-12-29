@@ -115,7 +115,7 @@ mod tests {
     /// Two games alike in every field a later rule reads: the classification of
     /// `ffb_fast::state_hash` written as a comparison (everything but the skipped fields).
     fn canonical_eq(a: &Game, b: &Game) -> bool {
-        if !same_board(a.pos(), b.pos()) || a.pos().players.cell() != b.pos().players.cell() || a.path() != b.path() {
+        if !same_board(a.pos(), b.pos()) || a.pos().players.canon() != b.pos().players.canon() || a.path() != b.path() {
             return false;
         }
         let neutral = |p: &Position, board: &ffb_fast::board::Board| {

@@ -27,6 +27,7 @@
 
 use crate::board::{Slot, NO_SLOT, SLOTS, TEAM_SLOTS};
 use crate::state::{PlayerData, SkillSet};
+#[cfg(test)]
 use core::ops::Deref;
 
 /// The players by slot.
@@ -43,8 +44,21 @@ pub const RAISE_CANDIDATES: usize = 5;
 /// What a raise adds, per team (index 0 home, 1 away: the raising team, the dead player's
 /// opponent). Fixed for a table: the bridge builds it from the engine's game
 /// (`convert::raise_of`); nothing in the fast core changes it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+///
+/// (m37 r18, the strict split step 3a) `repr(C)` with the candidates first: in a [`TableX`]
+/// they follow the table at once, so a position's form index reads them as it reads the
+/// table's players ([`Players`]).
+#[repr(C)]
+#[derive(Clone, Copy, Eq, Debug)]
 pub struct Raise {
+    /// The candidates' `PlayerData`, in the order of `n`.
+    pub cands: [[PlayerData; RAISE_CANDIDATES]; 2],
+    /// (m37 r18, step 3b) The frogs (`special_effect::zapped` with the player's temporaries,
+    /// [`Raise::temps`]): per table player (where his temporaries are known, else EMPTY) and
+    /// per raise candidate, in the order of the forms ([`FROG_FORM`]). Derived from the table
+    /// and the candidates when the table is kept ([`TableX::fill_frogs`]); a grant's table
+    /// holds its holder's frog with the grant ([`derive`]).
+    pub frogs: [PlayerData; FROG_FORMS],
     /// The team's candidates are held: the team could raise when the table was made (Masters
     /// of Undeath, or a player of the match with `allowsRaisingLineman`), it has not raised
     /// yet, its raise positions are at most [`RAISE_CANDIDATES`], it has a free slot, and every
@@ -58,8 +72,6 @@ pub struct Raise {
     pub missing: [bool; 2],
     /// The slot a raised player takes: the team's first slot after its players.
     pub slot: [Slot; 2],
-    /// The candidates' `PlayerData`, in the order of `n`.
-    pub cands: [[PlayerData; RAISE_CANDIDATES]; 2],
     /// What the pre-game reads of the table besides: the players a team may hire and each
     /// player's Intensive Training count ([`Hires`]). Not compared with the engine (derived, as
     /// the raise candidates are).
@@ -67,19 +79,10 @@ pub struct Raise {
     /// A bit per slot: the player has no temporary skill, temporary property, temporary stat
     /// modifier or enhancement, so his zap (`StepSpecialEffect`'s ZAP, `steps::special_effect::
     /// zapped`) is the frog of the position alone. Derived as `hires` is; [`Players::remade`]
-    /// clears the bit of every slot whose player it changes. (m37 r14) For a frog with a zap
-    /// entry the bit says his temporaries are known, [`Raise::temps`] (his original's, which the
-    /// frog keeps), whatever the code: the zap sets it (`Players::remade_plain`), the conversion
-    /// sets it for a zapped player whose temporaries it reads.
+    /// clears the bit of every slot whose player it changes. (m37 r18 step 3b) It is the table
+    /// player's: a slot that reads its frog form has his temporaries known whatever the bit
+    /// ([`Players::temps_known`]).
     pub zap_plain: u64,
-    /// The zapped players of the table (12-26): per entry the slot ([`NO_SLOT`]: free) and the
-    /// player as he was before the zap (the engine's `ZappedPlayer::original_player`), which
-    /// `StepEndTurn` puts back at the drive end ([`Players::unzapped`]). A zap makes a new table
-    /// (`Players::remade`) and moves only its own position's reference there, so the entries
-    /// are the game's: a fork copies the reference with the position and a sibling fork keeps
-    /// its own. More zapped players at once than [`ZAP_HELD`] are unported.
-    pub zap_slot: [Slot; ZAP_HELD],
-    pub zap_orig: [PlayerData; ZAP_HELD],
     /// Per slot the temporaries of the table's player as [`temp`] codes (12-26, start lane),
     /// known only where the bit of [`Raise::zap_plain`] is clear and the code is not 0: a
     /// player with something temporary and the code 0 has temporaries the codes do not say.
@@ -91,11 +94,27 @@ pub struct Raise {
     pub temps: [u16; SLOTS],
     /// (m37 r14) Per slot the order of the free jump skills as the engine lists them
     /// ([`jump`] code; 0: the order [`Players::skill_before`] computes, [`JUMP_ORDER`] with a
-    /// trained skill last). Set by the conversion where the engine's list differs, by the zap
-    /// (the frog's [`jump::FROG`]) and put back by the unzap ([`Raise::zap_jump`]).
+    /// trained skill last). Set by the conversion where the engine's list differs. The table
+    /// player's: a slot that reads its frog form lists the frog's ([`jump::FROG`],
+    /// [`Players::jump`]).
     pub jump: [u8; SLOTS],
-    /// (m37 r14) Per zap entry the [`Raise::jump`] code of the original.
-    pub zap_jump: [u8; ZAP_HELD],
+}
+
+/// (m37 r18 step 3b) Two raises are the same without their frogs: the frogs are derived from
+/// the table, the candidates, the codes and the grant ([`TableX::fill_frogs`], [`derive`]), so
+/// a raise as the conversion builds it (no frogs yet) finds the kept table that holds them.
+impl PartialEq for Raise {
+    fn eq(&self, o: &Raise) -> bool {
+        self.cands == o.cands
+            && self.held == o.held
+            && self.n == o.n
+            && self.missing == o.missing
+            && self.slot == o.slot
+            && self.hires == o.hires
+            && self.zap_plain == o.zap_plain
+            && self.temps == o.temps
+            && self.jump == o.jump
+    }
 }
 
 /// (m37 r14) [`Raise::jump`] codes: 2 bits per free jump skill (Pogo, Leap, Very Long Legs in
@@ -198,7 +217,8 @@ pub mod temp {
     /// `TemporaryStatIncrementer` / `Decrementer` with the bb2025 limit on a stat without
     /// modifiers: `stat_with_modifiers` of the one modifier.
     pub const fn limited(v: i8, delta: i8, min: i8, max: i8) -> i8 {
-        let sum = if v + delta > max { max } else { v + delta };
+        // (Saturating: a stat past the i8 range is refused elsewhere, never wrapped here.)
+        let sum = if v.saturating_add(delta) > max { max } else { v.saturating_add(delta) };
         let floor = if v == 0 { 0 } else { min };
         if sum < floor {
             floor
@@ -414,8 +434,8 @@ pub fn trainable_count_with(players: &Players, slot: Slot, extra: Option<crate::
     if s >= SLOTS {
         return None;
     }
-    let r = players.raise();
-    let cats = r.hires.categories_slots[s];
+    // (m37 r18 step 7) As the slot's origin holds them (a hired player's, a moved player's).
+    let cats = players.categories(slot);
     let p = &players[s];
     if cats == CATEGORIES_UNKNOWN || *p.temp_props() != crate::props::PropSet::EMPTY {
         return None;
@@ -481,13 +501,11 @@ impl Raise {
         missing: [false; 2],
         slot: [NO_SLOT; 2],
         cands: [[PlayerData::EMPTY; RAISE_CANDIDATES]; 2],
+        frogs: [PlayerData::EMPTY; FROG_FORMS],
         hires: Hires::NONE,
         zap_plain: 0,
-        zap_slot: [NO_SLOT; ZAP_HELD],
-        zap_orig: [PlayerData::EMPTY; ZAP_HELD],
         temps: [0; SLOTS],
         jump: [0; SLOTS],
-        zap_jump: [0; ZAP_HELD],
     };
 
     /// The temporaries of the slot's player are known: none ([`Raise::zap_plain`]) or the
@@ -525,92 +543,10 @@ impl Raise {
         if s >= SLOTS || jump::field(k).is_none() {
             return r;
         }
-        let before = if r.jump[s] != 0 {
-            r.jump[s]
-        } else {
-            jump::of_list(JUMP_ORDER.iter().copied().filter(|x| p.has_skill(*x)))
-        };
-        let after = jump::append(before, k);
-        r.jump[s] = if after == jump::canonical(after) { 0 } else { after };
+        r.jump[s] = learned_jump(r.jump[s], p, k);
         r
     }
 
-    /// `self` with `orig` held as the player of `slot` before his zap, in the next free entry
-    /// (`Game::add_zapped_player` pushes to the list). A slot held already (a frog zapped again)
-    /// takes a second entry with the frog as its original: the unzap puts the entries back in
-    /// order, so the frog's comes last and stays (`Game::unzap_all_players`). `None`: every entry
-    /// is taken (refused at entry, [`ZAP_HELD`]).
-    pub fn with_zapped(&self, slot: Slot, orig: PlayerData) -> Option<Raise> {
-        let i = self.zap_slot.iter().position(|s| *s == NO_SLOT)?;
-        let mut r = *self;
-        r.zap_slot[i] = slot;
-        r.zap_orig[i] = orig;
-        // (m37 r14) The original's jump order goes with his entry; the frog lists Very Long
-        // Legs, then Leap.
-        if (slot as usize) < SLOTS {
-            r.zap_jump[i] = r.jump[slot as usize];
-            r.jump[slot as usize] = jump::FROG;
-        }
-        Some(r)
-    }
-
-    /// The table with every held zapped player put back, and the raise without the entries,
-    /// the slots put back marked [`Raise::zap_plain`] again when they hold nothing temporary
-    /// (the original's temporaries are the frog's, [`Raise::temps`], unchanged since the zap:
-    /// a table with a grant is never unzapped).
-    ///
-    /// (m37 round 9) Per slot only its first entry is put back: the engine's drive end calls
-    /// `Game::unzap_player` once per player, which takes the first list entry of his id; a frog
-    /// zapped again keeps his second entry (the frog as original) and stays zapped, with his own
-    /// player back, until the next drive end puts the frog back. The entries kept move to the
-    /// front in their order.
-    pub fn unzap(&self, t: &Table) -> (Table, Raise) {
-        let mut t = *t;
-        let mut r = *self;
-        let mut kept = 0;
-        let mut done = 0u64;
-        let mut i = 0;
-        while i < ZAP_HELD {
-            let s = self.zap_slot[i];
-            let o = self.zap_orig[i];
-            let j = self.zap_jump[i];
-            r.zap_slot[i] = NO_SLOT;
-            r.zap_orig[i] = PlayerData::EMPTY;
-            r.zap_jump[i] = 0;
-            if (s as usize) < SLOTS {
-                if done >> s & 1 == 0 {
-                    done |= 1u64 << s;
-                    t[s as usize] = o;
-                    r.jump[s as usize] = j;
-                    if r.temps[s as usize] == 0 {
-                        r.zap_plain |= 1u64 << s;
-                    } else {
-                        // (m37 r14) The frog's bit (known temporaries) does not stay on the
-                        // player put back: his code says them.
-                        r.zap_plain &= !(1u64 << s);
-                    }
-                } else {
-                    r.zap_slot[kept] = s;
-                    r.zap_orig[kept] = o;
-                    r.zap_jump[kept] = j;
-                    kept += 1;
-                }
-            }
-            i += 1;
-        }
-        (t, r)
-    }
-
-    /// The bits (`Scalars::zapped` layout: a word per team) of the slots with a held zap entry.
-    pub fn zap_bits(&self) -> [u32; 2] {
-        let mut b = [0u32; 2];
-        for s in self.zap_slot {
-            if (s as usize) < SLOTS {
-                b[s as usize / TEAM_SLOTS] |= 1 << (s as usize % TEAM_SLOTS);
-            }
-        }
-        b
-    }
 
     /// `self` with the [`Raise::zap_plain`] bit of every slot whose player differs between
     /// `old` and `new` cleared, and set for a slot that was empty in `old`.
@@ -655,9 +591,6 @@ impl Raise {
     /// Whether the candidates are consistent: `n` within its bound, the slot of a held team its
     /// team's and within it.
     pub fn valid(&self) -> bool {
-        if self.zap_slot.iter().any(|s| *s != NO_SLOT && *s as usize >= SLOTS) {
-            return false;
-        }
         let mut t = 0;
         while t < 2 {
             if self.n[t] as usize > RAISE_CANDIDATES
@@ -784,173 +717,168 @@ fn only_tracked(p: &PlayerData) -> Option<crate::enums::SkillId> {
     }
 }
 
-/// A change of the players the fast core makes itself, each to a table that is kept once per
-/// content ([`derive`]).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Change {
-    /// The slot's player takes the tracked skill enhancement of his one tracked skill
-    /// (`add_skill_enhancement`).
-    Tracked(Slot),
-    /// The slot's player takes the Wisdom grant of `WISDOM_SKILLS[k]`.
-    Wisdom(Slot, u8),
-    /// (m37 round 11) A Wisdom grant made before is taken again in a remade table (a zap, a
-    /// raise, an unzap): as `Wisdom`, but no granter is asked for (the engine's enhancement
-    /// stays on its player whatever happens to the granter, a zapped one included).
-    WisdomKept(Slot, u8),
-    /// The team (0 home, 1 away) raises its candidate (`Raise::cands`).
-    Raise(u8, u8),
-}
-
-/// The table `from` with `change` made, stored by `keep` (which keeps one table per content:
-/// [`TableX::same`], so every way to the same players ends at the same table). Works from any
-/// table: the table of the match, one a raise led to, one with a grant. The new table keeps
-/// `from`'s raise candidates and cell; a grant's table leads back to `from` (`base`); a raise in
-/// a table with a grant leads back to the table without the grant with the same raise (made
-/// the same way), so the grant can still be taken away after it. `None`: the change cannot be
-/// made in `from` (a second grant, no such tracked skill or candidate, the team raised already,
-/// a raise into the granted player's slot) — nothing is kept then, and the change is unported.
-pub fn derive(from: &'static TableX, change: Change, keep: &mut dyn FnMut(TableX) -> &'static TableX) -> Option<&'static TableX> {
-    let mut x = TableX::plain(from.t);
-    x.raise = from.raise;
-    x.cell = from.cell;
-    match change {
-        Change::Tracked(slot) => {
-            let s = slot as usize;
-            if s >= SLOTS || from.grant.is_some() {
-                return None;
-            }
-            let k = only_tracked(&from.t[s])?;
-            x.t[s] = tracked_enhancement(&from.t[s], k)?;
-            x.grant = Some(Grant { slot, skill: k });
-            x.base = Some(from);
-            // (m37 r18) Next to a Wisdom grant: the table without the Wisdom grant is the one
-            // without it with this grant made (the same table either order reaches).
-            x.wisdom = from.wisdom;
-            if from.wisdom.is_some() {
-                x.wbase = Some(derive(from.wbase?, change, keep)?);
-            }
-        }
-        Change::Wisdom(slot, k) | Change::WisdomKept(slot, k) => {
-            let (s, k) = (slot as usize, k as usize);
-            if s >= SLOTS || k >= 4 || from.wisdom.is_some() {
-                return None;
-            }
-            let p = &from.t[s];
-            let team = s / TEAM_SLOTS;
-            let grantor = matches!(change, Change::WisdomKept(..))
-                || (team * TEAM_SLOTS..(team + 1) * TEAM_SLOTS)
-                    .any(|i| from.t[i].has_prop(crate::props::prop::CAN_GRANT_SKILLS_TO_TEAM_MATES));
-            if !grantor || *p == PlayerData::EMPTY || p.has_skill(WISDOM_SKILLS[k]) {
-                return None;
-            }
-            x.t[s] = wisdom_enhancement(p, WISDOM_SKILLS[k]);
-            x.wisdom = Some(Grant { slot, skill: WISDOM_SKILLS[k] });
-            x.wbase = Some(from);
-            // (m37 r18) Next to a tracked grant: the table without it is the one without it
-            // with this Wisdom grant kept (no granter asked again: it was asked here).
-            x.grant = from.grant;
-            if from.grant.is_some() {
-                x.base = Some(derive(from.base?, Change::WisdomKept(slot, k as u8), keep)?);
-            }
-        }
-        Change::Raise(team, choice) => {
-            let (t, c) = (team as usize, choice as usize);
-            let r = &from.raise;
-            if t >= 2 || !r.held[t] || from.cell[t] != 0 || c >= r.n[t] as usize || c >= RAISE_CANDIDATES {
-                return None;
-            }
-            if let Some(n) = from.next[t][c] {
-                return Some(n);
-            }
-            let slot = r.slot[t];
-            if (slot as usize) >= SLOTS || [from.grant, from.wisdom].iter().flatten().any(|g| g.slot == slot) {
-                return None;
-            }
-            x.t[slot as usize] = r.cands[t][c];
-            x.cell[t] = choice + 1;
-            x.grant = from.grant;
-            x.wisdom = from.wisdom;
-            x.base = match from.base {
-                Some(b) => Some(derive(b, change, keep)?),
-                None => None,
-            };
-            x.wbase = match from.wbase {
-                Some(b) => Some(derive(b, change, keep)?),
-                None => None,
-            };
-        }
-    }
-    Some(keep(x))
-}
-
-/// What stores the tables the fast core derives itself ([`derive`] from a table that has no
-/// prepared one: a grant in a table a raise led to, a raise in a table with a grant). It keeps
-/// one table per content ([`TableX::same`]) for the life of the process; whoever builds the
-/// positions sets it once ([`set_keep`]), with the table maker, and stores its own tables
-/// through it too, so a derived table is the one any other way to the same players made.
-pub type Keep = fn(TableX) -> &'static TableX;
-
-static KEEP: std::sync::OnceLock<Keep> = std::sync::OnceLock::new();
-
-/// Sets the store of [`derive`]d tables (the first call wins).
-pub fn set_keep(f: Keep) {
-    let _ = KEEP.set(f);
-}
-
-/// `from` with `change` made, stored by the store [`set_keep`] set; `None` without one.
-#[cfg(not(test))]
-fn derived(from: &'static TableX, change: Change) -> Option<&'static TableX> {
-    let k = *KEEP.get()?;
-    derive(from, change, &mut |x| k(x))
-}
-
-/// The tables the grants of a table lead to (each with its grant, its `base` the root): per
-/// slot the tracked skill enhancement of the player's tracked skill, per slot and Wisdom skill
-/// the Wisdom grant (only for the players of a team with a player who can grant). Made from the
-/// table alone ([`build_grants`]), so a table read back from bytes gets the same.
-pub struct Grants {
-    pub root: &'static TableX,
-    pub tracked: [Option<&'static TableX>; SLOTS],
-    pub wisdom: [[Option<&'static TableX>; 4]; SLOTS],
-}
-
-/// The [`Grants`] of a table with no grant, no Wisdom grant and no raised candidate; `None`
-/// when it is not such a table or no grant can be made in it. Each table is stored by `keep`.
-pub fn build_grants(root: &'static TableX, keep: &mut dyn FnMut(TableX) -> &'static TableX) -> Option<Grants> {
-    if root.grant.is_some() || root.wisdom.is_some() || root.cell != [0; 2] {
-        return None;
-    }
-    let mut g = Grants { root, tracked: [None; SLOTS], wisdom: [[None; 4]; SLOTS] };
-    let mut any = false;
-    let mut s = 0;
-    while s < SLOTS {
-        // The tables `derive` makes from the root, prepared (a pointer to follow in play).
-        g.tracked[s] = derive(root, Change::Tracked(s as Slot), keep);
-        any |= g.tracked[s].is_some();
-        let mut k = 0;
-        while k < 4 {
-            g.wisdom[s][k] = derive(root, Change::Wisdom(s as Slot, k as u8), keep);
-            any |= g.wisdom[s][k].is_some();
-            k += 1;
-        }
-        s += 1;
-    }
-    if any {
-        Some(g)
-    } else {
-        None
-    }
-}
-
-/// Two optional table references to the same table (by address) or both none.
+/// The index of a Wisdom skill in [`WISDOM_SKILLS`].
 #[inline]
-fn same_ref(a: Option<&'static TableX>, b: Option<&'static TableX>) -> bool {
-    match (a, b) {
-        (None, None) => true,
-        (Some(a), Some(b)) => core::ptr::eq(a, b),
-        _ => false,
+pub fn wisdom_index(skill: crate::enums::SkillId) -> Option<usize> {
+    WISDOM_SKILLS.iter().position(|k| *k == skill)
+}
+
+/// (m37 r18 step 4) The grant code of a variant form: bit 0 the tracked skill enhancement, bits
+/// 1 to 3 the Wisdom skill's index + 1 (0: no Wisdom grant). Code 0 is the form itself.
+pub const VCODES: usize = 10;
+
+/// The grant code of a tracked grant `tracked` and the Wisdom grant of `WISDOM_SKILLS[k]`.
+#[inline]
+pub const fn vcode(tracked: bool, wisdom: Option<usize>) -> u8 {
+    tracked as u8
+        | match wisdom {
+            Some(k) => ((k + 1) << 1) as u8,
+            None => 0,
+        }
+}
+
+/// (m37 r18 step 5) The key of a variant form: its base form (bits 0 to 11), its grant code
+/// ([`vcode`], bits 12 to 15) and the temporaries ([`temp`] code, bits 16 to 31). A form of the
+/// table itself is its own key (code and temporaries 0). The state hash and the codec read a
+/// slot's key, never the index of an appended form ([`Players::key`]). (Step 7) A base form is a
+/// form of the table (below [`FORMS`]) or a virtual base ([`VBASE`]: a hired player, a rookie,
+/// the empty slot a removal leaves; [`VFROG`] set for its frog).
+#[inline]
+pub const fn vkey(base: usize, code: u8, temps: u16) -> u32 {
+    (base as u32 & 0xFFF) | (code as u32 & 0xF) << 12 | (temps as u32) << 16
+}
+
+/// (m37 r18 step 7) The first virtual base ([`vkey`]): virtual base `v` is the position's
+/// `vb[v - VBASE]` ([`Players`]), a form appended to the table's store with its origin
+/// ([`origin`]). Below [`VFROG`].
+pub const VBASE: usize = FORMS;
+/// The bit of a virtual base's frog ([`vkey`]): `v | VFROG` is the frog of virtual base `v`.
+pub const VFROG: usize = 0x800;
+
+/// (m37 r18 step 7) The origin of a virtual base: what the slot's player was made from, the
+/// metadata of the player ([`Players::categories`], [`Players::trainable`], [`Players::hire_kind`],
+/// [`Players::hire_name`]) read through it. Bits 14 and 15 the kind ([`origin::HIRE`],
+/// [`origin::ROOKIE`], [`origin::EMPTY`]), bit 13 the team, bits 8 to 12 the candidate, bits 0 to
+/// 7 a mercenary's extra skill (its id + 1, 0 none).
+pub mod origin {
+    pub const HIRE: u16 = 1 << 14;
+    pub const ROOKIE: u16 = 2 << 14;
+    pub const EMPTY: u16 = 3 << 14;
+    pub const KIND: u16 = 3 << 14;
+
+    /// A hire of candidate `c` of team `t`, with the mercenary's extra skill `extra`.
+    #[inline]
+    pub const fn hire(t: usize, c: usize, extra: Option<crate::enums::SkillId>) -> u16 {
+        HIRE | (t as u16 & 1) << 13 | (c as u16 & 0x1F) << 8 | match extra {
+            Some(k) => (k as u16 + 1) & 0xFF,
+            None => 0,
+        }
+    }
+
+    /// Rookie candidate `c` of team `t`.
+    #[inline]
+    pub const fn rookie(t: usize, c: usize) -> u16 {
+        ROOKIE | (t as u16 & 1) << 13 | (c as u16 & 0x1F) << 8
+    }
+
+    /// The team and the candidate of an origin.
+    #[inline]
+    pub const fn team_cand(o: u16) -> (usize, usize) {
+        ((o >> 13 & 1) as usize, (o >> 8 & 0x1F) as usize)
+    }
+
+    /// A mercenary's extra skill.
+    #[inline]
+    pub fn extra(o: u16) -> Option<crate::enums::SkillId> {
+        crate::enums::SkillId::ALL.get(((o & 0xFF) as usize).wrapping_sub(1)).copied()
     }
 }
+
+/// (m37 r18 step 4, the grants in the position) The variant forms of a table: each player the
+/// game can make with a grant, made once when the table is kept, so a grant makes no table and
+/// the position's form index reads the granted player as it reads any other. The forms of the
+/// table ([`FORMS`], as the table holds them) come first in `forms`, then the variants in the
+/// order of `key` (each variant's [`vkey`], strictly increasing): a position whose table has
+/// variants reads `forms` instead of the table itself ([`Players`]).
+/// Only what the game can reach ([`TableX::each_variant`]): a tracked holder's grant, and for a
+/// team with a granter each player's and each frog's Wisdom grants (with the tracked one for a
+/// tracked holder). A table without any has none ([`TableX::var`] `None`): its positions read
+/// the table itself. (Step 5) The temporaries' forms are appended in the pre-game to the
+/// table's store, after these ([`Players::add_temp`], [`set_append`]).
+#[derive(Clone, Copy)]
+pub struct Variants {
+    forms: &'static [PlayerData],
+    key: &'static [u32],
+}
+
+impl Variants {
+    /// The number of forms, the table's and the variants.
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.forms.len()
+    }
+
+    /// Never: a table with no variant holds none.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.forms.is_empty()
+    }
+
+    /// The form of the variant `(base, code)` without temporaries, when the table holds it.
+    #[inline]
+    pub fn find(&self, base: usize, code: u8) -> Option<usize> {
+        self.key.binary_search(&vkey(base, code, 0)).ok().map(|i| FORMS + i)
+    }
+
+    /// The forms, the table's and the variants.
+    #[inline]
+    pub fn forms(&self) -> &'static [PlayerData] {
+        self.forms
+    }
+
+    /// The variants' keys, in the order of their forms.
+    #[inline]
+    pub fn keys(&self) -> &'static [u32] {
+        self.key
+    }
+}
+
+/// (m37 r18 step 5) What appends forms to a table's store: given the table, the forms and keys
+/// a position reads now (a prefix of the store) and the new forms (each its [`vkey`] and the
+/// player), the store's forms and keys with them (one key once: a key held already is not
+/// appended again). The store never moves or frees what it handed out, so a position made
+/// before an append keeps reading its forms for ever. Called in the pre-game only (a prayer,
+/// Intensive Training, a table remade with temporaries carried), never by `legal` or on a copy;
+/// two threads appending at once are kept apart by the store's lock (the second finds the key
+/// held). `None`: not made (the change is then refused). Set by whoever keeps the tables
+/// ([`set_append`]: `ffb_fast_start::game_start::append_forms`).
+/// (Step 7) With the virtual bases the position reads (a prefix of the store's, [`Players`]'
+/// `vb`), and `vbase`: a virtual base of this origin and player to hold (appended once per
+/// origin: the form with the key `vkey(v, 0, 0)` for the next virtual base `v`, and its entry).
+pub type Append = fn(
+    &'static TableX,
+    &'static [PlayerData],
+    &'static [u32],
+    &'static [u32],
+    &[(u32, PlayerData)],
+    Option<(u16, PlayerData)>,
+) -> Option<(&'static [PlayerData], &'static [u32], &'static [u32])>;
+
+static APPEND: std::sync::OnceLock<Append> = std::sync::OnceLock::new();
+
+/// Sets the form store of [`Players::add_temp`] (the first call wins).
+pub fn set_append(f: Append) {
+    let _ = APPEND.set(f);
+}
+
+/// Whether a form store is set.
+pub fn append_set() -> bool {
+    APPEND.get().is_some()
+}
+
+/// The most forms one player's temporaries add (his own and his frog's, the tracked grant, four
+/// Wisdom grants with and without it, four on his frog).
+const SLOT_VARIANTS: usize = 16;
 
 /// A players' table with the raise candidates of its match and the tables a raise leads to.
 /// The table is the first field (`repr(C)`): a reference to a `TableX` reads its players with
@@ -960,42 +888,117 @@ fn same_ref(a: Option<&'static TableX>, b: Option<&'static TableX>) -> bool {
 pub struct TableX {
     pub t: Table,
     pub raise: Raise,
-    /// The candidate each team's raise slot holds: 0 none, else the candidate's index + 1.
-    pub cell: [u8; 2],
-    /// Per team and candidate: the table with the candidate added (`None`: the team raised
-    /// already in this table, or holds no such candidate).
-    next: [[Option<&'static TableX>; RAISE_CANDIDATES]; 2],
-    /// The grant list (m37 r18): one entry per source, in a fixed order — the tracked skill
-    /// enhancement a player of this table holds (`grant`, at most one: it ends with its
-    /// activation), then the Wisdom of the White Dwarf grant (`wisdom`, at most one: it ends with
-    /// the turn). Both may be held at once, by two players or by one. Each entry's enhancement
-    /// is applied to its player in `t` (the table is what the position reads); taking an entry
-    /// away is the table with the entry cleared (`base`, `wbase`).
-    pub grant: Option<Grant>,
-    pub wisdom: Option<Grant>,
-    /// With `grant`: the table without it, `wisdom` still held (`None` when it is not known: the
-    /// removal is then unported).
-    base: Option<&'static TableX>,
-    /// With `wisdom`: the table without it, `grant` still held.
-    wbase: Option<&'static TableX>,
+    /// (m37 r18 step 4) The variant forms ([`Variants`]): set once, when the table is kept
+    /// ([`TableX::set_variants`]); derived from the rest, so [`TableX::same`] leaves it out.
+    var: Option<Variants>,
+}
+
+/// (m37 r18, the strict split step 3a) The forms a position's slot can read, by index: the
+/// table's players (`0..SLOTS`, the slot's own: [`IDENT`]), then each team's raise candidates
+/// (`CAND_FORM + team * RAISE_CANDIDATES + choice`). They lie one after the other in a
+/// [`TableX`] (`t`, then `raise.cands`), which the read relies on. (Step 3b) Then the frog of
+/// each of those forms, in the same order (`FROG_FORM + f` for form `f`: `raise.frogs`).
+pub const CAND_FORM: usize = SLOTS;
+/// The first frog form ([`Raise::frogs`]).
+pub const FROG_FORM: usize = CAND_FORM + 2 * RAISE_CANDIDATES;
+/// The number of frog forms: one per form below [`FROG_FORM`].
+pub const FROG_FORMS: usize = FROG_FORM;
+/// The number of forms a [`TableX`] holds.
+pub const FORMS: usize = FROG_FORM + FROG_FORMS;
+
+/// The player `p` zapped (`Game::add_zapped_player`): the bb2025 frog's stats (MA 5, ST 1,
+/// AG 2, PA 0, AV 5) and skills (Dodge, No Ball, Titchy, Stunty, Very Long Legs, Leap: his own
+/// starting and extra skills gone), no keywords, no lineman, no thrall; his niggling injuries
+/// and his type stay (his temporaries: `temp::apply` with his code). The per-player values of
+/// skills he no longer has go back to what a player without them reads.
+/// (`special_effect::zapped` until m37 r18 step 3b: the table's frogs are made from it.)
+pub fn frog(p: &PlayerData) -> PlayerData {
+    use crate::enums::SkillId;
+    let mut skills = SkillSet::EMPTY;
+    for s in [SkillId::Dodge, SkillId::NoBall, SkillId::Titchy, SkillId::Stunty, SkillId::VeryLongLegs, SkillId::Leap] {
+        skills.insert(s);
+    }
+    let mut d = PlayerData::new([5, 1, 2, 0, 5], skills, crate::props::PropSet::EMPTY);
+    d.niggling = p.niggling;
+    d.star = p.star;
+    d
+}
+
+/// The frog form of form `f` (a frog's own form for a frog: zapped again he stays the frog,
+/// `special_effect::zapped` reads only what the frog keeps of his original).
+#[inline]
+pub const fn frog_of(f: usize) -> usize {
+    if f < FROG_FORM {
+        FROG_FORM + f
+    } else {
+        f
+    }
+}
+
+/// Whether form `f` is a frog's.
+#[inline]
+pub const fn is_frog(f: usize) -> bool {
+    f >= FROG_FORM && f < FORMS
+}
+
+/// Every slot reads its own player of the table.
+pub const IDENT: [u16; SLOTS] = {
+    let mut a = [0u16; SLOTS];
+    let mut i = 0;
+    while i < SLOTS {
+        a[i] = i as u16;
+        i += 1;
+    }
+    a
+};
+
+// The forms lie one after the other from the table's start ([`Players`]' read).
+const _: () = assert!(
+    core::mem::offset_of!(TableX, t) == 0
+        && core::mem::offset_of!(TableX, raise) == core::mem::size_of::<Table>()
+        && core::mem::offset_of!(Raise, cands) == 0
+        && core::mem::size_of::<[[PlayerData; RAISE_CANDIDATES]; 2]>()
+            == 2 * RAISE_CANDIDATES * core::mem::size_of::<PlayerData>()
+        && core::mem::offset_of!(Raise, frogs) == 2 * RAISE_CANDIDATES * core::mem::size_of::<PlayerData>()
+        && FORMS <= 256
+);
+
+/// Whether `f` names a form of a table ([`FORMS`]). Every writer of a position's form byte
+/// checks it ([`Players`]' setter), and so must any path that takes form bytes from outside.
+#[inline]
+pub const fn valid_form(f: usize) -> bool {
+    f < FORMS
+}
+
+/// Whether the table does not know the frog of its player `s` (his temporaries not known).
+#[cfg_attr(test, allow(dead_code))]
+fn raw_frog_unknown(x: &TableX, s: usize) -> bool {
+    s >= SLOTS || x.raise.frogs[s] == PlayerData::EMPTY
+}
+
+/// The table's form `f` ([`CAND_FORM`]): the one read of a form, for [`Players`]' `Index`.
+/// A form out of range reads the table's first player (never reached: every writer checks
+/// [`valid_form`]), so the read never leaves the table.
+#[inline]
+#[cfg_attr(test, allow(dead_code))]
+fn form_at(x: &TableX, f: usize) -> &PlayerData {
+    debug_assert!(valid_form(f), "a form out of range");
+    let f = if valid_form(f) { f } else { 0 };
+    // SAFETY: `f < FORMS`, and the `FORMS` players lie one after the other from the start of
+    // the `repr(C)` table (`t`, then `raise.cands`, asserted at compile time above). The
+    // pointer is derived from the whole table, so it may reach the candidates.
+    unsafe { &*(x as *const TableX as *const PlayerData).add(f) }
 }
 
 impl TableX {
-    /// Whether two tables hold the same: players, raise candidates, cell, grants and the table
-    /// without the grant (by address: the tables without a grant are kept once per content
-    /// too). The tables a raise leads to are left out: they follow from the rest (`derive`).
+    /// Whether two tables hold the same: players and raise candidates (the frogs and the
+    /// variants are derived from them).
     pub fn same(&self, o: &TableX) -> bool {
-        self.t == o.t
-            && self.raise == o.raise
-            && self.cell == o.cell
-            && self.grant == o.grant
-            && self.wisdom == o.wisdom
-            && same_ref(self.base, o.base)
-            && same_ref(self.wbase, o.wbase)
+        self.t == o.t && self.raise == o.raise
     }
 
-    /// A hash of what [`TableX::same`] compares (the players' stats and skills, the cell, the
-    /// grants, the base's address): equal for the same tables, to find a kept table quickly.
+    /// A hash of what [`TableX::same`] compares (the players' stats and skills): equal for the
+    /// same tables, to find a kept table quickly.
     pub fn content_hash(&self) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         let mut mix = |v: u64| {
@@ -1009,431 +1012,1337 @@ impl TableX {
                 mix(w);
             }
         }
-        mix(self.cell[0] as u64 | (self.cell[1] as u64) << 8);
-        for g in [self.grant, self.wisdom] {
-            mix(g.map_or(u64::MAX, |g| g.slot as u64 | (g.skill as u64) << 8));
-        }
-        mix(self.base.map_or(0, |b| b as *const TableX as usize as u64));
-        mix(self.wbase.map_or(0, |b| b as *const TableX as usize as u64));
         h
+    }
+
+    /// (m37 r18 step 3b) `raise.frogs` from the table and the candidates: each form's frog
+    /// (`special_effect::zapped` with the player's temporaries, kept by the frog), EMPTY for an
+    /// empty slot or one whose temporaries are not known (his zap is refused).
+    pub fn fill_frogs(&mut self) {
+        let mut f = 0;
+        while f < FROG_FORM {
+            let (p, code) = if f < CAND_FORM {
+                (self.t[f], if self.raise.temps_known(f as Slot) { Some(self.raise.temps[f]) } else { None })
+            } else {
+                let k = f - CAND_FORM;
+                (self.raise.cands[k / RAISE_CANDIDATES][k % RAISE_CANDIDATES], Some(0))
+            };
+            self.raise.frogs[f] = match code {
+                Some(c) if p != PlayerData::EMPTY => temp::apply(&frog(&p), c).unwrap_or(PlayerData::EMPTY),
+                _ => PlayerData::EMPTY,
+            };
+            f += 1;
+        }
     }
 
     /// A table whose match raises nobody.
     pub const fn plain(t: Table) -> TableX {
-        TableX { t, raise: Raise::NONE, cell: [0; 2], next: [[None; RAISE_CANDIDATES]; 2], grant: None, wisdom: None, base: None, wbase: None }
+        TableX { t, raise: Raise::NONE, var: None }
     }
 
-    /// (m37 r18) The table with every grant entry cleared (`self` when it holds none); `None`
-    /// when a table without one is not known.
-    pub fn root(&'static self) -> Option<&'static TableX> {
-        let t = if self.grant.is_some() { self.base? } else { self };
-        if t.wisdom.is_some() {
-            t.wbase
-        } else {
-            Some(t)
-        }
-    }
-
-    /// The table without the Wisdom grant, `grant` still held, when it is known.
+    /// The table's form `f` ([`FORMS`]) as the table holds it; a form out of range reads the
+    /// table's first player.
     #[inline]
-    pub fn wbase(&self) -> Option<&'static TableX> {
-        self.wbase
+    pub fn form(&self, f: usize) -> &PlayerData {
+        form_at(self, f)
     }
 
-    /// As [`TableX::build_granted`] for a table in which a player holds the Wisdom grant
-    /// `wisdom`, as [`build_grants`] makes it: the raise candidates of `base`, and no table a
-    /// raise leads to (a raise is then unported). `None`: a `base` that is not `t` with another
-    /// player in the grant's slot, or that holds a grant or a raised candidate.
-    pub fn build_wisdom(
-        t: &Table,
-        wisdom: Grant,
-        base: &'static TableX,
-        keep: &mut dyn FnMut(TableX) -> &'static TableX,
-    ) -> Option<&'static TableX> {
-        let s = wisdom.slot as usize;
-        if s >= SLOTS || base.cell != [0; 2] || base.grant.is_some() || base.wisdom.is_some() {
-            return None;
+    /// The variant forms, when the table holds any ([`TableX::set_variants`]).
+    #[inline]
+    pub fn var(&self) -> Option<&Variants> {
+        self.var.as_ref()
+    }
+
+    /// (m37 r18 step 4) Every variant form the game can reach in this table ([`Variants`]),
+    /// each as its base form, its grant code ([`vcode`]) and the player:
+    /// - a table player with his one tracked skill ([`TRACKED`], `only_tracked`): the tracked
+    ///   skill enhancement (his frog has no tracked skill, a raised candidate takes no grant);
+    /// - on a team with a player who can grant (`CAN_GRANT_SKILLS_TO_TEAM_MATES`, a table
+    ///   player or a raise candidate of the team): each table player's and each known frog's
+    ///   Wisdom grant of each skill he lacks, with the tracked one too for a tracked holder.
+    ///
+    /// Nothing for a table with neither.
+    pub fn each_variant(&self, out: &mut dyn FnMut(usize, u8, PlayerData)) {
+        let granter = self.granters();
+        for s in 0..SLOTS {
+            let ok = self.slot_variants(s, 0, granter[s / TEAM_SLOTS], out);
+            debug_assert!(ok, "the table's own players with no temporaries");
         }
-        let mut i = 0;
-        while i < SLOTS {
-            if i != s && base.t[i] != t[i] {
-                return None;
+    }
+
+    /// Per team: a player who can grant (`CAN_GRANT_SKILLS_TO_TEAM_MATES`) is a table player or
+    /// a raise candidate of the team.
+    pub fn granters(&self) -> [bool; 2] {
+        let can = crate::props::prop::CAN_GRANT_SKILLS_TO_TEAM_MATES;
+        let mut granter = [false; 2];
+        for s in 0..SLOTS {
+            if self.t[s].has_prop(can) {
+                granter[s / TEAM_SLOTS] = true;
             }
-            i += 1;
         }
-        let mut x = TableX::plain(*t);
-        x.raise = base.raise;
-        x.wisdom = Some(wisdom);
-        x.wbase = Some(base);
-        Some(keep(x))
+        for (team, cands) in self.raise.cands.iter().enumerate() {
+            if cands.iter().any(|c| c.has_prop(can)) {
+                granter[team] = true;
+            }
+        }
+        granter
     }
 
-    /// The table without the tracked skill enhancement, when it is known.
-    #[inline]
-    pub fn base(&self) -> Option<&'static TableX> {
-        self.base
+    /// (m37 r18 step 5) The variant forms of the table player `s` with the temporaries `t`
+    /// ([`temp::apply`] on him and on his frog), each as its base form, its grant code and the
+    /// player: with `t` not 0 his own form and his known frog's with them first (code 0); then,
+    /// as [`TableX::each_variant`], his tracked grant and, on a granter's team (`granter`), his
+    /// and his known frog's Wisdom grants. `false`: a code the fast core cannot give him (an
+    /// empty slot, `temp::apply` refused, or temporaries on a player the table holds with some).
+    pub fn slot_variants(&self, s: usize, t: u16, granter: bool, out: &mut dyn FnMut(usize, u8, PlayerData)) -> bool {
+        if s >= SLOTS {
+            return false;
+        }
+        if t != 0 && self.raise.temps[s] != 0 && self.t[s] != PlayerData::EMPTY {
+            return false;
+        }
+        base_variants(s, &self.t[s], &self.raise.frogs[s], t, granter, out)
     }
 
-    /// The table `t` of a match that raises `raise`, and every table a raise leads to, each
-    /// stored by `keep` (which keeps it for the life of the process: the bridge leaks it; a
-    /// fast-alone game would keep it in its own arena). `None`: `raise` is not valid.
+    /// (m37 r18 step 4) Sets the variant forms, made by whoever keeps the table (the store of
+    /// `ffb-fast-start`, which keeps them for the life of the process): `forms` the table's
+    /// [`FORMS`] forms and then the variants, `key` each variant's [`vkey`] (no temporaries),
+    /// strictly increasing. `false`, nothing set: they are not exactly the table's forms and
+    /// [`TableX::each_variant`] (in any other order, or with anything missing or added).
+    pub fn set_variants(&mut self, forms: &'static [PlayerData], key: &'static [u32]) -> bool {
+        if key.is_empty() || forms.len() != FORMS + key.len() || forms.len() > u16::MAX as usize {
+            return false;
+        }
+        if (0..FORMS).any(|f| forms[f] != *form_at(self, f)) || key.windows(2).any(|w| w[0] >= w[1]) {
+            return false;
+        }
+        let v = Variants { forms, key };
+        let mut n = 0;
+        let mut ok = true;
+        self.each_variant(&mut |b, c, p| {
+            n += 1;
+            ok &= v.find(b, c).is_some_and(|f| forms[f] == p);
+        });
+        if !ok || n != key.len() {
+            return false;
+        }
+        self.var = Some(v);
+        true
+    }
+
+    /// The table `t` of a match that raises `raise`, stored by `keep` (which keeps it for the
+    /// life of the process: the bridge leaks it; a fast-alone game would keep it in its own
+    /// arena). (m37 r18) A raise makes no table: the position holds the cell
+    /// ([`Players::add`]). `None`: `raise` is not valid.
     pub fn build(t: &Table, raise: &Raise, keep: &mut dyn FnMut(TableX) -> &'static TableX) -> Option<&'static TableX> {
-        TableX::build_with(t, raise, None, keep)
-    }
-
-    /// As [`TableX::build`] for a table in which a player holds the tracked skill enhancement
-    /// `grant`: every table of the family names it, and each leads to the table of `base`'s
-    /// family with the same candidates raised, the table without it (the table of the match to
-    /// `base`). `None`: `raise` is not valid, or `base` is not `t` with another player in the
-    /// grant's slot and the same raise candidates.
-    pub fn build_granted(
-        t: &Table,
-        raise: &Raise,
-        grant: Grant,
-        base: &'static TableX,
-        keep: &mut dyn FnMut(TableX) -> &'static TableX,
-    ) -> Option<&'static TableX> {
-        let s = grant.slot as usize;
-        if s >= SLOTS || base.raise != *raise || base.cell != [0; 2] || base.grant.is_some() {
-            return None;
-        }
-        let mut i = 0;
-        while i < SLOTS {
-            if i != s && base.t[i] != t[i] {
-                return None;
-            }
-            i += 1;
-        }
-        TableX::build_with(t, raise, Some((grant, base)), keep)
-    }
-
-    fn build_with(
-        t: &Table,
-        raise: &Raise,
-        grant: Option<(Grant, &'static TableX)>,
-        keep: &mut dyn FnMut(TableX) -> &'static TableX,
-    ) -> Option<&'static TableX> {
         if !raise.valid() {
             return None;
         }
-        const C: usize = RAISE_CANDIDATES + 1;
-        let n = [
-            if raise.held[0] { raise.n[0] as usize } else { 0 },
-            if raise.held[1] { raise.n[1] as usize } else { 0 },
-        ];
-        let mut made: [[Option<&'static TableX>; C]; C] = [[None; C]; C];
-        // From the tables with both candidates in down to the table of the match: the tables a
-        // raise leads to are made first.
-        let mut h = n[0] + 1;
-        while h > 0 {
-            h -= 1;
-            let mut a = n[1] + 1;
-            while a > 0 {
-                a -= 1;
-                let mut x = TableX::plain(*t);
-                x.raise = *raise;
-                x.cell = [h as u8, a as u8];
-                if let Some((g, base)) = grant {
-                    x.grant = Some(g);
-                    // The table without the grant with the same candidates raised (as `derive`
-                    // makes it).
-                    let mut b = Some(base);
-                    if h > 0 {
-                        b = b.and_then(|b| b.after_raise(0, h - 1));
-                    }
-                    if a > 0 {
-                        b = b.and_then(|b| b.after_raise(1, a - 1));
-                    }
-                    x.base = b;
-                }
-                if h > 0 {
-                    x.t[raise.slot[0] as usize] = raise.cands[0][h - 1];
-                }
-                if a > 0 {
-                    x.t[raise.slot[1] as usize] = raise.cands[1][a - 1];
-                }
-                let mut c = 0;
-                while c < RAISE_CANDIDATES {
-                    if h == 0 && c < n[0] {
-                        x.next[0][c] = made[c + 1][a];
-                    }
-                    if a == 0 && c < n[1] {
-                        x.next[1][c] = made[h][c + 1];
-                    }
-                    c += 1;
-                }
-                made[h][a] = Some(keep(x));
-            }
-        }
-        made[0][0]
-    }
-
-    /// The table with the candidate `choice` of `team` added, `None` when there is none.
-    #[inline]
-    pub fn after_raise(&self, team: usize, choice: usize) -> Option<&'static TableX> {
-        if team < 2 && choice < RAISE_CANDIDATES {
-            self.next[team][choice]
-        } else {
-            None
-        }
+        let mut x = TableX::plain(*t);
+        x.raise = *raise;
+        Some(keep(x))
     }
 }
 
 /// Every player with no stats and no skills, in a match that raises nobody.
 pub static BLANK: TableX = TableX::plain([PlayerData::EMPTY; SLOTS]);
 
-/// What makes the table of a match whose players changed in the pre-game (a prayer's
-/// enhancement, a hired player): the players `t` with the raise candidates `raise`, kept for the
-/// life of the process with every table a raise leads to and the grants of the table
-/// (`TableX::build`, [`build_grants`]). Whoever builds the positions sets it once ([`set_remake`]:
-/// the bridge keeps one table per distinct content); a fast-alone game would keep the tables in
-/// its own arena. `None` from it: the table cannot be made (the change is then unported).
-pub type Remake = fn(&Table, &Raise) -> Option<Players>;
-
-static REMAKE: std::sync::OnceLock<Remake> = std::sync::OnceLock::new();
-
-/// Sets the table maker of [`Players::remade`] (the first call wins).
-pub fn set_remake(f: Remake) {
-    let _ = REMAKE.set(f);
-}
-
-/// Whether a table maker is set.
-pub fn remake_set() -> bool {
-    REMAKE.get().is_some()
-}
-
+/// The players a position reads: the match's table, and what changed in play that the position
+/// holds itself (m37 r18, the strict split): the raise cells. A raise no longer moves the
+/// position to another table: the raised candidate is read from the table's raise candidates
+/// through the cell ([`Players::add`]).
 #[cfg(not(test))]
 #[derive(Clone, Copy)]
-pub struct Players(&'static TableX, Option<&'static Grants>);
+pub struct Players {
+    x: &'static TableX,
+    /// (step 4) The forms the position reads: the table's variant forms ([`Variants`]) when it
+    /// holds any, else the table's own [`FORMS`] (from its start). Set with `x`, never apart.
+    /// (Step 5) Or the table's store with the forms the pre-game appended ([`set_append`]): a
+    /// prefix of it, which never changes.
+    fb: &'static [PlayerData],
+    /// (step 5) The key ([`vkey`]) of each form past the table's [`FORMS`], in their order:
+    /// `fb.len() == FORMS + vk.len()`. The first ones are the table's [`Variants`] (sorted).
+    vk: &'static [u32],
+    /// (step 7) The virtual bases the position reads ([`VBASE`]), a prefix of the store's: per
+    /// virtual base its form's index in `fb` (bits 0 to 15) and its [`origin`] (bits 16 to 31).
+    vb: &'static [u32],
+    /// (step 3a) Per slot the form it reads, an index into `fb`: its own player ([`IDENT`]), a
+    /// raised candidate, a frog, (step 4) or a variant with the slot's grants. Always below
+    /// `fb.len()`: one setter writes it, checked.
+    form: [u16; SLOTS],
+    /// The candidate each team's raise slot holds: 0 none, else the candidate's index + 1.
+    cell: [u8; 2],
+    /// (step 7) Each team's raise slot ([`Raise::slot`] at the start; a hire or a rookie moves
+    /// it to the team's first slot after its players, [`Players::set_raise_slot`]).
+    rslot: [u8; 2],
+    /// (step 3b) The zap entries in their order (`Game::zapped_players`): the slot ([`NO_SLOT`]:
+    /// free, the free ones last) and the form the unzap puts back (`zf`, the slot's form before
+    /// the zap: his own player, a raised candidate, or the frog for a frog zapped again). (Step
+    /// 4) `zf` holds base forms ([`FORMS`], no grant): the grants are put on again by the unzap.
+    zq: [u8; ZAP_HELD],
+    zf: [u16; ZAP_HELD],
+    /// (step 4) The grant list, the position's: the tracked skill enhancement a player holds (at
+    /// most one: it ends with its activation), then the Wisdom of the White Dwarf grant (at most
+    /// one: it ends with the turn). Both may be held at once, by two players or by one. Each
+    /// holder's slot reads the variant form of his base form with his grants.
+    grant: Option<Grant>,
+    wisdom: Option<Grant>,
+}
+
+/// The forms a position reads in `table` ([`Players`]' `fb`).
+#[inline]
+const fn forms_of(table: &'static TableX) -> &'static [PlayerData] {
+    match &table.var {
+        Some(v) => v.forms,
+        // SAFETY: the `FORMS` players lie one after the other from the start of the `repr(C)`
+        // table (asserted at compile time above), and the pointer is derived from the whole
+        // table, which lives as long as the process.
+        None => unsafe { core::slice::from_raw_parts(table as *const TableX as *const PlayerData, FORMS) },
+    }
+}
+
+/// The keys of the table's variants ([`Players`]' `vk`).
+#[inline]
+const fn keys_of(table: &'static TableX) -> &'static [u32] {
+    match &table.var {
+        Some(v) => v.key,
+        None => &[],
+    }
+}
+
+/// The grant row of a base form: a table player's own form or his frog's (the only base forms
+/// a grant is made to), (step 7) or a virtual base's or its frog's.
+#[inline]
+const fn grant_base(f: usize) -> bool {
+    f < SLOTS || (f >= FROG_FORM && f < FROG_FORM + SLOTS) || f >= VBASE
+}
+
+/// (m37 r18 step 5, step 7 for any base form) The variant forms of base form `b` (a table
+/// player or a virtual base) whose player is `root` and whose known frog is `frog` (EMPTY: not
+/// known), with the temporaries `t` ([`temp::apply`] on both), each as its base form, its grant
+/// code and the player: with `t` not 0 his own form and his frog's with them first (code 0);
+/// then his tracked grant and, on a granter's team (`granter`), his and his frog's Wisdom
+/// grants ([`TableX::each_variant`]). `false`: a code the fast core cannot give him (an empty
+/// slot with temporaries, `temp::apply` refused).
+pub fn base_variants(b: usize, root: &PlayerData, frog: &PlayerData, t: u16, granter: bool, out: &mut dyn FnMut(usize, u8, PlayerData)) -> bool {
+    if *root == PlayerData::EMPTY {
+        return t == 0;
+    }
+    let fb = frog_base_of(b);
+    let Some(p) = temp::apply(root, t) else { return false };
+    let f = match *frog {
+        q if q == PlayerData::EMPTY => None,
+        q => temp::apply(&q, t),
+    };
+    if t != 0 {
+        out(b, 0, p);
+        if let Some(q) = f {
+            out(fb, 0, q);
+        }
+    }
+    let tracked = only_tracked(&p).and_then(|k| tracked_enhancement(&p, k));
+    if let Some(q) = tracked {
+        out(b, vcode(true, None), q);
+    }
+    if !granter {
+        return true;
+    }
+    for (k, w) in WISDOM_SKILLS.iter().enumerate() {
+        if !p.has_skill(*w) {
+            out(b, vcode(false, Some(k)), wisdom_enhancement(&p, *w));
+            if let Some(q) = tracked {
+                out(b, vcode(true, Some(k)), wisdom_enhancement(&q, *w));
+            }
+        }
+    }
+    if let Some(q) = f {
+        for (k, w) in WISDOM_SKILLS.iter().enumerate() {
+            if !q.has_skill(*w) {
+                out(fb, vcode(false, Some(k)), wisdom_enhancement(&q, *w));
+            }
+        }
+    }
+    true
+}
+
+/// A mercenary's extra skill (`Player::add_skill`: nothing when he has it, else the skill
+/// without a value). `None`: a skill whose valueless form the fast core does not read as the
+/// engine's conversion does (Animosity: "all"; Loner: its value). (`buy_inducements::merc_skill`
+/// until m37 r18 step 7.)
+pub fn merc_skill(p: &PlayerData, k: crate::enums::SkillId) -> Option<PlayerData> {
+    use crate::enums::SkillId;
+    if p.has_skill(k) {
+        return Some(*p);
+    }
+    if matches!(k, SkillId::Animosity | SkillId::Loner) {
+        return None;
+    }
+    let mut d = *p;
+    let mut skills = *d.skills();
+    skills.insert(k);
+    d.set_skills(skills);
+    Some(d)
+}
+
+/// (step 7) [`Players::base_desc`]: a virtual base, by its origin.
+pub const DESC_VIRTUAL: u32 = 1 << 16;
+/// [`Players::base_desc`]: the virtual base's frog.
+pub const DESC_FROG: u32 = 1 << 17;
+
+/// (step 7) Whether base form `b` is a frog's: a table frog, or a virtual base's frog.
+#[inline]
+pub const fn frog_base(b: usize) -> bool {
+    is_frog(b) || b & VFROG != 0
+}
+
+/// (step 7) The base form of the frog of base form `b` (a frog's own for a frog).
+#[inline]
+pub const fn frog_base_of(b: usize) -> usize {
+    if b >= VBASE {
+        b | VFROG
+    } else {
+        frog_of(b)
+    }
+}
+
+/// (step 7) Whether base form `b` is a player's own (a table player or a virtual base), not a
+/// raise candidate or a frog.
+#[inline]
+pub const fn own_base(b: usize) -> bool {
+    b < CAND_FORM || (b >= VBASE && b < VFROG)
+}
 
 #[cfg(not(test))]
 impl Players {
     /// The players of a table that lives as long as the process.
     #[inline]
     pub const fn shared(table: &'static TableX) -> Players {
-        Players(table, None)
-    }
-
-    /// The players of a table with the grants of its root ([`build_grants`] of the table, or
-    /// of the table without its grant).
-    #[inline]
-    pub const fn with_grants(table: &'static TableX, grants: Option<&'static Grants>) -> Players {
-        Players(table, grants)
-    }
-
-    /// The grants the position can make ([`Players::with_grants`]).
-    #[inline]
-    pub fn grants(&self) -> Option<&'static Grants> {
-        self.1
-    }
-
-    /// The table of the slot's tracked skill enhancement is taken (`add_skill_enhancement`):
-    /// the prepared one when the table is the grants' root, else the one [`derive`] keeps (a
-    /// table a raise led to). `false`: no such table (nothing changed).
-    pub fn grant_tracked(&mut self, slot: Slot) -> bool {
-        let t = match self.1 {
-            Some(g) if core::ptr::eq(self.0, g.root) => g.tracked.get(slot as usize).copied().flatten(),
-            _ => derived(self.0, Change::Tracked(slot)),
-        };
-        self.take(t)
-    }
-
-    /// The table of the Wisdom grant of `WISDOM_SKILLS[k]` to the slot's player is taken.
-    /// `false` as for [`Players::grant_tracked`].
-    pub fn grant_wisdom(&mut self, slot: Slot, k: usize) -> bool {
-        let t = match self.1 {
-            Some(g) if core::ptr::eq(self.0, g.root) => g.wisdom.get(slot as usize).and_then(|w| w.get(k)).copied().flatten(),
-            _ if k < 4 => derived(self.0, Change::Wisdom(slot, k as u8)),
-            _ => None,
-        };
-        self.take(t)
-    }
-
-    /// (m37 round 11) The Wisdom grant `w`, made before, is taken again in a remade table
-    /// (`Change::WisdomKept`: no granter asked for). `false` as for [`Players::grant_wisdom`].
-    pub fn keep_wisdom(&mut self, w: Grant) -> bool {
-        match WISDOM_SKILLS.iter().position(|k| *k == w.skill) {
-            Some(k) => {
-                let t = derived(self.0, Change::WisdomKept(w.slot, k as u8));
-                self.take(t)
-            }
-            None => false,
+        Players {
+            x: table,
+            fb: forms_of(table),
+            vk: keys_of(table),
+            vb: &[],
+            form: IDENT,
+            cell: [0; 2],
+            rslot: table.raise.slot,
+            zq: [NO_SLOT; ZAP_HELD],
+            zf: [0; ZAP_HELD],
+            grant: None,
+            wisdom: None,
         }
     }
 
+    /// The form at `f` of the position's forms (a form out of range reads the first: never
+    /// reached, every writer checks).
     #[inline]
-    fn take(&mut self, t: Option<&'static TableX>) -> bool {
-        match t {
-            Some(t) => {
-                self.0 = t;
-                true
-            }
-            None => false,
+    fn at(&self, f: usize) -> &PlayerData {
+        self.fb.get(f).unwrap_or(&self.fb[0])
+    }
+
+    /// The number of forms the position reads: the table's [`FORMS`] and its variant forms.
+    #[inline]
+    pub fn forms(&self) -> usize {
+        self.fb.len()
+    }
+
+    /// The key ([`vkey`]) of form `f`: its own index for a form of the table, else the
+    /// variant's.
+    #[inline]
+    fn key_of(&self, f: usize) -> u32 {
+        if f < FORMS {
+            f as u32
+        } else {
+            self.vk.get(f - FORMS).copied().unwrap_or(0)
         }
     }
 
-    /// The Wisdom grant a player holds.
+    /// The base form of form `f`: the variant's base form ([`Variants`]), else `f` itself.
     #[inline]
-    pub fn wisdom(&self) -> Option<Grant> {
-        self.0.wisdom
+    fn base_of(&self, f: usize) -> usize {
+        (self.key_of(f) & 0xFFF) as usize
     }
 
-    /// The Wisdom grant is taken away (`remove_enhancements(WISDOM_SOURCE)`): the table without
-    /// it. `false`: there is none, or the table does not know the player without it.
-    pub fn unwisdom(&mut self) -> bool {
-        match (self.0.wisdom, self.0.wbase) {
-            (Some(_), Some(b)) => {
-                self.0 = b;
-                true
-            }
-            _ => false,
+    /// The slot's base form (his form without his grants and temporaries).
+    #[inline]
+    fn base(&self, s: usize) -> usize {
+        self.base_of(self.form[s] as usize)
+    }
+
+    /// (step 5) The slot's key ([`vkey`]: his base form, his grants' code and his temporaries),
+    /// what the state hash reads of him (never the index of an appended form, which depends on
+    /// the order other games appended in).
+    #[inline]
+    pub fn key(&self, slot: usize) -> u32 {
+        self.key_of(self.form[slot] as usize)
+    }
+
+    /// (step 5) The temporaries of the slot's player ([`temp`] code): the prayers' enhancements
+    /// and the skill Intensive Training gave, the position's. A frog keeps his original's.
+    #[inline]
+    pub fn temps(&self, slot: Slot) -> u16 {
+        let s = slot as usize;
+        if s >= SLOTS {
+            return 0;
+        }
+        (self.key(s) >> 16) as u16
+    }
+
+    /// (step 5) The temporaries of every slot, as the codec writes them.
+    pub fn temps_all(&self) -> [u16; SLOTS] {
+        let mut t = [0u16; SLOTS];
+        for (s, v) in t.iter_mut().enumerate() {
+            *v = self.temps(s as Slot);
+        }
+        t
+    }
+
+    /// The form of key `k` among the position's forms: the table's variants by halving, then
+    /// the forms the pre-game appended (few) one by one.
+    #[inline]
+    fn find(&self, k: u32) -> Option<usize> {
+        let n0 = keys_of(self.x).len().min(self.vk.len());
+        if let Ok(i) = self.vk[..n0].binary_search(&k) {
+            return Some(FORMS + i);
+        }
+        self.vk[n0..].iter().position(|x| *x == k).map(|i| FORMS + n0 + i)
+    }
+
+    /// The grant code ([`vcode`]) of the grants the slot holds.
+    #[inline]
+    fn code(&self, s: usize) -> u8 {
+        let tracked = self.grant.is_some_and(|g| g.slot as usize == s);
+        let w = self.wisdom.filter(|w| w.slot as usize == s).and_then(|w| wisdom_index(w.skill));
+        vcode(tracked, w)
+    }
+
+    /// The form of base form `base` with the grants of `code` and the temporaries `t`, when the
+    /// position's forms hold it.
+    #[inline]
+    fn variant(&self, base: usize, code: u8, t: u16) -> Option<usize> {
+        if code == 0 && t == 0 {
+            return self.vform(base);
+        }
+        if !grant_base(base) {
+            return None;
+        }
+        self.find(vkey(base, code, t))
+    }
+
+    /// (step 7) The form of base form `b` itself (no grant, no temporaries): a table form is its
+    /// own, a virtual base's is its entry's, a virtual frog's is found by its key.
+    #[inline]
+    fn vform(&self, b: usize) -> Option<usize> {
+        if b < FORMS {
+            Some(b)
+        } else if b < VFROG {
+            self.vb.get(b - VBASE).map(|e| (*e & 0xFFFF) as usize)
+        } else {
+            self.find(vkey(b, 0, 0))
         }
     }
 
-    /// The player of the Wisdom grant's slot without it, when the table knows him.
+    /// (step 7) The origin ([`origin`]) of base form `b` (a frog's: his original's); 0 for a
+    /// form of the table.
     #[inline]
-    pub fn wisdom_base_player(&self) -> Option<&PlayerData> {
-        match (self.0.wisdom, self.0.wbase) {
-            (Some(g), Some(b)) => Some(&b.t[g.slot as usize]),
-            _ => None,
+    fn origin_of(&self, b: usize) -> u16 {
+        if b < VBASE {
+            0
+        } else {
+            self.vb.get((b & !VFROG) - VBASE).map_or(0, |e| (*e >> 16) as u16)
         }
     }
 
-    /// Which table the position reads, for the state hash: the table's address. A table lives
-    /// as long as the process and whoever makes tables keeps one per content
-    /// ([`set_remake`], the bridge's and the standalone start's `shared_players`), so two
-    /// positions read the same players exactly when they read the same table; a table the
-    /// pre-game remade (a prayer's skill, a hire, a rookie) is another table.
-    #[inline]
-    pub fn identity(&self) -> u64 {
-        self.0 as *const TableX as usize as u64
-    }
-
-    /// The raise candidates of the match.
-    #[inline]
-    pub fn raise(&self) -> &Raise {
-        &self.0.raise
-    }
-
-    /// The players with `t` as the table of the match and `raise` as its raise candidates, made
-    /// by the table maker ([`set_remake`]). (m37 round 10) From a table a raise led to, the
-    /// raised player is part of the new table and his team has nothing more to raise
-    /// ([`Raise::raised_away`]); from a table with a grant or a Wisdom grant whose player `t`
-    /// leaves as he is, the table without it is remade and the grant taken again in the new one.
-    /// `None`: a grant's player changed or its table without it is not known, no maker, or the
-    /// maker could not make it (nothing changed).
-    pub fn remade(&self, t: &Table, raise: &Raise) -> Option<Players> {
-        self.remade_plain(t, raise, 0)
-    }
-
-    /// (m37 r14) As [`Players::remade`], with the [`Raise::zap_plain`] bits of `plain` set after
-    /// the changed players' are cleared: a frog's temporaries are his original's
-    /// ([`Raise::temps`], known), so his bit says they are known.
-    pub fn remade_plain(&self, t: &Table, raise: &Raise, plain: u64) -> Option<Players> {
-        if self.0.grant.is_some() || self.0.wisdom.is_some() {
-            // (m37 r18) Every entry of the grant list cleared (the root), remade, and the
-            // entries made again in the new table.
-            let root = self.0.root()?;
-            let mut tb = *t;
-            for g in [self.0.grant, self.0.wisdom].into_iter().flatten() {
-                let s = g.slot as usize;
-                if s >= SLOTS || t[s] != self.0.t[s] {
-                    return None;
-                }
-                tb[s] = root.t[s];
-            }
-            let b = Players(root, None).remade_plain(&tb, raise, plain)?;
-            return b.regranted(self.0.grant, self.0.wisdom, t);
-        }
-        let f = REMAKE.get()?;
-        let mut r = raise.changed(&self.0.t, t).raised_away(self.0.cell);
-        r.zap_plain |= plain;
-        f(t, &r)
-    }
-
-    /// The players with every held zapped player put back ([`Raise::unzap`]), made by the table
-    /// maker: the table the game had before its zaps, when nothing else changed. A table a raise
-    /// led to and one with a grant are made as [`Players::remade`] makes them. `None` as there,
-    /// and for a grant whose player is zapped.
-    pub fn unzapped(&self) -> Option<Players> {
-        let (t, r) = self.0.raise.unzap(&self.0.t);
-        if self.0.grant.is_some() || self.0.wisdom.is_some() {
-            if [self.0.grant, self.0.wisdom].iter().flatten().any(|g| self.0.raise.zap_slot.contains(&g.slot)) {
-                return None;
-            }
-            let b = Players(self.0.root()?, None).unzapped()?;
-            return b.regranted(self.0.grant, self.0.wisdom, &t);
-        }
-        let f = REMAKE.get()?;
-        f(&t, &r.raised_away(self.0.cell))
-    }
-
-    /// `self` (a table without a grant) with the grant or the Wisdom grant taken again, when the
-    /// table that leads to holds `want`.
-    fn regranted(self, grant: Option<Grant>, wisdom: Option<Grant>, want: &Table) -> Option<Players> {
-        let mut p = self;
-        let ok = grant.is_none_or(|g| p.grant_tracked(g.slot)) && wisdom.is_none_or(|w| p.keep_wisdom(w));
-        if ok && p.0.t == *want && p.0.grant == grant && p.0.wisdom == wisdom {
-            Some(p)
+    /// (step 7) The player of an own base form `b` (no grant, no temporaries) and his known
+    /// frog's (EMPTY: not known), as [`base_variants`] reads them.
+    fn root_and_frog(&self, b: usize) -> Option<(PlayerData, PlayerData)> {
+        if b < SLOTS {
+            Some((self.x.t[b], self.x.raise.frogs[b]))
+        } else if (VBASE..VFROG).contains(&b) {
+            let root = *self.at(self.vform(b)?);
+            let frog = self.vform(b | VFROG).map_or(PlayerData::EMPTY, |f| *self.at(f));
+            Some((root, frog))
         } else {
             None
         }
     }
 
-    /// The candidate each team's raise slot holds (`TableX::cell`).
-    #[inline]
-    pub fn cell(&self) -> [u8; 2] {
-        self.0.cell
+    /// (step 7) The store holds `new` (and the virtual base `vbase`): the position reads the
+    /// store's forms from now on (a longer prefix: every form it read stays). `false`, nothing
+    /// changed: no store, or it did not make them.
+    fn append(&mut self, new: &[(u32, PlayerData)], vbase: Option<(u16, PlayerData)>) -> bool {
+        let Some(f) = APPEND.get() else { return false };
+        let Some((fb, vk, vb)) = f(self.x, self.fb, self.vk, self.vb, new, vbase) else { return false };
+        // The store's forms go on from the position's (they are a prefix): every form the
+        // position reads stays as it was.
+        if fb.len() != FORMS + vk.len()
+            || fb.len() < self.fb.len()
+            || fb.len() > u16::MAX as usize
+            || vk[..self.vk.len()] != *self.vk
+            || vb.len() < self.vb.len()
+            || vb.len() > VFROG - VBASE
+            || vb[..self.vb.len()] != *self.vb
+        {
+            return false;
+        }
+        self.fb = fb;
+        self.vk = vk;
+        self.vb = vb;
+        true
     }
 
-    /// `team` raises its candidate `choice` into its raise slot: the prepared table, else the
-    /// one [`derive`] keeps (a table with a grant). `false`: there is no such candidate, or the
-    /// team raised already (nothing changed).
-    pub fn add(&mut self, team: usize, choice: usize) -> bool {
-        let t = match self.0.after_raise(team, choice) {
-            Some(next) => Some(next),
-            None if team < 2 && choice < RAISE_CANDIDATES => derived(self.0, Change::Raise(team as u8, choice as u8)),
-            None => None,
+    /// (step 7) The forms `buf` (each its key and player) are among the position's, appended
+    /// where they are not; each checked. `false`, nothing changed: not made, or a form held
+    /// with another player.
+    fn hold(&mut self, buf: &[(u32, PlayerData)]) -> bool {
+        let mut p = *self;
+        if buf.iter().any(|(k, _)| p.find(*k).is_none()) && !p.append(buf, None) {
+            return false;
+        }
+        if buf.iter().any(|(k, d)| p.find(*k).map(|f| &p.fb[f]) != Some(d)) {
+            return false;
+        }
+        *self = p;
+        true
+    }
+
+    /// (step 7) Whether a player of the slot's team as the position reads them can grant
+    /// (`CAN_GRANT_SKILLS_TO_TEAM_MATES`), or the table's raise candidates of the team hold one.
+    fn granter(&self, team: usize) -> bool {
+        let can = crate::props::prop::CAN_GRANT_SKILLS_TO_TEAM_MATES;
+        self.x.granters()[team] || (team * TEAM_SLOTS..(team + 1) * TEAM_SLOTS).any(|i| self[i].has_prop(can))
+    }
+
+    /// (step 7) The variant forms of the slot's player with his temporaries `t` (his own base
+    /// form: a table player or a virtual base), held ([`Players::hold`]). `false`: not his own
+    /// player, or not made.
+    fn hold_slot(&mut self, s: usize, t: u16) -> bool {
+        let b = self.base(s);
+        if !own_base(b) {
+            return false;
+        }
+        // A table player the table holds with temporaries takes none more (the conversion's).
+        if b < SLOTS && t != 0 && self.x.raise.temps[b] != 0 && self.x.t[b] != PlayerData::EMPTY {
+            return false;
+        }
+        let Some((root, frog)) = self.root_and_frog(b) else { return false };
+        let mut buf = [(0u32, PlayerData::EMPTY); SLOT_VARIANTS];
+        let (mut n, mut over) = (0, false);
+        let granter = self.granter(s / TEAM_SLOTS);
+        let ok = base_variants(b, &root, &frog, t, granter, &mut |bb, c, d| {
+            if n < SLOT_VARIANTS {
+                buf[n] = (vkey(bb, c, t), d);
+                n += 1;
+            } else {
+                over = true;
+            }
+        });
+        ok && !over && self.hold(&buf[..n])
+    }
+
+    /// The slot reads base form `base` with the grants he holds and his temporaries. `false`,
+    /// nothing changed: the position's forms hold no such variant.
+    #[inline]
+    fn show(&mut self, s: usize, base: usize) -> bool {
+        match self.variant(base, self.code(s), self.temps(s as Slot)) {
+            Some(f) => self.set_form(s as Slot, f),
+            None => false,
+        }
+    }
+
+    /// (m37 r18 step 5) The temporaries `code` are added to the slot's player (a prayer's
+    /// enhancement, the skill Intensive Training gave): his form with them, and his frog's and
+    /// his grants' with them, made in the table's store when it does not hold them yet
+    /// ([`set_append`]; the pre-game only). The table stays. `false`, nothing changed: no store,
+    /// a slot that does not read his own player, an enhancement he has already (a prayer bit
+    /// twice, a second trained skill), or one the fast core cannot give him ([`temp::apply`]).
+    pub fn add_temp(&mut self, slot: Slot, code: u16) -> bool {
+        let s = slot as usize;
+        if s >= SLOTS || code == 0 || !own_base(self.base(s)) {
+            return false;
+        }
+        let old = self.temps(slot);
+        if old & code & 0xFF != 0 || (old >> temp::TRAINED_SHIFT != 0 && code >> temp::TRAINED_SHIFT != 0) {
+            return false;
+        }
+        self.give_temps(s, old | code)
+    }
+
+    /// (step 5) The slot's player reads his own form with the temporaries `t` (his grants
+    /// kept), the forms appended where the position's do not hold them.
+    fn give_temps(&mut self, s: usize, t: u16) -> bool {
+        if s >= SLOTS || t == 0 || !own_base(self.base(s)) {
+            return false;
+        }
+        let mut p = *self;
+        let b = p.base(s);
+        if !p.hold_slot(s, t) {
+            return false;
+        }
+        let Some(f) = p.find(vkey(b, p.code(s), t)) else { return false };
+        if !p.set_form(s as Slot, f) {
+            return false;
+        }
+        *self = p;
+        true
+    }
+
+    /// (step 5) The temporaries of every slot from outside (the conversion, the codec), on
+    /// players that hold none ([`Players::add_temp`] per slot). `false`, nothing changed, as
+    /// there.
+    pub fn set_temps(&mut self, temps: &[u16; SLOTS]) -> bool {
+        let mut p = *self;
+        for (s, t) in temps.iter().enumerate() {
+            if *t != 0 && (p.temps(s as Slot) != 0 || !p.give_temps(s, *t)) {
+                return false;
+            }
+        }
+        *self = p;
+        true
+    }
+
+    /// The slot's player is neither the table's own nor his frog (a raised candidate, or his
+    /// frog).
+    #[inline]
+    fn odd(&self, slot: Slot) -> bool {
+        let s = slot as usize;
+        s < SLOTS && {
+            // (step 7) A raised candidate or his frog: a table player (his own or, after a
+            // removal, a later slot's), a virtual base and their frogs take grants.
+            let b = self.base(s);
+            (CAND_FORM..FROG_FORM).contains(&b) || (FROG_FORM + CAND_FORM..FORMS).contains(&b)
+        }
+    }
+
+    /// (step 3b) The wizard's zap of the slot's player (`Game::add_zapped_player`): an entry
+    /// with his form, and the slot reads the frog of it (a frog zapped again stays the frog and
+    /// takes a second entry). `false`, nothing changed: every entry taken ([`ZAP_HELD`]), a
+    /// raised candidate (none is a zap target: refused), a frog the table does not know (his
+    /// temporaries not known), (step 4) or a frog with his grants the table does not hold (a
+    /// tracked holder: refused at the zap).
+    pub fn zap(&mut self, slot: Slot) -> bool {
+        let s = slot as usize;
+        if s >= SLOTS || !self.temps_known(slot) {
+            return false;
+        }
+        let Some(i) = self.zq.iter().position(|q| *q == NO_SLOT) else { return false };
+        let b = self.base(s);
+        let nb = frog_base_of(b);
+        match self.vform(nb) {
+            Some(f) if self.at(f) != &PlayerData::EMPTY => {}
+            _ => return false,
+        }
+        if !self.show(s, nb) {
+            return false;
+        }
+        self.zq[i] = slot;
+        self.zf[i] = b as u16;
+        true
+    }
+
+    /// (step 3b) The drive end's unzap (`Game::unzap_player` once per zapped player): per slot
+    /// his first entry is put back (his form before that zap) and taken away; the entries kept
+    /// (a frog zapped again keeps his second) move to the front in their order. Returns the
+    /// slots put back and, among them, those who are a frog again (`Scalars::zapped`: the
+    /// restored player's own flag).
+    pub fn unzap_all(&mut self) -> (u64, u64) {
+        let (mut done, mut frogs, mut kept) = (0u64, 0u64, 0);
+        let (zq, zf) = (self.zq, self.zf);
+        self.zq = [NO_SLOT; ZAP_HELD];
+        self.zf = [0; ZAP_HELD];
+        for i in 0..ZAP_HELD {
+            let s = zq[i];
+            if (s as usize) >= SLOTS {
+                continue;
+            }
+            if done >> s & 1 == 0 {
+                done |= 1u64 << s;
+                let f = zf[i] as usize;
+                // (step 4) With the slot's grants on again.
+                let ok = self.show(s as usize, f);
+                debug_assert!(ok, "a zap entry's form out of range");
+                if frog_base(f) {
+                    frogs |= 1u64 << s;
+                }
+            } else {
+                self.zq[kept] = s;
+                self.zf[kept] = zf[i];
+                kept += 1;
+            }
+        }
+        (done, frogs)
+    }
+
+    /// The number of zap entries held.
+    pub fn zap_held(&self) -> usize {
+        self.zq.iter().filter(|q| **q != NO_SLOT).count()
+    }
+
+    /// Whether the slot has a zap entry.
+    pub fn has_zap_entry(&self, slot: Slot) -> bool {
+        slot != NO_SLOT && self.zq.contains(&slot)
+    }
+
+    /// The bits (`Scalars::zapped` layout: a word per team) of the slots with a zap entry.
+    pub fn zap_bits(&self) -> [u32; 2] {
+        let mut b = [0u32; 2];
+        for s in self.zq {
+            if (s as usize) < SLOTS {
+                b[s as usize / TEAM_SLOTS] |= 1 << (s as usize % TEAM_SLOTS);
+            }
+        }
+        b
+    }
+
+    /// The slot's free jump skills' order ([`Raise::jump`]; a frog's: [`jump::FROG`]). (Step 5)
+    /// A free jump skill Intensive Training gave him goes after the ones he lists
+    /// ([`learned_jump`], as `Raise::with_learned` held it in a remade table).
+    #[inline]
+    pub fn jump(&self, slot: Slot) -> u8 {
+        let s = slot as usize;
+        if s >= SLOTS {
+            return 0;
+        }
+        let b = self.base(s);
+        if frog_base(b) {
+            jump::FROG
+        } else {
+            // (step 7) A table player's own order (his slot's before a removal moved him); a
+            // raised candidate reads his slot's; a hired player or a rookie lists the rule's.
+            let j = if b < SLOTS {
+                self.x.raise.jump[b]
+            } else if b < FORMS {
+                self.x.raise.jump[s]
+            } else {
+                0
+            };
+            match temp::trained(self.temps(slot)) {
+                Some(k) if jump::field(k).is_some() => self.vform(b).map_or(j, |f| learned_jump(j, self.at(f), k)),
+                _ => j,
+            }
+        }
+    }
+
+    /// Whether the slot's player's temporaries are known ([`Raise::temps_known`]; a frog's are
+    /// his original's, known: his zap needed them). (Step 7) A hired player's and a rookie's:
+    /// nothing temporary when he came, known.
+    #[inline]
+    pub fn temps_known(&self, slot: Slot) -> bool {
+        let s = slot as usize;
+        if s >= SLOTS {
+            return false;
+        }
+        let b = self.base(s);
+        frog_base(b)
+            || if b < SLOTS {
+                self.x.raise.temps_known(b as Slot)
+            } else if b < FORMS {
+                self.x.raise.temps_known(slot)
+            } else {
+                true
+            }
+    }
+
+    /// (step 7) The slot's player's metadata as the table or his origin holds it: the normal
+    /// skill categories (`Hires::categories_slots`), the Intensive Training count
+    /// (`Hires::trainable_slots`), and the hire kind and name (`Hires::kind_slots`,
+    /// `Hires::name_slots`). A table player's are his (a removal moves them with him), a raised
+    /// candidate reads his slot's, a frog his original's, a hired player's and a rookie's their
+    /// candidate's (a mercenary: no kind or name; with an extra skill the count the conversion
+    /// worked out), the empty slot a removal leaves none.
+    fn meta(&self, slot: Slot) -> (u16, u8, u8, u32) {
+        let s = slot as usize;
+        if s >= SLOTS {
+            return (CATEGORIES_UNKNOWN, 0, 0, 0);
+        }
+        let h = &self.x.raise.hires;
+        let mut b = self.base(s);
+        if is_frog(b) {
+            b -= FROG_FORM;
+        }
+        if b < SLOTS {
+            return (h.categories_slots[b], h.trainable_slots[b], h.kind_slots[b], h.name_slots[b]);
+        }
+        if b < FORMS {
+            return (h.categories_slots[s], h.trainable_slots[s], h.kind_slots[s], h.name_slots[s]);
+        }
+        let o = self.origin_of(b);
+        let (t, c) = origin::team_cand(o);
+        match o & origin::KIND {
+            origin::HIRE if c < HIRE_CANDIDATES => {
+                let merc = h.kind[t][c] == hire::MERCENARY;
+                let trainable = match origin::extra(o) {
+                    None => h.trainable[t][c],
+                    Some(k) if h.merc_drop[t][c].has(k) => h.trainable[t][c].wrapping_sub(1),
+                    Some(k) if h.merc_keep[t][c].has(k) => h.trainable[t][c],
+                    Some(_) => TRAINABLE_UNKNOWN,
+                };
+                let (kind, name) = if merc { (0, 0) } else { (h.kind[t][c], h.name[t][c]) };
+                (h.categories[t][c], trainable, kind, name)
+            }
+            origin::ROOKIE if c < ROOKIE_CANDIDATES => (h.rookie_categories[t][c], h.rookie_trainable[t][c], 0, 0),
+            _ => (CATEGORIES_UNKNOWN, 0, 0, 0),
+        }
+    }
+
+    /// (step 7) The virtual base of origin `o` ([`origin`]): its player made from the table's
+    /// candidates (a hire's with the mercenary's extra skill, a rookie's, EMPTY), held in the
+    /// store once per origin with his frog and the variants his slot `s` can reach. `None`, nothing
+    /// changed: a candidate the table does not hold, or not made.
+    fn vbase(&mut self, o: u16, s: usize) -> Option<usize> {
+        let h = &self.x.raise.hires;
+        let (t, c) = origin::team_cand(o);
+        let d = match o & origin::KIND {
+            origin::HIRE if c < HIRE_CANDIDATES => {
+                let d = h.data[t][c];
+                match origin::extra(o) {
+                    Some(k) => merc_skill(&d, k).filter(|e| *e != d)?,
+                    None => d,
+                }
+            }
+            origin::ROOKIE if c < ROOKIE_CANDIDATES => h.rookie[t][c],
+            origin::EMPTY if o == origin::EMPTY => PlayerData::EMPTY,
+            _ => return None,
         };
-        self.take(t)
+        let mut p = *self;
+        let found = |p: &Players| p.vb.iter().position(|e| (*e >> 16) as u16 == o).map(|i| VBASE + i);
+        let v = match found(&p) {
+            Some(v) => v,
+            None => {
+                if !p.append(&[], Some((o, d))) {
+                    return None;
+                }
+                found(&p)?
+            }
+        };
+        if p.vform(v).map(|f| p.fb[f]) != Some(d) {
+            return None;
+        }
+        if d != PlayerData::EMPTY {
+            // His frog (nothing temporary: he came with none).
+            let q = frog(&d);
+            if !p.hold(&[(vkey(v | VFROG, 0, 0), q)]) {
+                return None;
+            }
+        }
+        let _ = s;
+        *self = p;
+        Some(v)
+    }
+
+    /// (step 7) A hired player or a rookie joins the slot (empty, without grants or a zap
+    /// entry: the pre-game): the slot reads the virtual base of origin `o` ([`origin`]), his
+    /// variants held; a granter makes the variants of his team's players. `false`, nothing
+    /// changed: a slot that is not free, a candidate the table does not hold, or not made.
+    pub fn hire(&mut self, slot: Slot, o: u16) -> bool {
+        let s = slot as usize;
+        if s >= SLOTS || o & origin::KIND == origin::EMPTY || self[s] != PlayerData::EMPTY || self.has_zap_entry(slot) {
+            return false;
+        }
+        if [self.grant, self.wisdom].iter().flatten().any(|g| g.slot == slot) {
+            return false;
+        }
+        let team = s / TEAM_SLOTS;
+        let was = self.granter(team);
+        let mut p = *self;
+        let Some(v) = p.vbase(o, s) else { return false };
+        let Some(f) = p.vform(v) else { return false };
+        if !p.set_form(slot, f) || !p.hold_slot(s, 0) {
+            return false;
+        }
+        // A granter hired: every player of his team takes the Wisdom variants.
+        if !was && p.granter(team) {
+            for i in team * TEAM_SLOTS..(team + 1) * TEAM_SLOTS {
+                if own_base(p.base(i)) && !p.hold_slot(i, p.temps(i as Slot)) {
+                    return false;
+                }
+            }
+        }
+        *self = p;
+        true
+    }
+
+    /// (step 7) The player of slot `s` leaves his team's list, whose players end before `end`
+    /// (`players.retain`): each later slot reads the next one's player (his temporaries with
+    /// him), the last the empty virtual base. `false`, nothing changed: out of range, a grant or
+    /// a zap entry held (none in a pre-game), or not made.
+    pub fn remove_shift(&mut self, slot: Slot, end: usize) -> bool {
+        let s = slot as usize;
+        if s >= end || end > SLOTS || (s / TEAM_SLOTS) != (end - 1) / TEAM_SLOTS {
+            return false;
+        }
+        if self.grant.is_some() || self.wisdom.is_some() || self.zq.iter().any(|q| *q != NO_SLOT) {
+            return false;
+        }
+        let mut p = *self;
+        let Some(v) = p.vbase(origin::EMPTY, end - 1) else { return false };
+        let Some(f) = p.vform(v) else { return false };
+        let mut k = s;
+        while k + 1 < end {
+            p.form[k] = p.form[k + 1];
+            k += 1;
+        }
+        if !p.set_form((end - 1) as Slot, f) {
+            return false;
+        }
+        *self = p;
+        true
+    }
+
+    /// (step 7) Each team's raise slot ([`Raise::slot`] at the start).
+    #[inline]
+    pub fn raise_slot(&self, team: usize) -> Slot {
+        self.rslot[team & 1]
+    }
+
+    /// (step 7) Team `team`'s raise slot becomes `slot` (a hire or a rookie moved the team's
+    /// end): `false`, nothing changed: the team raised already, or a slot of the other team.
+    pub fn set_raise_slot(&mut self, team: usize, slot: Slot) -> bool {
+        if team >= 2 || self.cell[team] != 0 || (slot as usize) / TEAM_SLOTS != team {
+            return false;
+        }
+        self.rslot[team] = slot;
+        true
+    }
+
+    /// (step 7) The slot's player's normal skill categories (`Hires::categories_slots`).
+    #[inline]
+    pub fn categories(&self, slot: Slot) -> u16 {
+        self.meta(slot).0
+    }
+
+    /// (step 7) The slot's player's Intensive Training count (`Hires::trainable_slots`).
+    #[inline]
+    pub fn trainable(&self, slot: Slot) -> u8 {
+        self.meta(slot).1
+    }
+
+    /// (step 7) The slot's player's hire kind (`Hires::kind_slots`: 0 none or a mercenary).
+    #[inline]
+    pub fn hire_kind(&self, slot: Slot) -> u8 {
+        self.meta(slot).2
+    }
+
+    /// (step 7) The slot's player's hire name (`Hires::name_slots`).
+    #[inline]
+    pub fn hire_name(&self, slot: Slot) -> u32 {
+        self.meta(slot).3
+    }
+
+    /// (step 3b) The conversion's zapped players: per engine list entry the slot and whether
+    /// the player it puts back is a frog (a frog zapped again), the table holding each zapped
+    /// player's original; `frogs`: the slots whose player is a frog now. `false`, nothing
+    /// changed: more entries than [`ZAP_HELD`], a slot out of range, or a frog the table does
+    /// not know.
+    pub fn with_zaps(&mut self, entries: &[(Slot, bool)], frogs: u64) -> bool {
+        if entries.len() > ZAP_HELD {
+            return false;
+        }
+        let mut p = *self;
+        for (i, (s, back_frog)) in entries.iter().enumerate() {
+            let su = *s as usize;
+            if su >= SLOTS {
+                return false;
+            }
+            p.zq[i] = *s;
+            p.zf[i] = (if *back_frog { FROG_FORM + su } else { su }) as u16;
+        }
+        for s in 0..SLOTS {
+            if frogs >> s & 1 != 0 && (raw_frog_unknown(p.x, s) || !p.show(s, FROG_FORM + s)) {
+                return false;
+            }
+        }
+        *self = p;
+        true
+    }
+
+    /// The canonical part of the position's players besides the table: the raise cells, the
+    /// form per slot (step 4: with the slot's grants, so the table and the grant list tell it)
+    /// and the zap entries (equality and the state hash read these and the grants, never an
+    /// address).
+    #[inline]
+    pub fn canon(&self) -> ([u8; 2], [u8; 2], &[u16; SLOTS], &[u8; ZAP_HELD], &[u16; ZAP_HELD]) {
+        (self.cell, self.rslot, &self.form, &self.zq, &self.zf)
+    }
+
+    /// (step 7) The description of base form `b` that does not depend on the store's order (the
+    /// codec's): a form of the table itself, else `DESC_VIRTUAL` with the virtual base's
+    /// [`origin`] (and `DESC_FROG` for its frog).
+    pub fn base_desc(&self, b: usize) -> u32 {
+        if b < VBASE {
+            b as u32
+        } else {
+            DESC_VIRTUAL | if b & VFROG != 0 { DESC_FROG } else { 0 } | self.origin_of(b) as u32
+        }
+    }
+
+    /// (step 7) The base form a description names ([`Players::base_desc`]), the virtual base
+    /// made where the position does not hold it. `None`: out of range, or not made.
+    fn desc_base(&mut self, d: u32) -> Option<usize> {
+        if d & DESC_VIRTUAL == 0 {
+            return valid_form(d as usize).then_some(d as usize);
+        }
+        if d & !(DESC_VIRTUAL | DESC_FROG | 0xFFFF) != 0 {
+            return None;
+        }
+        let v = self.vbase((d & 0xFFFF) as u16, 0)?;
+        Some(if d & DESC_FROG != 0 { v | VFROG } else { v })
+    }
+
+    /// (step 4) The base form per slot (his form without his grants: [`FORMS`]; step 7: as
+    /// [`Players::base_desc`] describes it), as the codec writes them ([`Players::set_state`]
+    /// reads them back).
+    pub fn base_forms(&self) -> [u32; SLOTS] {
+        let mut b = [0u32; SLOTS];
+        for (s, v) in b.iter_mut().enumerate() {
+            *v = self.base_desc(self.base(s));
+        }
+        b
+    }
+
+    /// (step 7) The zap entries' forms as [`Players::base_desc`] describes them (0 for a free
+    /// entry), as the codec writes them.
+    pub fn zap_forms(&self) -> [u32; ZAP_HELD] {
+        let mut z = [0u32; ZAP_HELD];
+        for (i, v) in z.iter_mut().enumerate() {
+            if self.zq[i] != NO_SLOT {
+                *v = self.base_desc(self.zf[i] as usize);
+            }
+        }
+        z
+    }
+
+    /// The table's players, as the table holds them (a slot reading another form is not
+    /// patched: [`Players::to_table`] patches).
+    #[inline]
+    pub fn base_table(&self) -> &Table {
+        &self.x.t
+    }
+
+    /// (step 3b) The canonical part ([`Players::canon`]) read back from outside (the codec):
+    /// every form checked ([`valid_form`], a slot reading another form than his own one the
+    /// table knows), every zap entry a slot in range or free with a valid form, each raise cell
+    /// at most the table's candidates. (Step 4) `form` holds the base forms
+    /// ([`Players::base_forms`]); the grants are made on them as [`Players::set_grants`] makes
+    /// them (a grant the table holds no variant for is refused). (Step 5) `temps` the
+    /// temporaries per slot ([`Players::set_temps`]: on his own form, then his base form with
+    /// them). `false`, nothing changed, for anything out of range. Made on players without
+    /// grants or temporaries ([`Players::shared`]).
+    /// (Step 7) `form` and `zf` as [`Players::base_desc`] describes them (virtual bases made from
+    /// their origins), `rslot` the raise slots.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_state(
+        &mut self,
+        cell: [u8; 2],
+        rslot: [u8; 2],
+        form: &[u32; SLOTS],
+        temps: &[u16; SLOTS],
+        zq: &[u8; ZAP_HELD],
+        zf: &[u32; ZAP_HELD],
+        grant: Option<Grant>,
+        wisdom: Option<Grant>,
+    ) -> bool {
+        let mut p = *self;
+        if p.grant.is_some() || p.wisdom.is_some() || p.form != IDENT {
+            return false;
+        }
+        for t in 0..2 {
+            if cell[t] as usize > self.x.raise.n[t] as usize || (rslot[t] != NO_SLOT && (rslot[t] as usize) / TEAM_SLOTS != t) {
+                return false;
+            }
+        }
+        for s in 0..SLOTS {
+            let Some(b) = p.desc_base(form[s]) else { return false };
+            // His own base form first (a frog's original), with his temporaries, then the frog.
+            let own = if is_frog(b) {
+                b - FROG_FORM
+            } else {
+                b & !VFROG
+            };
+            if own != s {
+                match p.vform(own) {
+                    Some(f) if p.at(f) != &PlayerData::EMPTY || own >= VBASE => {
+                        if !p.set_form(s as Slot, f) {
+                            return false;
+                        }
+                    }
+                    _ => return false,
+                }
+            }
+            if temps[s] != 0 && !p.give_temps(s, temps[s]) {
+                return false;
+            }
+            if own != b {
+                // A frog the table or the store holds (not an empty slot's).
+                match p.vform(b) {
+                    Some(f) if p.at(f) != &PlayerData::EMPTY => {}
+                    _ => return false,
+                }
+                if !p.show(s, b) {
+                    return false;
+                }
+            }
+        }
+        let mut zfb = [0u16; ZAP_HELD];
+        for i in 0..ZAP_HELD {
+            let free_bad = zq[i] == NO_SLOT && zf[i] != 0;
+            if free_bad || (zq[i] != NO_SLOT && (zq[i] as usize) >= SLOTS) {
+                return false;
+            }
+            if zq[i] != NO_SLOT {
+                let Some(b) = p.desc_base(zf[i]) else { return false };
+                zfb[i] = b as u16;
+            }
+        }
+        if !p.set_grants(grant, wisdom) {
+            return false;
+        }
+        p.cell = cell;
+        p.rslot = rslot;
+        p.zq = *zq;
+        p.zf = zfb;
+        *self = p;
+        true
+    }
+
+    /// (step 4) The grant list from outside (the conversion, the codec), on players without
+    /// one: the tracked skill enhancement (its player's one tracked skill, on his own form) and
+    /// the Wisdom grant (as [`Players::keep_wisdom`]: no granter asked for). `false`, nothing
+    /// changed: a grant the table holds no variant for.
+    pub fn set_grants(&mut self, grant: Option<Grant>, wisdom: Option<Grant>) -> bool {
+        if self.grant.is_some() || self.wisdom.is_some() {
+            return false;
+        }
+        let mut p = *self;
+        if let Some(g) = grant {
+            if !p.grant_tracked(g.slot) || p.grant != Some(g) {
+                return false;
+            }
+        }
+        if let Some(w) = wisdom {
+            if !p.keep_wisdom(w) {
+                return false;
+            }
+        }
+        *self = p;
+        true
+    }
+
+    /// The slot's tracked skill enhancement is made (`add_skill_enhancement`): his one tracked
+    /// skill ([`TRACKED`]), the slot reads the variant with it. `false`, nothing changed: one is
+    /// held, no tracked skill (several, a frog), or the slot holds a raised candidate (no
+    /// tracked skill: only stars hold one).
+    pub fn grant_tracked(&mut self, slot: Slot) -> bool {
+        let s = slot as usize;
+        if s >= SLOTS || self.grant.is_some() || !own_base(self.base(s)) {
+            return false;
+        }
+        let Some(skill) = only_tracked(&self[s]) else { return false };
+        let mut p = *self;
+        p.grant = Some(Grant { slot, skill });
+        if !p.show(s, self.base(s)) {
+            return false;
+        }
+        *self = p;
+        true
+    }
+
+    /// The Wisdom grant of `WISDOM_SKILLS[k]` to the slot's player is made: a player of his team
+    /// as the position reads them can grant, and he lacks the skill. `false` as for
+    /// [`Players::grant_tracked`] (a raised candidate: refused, the change is then unported).
+    pub fn grant_wisdom(&mut self, slot: Slot, k: usize) -> bool {
+        let s = slot as usize;
+        if s >= SLOTS || k >= WISDOM_SKILLS.len() {
+            return false;
+        }
+        let team = s / TEAM_SLOTS;
+        let can = crate::props::prop::CAN_GRANT_SKILLS_TO_TEAM_MATES;
+        if !(team * TEAM_SLOTS..(team + 1) * TEAM_SLOTS).any(|i| self[i].has_prop(can)) {
+            return false;
+        }
+        self.keep_wisdom(Grant { slot, skill: WISDOM_SKILLS[k] })
+    }
+
+    /// (m37 round 11) The Wisdom grant `w`, made before, is made again (a remade table: no
+    /// granter asked for). `false`, nothing changed: one is held, a skill Wisdom does not grant,
+    /// an empty slot, a player who has the skill, a raised candidate, or no such variant.
+    pub fn keep_wisdom(&mut self, w: Grant) -> bool {
+        let s = w.slot as usize;
+        if s >= SLOTS || self.wisdom.is_some() || self.odd(w.slot) || wisdom_index(w.skill).is_none() {
+            return false;
+        }
+        let d = &self[s];
+        if *d == PlayerData::EMPTY || d.has_skill(w.skill) {
+            return false;
+        }
+        let mut p = *self;
+        p.wisdom = Some(w);
+        if !p.show(s, self.base(s)) {
+            return false;
+        }
+        *self = p;
+        true
+    }
+
+    /// The Wisdom grant a player holds.
+    #[inline]
+    pub fn wisdom(&self) -> Option<Grant> {
+        self.wisdom
+    }
+
+    /// The Wisdom grant is taken away (`remove_enhancements(WISDOM_SOURCE)`): his slot reads
+    /// his form without it. `false`: there is none.
+    pub fn unwisdom(&mut self) -> bool {
+        let Some(w) = self.wisdom else { return false };
+        let s = w.slot as usize;
+        let mut p = *self;
+        p.wisdom = None;
+        if !p.show(s, self.base(s)) {
+            return false;
+        }
+        *self = p;
+        true
+    }
+
+    /// The player of the Wisdom grant's slot without it (his form, a frog's too, with the
+    /// tracked grant when he holds it).
+    #[inline]
+    pub fn wisdom_base_player(&self) -> Option<&PlayerData> {
+        let s = self.wisdom?.slot as usize;
+        let f = self.variant(self.base(s), self.code(s) & 1, self.temps(s as Slot))?;
+        Some(self.at(f))
+    }
+
+    /// Which table the position reads, for the state hash: the table's address. A table lives
+    /// as long as the process and whoever makes tables keeps one per content
+    /// (the bridge's and the standalone start's `shared_players`). (m37 r18 step 7) A game keeps
+    /// its table from its start to its end: what changes in it is the position's (the forms per
+    /// slot, the grants, the zaps, the raise cells and slots).
+    #[inline]
+    pub fn identity(&self) -> u64 {
+        self.x as *const TableX as usize as u64
+    }
+
+    /// The raise candidates of the match.
+    #[inline]
+    pub fn raise(&self) -> &Raise {
+        &self.x.raise
+    }
+
+    /// The candidate each team's raise slot holds: 0 none, else the candidate's index + 1.
+    #[inline]
+    pub fn cell(&self) -> [u8; 2] {
+        self.cell
+    }
+
+    /// `team` raises its candidate `choice` into its raise slot (the position's cell; the table
+    /// stays). `false`: there is no such candidate, the team raised already, or the slot holds
+    /// a granted player (nothing changed).
+    pub fn add(&mut self, team: usize, choice: usize) -> bool {
+        if team >= 2 || choice >= RAISE_CANDIDATES {
+            return false;
+        }
+        let r = &self.x.raise;
+        if !r.held[team] || self.cell[team] != 0 || choice >= r.n[team] as usize {
+            return false;
+        }
+        let slot = self.rslot[team];
+        if (slot as usize) >= SLOTS || [self.grant, self.wisdom].iter().flatten().any(|g| g.slot == slot) {
+            return false;
+        }
+        if !self.set_form(slot, CAND_FORM + team * RAISE_CANDIDATES + choice) {
+            return false;
+        }
+        self.cell[team] = choice as u8 + 1;
+        true
+    }
+
+    /// The one writer of a slot's form: `false` (nothing changed) for a slot or a form out of
+    /// range (the position's forms: the table's [`FORMS`], or its [`Variants`]).
+    fn set_form(&mut self, slot: Slot, f: usize) -> bool {
+        debug_assert!(f < self.fb.len() && (slot as usize) < SLOTS, "a form out of range");
+        if f >= self.fb.len() || (slot as usize) >= SLOTS {
+            return false;
+        }
+        self.form[slot as usize] = f as u16;
+        true
     }
 
     /// The tracked skill enhancement a player holds ([`Grant`]).
     #[inline]
     pub fn grant(&self) -> Option<Grant> {
-        self.0.grant
+        self.grant
     }
 
-    /// The player of the grant's slot without the enhancement, when the table knows him.
+    /// The player of the grant's slot without the enhancement (with the Wisdom grant when he
+    /// holds it).
     #[inline]
     pub fn base_player(&self) -> Option<&PlayerData> {
-        match (self.0.grant, self.0.base) {
-            (Some(g), Some(b)) => Some(&b.t[g.slot as usize]),
-            _ => None,
-        }
+        let s = self.grant?.slot as usize;
+        let f = self.variant(self.base(s), self.code(s) & !1, self.temps(s as Slot))?;
+        Some(self.at(f))
     }
 
-    /// The enhancement is taken away (`remove_enhancements(skill name)`): the table without
-    /// it. `false`: there is none, or the table does not know the player without it (nothing
-    /// changed).
+    /// The enhancement is taken away (`remove_enhancements(skill name)`): his slot reads his
+    /// form without it. `false`: there is none (nothing changed).
     pub fn ungrant(&mut self) -> bool {
-        match (self.0.grant, self.0.base) {
-            (Some(_), Some(b)) => {
-                self.0 = b;
-                true
-            }
-            _ => false,
+        let Some(g) = self.grant else { return false };
+        let s = g.slot as usize;
+        let mut p = *self;
+        p.grant = None;
+        if !p.show(s, self.base(s)) {
+            return false;
         }
+        *self = p;
+        true
+    }
+}
+
+/// (m37 r18, the strict split step 1) A player is read by his slot only: no reader takes the
+/// table as a whole, so the players can be held per slot (step 2: the raise cells) with no
+/// reader changed again.
+#[cfg(not(test))]
+impl core::ops::Index<usize> for Players {
+    type Output = PlayerData;
+
+    #[inline]
+    fn index(&self, slot: usize) -> &PlayerData {
+        // Branch-free: the slot's form among the position's forms. A form out of range reads
+        // the first (never reached: the one setter checks).
+        let f = self.form[slot] as usize;
+        debug_assert!(f < self.fb.len(), "a form out of range");
+        let f = if f < self.fb.len() { f } else { 0 };
+        // SAFETY: `f < fb.len()`.
+        unsafe { self.fb.get_unchecked(f) }
     }
 }
 
 #[cfg(not(test))]
-impl Deref for Players {
-    type Target = Table;
-
+impl Players {
+    /// The players by slot, in slot order.
     #[inline]
-    fn deref(&self) -> &Table {
-        &self.0.t
+    pub fn iter(&self) -> impl Iterator<Item = &PlayerData> + '_ {
+        (0..SLOTS).map(move |s| &self[s])
+    }
+
+    /// The players by slot as a table (a copy: for the pre-game changes and the conversion).
+    #[inline]
+    pub fn to_table(&self) -> Table {
+        let mut t = self.x.t;
+        if self.form != IDENT {
+            let mut s = 0;
+            while s < SLOTS {
+                t[s] = self[s];
+                s += 1;
+            }
+        }
+        t
+    }
+
+    /// Whether two positions read the same players without a look at them: the one shared
+    /// table with the same raise cells.
+    #[inline]
+    pub fn shares_table(&self, o: &Players) -> bool {
+        core::ptr::eq(self.x, o.x) && self.canon() == o.canon() && self.grant == o.grant && self.wisdom == o.wisdom
     }
 }
 
@@ -1471,7 +2380,7 @@ impl Players {
         }
         // (m37 r14) The order held for the slot (`Raise::jump`: the engine's list where it is
         // not the rule's, the frog's after a zap) comes first.
-        let code = self.raise().jump[s];
+        let code = self.jump(slot);
         if code != 0 {
             let ia = jump::place(code, a)?;
             let ib = jump::place(code, b)?;
@@ -1482,13 +2391,30 @@ impl Players {
         // after the roster's and the extra ones (`Raise::temps`, the trained skill; the
         // conversion records it the same way): a Leap learned next to a mercenary's Very Long
         // Legs stands after it.
-        let trained = if self.raise().temps_known(slot) { self.raise().temps[s] >> temp::TRAINED_SHIFT } else { 0 };
+        // (step 5) The position's temporaries.
+        let trained = self.temps(slot) >> temp::TRAINED_SHIFT;
         let rank = |k: crate::enums::SkillId| {
             order.iter().position(|x| *x == k).map(|i| if trained == k as u16 + 1 { i + order.len() } else { i })
         };
         let ia = rank(a)?;
         let ib = rank(b)?;
         Some(ia < ib)
+    }
+}
+
+/// (m37 r14, step 5) The [`Raise::jump`] code of a player `p` (his data before learning, held
+/// with the code `code`) who learned the free jump skill `k`: `k` after the ones he lists (a
+/// temporary skill last); 0 where that is the rule's order. Another skill leaves `code`.
+pub fn learned_jump(code: u8, p: &PlayerData, k: crate::enums::SkillId) -> u8 {
+    if jump::field(k).is_none() {
+        return code;
+    }
+    let before = if code != 0 { code } else { jump::of_list(JUMP_ORDER.iter().copied().filter(|x| p.has_skill(*x))) };
+    let after = jump::append(before, k);
+    if after == jump::canonical(after) {
+        0
+    } else {
+        after
     }
 }
 
@@ -1509,50 +2435,224 @@ pub struct Players {
     base: Option<PlayerData>,
     /// With `wisdom`: the player of its slot without it.
     wbase: Option<PlayerData>,
-    grants: Option<&'static Grants>,
+    /// (step 4) Grants are made ([`Players::with_own_grants`]: as the shared table's variants).
+    granting: bool,
+    /// (step 3b) As the shared table's: per slot the form (its own, or [`FROG_FORM`] + slot
+    /// for a frog: the test table holds the frog), the zap entries, and per entry the player the
+    /// unzap writes back.
+    form: [u16; SLOTS],
+    zq: [u8; ZAP_HELD],
+    zf: [u16; ZAP_HELD],
+    zorig: [PlayerData; ZAP_HELD],
 }
 
 #[cfg(test)]
 impl Players {
+    /// As the shared table's: the test table's player becomes the frog (`special_effect::
+    /// zapped` with his temporaries); the Wisdom grant on him stays on the frog, the original
+    /// held is without it.
+    pub fn zap(&mut self, slot: Slot) -> bool {
+        let s = slot as usize;
+        if s >= SLOTS || !self.temps_known(slot) || self.grant.is_some() {
+            return false;
+        }
+        let Some(i) = self.zq.iter().position(|q| *q == NO_SLOT) else { return false };
+        let regrant = self.wisdom.filter(|w| w.slot == slot);
+        let mut p = *self;
+        if regrant.is_some() && !p.unwisdom() {
+            return false;
+        }
+        let orig = p.t[s];
+        let Some(made) = temp::apply(&frog(&orig), p.raise.temps[s]) else { return false };
+        p.zq[i] = slot;
+        p.zf[i] = p.form[s];
+        p.zorig[i] = orig;
+        p.form[s] = (FROG_FORM + s) as u16;
+        p.t[s] = made;
+        if let Some(w) = regrant {
+            if !p.keep_wisdom(w) {
+                return false;
+            }
+        }
+        *self = p;
+        true
+    }
+
+    /// As the shared table's.
+    pub fn unzap_all(&mut self) -> (u64, u64) {
+        let (mut done, mut frogs, mut kept) = (0u64, 0u64, 0);
+        let (zq, zf, zo) = (self.zq, self.zf, self.zorig);
+        self.zq = [NO_SLOT; ZAP_HELD];
+        self.zf = [0; ZAP_HELD];
+        self.zorig = [PlayerData::EMPTY; ZAP_HELD];
+        for i in 0..ZAP_HELD {
+            let s = zq[i];
+            if (s as usize) >= SLOTS {
+                continue;
+            }
+            if done >> s & 1 == 0 {
+                done |= 1u64 << s;
+                self.t[s as usize] = zo[i];
+                self.form[s as usize] = zf[i] as u16;
+                if is_frog(zf[i] as usize) {
+                    frogs |= 1u64 << s;
+                }
+            } else {
+                self.zq[kept] = s;
+                self.zf[kept] = zf[i];
+                self.zorig[kept] = zo[i];
+                kept += 1;
+            }
+        }
+        (done, frogs)
+    }
+
+    pub fn zap_held(&self) -> usize {
+        self.zq.iter().filter(|q| **q != NO_SLOT).count()
+    }
+
+    pub fn has_zap_entry(&self, slot: Slot) -> bool {
+        slot != NO_SLOT && self.zq.contains(&slot)
+    }
+
+    pub fn zap_bits(&self) -> [u32; 2] {
+        let mut b = [0u32; 2];
+        for s in self.zq {
+            if (s as usize) < SLOTS {
+                b[s as usize / TEAM_SLOTS] |= 1 << (s as usize % TEAM_SLOTS);
+            }
+        }
+        b
+    }
+
+    /// A test's look at zap entry `i`: its slot and the player the unzap writes back.
+    pub fn zap_entry(&self, i: usize) -> (Slot, PlayerData) {
+        (self.zq[i], self.zorig[i])
+    }
+
+    /// A test's zap entry (the player before the zap is `orig`, the test table holds the frog
+    /// or, `back_frog`, the frog of a frog zapped again).
+    pub fn set_zap_entry(&mut self, slot: Slot, orig: PlayerData, back_frog: bool) {
+        let i = self.zq.iter().position(|q| *q == NO_SLOT).expect("a free zap entry");
+        self.zq[i] = slot;
+        self.zf[i] = (if back_frog { FROG_FORM } else { 0 } + slot as usize) as u16;
+        self.zorig[i] = orig;
+        self.form[slot as usize] = (FROG_FORM + slot as usize) as u16;
+    }
+
+    #[inline]
+    pub fn jump(&self, slot: Slot) -> u8 {
+        let s = slot as usize;
+        if s >= SLOTS {
+            0
+        } else if is_frog(self.form[s] as usize) {
+            jump::FROG
+        } else {
+            self.raise.jump[s]
+        }
+    }
+
+    #[inline]
+    pub fn temps_known(&self, slot: Slot) -> bool {
+        let s = slot as usize;
+        s < SLOTS && (is_frog(self.form[s] as usize) || self.raise.temps_known(slot))
+    }
+
+    /// As the shared table's: the slot's form (the test table holds his grants and temporaries
+    /// itself).
+    #[inline]
+    pub fn key(&self, slot: usize) -> u32 {
+        self.form[slot] as u32
+    }
+
+    /// As the shared table's: the test table's code ([`Raise::temps`], where known).
+    #[inline]
+    pub fn temps(&self, slot: Slot) -> u16 {
+        if self.raise.temps_known(slot) {
+            self.raise.temps[slot as usize]
+        } else {
+            0
+        }
+    }
+
+    /// As the shared table's, made in the test table as a pre-game change made it before the
+    /// split (the player with them, [`Raise::with_temp`], a learned jump skill's order
+    /// [`Raise::with_learned`]); a Wisdom grant on him is taken again.
+    pub fn add_temp(&mut self, slot: Slot, code: u16) -> bool {
+        let s = slot as usize;
+        if s >= SLOTS || code == 0 || is_frog(self.form[s] as usize) || self.grant.is_some_and(|g| g.slot == slot) {
+            return false;
+        }
+        let old = self.temps(slot);
+        if old & code & 0xFF != 0 || (old >> temp::TRAINED_SHIFT != 0 && code >> temp::TRAINED_SHIFT != 0) {
+            return false;
+        }
+        let regrant = self.wisdom.filter(|w| w.slot == slot);
+        let mut p = *self;
+        if regrant.is_some() && !p.unwisdom() {
+            return false;
+        }
+        let before = p.t[s];
+        let Some(d) = temp::apply(&before, code) else { return false };
+        p.raise = p.raise.with_temp(slot, code);
+        if let Some(k) = temp::trained(code) {
+            p.raise = p.raise.with_learned(slot, &before, k);
+        }
+        p.t[s] = d;
+        if let Some(w) = regrant {
+            if !p.keep_wisdom(w) {
+                return false;
+            }
+        }
+        *self = p;
+        true
+    }
+
+    #[inline]
+    pub fn canon(&self) -> ([u8; 2], [u8; 2], &[u16; SLOTS], &[u8; ZAP_HELD], &[u16; ZAP_HELD]) {
+        (self.cell, self.raise.slot, &self.form, &self.zq, &self.zf)
+    }
+
     #[inline]
     pub const fn shared(table: &'static TableX) -> Players {
-        Players::with_grants(table, None)
+        Players {
+            t: table.t,
+            raise: table.raise,
+            cell: [0; 2],
+            grant: None,
+            wisdom: None,
+            base: None,
+            wbase: None,
+            granting: false,
+            form: IDENT,
+            zq: [NO_SLOT; ZAP_HELD],
+            zf: [0; ZAP_HELD],
+            zorig: [PlayerData::EMPTY; ZAP_HELD],
+        }
     }
 
-    #[inline]
-    pub const fn with_grants(table: &'static TableX, grants: Option<&'static Grants>) -> Players {
-        let base = match (table.grant, table.base) {
-            (Some(g), Some(b)) => Some(b.t[g.slot as usize]),
-            _ => None,
-        };
-        let wbase = match (table.wisdom, table.wbase) {
-            (Some(g), Some(b)) => Some(b.t[g.slot as usize]),
-            _ => None,
-        };
-        Players { t: table.t, raise: table.raise, cell: table.cell, grant: table.grant, wisdom: table.wisdom, base, wbase, grants }
+    /// As the shared table's (a test table has no variant forms).
+    pub fn forms(&self) -> usize {
+        FORMS
     }
 
-    /// A test position's players as the shared table of their own: its grants made
-    /// ([`build_grants`]) and kept for the test.
+    /// A test position's players with grants made, as the shared table's variants make them
+    /// (step 4: the grant list stays the position's).
     pub fn with_own_grants(&self) -> Players {
-        let keep = &mut |x: TableX| -> &'static TableX { std::boxed::Box::leak(std::boxed::Box::new(x)) };
-        let mut x = TableX::plain(self.t);
-        x.raise = self.raise;
-        let root = keep(x);
-        let g = build_grants(root, keep).map(|g| &*std::boxed::Box::leak(std::boxed::Box::new(g)));
-        Players::with_grants(root, g)
+        let mut p = *self;
+        p.granting = true;
+        p
     }
 
-    pub fn grants(&self) -> Option<&'static Grants> {
-        self.grants
-    }
-
-    /// As the shared table's (`Change::Tracked`), made in place: the grants of the test's table
-    /// must hold the slot's grant (as the prepared tables do); a Wisdom grant may be held.
+    /// As the shared table's, made in place: the slot's player has one tracked skill; a Wisdom
+    /// grant may be held.
     pub fn grant_tracked(&mut self, slot: Slot) -> bool {
         let s = slot as usize;
-        let Some(t) = self.grants.and_then(|g| g.tracked.get(s).copied().flatten()) else { return false };
-        let (Some(g), None) = (t.grant, self.grant) else { return false };
+        if !self.granting || s >= SLOTS || self.grant.is_some() {
+            return false;
+        }
+        let Some(k) = only_tracked(&self.t[s]) else { return false };
+        let g = Grant { slot, skill: k };
         let Some(p) = tracked_enhancement(&self.t[s], g.skill) else { return false };
         self.base = Some(self.t[s]);
         if let (Some(w), Some(wb)) = (self.wisdom, self.wbase) {
@@ -1567,14 +2667,19 @@ impl Players {
     }
 
     pub fn grant_wisdom(&mut self, slot: Slot, k: usize) -> bool {
-        let t = self.grants.and_then(|g| g.wisdom.get(slot as usize).and_then(|w| w.get(k)).copied().flatten());
-        match t.and_then(|t| t.wisdom) {
-            Some(w) => self.keep_wisdom(w),
-            None => false,
+        let s = slot as usize;
+        if !self.granting || s >= SLOTS || k >= WISDOM_SKILLS.len() {
+            return false;
         }
+        let team = s / TEAM_SLOTS;
+        let can = crate::props::prop::CAN_GRANT_SKILLS_TO_TEAM_MATES;
+        if !(team * TEAM_SLOTS..(team + 1) * TEAM_SLOTS).any(|i| self.t[i].has_prop(can)) {
+            return false;
+        }
+        self.keep_wisdom(Grant { slot, skill: WISDOM_SKILLS[k] })
     }
 
-    /// As the shared table's (`Change::WisdomKept`), made in place; a tracked grant may be held.
+    /// As the shared table's, made in place; a tracked grant may be held.
     pub fn keep_wisdom(&mut self, w: Grant) -> bool {
         let s = w.slot as usize;
         if s >= SLOTS || self.wisdom.is_some() || !WISDOM_SKILLS.contains(&w.skill) {
@@ -1677,51 +2782,128 @@ impl Players {
         0
     }
 
-    /// As the shared table's: the test position's own table becomes `t` (no maker needed); a
-    /// raised team's candidates go ([`Raise::raised_away`]), a grant whose player stays as he is
-    /// stays.
-    pub fn remade(&self, t: &Table, raise: &Raise) -> Option<Players> {
-        self.remade_plain(t, raise, 0)
-    }
-
-    /// As the shared table's.
-    pub fn remade_plain(&self, t: &Table, raise: &Raise, plain: u64) -> Option<Players> {
-        if !raise.valid() {
-            return None;
-        }
-        if self.grant.is_some_and(|g| self.base.is_none() || t[g.slot as usize] != self.t[g.slot as usize])
-            || self.wisdom.is_some_and(|g| self.wbase.is_none() || t[g.slot as usize] != self.t[g.slot as usize])
-        {
-            return None;
-        }
-        let mut p = *self;
-        p.raise = raise.changed(&self.t, t).raised_away(self.cell);
-        p.raise.zap_plain |= plain;
-        p.cell = [0; 2];
-        p.t = *t;
-        p.grants = None;
-        Some(p)
-    }
-
-    /// As the shared table's.
-    pub fn unzapped(&self) -> Option<Players> {
-        if self.grant.is_some_and(|g| self.base.is_none() || self.raise.zap_slot.contains(&g.slot))
-            || self.wisdom.is_some_and(|g| self.wbase.is_none() || self.raise.zap_slot.contains(&g.slot))
-        {
-            return None;
-        }
-        let (t, r) = self.raise.unzap(&self.t);
-        let mut p = *self;
-        p.raise = r.raised_away(self.cell);
-        p.cell = [0; 2];
-        p.t = t;
-        p.grants = None;
-        Some(p)
-    }
-
     #[inline]
     pub fn cell(&self) -> [u8; 2] {
         self.cell
+    }
+
+    /// (step 7) As the shared table's: the test table's slot holds the player of origin `o`,
+    /// his metadata written per slot (`Hires::*_slots`, nothing temporary: his `zap_plain` bit).
+    pub fn hire(&mut self, slot: Slot, o: u16) -> bool {
+        let s = slot as usize;
+        if s >= SLOTS || o & origin::KIND == origin::EMPTY || self.t[s] != PlayerData::EMPTY || self.has_zap_entry(slot) {
+            return false;
+        }
+        let h = self.raise.hires;
+        let (t, c) = origin::team_cand(o);
+        let (d, cats, trainable, kind, name) = match o & origin::KIND {
+            origin::HIRE if c < HIRE_CANDIDATES => {
+                let d0 = h.data[t][c];
+                let d = match origin::extra(o) {
+                    Some(k) => match merc_skill(&d0, k).filter(|e| *e != d0) {
+                        Some(e) => e,
+                        None => return false,
+                    },
+                    None => d0,
+                };
+                let trainable = match origin::extra(o) {
+                    None => h.trainable[t][c],
+                    Some(k) if h.merc_drop[t][c].has(k) => h.trainable[t][c].wrapping_sub(1),
+                    Some(k) if h.merc_keep[t][c].has(k) => h.trainable[t][c],
+                    Some(_) => TRAINABLE_UNKNOWN,
+                };
+                let merc = h.kind[t][c] == hire::MERCENARY;
+                let (kind, name) = if merc { (0, 0) } else { (h.kind[t][c], h.name[t][c]) };
+                (d, h.categories[t][c], trainable, kind, name)
+            }
+            origin::ROOKIE if c < ROOKIE_CANDIDATES => (h.rookie[t][c], h.rookie_categories[t][c], h.rookie_trainable[t][c], 0, 0),
+            _ => return false,
+        };
+        self.t[s] = d;
+        let hs = &mut self.raise.hires;
+        hs.categories_slots[s] = cats;
+        hs.trainable_slots[s] = trainable;
+        hs.kind_slots[s] = kind;
+        hs.name_slots[s] = name;
+        self.raise.zap_plain |= 1u64 << s;
+        self.raise.temps[s] = 0;
+        self.raise.jump[s] = 0;
+        self.form[s] = s as u16;
+        true
+    }
+
+    /// (step 7) As the shared table's: the test table's later players and their per-slot
+    /// metadata move down a slot, the last slot empty.
+    pub fn remove_shift(&mut self, slot: Slot, end: usize) -> bool {
+        let s = slot as usize;
+        if s >= end || end > SLOTS || (s / TEAM_SLOTS) != (end - 1) / TEAM_SLOTS {
+            return false;
+        }
+        if self.grant.is_some() || self.wisdom.is_some() || self.zq.iter().any(|q| *q != NO_SLOT) {
+            return false;
+        }
+        let r = &mut self.raise;
+        let mut k = s;
+        while k + 1 < end {
+            self.t[k] = self.t[k + 1];
+            let h = &mut r.hires;
+            h.trainable_slots[k] = h.trainable_slots[k + 1];
+            h.categories_slots[k] = h.categories_slots[k + 1];
+            h.kind_slots[k] = h.kind_slots[k + 1];
+            h.name_slots[k] = h.name_slots[k + 1];
+            let b = r.zap_plain >> (k + 1) & 1;
+            r.zap_plain = r.zap_plain & !(1u64 << k) | b << k;
+            r.temps[k] = r.temps[k + 1];
+            r.jump[k] = r.jump[k + 1];
+            self.form[k] = if is_frog(self.form[k + 1] as usize) { (FROG_FORM + k) as u16 } else { k as u16 };
+            k += 1;
+        }
+        let e = end - 1;
+        self.t[e] = PlayerData::EMPTY;
+        let h = &mut r.hires;
+        h.trainable_slots[e] = 0;
+        h.categories_slots[e] = CATEGORIES_UNKNOWN;
+        h.kind_slots[e] = 0;
+        h.name_slots[e] = 0;
+        r.zap_plain &= !(1u64 << e);
+        r.temps[e] = 0;
+        r.jump[e] = 0;
+        self.form[e] = e as u16;
+        true
+    }
+
+    #[inline]
+    pub fn raise_slot(&self, team: usize) -> Slot {
+        self.raise.slot[team & 1]
+    }
+
+    /// As the shared table's.
+    pub fn set_raise_slot(&mut self, team: usize, slot: Slot) -> bool {
+        if team >= 2 || self.cell[team] != 0 || (slot as usize) / TEAM_SLOTS != team {
+            return false;
+        }
+        self.raise.slot[team] = slot;
+        true
+    }
+
+    #[inline]
+    pub fn categories(&self, slot: Slot) -> u16 {
+        self.raise.hires.categories_slots.get(slot as usize).copied().unwrap_or(CATEGORIES_UNKNOWN)
+    }
+
+    #[inline]
+    pub fn trainable(&self, slot: Slot) -> u8 {
+        self.raise.hires.trainable_slots.get(slot as usize).copied().unwrap_or(0)
+    }
+
+    #[inline]
+    pub fn hire_kind(&self, slot: Slot) -> u8 {
+        self.raise.hires.kind_slots.get(slot as usize).copied().unwrap_or(0)
+    }
+
+    #[inline]
+    pub fn hire_name(&self, slot: Slot) -> u32 {
+        self.raise.hires.name_slots.get(slot as usize).copied().unwrap_or(0)
     }
 
     /// A test's raise candidates (the table's players stay as they are).
@@ -1750,6 +2932,21 @@ impl Deref for Players {
     #[inline]
     fn deref(&self) -> &Table {
         &self.t
+    }
+}
+
+#[cfg(test)]
+impl Players {
+    /// As the shared table's.
+    #[inline]
+    pub fn to_table(&self) -> Table {
+        self.t
+    }
+
+    /// A test position owns its table: the same table only for the same object.
+    #[inline]
+    pub fn shares_table(&self, o: &Players) -> bool {
+        core::ptr::eq(self, o)
     }
 }
 
@@ -1817,9 +3014,9 @@ mod tests {
         // (m37 round 11) A mercenary hired with Very Long Legs who learned Leap (Intensive
         // Training, the trained skill recorded): Very Long Legs first.
         pos.players[4] = with(&[Leap, VeryLongLegs]);
-        let mut r = *pos.players.raise();
         let orig = pos.players[3];
-        r = r.with_zapped(3, orig).unwrap();
+        pos.players.set_zap_entry(3, orig, false);
+        let mut r = *pos.players.raise();
         r.temps[4] = (Leap as u16 + 1) << temp::TRAINED_SHIFT;
         pos.players.set_raise(r);
         let p = &pos.players;
@@ -1848,6 +3045,41 @@ mod tests {
         PlayerData::new([ma, 3, 3, 4, 8], SkillSet::EMPTY, crate::props::PropSet::EMPTY)
     }
 
+    /// (m37 r18 step 3a) The form read: every form of a full table (32 players a side, five
+    /// candidates a team, each player told apart by his stats) is read through the pointer as
+    /// the table holds it; a form out of range is refused ([`valid_form`]).
+    #[test]
+    fn every_form_of_a_full_table_reads_its_player() {
+        let p = |i: usize| PlayerData::new([(i % 100) as i8, (i / 100) as i8 + 1, 3, 4, 8], SkillSet::EMPTY, crate::props::PropSet::EMPTY);
+        let mut t = [PlayerData::EMPTY; SLOTS];
+        for (i, d) in t.iter_mut().enumerate() {
+            *d = p(i);
+        }
+        let mut x = std::boxed::Box::new(TableX::plain(t));
+        for team in 0..2 {
+            for c in 0..RAISE_CANDIDATES {
+                x.raise.cands[team][c] = p(CAND_FORM + team * RAISE_CANDIDATES + c);
+            }
+        }
+        // (step 3b) Every frog form, one per non-frog form.
+        for f in 0..FROG_FORMS {
+            x.raise.frogs[f] = p(FROG_FORM + f);
+        }
+        for f in 0..FORMS {
+            assert!(valid_form(f));
+            let want = if f < CAND_FORM {
+                x.t[f]
+            } else if f < FROG_FORM {
+                x.raise.cands[(f - CAND_FORM) / RAISE_CANDIDATES][(f - CAND_FORM) % RAISE_CANDIDATES]
+            } else {
+                x.raise.frogs[f - FROG_FORM]
+            };
+            assert_eq!(*form_at(&x, f), want, "form {f}");
+            assert_eq!(*form_at(&x, f), p(f), "form {f}");
+        }
+        assert!(!valid_form(FORMS) && !valid_form(255));
+    }
+
     /// Home (index 0) raises into slot 12 from two candidates, away into slot 40 from one.
     fn raise() -> Raise {
         let mut r = Raise::NONE;
@@ -1864,133 +3096,106 @@ mod tests {
         std::boxed::Box::leak(std::boxed::Box::new(x))
     }
 
-    /// The tables a raise leads to: each with the chosen candidate in the team's raise slot and
-    /// nothing else changed; a team raises once; the other team still can, and both orders
-    /// reach a table with the same players.
+    /// (m37 r18) A raise makes no table: the match's table holds its candidates and nothing
+    /// else; a team whose candidates are not held is built as given; a slot outside the team is
+    /// refused. (The raise itself is the position's cell: `Players::add`, tested in the test
+    /// build below and, for the shared table, in the bridge's and the start's tests.)
     #[test]
-    fn a_raise_leads_to_the_table_with_the_candidate_in_his_slot() {
+    fn a_raise_makes_no_table() {
         let mut base = [PlayerData::EMPTY; SLOTS];
         base[0] = cand(7);
         let root = TableX::build(&base, &raise(), &mut keep).unwrap();
-        assert_eq!(root.t, base);
-        assert_eq!(root.cell, [0, 0]);
-        let home = root.after_raise(0, 1).unwrap();
-        assert_eq!(home.cell, [2, 0]);
-        assert_eq!(home.t[12], cand(5));
-        assert_eq!((home.t[0], home.t[40]), (cand(7), PlayerData::EMPTY));
-        assert!(home.after_raise(0, 0).is_none());
-        let both = home.after_raise(1, 0).unwrap();
-        assert_eq!((both.t[12], both.t[40]), (cand(5), cand(6)));
-        assert!(both.after_raise(0, 0).is_none() && both.after_raise(1, 0).is_none());
-        let other = root.after_raise(1, 0).unwrap().after_raise(0, 1).unwrap();
-        assert_eq!(other.t, both.t);
-        // No third home candidate, no second away one.
-        assert!(root.after_raise(0, 2).is_none() && root.after_raise(1, 1).is_none());
-        // A team whose candidates are not held raises nobody.
+        assert_eq!((root.t, root.raise), (base, raise()));
         let mut r = raise();
         r.held[1] = false;
-        let root = TableX::build(&base, &r, &mut keep).unwrap();
-        assert!(root.after_raise(1, 0).is_none() && root.after_raise(0, 0).is_some());
+        assert_eq!(TableX::build(&base, &r, &mut keep).unwrap().raise, r);
         // A slot outside the team is refused.
         let mut r = raise();
         r.slot[1] = 12;
         assert!(TableX::build(&base, &r, &mut keep).is_none());
     }
 
-    /// A table with a tracked skill enhancement leads to the table without it (the one player
-    /// differs), every table of its family names the grant and knows the table without it. A
-    /// base that differs elsewhere is refused.
+    /// (m37 r18 step 4) The variant forms a table's game can reach: none for a table without a
+    /// tracked holder or a granter; a tracked holder's grant; with a granter, each team-mate's
+    /// and each known frog's Wisdom grants of the skills he lacks (and the tracked one too for
+    /// the holder), none for the other team. `set_variants` takes exactly them, sorted, after
+    /// the table's own forms, and refuses anything else.
     #[test]
-    fn a_granted_table_leads_to_the_table_without_the_enhancement() {
+    fn a_table_holds_the_variants_its_game_can_reach() {
         use crate::enums::SkillId;
-        let mut base_t = [PlayerData::EMPTY; SLOTS];
-        base_t[3] = cand(6);
-        let mut t = base_t;
-        let mut skills = SkillSet::EMPTY;
-        skills.insert(SkillId::Frenzy);
-        t[3].set_skills(skills);
-        let g = Grant { slot: 3, skill: SkillId::FrenziedRush };
-        let base = TableX::build(&base_t, &raise(), &mut keep).unwrap();
-        let root = TableX::build_granted(&t, &raise(), g, base, &mut keep).unwrap();
-        assert_eq!((root.grant, root.t), (Some(g), t));
-        assert!(core::ptr::eq(root.base().unwrap(), base));
-        // A table a raise led to leads to the table without the grant with the same raise.
-        let raised = root.after_raise(0, 0).unwrap();
-        assert_eq!(raised.grant, Some(g));
-        assert!(core::ptr::eq(raised.base().unwrap(), base.after_raise(0, 0).unwrap()));
-        assert!(base.grant.is_none() && base.base().is_none());
-        let mut other = base_t;
-        other[4] = cand(5);
-        let wrong = TableX::build(&other, &raise(), &mut keep).unwrap();
-        assert!(TableX::build_granted(&t, &raise(), g, wrong, &mut keep).is_none());
-        // The test build: the player without the enhancement is written back.
-        let mut p = Players::shared(root);
-        assert_eq!((p.grant(), p.base_player()), (Some(g), Some(&base_t[3])));
-        assert!(p.ungrant());
-        assert_eq!((p.grant(), p[3]), (None, base_t[3]));
-        assert!(!p.ungrant());
-    }
-
-    /// `derive` from any table: a grant in a table a raise led to, a raise in a table with a
-    /// grant. With a store that keeps one table per content, both orders end at the same table,
-    /// which leads back (the grant taken away) to the table the raise alone made; a second grant,
-    /// a second raise of a team and a raise into the granted slot are refused, and nothing is
-    /// stored for them.
-    #[test]
-    fn a_grant_and_a_raise_reach_the_same_table_in_either_order() {
-        use crate::enums::SkillId;
-        let kept: &'static std::sync::Mutex<std::vec::Vec<&'static TableX>> =
-            std::boxed::Box::leak(std::boxed::Box::new(std::sync::Mutex::new(std::vec::Vec::new())));
-        let mut store = |x: TableX| -> &'static TableX {
-            let mut v = kept.lock().unwrap();
-            if let Some(t) = v.iter().find(|t| t.same(&x)) {
-                assert_eq!(t.content_hash(), x.content_hash());
-                return t;
-            }
-            let t: &'static TableX = std::boxed::Box::leak(std::boxed::Box::new(x));
-            v.push(t);
-            t
+        let with = |p: PlayerData, k: SkillId| {
+            let mut s = *p.skills();
+            s.insert(k);
+            let mut q = p;
+            q.set_skills(s);
+            q
         };
         let mut t = [PlayerData::EMPTY; SLOTS];
-        t[3] = cand(6);
-        let mut s = SkillSet::EMPTY;
-        s.insert(SkillId::Incorporeal);
-        t[3].set_skills(s);
-        let root = TableX::build(&t, &raise(), &mut store).unwrap();
-        let g = Grant { slot: 3, skill: SkillId::Incorporeal };
-        // Raise, then grant.
-        let raised = derive(root, Change::Raise(0, 1), &mut store).unwrap();
-        assert!(core::ptr::eq(raised, root.after_raise(0, 1).unwrap()));
-        let a = derive(raised, Change::Tracked(3), &mut store).unwrap();
-        assert_eq!((a.grant, a.cell, a.t[12]), (Some(g), [2, 0], cand(5)));
-        assert!(a.t[3].has_prop(crate::props::prop::IGNORE_TACKLEZONES_WHEN_MOVING));
-        assert!(core::ptr::eq(a.base().unwrap(), raised));
-        // Grant, then raise.
-        let granted = derive(root, Change::Tracked(3), &mut store).unwrap();
-        assert!(core::ptr::eq(granted.base().unwrap(), root));
-        let b = derive(granted, Change::Raise(0, 1), &mut store).unwrap();
-        assert!(core::ptr::eq(a, b));
-        // The other team still raises, in either table.
-        let both = derive(a, Change::Raise(1, 0), &mut store).unwrap();
-        assert!(core::ptr::eq(both.base().unwrap(), raised.after_raise(1, 0).unwrap()));
-        // Refused, nothing stored.
-        let n = kept.lock().unwrap().len();
-        assert!(derive(a, Change::Tracked(3), &mut store).is_none());
-        assert!(derive(a, Change::Raise(0, 0), &mut store).is_none());
-        assert!(derive(raised, Change::Tracked(4), &mut store).is_none());
-        assert_eq!(kept.lock().unwrap().len(), n);
-        // A raise into the granted player's slot is refused.
-        let mut t2 = t;
-        t2[4] = t[3];
-        t2[3] = PlayerData::EMPTY;
-        let mut r = raise();
-        r.slot[0] = 4;
-        let root2 = TableX::build(&t2, &r, &mut store).unwrap();
-        let g2 = derive(root2, Change::Tracked(4), &mut store).unwrap();
-        assert!(derive(g2, Change::Raise(0, 0), &mut store).is_none());
-        // `build_grants` prepares exactly what `derive` makes from the root.
-        let gs = build_grants(root, &mut store).unwrap();
-        assert!(core::ptr::eq(gs.tracked[3].unwrap(), granted));
+        t[0] = cand(6);
+        t[1] = cand(5);
+        let mut x = TableX::plain(t);
+        x.fill_frogs();
+        let mut n = 0;
+        x.each_variant(&mut |_, _, _| n += 1);
+        assert_eq!(n, 0);
+        // A tracked holder: one variant.
+        x.t[0] = with(cand(6), SkillId::Incorporeal);
+        x.t[40] = cand(7);
+        let mut all = std::vec::Vec::new();
+        x.each_variant(&mut |b, c, p| all.push((b, c, p)));
+        assert_eq!(all.len(), 1);
+        assert_eq!((all[0].0, all[0].1), (0, vcode(true, None)));
+        assert!(all[0].2.has_prop(crate::props::prop::IGNORE_TACKLEZONES_WHEN_MOVING));
+        // A granter on the home team (a player with Dauntless lacks it in no variant).
+        let mut props = crate::props::PropSet::EMPTY;
+        let q = crate::props::prop::CAN_GRANT_SKILLS_TO_TEAM_MATES;
+        props.0[(q.0 >> 6) as usize] |= 1u64 << (q.0 & 63);
+        x.t[2] = PlayerData::new([6, 3, 3, 4, 8], SkillSet::EMPTY, props);
+        x.t[1] = with(cand(5), SkillId::Dauntless);
+        x.raise.zap_plain = !0;
+        x.fill_frogs();
+        let mut all = std::vec::Vec::new();
+        x.each_variant(&mut |b, c, p| all.push((b, c, p)));
+        // Slot 0: T, 4 W, 4 TW, 4 frog W; slot 1: 3 W, 4 frog W; slot 2: 4 W, 4 frog W; away: 0.
+        assert_eq!(all.len(), 13 + 7 + 8);
+        assert!(all.iter().all(|(b, _, _)| *b % FROG_FORM < TEAM_SLOTS));
+        assert!(!all.iter().any(|(b, c, _)| *b == 1 && *c == vcode(false, Some(1))));
+        let both = all.iter().find(|(b, c, _)| *b == 0 && *c == vcode(true, Some(0))).unwrap();
+        assert!(both.2.has_skill(SkillId::BreakTackle) && both.2.wisdom_granted);
+        let frog_w = all.iter().find(|(b, c, _)| *b == FROG_FORM + 2 && *c == vcode(false, Some(3))).unwrap();
+        assert!(frog_w.2.has_skill(SkillId::SureFeet) && frog_w.2.has_skill(SkillId::Titchy));
+        // `set_variants`: sorted, after the table's forms; anything else refused.
+        all.sort_by_key(|(b, c, _)| vkey(*b, *c, 0));
+        let mut forms: std::vec::Vec<PlayerData> = (0..FORMS).map(|f| *x.form(f)).collect();
+        forms.extend(all.iter().map(|v| v.2));
+        let key: std::vec::Vec<u32> = all.iter().map(|(b, c, _)| vkey(*b, *c, 0)).collect();
+        let forms: &'static [PlayerData] = std::boxed::Box::leak(forms.into_boxed_slice());
+        let key: &'static [u32] = std::boxed::Box::leak(key.into_boxed_slice());
+        let mut y = x;
+        assert!(!y.set_variants(forms, &key[1..]));
+        assert!(!y.set_variants(&forms[1..], key));
+        let mut shuffled = key.to_vec();
+        shuffled.swap(0, 1);
+        assert!(!y.set_variants(forms, std::boxed::Box::leak(shuffled.into_boxed_slice())));
+        let mut wrong = forms.to_vec();
+        wrong[FORMS + 2] = cand(9);
+        assert!(!y.set_variants(std::boxed::Box::leak(wrong.into_boxed_slice()), key));
+        assert!(y.var().is_none());
+        assert!(y.set_variants(forms, key));
+        let v = y.var().unwrap();
+        assert_eq!(v.len(), FORMS + all.len());
+        assert_eq!(v.find(0, vcode(true, None)), Some(FORMS + key.iter().position(|k| *k == vkey(0, 1, 0)).unwrap()));
+        assert_eq!(v.find(40, vcode(false, Some(0))), None);
+        // (step 5) A slot's variants with temporaries: his own form and his frog's first, then
+        // his grants' with them; none for an empty slot, and none past what `temp::apply` gives.
+        let mut with_t = std::vec::Vec::new();
+        assert!(x.slot_variants(0, temp::STAB, true, &mut |b, c, p| with_t.push((b, c, p))));
+        assert_eq!(with_t.len(), 2 + 13);
+        assert_eq!((with_t[0].0, with_t[0].1, with_t[1].0), (0, 0, FROG_FORM));
+        assert!(with_t.iter().all(|v| v.2.has_skill(SkillId::Stab)));
+        assert!(!x.slot_variants(3, temp::STAB, true, &mut |_, _, _| {}));
+        assert!(x.slot_variants(3, 0, true, &mut |_, _, _| {}));
+        assert!(!x.slot_variants(0, 0xFF, true, &mut |_, _, _| {}));
     }
 
     /// The test build's players do what the shared table does.

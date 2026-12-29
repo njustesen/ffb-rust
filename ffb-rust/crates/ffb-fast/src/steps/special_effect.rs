@@ -143,16 +143,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 /// his type and (none here: [`Raise::zap_plain`](crate::players::Raise::zap_plain)) his
 /// temporary skills, properties and modifiers stay. The per-player values of skills he no
 /// longer has go back to what a player without them reads.
+/// (m37 r18 step 3b: the table's frogs are made from it, so it lives in `players`, a file of
+/// the conversion key: [`crate::players::frog`].)
+#[inline]
 pub fn zapped(p: &PlayerData) -> PlayerData {
-    use crate::enums::SkillId;
-    let mut skills = crate::state::SkillSet::EMPTY;
-    for s in [SkillId::Dodge, SkillId::NoBall, SkillId::Titchy, SkillId::Stunty, SkillId::VeryLongLegs, SkillId::Leap] {
-        skills.insert(s);
-    }
-    let mut d = PlayerData::new([5, 1, 2, 0, 5], skills, crate::props::PropSet::EMPTY);
-    d.niggling = p.niggling;
-    d.star = p.star;
-    d
+    crate::players::frog(p)
 }
 
 /// The ZAP branch (a player whose zap is held): the players' table with the frog in his slot
@@ -191,50 +186,10 @@ fn zap_player<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, is_standing: bool, fx: &mut
     // (`buy_inducements::remove_player` moves his bit and code with him), the zap (the frog's
     // bit) and the unzap (`Raise::unzap`), and the conversion (`raise_of` refuses a temporary
     // the codes do not hold).
-    if !pos.players.raise().temps_known(slot) {
+    if !pos.players.temps_known(slot) {
         debug_assert!(false, "a zapped player whose temporaries the table does not know");
         return Flow::Unported;
     }
-    // (m37 round 11) The player who holds the Wisdom grant: the frog keeps it (the engine's
-    // ZappedPlayer keeps the original's temporary skills, the Wisdom enhancement among them), so
-    // the zap is made in the table without it and the grant taken again on the frog
-    // (`Players::keep_wisdom`; none of the four Wisdom skills is a frog's). The original kept for
-    // the unzap is the one without it (the turn start takes it from the frog before the unzap).
-    let mut from = pos.players;
-    // (m37 r14) Any zap while a Wisdom grant is held is made in the table without it and the
-    // grant taken again (`keep_wisdom`) in the zapped table: the turn start's `unwisdom` then
-    // finds the frog's table, so the drive end unzaps him.
-    let regrant = match from.wisdom() {
-        Some(w) => {
-            let removed = from.unwisdom();
-            debug_assert!(removed, "a Wisdom table that does not know the table without the grant");
-            if !removed {
-                return Flow::Unported;
-            }
-            Some(w)
-        }
-        None => None,
-    };
-    let mut t: crate::players::Table = *from;
-    // The player before the zap, put back at the drive end with his temporaries
-    // (`Raise::zap_slot`; a frog zapped again takes a second entry). Every entry taken is
-    // refused at entry (m37 round 9: `players::ZAP_HELD` is the game's bound, `entry::zaps_possible`).
-    let Some(raise) = from.raise().with_zapped(slot, t[s]) else {
-        debug_assert!(false, "more zaps than players::ZAP_HELD are refused at entry (entry::class_c)");
-        return Flow::Unported;
-    };
-    // The frog keeps the temporaries (`Raise::temps`, the prayers' enhancements).
-    // (m37 r14) A plain player's code is 0; a frog's bit says his code is known.
-    let code = raise.temps[s];
-    let Some(frog) = crate::players::temp::apply(&zapped(&t[s]), code) else {
-        // (a) A code is made by `temp::gain` / `prayer::learn` on the original; it fails on a
-        // player only for a valued skill he has or a second Loner, and the frog has neither
-        // (no valued skill, no Loner).
-        debug_assert!(false, "a frog who cannot take his original's temporaries");
-        return Flow::Unported;
-    };
-    t[s] = frog;
-    // The frog carries his original's code, known (`Raise::zap_plain` of a frog).
     // (m37 r18, class a) No tracked skill enhancement is held at a zap. The zap is the wizard's
     // spell, cast only in the END_OF_OWN_TURN and END_OF_OPPONENT_TURN inducement windows
     // (init_inducement.rs: SPELL is offered there only), which StepEndFeeding pushes after
@@ -249,23 +204,29 @@ fn zap_player<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, is_standing: bool, fx: &mut
     // no tracked grant: the grants come with a Blitz, a Gaze selection, a Hail Mary pass or
     // Incorporeal, and the one Incorporeal player (the star Gretchen Wächter) has no Throw
     // Team-Mate and cannot learn it (a star has no skill categories: Intensive Training offers
-    // him nothing). So the zapped table has no tracked grant to keep; the Wisdom grant is kept
-    // above. The table maker makes every table with valid raise candidates (`with_zapped`'s).
-    if from.grant().is_some() {
+    // him nothing).
+    if pos.players.grant().is_some() {
         debug_assert!(false, "a zap while a tracked skill enhancement is held");
         return Flow::Unported;
     }
-    let Some(mut players) = from.remade_plain(&t, &raise, 1u64 << s) else {
-        debug_assert!(false, "a zapped table the table maker cannot make");
+    // (c) More zaps than the position holds (`players::ZAP_HELD`).
+    if pos.players.zap_held() >= crate::players::ZAP_HELD {
+        debug_assert!(false, "a ninth zap: refused at entry (entry::zaps_possible)");
         return Flow::Unported;
-    };
-    if let Some(w) = regrant {
-        if !players.keep_wisdom(w) {
-            debug_assert!(false, "a frog who cannot keep the Wisdom grant");
-            return Flow::Unported;
-        }
     }
-    pos.players = players;
+    // (m37 r18 step 3b) The zap is the position's (`Players::zap`): an entry with the slot's
+    // form (the player put back at the drive end, `Game::add_zapped_player` pushes to the list;
+    // a frog zapped again takes a second entry), and the slot reads the frog of that form. The
+    // frog keeps the prayers' temporaries (`Raise::temps`, `temp::apply` in the table's frogs)
+    // and a Wisdom grant on him (the engine's ZappedPlayer keeps the original's temporary
+    // skills, the Wisdom enhancement among them: a Wisdom table holds its holder's frog with
+    // it, `players::derive_on`); the original under the frog is the table's player, and the
+    // turn start takes the grant away before the drive end's unzap. (a) Every table holds the
+    // frog of each player whose temporaries are known.
+    if !pos.players.zap(slot) {
+        debug_assert!(false, "a zap whose frog the table does not hold");
+        return Flow::Unported;
+    }
     pos.g.zapped[s / crate::board::TEAM_SLOTS] |= 1 << (s % crate::board::TEAM_SLOTS);
     let at = pos.board.coord(slot);
     let at = if at.is_none() { Coord::new(0, 0) } else { at };
@@ -641,8 +602,7 @@ mod tests {
                 assert!(p.has_skill(SkillId::NoBall) && p.has_skill(SkillId::Stunty) && !p.has_skill(SkillId::Block));
                 assert!(crate::injury::is_zapped(&c.pos, OPP) && !c.pos.g.drive_end_unheld);
                 // The player before the zap is held for the unzap.
-                assert_eq!(c.pos.players.raise().zap_slot[0], OPP);
-                assert_eq!(c.pos.players.raise().zap_orig[0], before);
+                assert_eq!(c.pos.players.zap_entry(0), (OPP, before));
                 // An opponent of the playing team: no END_TURN; not on the ball.
                 assert_eq!(fx.published(0), None);
                 seen[1] = true;
@@ -663,10 +623,10 @@ mod tests {
         assert_eq!(start(&mut c, &mut zap(MATE, false), &mut fx), Flow::Next);
         assert_eq!(fx.published(0), Some(Param { key: ParamKey::CatchScatterThrowInMode, v: catch_mode::SCATTER_BALL as i32 - 1 }));
         assert_eq!(fx.published(1), Some(Param { key: ParamKey::EndTurn, v: 1 }));
-        // (m37 r14) The frog's bit says his code (his original's, 0 here) is known, as the
-        // conversion has it. Prone: no END_TURN.
-        assert_eq!((c.pos.players.raise().zap_plain >> MATE & 1, c.pos.players.raise().temps[MATE as usize]), (1, 0));
-        assert!(c.pos.players.raise().temps_known(MATE));
+        // (m37 r18 step 3b) A frog's code (his original's, 0 here) is known by his form, as
+        // the conversion has it. Prone: no END_TURN.
+        assert_eq!(c.pos.players.raise().temps[MATE as usize], 0);
+        assert!(c.pos.players.temps_known(MATE));
         let mut c = game(1);
         c.pos.g.turn_mode = TurnMode::Regular;
         plain(&mut c);
@@ -691,12 +651,11 @@ mod tests {
         // A ninth zap (`ZAP_HELD`, 8, an option gate): refused at entry.
         let mut c = game(1);
         plain(&mut c);
-        let mut r = *c.pos.players.raise();
         for s in 20..28 {
-            r = r.with_zapped(s, c.pos.players[s as usize]).unwrap();
+            assert!(c.pos.players.zap(s));
         }
-        assert!(r.with_zapped(28, c.pos.players[28]).is_none());
-        c.pos.players.set_raise(r);
+        assert!(!c.pos.players.zap(28));
+        assert_eq!(c.pos.players.zap_held(), 8);
         // Eight entries and a wizard use left: nine zaps possible, refused at entry.
         assert_eq!(crate::entry::class_c(&c.pos), None);
         c.pos.turn[0].wizards = 1;
@@ -732,7 +691,7 @@ mod tests {
         let p = c.pos.players[MATE as usize];
         assert!(p.has_skill(SkillId::SureFeet) && p.has_skill(SkillId::NoBall));
         assert_eq!(c.pos.players.wisdom().map(|w| (w.slot, w.skill)), Some((MATE, SkillId::SureFeet)));
-        assert_eq!(c.pos.players.raise().zap_orig[0], before);
+        assert_eq!(c.pos.players.zap_entry(0).1, before);
         // The turn start takes the grant from the frog; he stays a frog.
         assert!(c.pos.players.unwisdom());
         assert!(!c.pos.players[MATE as usize].has_skill(SkillId::SureFeet));
@@ -766,9 +725,8 @@ mod tests {
             }
         }
         assert!(done);
-        let r = *c.pos.players.raise();
-        assert_eq!((&r.zap_slot[..2], &r.zap_orig[..2]), (&[MATE, MATE][..], &[orig, frog][..]));
-        assert!(r.zap_slot[2..].iter().all(|s| *s == crate::board::NO_SLOT));
+        assert_eq!((c.pos.players.zap_entry(0), c.pos.players.zap_entry(1)), ((MATE, orig), (MATE, frog)));
+        assert_eq!(c.pos.players.zap_held(), 2);
         assert_eq!(c.pos.players[MATE as usize], frog);
         // The first drive end: his own player back, not zapped (`restore_original` puts back the
         // first entry's player, whose zapped flag is his own); the frog's entry is kept.
@@ -776,12 +734,12 @@ mod tests {
         crate::steps::end_turn::unzap_players(&mut c.pos);
         assert_eq!(c.pos.players[MATE as usize], orig);
         assert!(!crate::injury::is_zapped(&c.pos, MATE));
-        assert_eq!(c.pos.players.raise().zap_slot[..2], [MATE, crate::board::NO_SLOT]);
+        assert_eq!((c.pos.players.zap_held(), c.pos.players.zap_entry(0).0), (1, MATE));
         // The second: the frog for good (the entry's player is the frog, zapped), no entry left.
         crate::steps::end_turn::unzap_players(&mut c.pos);
         assert_eq!(c.pos.players[MATE as usize], frog);
         assert!(crate::injury::is_zapped(&c.pos, MATE));
-        assert_eq!(c.pos.players.raise().zap_slot, [crate::board::NO_SLOT; crate::players::ZAP_HELD]);
+        assert_eq!(c.pos.players.zap_held(), 0);
         // (m37 r14) The frog for good keeps the frog's jump order (`Raise::jump`): Very Long
         // Legs before Leap, with no entry left.
         assert_eq!(c.pos.players.skill_before(MATE, SkillId::VeryLongLegs, SkillId::Leap), Some(true));
@@ -813,11 +771,13 @@ mod tests {
         let f = c.pos.players[MATE as usize];
         assert_eq!((f.stats, f.loner), ([5, 1, 2, 0, 6], 2));
         assert!(f.has_skill(SkillId::Loner) && f.has_skill(SkillId::Stunty));
-        assert_eq!(c.pos.players.raise().zap_orig[0], p);
+        assert_eq!(c.pos.players.zap_entry(0).1, p);
         assert_eq!(c.pos.players.raise().temps[MATE as usize], temp::AV_UP | temp::LONER);
         // The unzap: the player before, his temporaries still known, not plain.
-        let (t, r) = c.pos.players.raise().unzap(&c.pos.players);
-        assert_eq!((t[MATE as usize], r.zap_plain >> MATE & 1, r.temps[MATE as usize]), (p, 0, temp::AV_UP | temp::LONER));
+        let mut q = c.pos.players;
+        q.unzap_all();
+        assert_eq!((q[MATE as usize], q.raise().zap_plain >> MATE & 1, q.raise().temps[MATE as usize]), (p, 0, temp::AV_UP | temp::LONER));
+        assert!(q.temps_known(MATE));
         // Not known: impossible (m37 lane T r16, class a), nothing changed.
         let mut c = game(1);
         plain(&mut c);

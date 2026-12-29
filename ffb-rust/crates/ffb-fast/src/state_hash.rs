@@ -33,8 +33,8 @@
 //! | `Board::id_rank` | skip (d) | fixed for the match; breaks equal stamps only |
 //! | `Board::top`, `count`, `tz`, `occ`, `busy` | skip (b) | derived from coordinates, states and stamps by the setters (`Board::check`) |
 //! | `Board::chomps` (the pairs in order, so the count) | hash | |
-//! | `Position::players`: which table of the match's family (raise cells, tracked grant, Wisdom grant) | hash | a raise or a grant moves the position to another table |
-//! | `Position::players`: which table, by its address (`Players::identity`; 0 in a test build, whose positions own their tables) | hash | the pre-game remakes the match's table (a prayer's skill, a hire, a rookie: `Players::remade`) without a cell or a grant; tables live for the process, one per content |
+//! | `Position::players`: the position's own part (raise cells, raise slots, tracked grant, Wisdom grant; m37 r18 the key of every slot that reads another form than his own table player, behind a mask word, and the zap entries) | hash | a raise, a grant, a zap, a prayer's temporaries, a hire, a rookie or a removal changes the forms the slots read, never the table |
+//! | `Position::players`: which table, by its address (`Players::identity`; 0 in a test build, whose positions own their tables) | hash | a game keeps its table from its start (m37 r18 step 7); tables live for the process, one per content |
 //! | `Position::players`: the table's contents (every `PlayerData` field, `star` included), its raise candidates, hire candidates (`players::Hires`) and grants | skip (d) | a table is never written (`players.rs`); a changed table is another table, which its address tells apart |
 //! | `Position::used` of a slot that holds a player (a square or a state) | hash (the slots with a skill used) | |
 //! | `Position::used` of a slot with neither square nor state | skip (c) | no rule reaches such a slot: rules find players by square, by state, or by a slot another field names, and those slots hold players |
@@ -488,11 +488,45 @@ fn board(h: &mut H, pos: &Position) {
 #[inline(always)]
 fn players(h: &mut H, pos: &Position) {
     let p = &pos.players;
-    let cell = p.cell();
-    h.w(cell[0] as u64 | (cell[1] as u64) << 8 | grant(p.grant()) << 16 | grant(p.wisdom()) << 32);
-    // Which table (its address; 0 in a test build): the pre-game remakes the table of the match
-    // (a prayer's skill, a hire, a rookie) without a cell or a grant.
+    let (cell, rslot, form, zq, zf) = p.canon();
+    // (m37 r18 step 7) With the raise slots (a hire or a rookie moves them).
+    h.w(cell[0] as u64 | (cell[1] as u64) << 8 | grant(p.grant()) << 16 | grant(p.wisdom()) << 32 | (rslot[0] as u64) << 48 | (rslot[1] as u64) << 56);
+    // Which table (its address; 0 in a test build): a game keeps its table from its start.
     h.w(p.identity());
+    // (m37 r18 step 3b) The form per slot and the zap entries (`Players::canon`, never an
+    // address): one word while every slot reads his own player and no entry is held. (Step 4)
+    // A form with a grant is a variant form: the grants are in the first word, the forms tell
+    // the rest. (Step 5) Each slot's key (`Players::key`: base form, grant code, temporaries),
+    // never the index of a form the pre-game appended (its place depends on the order other
+    // games appended in). (Step 7) The slots that read another form than their own table
+    // player's (a slot reads form `s` exactly when its key is `s`) as a mask word, then only
+    // their keys, two to a word; the zap entries only when one is held.
+    let mut mask = 0u64;
+    for (s, f) in form.iter().enumerate() {
+        mask |= ((*f as usize != s) as u64) << s;
+    }
+    if mask == 0 && zq[0] == crate::board::NO_SLOT {
+        h.w(0xF0_F0);
+    } else {
+        h.w(mask ^ 0x5A5A_0000_0000_0001);
+        let mut m = mask;
+        while m != 0 {
+            let a = m.trailing_zeros() as usize;
+            m &= m - 1;
+            let mut word = p.key(a) as u64;
+            if m != 0 {
+                let b = m.trailing_zeros() as usize;
+                m &= m - 1;
+                word |= (p.key(b) as u64) << 32;
+            }
+            h.w(word);
+        }
+        if zq[0] != crate::board::NO_SLOT {
+            h.w(u64::from_le_bytes(*zq));
+            h.w(zf[0] as u64 | (zf[1] as u64) << 16 | (zf[2] as u64) << 32 | (zf[3] as u64) << 48);
+            h.w(zf[4] as u64 | (zf[5] as u64) << 16 | (zf[6] as u64) << 32 | (zf[7] as u64) << 48);
+        }
+    }
     // (`Position::used`: per player, with his slot in `board`.)
 }
 

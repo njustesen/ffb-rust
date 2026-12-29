@@ -160,7 +160,7 @@ reason for each skip, is the module doc of `crates/ffb-fast/src/state_hash.rs`. 
 |---|---|---|
 | `Ctx` | `path` | `dice` (a: xoshiro state, `calls`, Java stream, `java_calls`) |
 | `Machine` | `current`, waiting, `forwarded`, stack length and every live `Entry` (step, label, flags, phase, p[0..6]) | `bad_gotos` (c), stack slots above the length (b), stack `seg`/`nseg`/`mark` (b) |
-| `Position` | `target`, `folded_blitz_target`, `acting` (8 fields), `used` of every slot that holds a player, `move_squares` (in order: trickster reads the first), `pass_block` (6 fields), players' table identity (raise cells, tracked grant, Wisdom grant, and the table's address, `Players::identity`: the pre-game remakes the table for a prayer's skill, a hire or a rookie) | the tables' contents, raise and hire candidates (`players::Hires`) and grants (d: a table is never written; a changed table is another table); `used` of a slot with neither square nor state (c) |
+| `Position` | `target`, `folded_blitz_target`, `acting` (8 fields), `used` of every slot that holds a player, `move_squares` (in order: trickster reads the first), `pass_block` (6 fields), players (raise cells and raise slots, tracked grant, Wisdom grant, the table's address `Players::identity`, which a game keeps to its end, and m37 r18 the key of each slot that reads another form than his own table player's behind a mask word: a raise, a grant, a zap, a prayer's temporaries, a hire, a rookie, a removal; the zap entries) | the tables' contents, raise and hire candidates (`players::Hires`) and grants (d: a table is never written; a changed table is another table); `used` of a slot with neither square nor state (c) |
 | `Scalars` | all of them (about 117 fields: `penalty_score`, `overlay` entries, `fouling_frenzy`, `under_scrutiny`, `trap_doors`, `using_blast_it` (12-26), and `pregame` with its `flags`, a u16 since the third inducement round (`pg::PRAYER_ROLL_8`, `BLESSING_OF_NUFFLE`, `ADD_LINEMEN_MORE_*` included), and the inducement costs `costs`) | none |
 | `TurnData` | 29 of 31 fields (`flags` without `TURN_STARTED`; `wizards`, `rocks`, `biased_refs`, `mortuary_left`, `plague_regen_left` included) | `blitzing` (c), the `TURN_STARTED` bit (c) |
 | `PlayerData` (the match's tables) | the table's identity only (see `Position`) | every field, `star` included (d: a table is never written) |
@@ -380,8 +380,9 @@ of stack or of room: also never reached by a listed code there, except the engin
 class B in `COVERAGE_STATUS.md`, where the existing engine stops too).
 
 **Stated limit: at most 8 zaps a game** (m37 round 11). The fast state holds the players a
-wizard zapped in `players::ZAP_HELD` = 8 entries (`Raise::zap_slot`; the position may not
-grow). Only the wizard zaps; a use is never given back, so a game zaps at most once per wizard
+wizard zapped in `players::ZAP_HELD` = 8 entries (m37 r18 step 3b: the position's
+`Players::zap` entries, each a slot and his form before the zap without his grants; the slot
+reads his frog form, which the table holds for every player from the start, with his grants). Only the wizard zaps; a use is never given back, so a game zaps at most once per wizard
 bought, and `inducementWizardsMax` has no maximum in the engine (default 1). A game that could
 zap a ninth time is refused when it starts (`entry::zaps_possible`: the wizard uses left plus
 the entries held above 8) and at the purchase that would go above 8; a converted position with
@@ -399,7 +400,7 @@ maximum; stars, riotous rookies and journeymen add more), but the fast state has
 infected players) puts the raised player in the slot after the team's players. So a team that
 can still raise is held with at most 31 players: a game where such a team has 32 is refused at
 entry (`entry::raise_unheld`), and a hire or riotous rookies that would bring it to 32 is
-refused (`buy_inducements::remake_with`). A team above 32 players is not held at all: the
+refused (`buy_inducements::set_raise_slots`). A team above 32 players is not held at all: the
 conversion refuses it (`SlotMap::of`, "above 32 slots"), so does the start
 (`game_start::Slots::of`), and a hire past the 32nd slot is refused (`add_player`). Every game
 whose raising teams stay at 31 players or fewer, and whose other teams stay at 32 or fewer, is
@@ -413,16 +414,42 @@ apply path except the shared player-table store below, whose content is fixed pe
 
 **Thread safety**: `Game` is `Send` and `Sync` (`Position` holds the players as a reference to
 an immutable table in the process-wide store, `&'static TableX`; everything else is plain data).
-Each thread keeps its own `Fx`, `LegalBuf` and `Scratch`. The store (`players::set_keep`;
-`ffb_fast_start::game_start::keep_table`, a `Mutex<HashMap<content hash, tables>>`) is reached
-when a game starts and when a step derives a table (a raise, a grant, a zap): it is behind its
-mutex, keeps one table per content and never frees one, so two threads that derive the same
-table get the same reference and a game's hash does not depend on which thread made it. Two
-threads may start and step two games at once; one game must not be stepped from two threads at
-once (`apply` takes `&mut self`). Unit test: `ffb-fast-start`
-`game_start::tests::two_threads_step_two_games_at_once_as_each_alone` (two drafted matchups,
-1,500 legal-list decisions each, the same hash sequence on two threads as alone; a game moved to
-another thread keeps its hash).
+Each thread keeps its own `Fx`, `LegalBuf` and `Scratch`. The store
+(`ffb_fast_start::game_start::keep_table`, a `Mutex<HashMap<content hash, tables>>`) is reached
+when a game starts; a game keeps its table to its end (m37 r18, the strict split): a raise, a
+zap, (step 4) a grant, (step 5) a prayer's enhancement or Intensive Training's skill and (step 7)
+a hire, a rookie or a double hire's removal are the position's own (the form per slot, the raise
+slots). A kept
+table holds, made once with it, every variant form its game can reach (`players::Variants`: a
+tracked holder's grant, and for a team with a granter each player's and frog's Wisdom grants;
+none in a game with neither). (Step 5) A player's temporaries (the prayers' enhancements and
+the trained skill, `players::temp` codes) are appended in the pre-game to the table's form
+store (`ffb_fast_start::game_start::append_forms`, `players::set_append`, a
+`Mutex<HashMap<table, store>>`): his form, his frog's and his grants' with them, each key
+(base form, grant code, temporaries) once per table. (Step 7) A hired player or a rookie is a
+virtual base of the store (`players::Players::hire`, `players::origin`: the candidate, a
+mercenary's extra skill), appended once per origin with his frog and the variants his slot can
+reach (a hired granter: his team's Wisdom variants); a removal moves the later slots' forms down
+(`Players::remove_shift`), the last slot reading the empty virtual base. A virtual base's number
+is given by the store under its lock, once per origin, so it is the same for every position and
+thread of the process (the hash already holds the table's address, so it was never meant to be
+the same across processes); the codec writes the origin. The store only grows; a full block is
+copied into a new one and the old one is left as it is, so a position made before an append
+reads its forms for ever, and the read path takes no lock (`legal`, `apply` past the pre-game
+and a copy never reach the store). The state hash and the codec read a slot's key, never the
+place of an appended form. The store is behind its mutex, keeps one table per content and
+never frees one, so two threads that make the same table get the same reference and a game's
+hash does not depend on which thread made it. Two threads may start and step two games at
+once; one game must not be stepped from two threads at once (`apply` takes `&mut self`). Unit
+tests: `ffb-fast-start` `game_start::tests::two_threads_step_two_games_at_once_as_each_alone`
+(two drafted matchups, 1,500 legal-list decisions each, the same hash sequence on two threads
+as alone; a game moved to another thread keeps its hash) and
+`two_threads_pray_on_one_table_as_one` (two threads give 22 players the same temporaries in
+opposite orders with appends of their own between: the same players and the same hash; a copy
+made before the appends reads what it read) and (step 7) `hires_and_rookies_are_the_positions`
+(two threads hire the same star and rookie: the same keys and hash; metadata by origin; the
+zap and unzap of a hired rookie; a removal moves players and temporaries down; a copy made
+before is unchanged).
 
 **The waits wider than their dialog, in detail** (12-26, round n1):
 
@@ -715,6 +742,24 @@ the centre line) when the away team kicks (`steps/kickoff.rs`). Per kind
   the differential cache's key).
 - In one process, `Game` is a plain value: `Clone` / `copy_from` copy its parts (7,904 bytes).
   `Position` points to the match's `&'static` player table.
+- (m37 r18) A caller cannot build a `Position`'s players from bytes. `Players` has private
+  fields. It is made only by `Players::shared`, where every slot reads its own table player,
+  and it is changed only by the steps (and by the bridge's checked `set_grants` /
+  `with_zaps` / `set_state`). Each slot's form goes through one checked setter: below the
+  number of forms the position reads (the table's 148, step 4: or its variant forms). The read
+  of a form never leaves those forms, and a form out of range is never written. `Game::new` /
+  `at_decision` take a `Position` made that way, by `start_game`, by the bridge's conversion,
+  or by a copy. (Step 3b) The one path that takes form bytes from outside, the codec's
+  `position_of_bytes` (crate-private, the differential cache), reads them through
+  `Players::set_state`: a form out of range, a frog form the table does not hold, a zap
+  entry's slot or form out of range, a raise cell past the candidates, (step 4) a grant out
+  of range or one the table holds no variant for, (step 5) or temporaries on an empty slot or
+  a code `temp::apply` refuses returns an error, never a wild read
+  (`codec::tests::bad_bytes_are_errors`). (Step 5) The bytes hold each slot's base form and
+  temporaries, not the place of his form: the forms are found or appended again on reading.
+  (Step 7) And the raise slots; a base form of the table is one byte, a virtual base (a hired
+  player, a rookie, the empty slot a removal leaves, or its frog) an escape byte and its origin
+  (`codec::put_desc`), made again from the table's candidates on reading.
 - To resume, use the seed and the actions: `start_game(home, away, BASELINE_OPTIONS, seed)`,
   then replay. The replay is exact, dice order included. `apply_seeded(a, s)` / `apply_code(c,
   buf, s)` reset the dice to `SeededDice::new(s)` before each apply (`game.rs`), so keep each
@@ -779,3 +824,15 @@ the centre line) when the away team kicks (`steps/kickoff.rs`). Per kind
   matchup is in `COVERAGE_STATUS.md`.
 - No exact hash with the dice (spec §4.6 "exact hash"). Add the dice words to `state_hash`'s
   words if you ever need one.
+- **Memory of tables and form stores (m37 r18, a stated limit).**
+  - Player tables (`TableX`) are interned for the life of the process, one per content, and so are their form stores (`ffb_fast_start::game_start::append_forms`). Nothing frees them.
+  - Memory grows with the number of distinct team tables and distinct form combinations, not with the number of games.
+  - Measured by `the_form_store_does_not_grow_with_the_games`, 16,000 games of one match with 0 to 3 random prayers or a trained skill each:
+    - 634 forms after 2,000 games; the same 2,000 games again append nothing;
+    - 772 forms after 4,000 games, 936 after 8,000, 1,216 after 16,000;
+    - 338 KB, then 726 KB after one doubling.
+  - One form costs 1,144 bytes (the player plus his key). A new prayer combination appends at most 16 forms, about 18 KB. The blocks given up when a store doubles cost at most the live size again.
+  - Cap: 65,535 forms per table. Past it, the prayer refuses loudly (`Status::Unported`), never silently.
+  - A process that plays an unbounded variety of rosters or purchases grows without bound.
+  - A "drop all tables when no `Position` is alive" call is a possible later addition.
+  - Self-play from the stand-alone start buys nothing yet (purchases are not ported), so its games append no forms: `FORM-STORES tables=0` after 3,000 games.

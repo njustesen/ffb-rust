@@ -16,7 +16,7 @@ use ffb_fast::enums::{GameStatus, TurnMode};
 use ffb_fast::geom::{Coord, Path, RSV_AWAY_X, RSV_HOME_X};
 use ffb_fast::machine::{Fx, Halt, Machine};
 use ffb_fast::players::{
-    build_grants, hire, hire_key, name_key, Hires, Players, Raise, Table, TableX, HIRE_CANDIDATES, RAISE_CANDIDATES, ROOKIE_CANDIDATES,
+    hire, hire_key, name_key, Hires, Players, Raise, Table, TableX, HIRE_CANDIDATES, RAISE_CANDIDATES, ROOKIE_CANDIDATES,
 };
 use ffb_fast::props::{prop, PropSet};
 use ffb_fast::pstate::{PState, RESERVE};
@@ -457,44 +457,240 @@ fn hires_of(teams: [&TeamSpec; 2], slots: &Slots, o: &Options, h: &mut Hires) {
     }
 }
 
-/// The store of every players' table (`ffb_fast::players::set_keep`): one table per content
-/// (`TableX::same`) for the life of the process, so positions that hold the same players refer
-/// to the same table, whichever way they came to it (the table of a match, a raise, a grant, the
-/// fast core's own `players::derive`, the bridge's conversion), and hash the same. The bridge
-/// stores its tables here too.
+/// The store of every players' table: one table per content (`TableX::same`) for the life of
+/// the process, so positions that hold the same players refer to the same table, whichever way
+/// they came to it (the table of a match, a remade one, the bridge's conversion), and hash the
+/// same. The bridge stores its tables here too.
 pub fn keep_table(x: TableX) -> &'static TableX {
     use std::collections::HashMap;
     use std::sync::Mutex;
+    // (m37 r18 step 3b) A table gets its frogs here, from its players and candidates
+    // (`TableX::fill_frogs`).
+    let mut x = x;
+    x.fill_frogs();
     static KEPT: Mutex<Option<HashMap<u64, Vec<&'static TableX>>>> = Mutex::new(None);
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     let bucket = kept.get_or_insert_with(HashMap::new).entry(x.content_hash()).or_default();
     if let Some(t) = bucket.iter().find(|t| t.same(&x)) {
         return *t;
     }
+    // (step 4) And its variant forms, once: every player its game can make with a grant.
+    keep_variants(&mut x);
     let t: &'static TableX = Box::leak(Box::new(x));
     bucket.push(t);
     t
 }
 
+/// (m37 r18 step 4) The table's variant forms (`TableX::each_variant`), sorted and kept for the
+/// life of the process with the table (`TableX::set_variants`); none for a table whose game
+/// can make no grant.
+pub fn keep_variants(x: &mut TableX) {
+    let mut v: Vec<(u32, ffb_fast::state::PlayerData)> = Vec::new();
+    x.each_variant(&mut |b, c, p| v.push((ffb_fast::players::vkey(b, c, 0), p)));
+    if v.is_empty() {
+        return;
+    }
+    v.sort_by_key(|(k, _)| *k);
+    let mut forms: Vec<ffb_fast::state::PlayerData> = (0..ffb_fast::players::FORMS).map(|f| *x.form(f)).collect();
+    forms.extend(v.iter().map(|e| e.1));
+    let key: Vec<u32> = v.iter().map(|(k, _)| *k).collect();
+    let ok = x.set_variants(Box::leak(forms.into_boxed_slice()), Box::leak(key.into_boxed_slice()));
+    assert!(ok, "the variant forms as the table makes them");
+}
+
+/// (m37 r18 step 5) One table's form store ([`append_forms`]): the forms and keys handed out
+/// so far, (step 7) and the virtual bases, in blocks that are never freed or written again
+/// below their length.
+struct Store {
+    forms: *mut ffb_fast::state::PlayerData,
+    keys: *mut u32,
+    /// The forms held (the keys: `len - FORMS`) and the room of the blocks.
+    len: usize,
+    cap: usize,
+    /// (step 7) The virtual bases (`Players`' `vb`: form index | origin << 16), held and room.
+    vb: *mut u32,
+    vb_len: usize,
+    vb_cap: usize,
+    /// The bytes of the blocks given up when the store grew (kept: positions may read them).
+    old_bytes: usize,
+}
+
+impl Store {
+    /// The bytes allocated: the live blocks at their room and the blocks given up.
+    fn bytes(&self) -> usize {
+        use ffb_fast::players::FORMS;
+        self.cap * std::mem::size_of::<ffb_fast::state::PlayerData>() + (self.cap - FORMS) * 4 + self.vb_cap * 4 + self.old_bytes
+    }
+
+    /// The forms, keys and virtual bases held.
+    fn slices(&self) -> (&'static [ffb_fast::state::PlayerData], &'static [u32], &'static [u32]) {
+        use ffb_fast::players::FORMS;
+        // SAFETY: `len` forms, `len - FORMS` keys and `vb_len` entries are written in the current
+        // blocks, which are never freed or written again below those lengths.
+        unsafe {
+            (
+                std::slice::from_raw_parts(self.forms, self.len),
+                std::slice::from_raw_parts(self.keys, self.len - FORMS),
+                std::slice::from_raw_parts(self.vb, self.vb_len),
+            )
+        }
+    }
+
+    /// Appends form `d` with key `k`. `false`: more forms than a position's u16 index reaches.
+    fn push(&mut self, k: u32, d: ffb_fast::state::PlayerData) -> bool {
+        use ffb_fast::players::FORMS;
+        use ffb_fast::state::PlayerData;
+        if self.len + 1 > u16::MAX as usize {
+            return false;
+        }
+        if self.len == self.cap {
+            // A new block of twice the room with the forms so far; the old one stays as it is.
+            let cap = self.cap * 2;
+            let (f, k2, _) = self.slices();
+            self.old_bytes += self.cap * std::mem::size_of::<PlayerData>() + (self.cap - FORMS) * 4;
+            self.forms = grow(f, cap);
+            self.keys = grow(k2, cap - FORMS);
+            self.cap = cap;
+        }
+        // SAFETY: `len < cap`: the slot is in the block's room, past every slice handed out.
+        unsafe {
+            self.forms.add(self.len).write(d);
+            self.keys.add(self.len - FORMS).write(k);
+        }
+        self.len += 1;
+        true
+    }
+}
+
+/// (m37 r18 step 5) What the form stores hold: the tables with a store, the forms appended past
+/// the tables' own, and the bytes allocated (live blocks at their room, and the blocks given up).
+pub fn store_stats() -> (usize, usize, usize) {
+    let stores = STORES.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(m) = stores.as_ref() else { return (0, 0, 0) };
+    let (mut forms, mut bytes) = (0, 0);
+    for st in m.values() {
+        forms += st.len;
+        bytes += st.bytes();
+    }
+    (m.len(), forms, bytes)
+}
+
+/// [`store_stats`] of one table's store (the table by `Players::identity`): its forms and bytes
+/// (none: `(0, 0)`).
+pub fn store_stats_of(table: u64) -> (usize, usize) {
+    let stores = STORES.lock().unwrap_or_else(|e| e.into_inner());
+    match stores.as_ref().and_then(|m| m.get(&(table as usize))) {
+        Some(st) => (st.len, st.bytes()),
+        None => (0, 0),
+    }
+}
+
+// SAFETY: the blocks are reached only under `STORES`' lock to write, and each slice handed out
+// covers forms written before it was handed out, never written again.
+unsafe impl Send for Store {}
+
+/// The form stores by table (its address).
+static STORES: std::sync::Mutex<Option<std::collections::HashMap<usize, Store>>> = std::sync::Mutex::new(None);
+
+/// (m37 r18 step 5) `players::Append`: a table's store of forms, made on the first append from
+/// the table's own forms (and variants), each new key appended once. The store grows in blocks:
+/// a full block is copied into a new one of twice the room and left as it is (the positions
+/// made before read it for ever). Two threads append one after the other (the lock); a key the
+/// other thread appended first is found and not appended again. (Step 7) `vbase`: a virtual
+/// base of that origin, appended once per origin (the next virtual base's form and entry).
+/// `None`: the forms handed in are not a prefix of the store (never: every position's forms come
+/// from the table or from here), more forms than a position's u16 form index reaches, or more
+/// virtual bases than the key holds.
+pub fn append_forms(
+    x: &'static TableX,
+    fb: &'static [ffb_fast::state::PlayerData],
+    vk: &'static [u32],
+    vb: &'static [u32],
+    new: &[(u32, ffb_fast::state::PlayerData)],
+    vbase: Option<(u16, ffb_fast::state::PlayerData)>,
+) -> Option<(&'static [ffb_fast::state::PlayerData], &'static [u32], &'static [u32])> {
+    use ffb_fast::players::{vkey, FORMS, VBASE, VFROG};
+    use ffb_fast::state::PlayerData;
+    let mut stores = STORES.lock().unwrap_or_else(|e| e.into_inner());
+    let st = stores.get_or_insert_with(std::collections::HashMap::new).entry(x as *const TableX as usize).or_insert_with(|| {
+        let (forms, keys): (&[PlayerData], &[u32]) = match x.var() {
+            Some(v) => (v.forms(), v.keys()),
+            None => (&[], &[]),
+        };
+        let own: Vec<PlayerData>;
+        let f: &[PlayerData] = if forms.is_empty() {
+            own = (0..FORMS).map(|i| *x.form(i)).collect();
+            &own
+        } else {
+            forms
+        };
+        let cap = (f.len() * 2).max(FORMS + 64);
+        let vb_cap = 64;
+        Store { forms: grow(f, cap), keys: grow(keys, cap - FORMS), len: f.len(), cap, vb: grow::<u32>(&[], vb_cap), vb_len: 0, vb_cap, old_bytes: 0 }
+    });
+    {
+        let (forms, keys, vbs) = st.slices();
+        if fb.len() > forms.len() || vk.len() != fb.len() - FORMS || keys[..vk.len()] != *vk || forms[..fb.len()] != *fb {
+            return None;
+        }
+        if vb.len() > vbs.len() || vbs[..vb.len()] != *vb {
+            return None;
+        }
+    }
+    if let Some((o, d)) = vbase {
+        let held = st.slices().2.iter().any(|e| (*e >> 16) as u16 == o);
+        if !held {
+            let v = VBASE + st.vb_len;
+            if v >= VFROG {
+                return None;
+            }
+            let at = st.len;
+            if !st.push(vkey(v, 0, 0), d) {
+                return None;
+            }
+            if st.vb_len == st.vb_cap {
+                let cap = st.vb_cap * 2;
+                st.old_bytes += st.vb_cap * 4;
+                st.vb = grow(st.slices().2, cap);
+                st.vb_cap = cap;
+            }
+            // SAFETY: `vb_len < vb_cap`, past every slice handed out.
+            unsafe { st.vb.add(st.vb_len).write(at as u32 | (o as u32) << 16) };
+            st.vb_len += 1;
+        }
+    }
+    for (k, d) in new {
+        if st.slices().1.contains(k) {
+            continue;
+        }
+        if !st.push(*k, *d) {
+            return None;
+        }
+    }
+    Some(st.slices())
+}
+
+/// A block of room `cap` with `held` first (leaked, never freed).
+fn grow<T: Copy>(held: &[T], cap: usize) -> *mut T {
+    let mut v: Vec<T> = Vec::with_capacity(cap.max(held.len()));
+    v.extend_from_slice(held);
+    let p = v.as_mut_ptr();
+    std::mem::forget(v);
+    p
+}
+
 /// The table of a match with its raise candidates, made once per content for the life of the
-/// process (`convert::shared_table` without a grant), with the grants of its root
-/// (`convert::players_of`).
-///
-/// It is also the fast core's table maker (`players::set_remake`, as `convert::players_of`
-/// sets the bridge's), so a game of the standalone start can remake its table in the pre-game
-/// (a prayer's skill, a hire, a rookie). The first maker set wins.
+/// process (`convert::shared_table`), its variant forms with it ([`keep_variants`]).
+/// It also sets the fast core's form store ([`append_forms`]: what the pre-game's prayers,
+/// hires and rookies append; m37 r18 step 7: a game keeps its table).
 pub fn shared_players(players: &Table, raise: &Raise) -> Result<Players, String> {
     use std::sync::Mutex;
-    type Kept = (&'static TableX, Option<&'static ffb_fast::players::Grants>);
-    static TABLES: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
-    if !ffb_fast::players::remake_set() {
-        ffb_fast::players::set_remake(|t, r| shared_players(t, r).ok());
-    }
-    ffb_fast::players::set_keep(keep_table);
+    static TABLES: Mutex<Vec<&'static TableX>> = Mutex::new(Vec::new());
     ffb_fast::players::set_trainable_count(trainable_count);
+    ffb_fast::players::set_append(append_forms);
     let mut tables = TABLES.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((t, g)) = tables.iter().rev().find(|(t, _)| t.t == *players && t.raise == *raise && t.grant.is_none() && t.wisdom.is_none()) {
-        return Ok(Players::with_grants(t, *g));
+    if let Some(t) = tables.iter().rev().find(|t| t.t == *players && t.raise == *raise) {
+        return Ok(Players::shared(t));
     }
     let keep: &mut dyn FnMut(TableX) -> &'static TableX = &mut keep_table;
     // (`convert::shared_table`: a match that raises nobody and holds no hire view keeps the plain
@@ -504,9 +700,8 @@ pub fn shared_players(players: &Table, raise: &Raise) -> Result<Players, String>
     } else {
         TableX::build(players, raise, keep).ok_or("raise candidates out of range")?
     };
-    let g = build_grants(t, keep).map(|g| &*Box::leak(Box::new(g)));
-    tables.push((t, g));
-    Ok(Players::with_grants(t, g))
+    tables.push(t);
+    Ok(Players::shared(t))
 }
 
 fn small_i8(v: i32, what: &str) -> Result<i8, String> {
@@ -946,12 +1141,268 @@ mod tests {
         assert_eq!(moved, h);
     }
 
-    /// A zap's original player lives in the table the zapped game's position refers to
-    /// (`players::Raise::zap_slot`): a fork copies that reference, a sibling fork keeps its own.
-    /// Zapping in one fork changes nothing of the other; while zapped the forks hash apart; the
-    /// drive end (`end_turn::unzap_players`, as `StepEndTurn` runs it) puts the original back in
-    /// the zapped fork and leaves the other untouched, and the two are then the same game again
-    /// (the table without the zap is the table of before, kept once per content).
+    /// (m37 r18 step 5) The form store does not grow with the games: games of one match, each
+    /// with its own prayers (0 to 3 a game, each the enhancement of `prayer::enhance_all` on its
+    /// players, now and then Intensive Training's skill), append each distinct form once; the
+    /// same games again append nothing, and new games of the same kind append less and less.
+    /// The table itself stays one (no table per prayed game, as before step 5).
+    #[test]
+    fn the_form_store_does_not_grow_with_the_games() {
+        use ffb_fast::players::temp;
+        let home = TeamSpec::drafted("dwarf", "home").unwrap();
+        let away = TeamSpec::drafted("human", "away").unwrap();
+        let (g, _) = start_game(&home, &away, data25::BASELINE_OPTIONS, 3).unwrap();
+        let base = g.pos().players;
+        let table = base.identity();
+        let bits = [temp::STAB, temp::AV_UP, temp::MA_DOWN, temp::MIGHTY_BLOW, temp::LONER, temp::PRO];
+        let trained = [ffb_fast::enums::SkillId::Block, ffb_fast::enums::SkillId::Dodge, ffb_fast::enums::SkillId::Leap];
+        let play = |seeds: std::ops::Range<u64>| {
+            for seed in seeds {
+                let mut r = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+                let mut next = |n: u64| {
+                    r ^= r << 13;
+                    r ^= r >> 7;
+                    r ^= r << 17;
+                    r % n
+                };
+                let mut p = base;
+                for _ in 0..next(4) {
+                    let team = next(2) as usize;
+                    let slot = (team * TEAM_SLOTS) as Slot + next(11) as Slot;
+                    let code = if next(8) == 0 { (trained[next(3) as usize] as u16 + 1) << temp::TRAINED_SHIFT } else { bits[next(6) as usize] };
+                    let _ = p.add_temp(slot, code);
+                }
+                assert_eq!(p.identity(), table);
+            }
+        };
+        let mut rows = Vec::new();
+        for (k, seeds) in [0..2_000u64, 0..2_000, 2_000..4_000, 4_000..8_000, 8_000..16_000].into_iter().enumerate() {
+            play(seeds.clone());
+            let (forms, bytes) = store_stats_of(table);
+            println!("STORE pass {k} games {seeds:?}: forms {forms} bytes {bytes}");
+            rows.push((forms, bytes));
+        }
+        // The same games again: nothing appended.
+        assert_eq!(rows[1], rows[0]);
+        // New games append less and less (each distinct form once).
+        let grow = |a: usize, b: usize| rows[b].0 - rows[a].0;
+        assert!(grow(3, 4) <= grow(0, 2) + grow(2, 3), "{rows:?}");
+    }
+
+    /// (m37 r18 step 7) A hire and a rookie are the position's: the slot reads a virtual base of
+    /// the table's store, made once per origin (two threads hiring the same read the same keys
+    /// and hash), with the candidate's metadata; a removal moves the later players down (each with
+    /// his temporaries), the last slot empty; the table stays, and a copy made before keeps its
+    /// players and hash.
+    #[test]
+    fn hires_and_rookies_are_the_positions() {
+        use ffb_fast::players::{origin, temp, CATEGORIES_UNKNOWN};
+        let home = TeamSpec::drafted("human", "home").unwrap();
+        let away = TeamSpec::drafted("orc", "away").unwrap();
+        let (g, _) = start_game(&home, &away, data25::BASELINE_OPTIONS, 3).unwrap();
+        let base = g.pos().players;
+        let table = base.identity();
+        let h = base.raise().hires;
+        let n = g.pos().g.team_players[0] as usize;
+        assert!(h.rookies_held[0] && h.rookie_n[0] > 0, "the test needs rookies");
+        let c = (0..h.n[0] as usize).find(|c| h.hireable[0][*c]).expect("a hireable candidate");
+        let hire_at = move |p: &mut Players| {
+            assert!(p.hire(n as Slot, origin::hire(0, c, None)));
+            assert!(p.hire(n as Slot + 1, origin::rookie(0, 0)));
+            assert!(p.add_temp(n as Slot + 1, temp::STAB));
+        };
+        let run = move || {
+            let mut p = base;
+            hire_at(&mut p);
+            p
+        };
+        let (a, b) = (std::thread::spawn(run), std::thread::spawn(run));
+        let (a, b) = (a.join().unwrap(), b.join().unwrap());
+        let mut ga = g.clone();
+        ga.parts_mut().1.pos.players = a;
+        let mut gb = g.clone();
+        gb.parts_mut().1.pos.players = b;
+        assert_eq!(ga.hash(), gb.hash());
+        assert_ne!(ga.hash(), g.hash());
+        assert_eq!(a.identity(), table);
+        for s in 0..SLOTS {
+            assert_eq!(a[s], b[s], "{s}");
+            assert_eq!(a.key(s), b.key(s), "{s}");
+        }
+        let hs = n as Slot;
+        assert_eq!(a[n], h.data[0][c]);
+        assert_eq!(
+            (a.categories(hs), a.trainable(hs), a.hire_kind(hs), a.hire_name(hs)),
+            (h.categories[0][c], h.trainable[0][c], if h.kind[0][c] == ffb_fast::players::hire::MERCENARY { 0 } else { h.kind[0][c] }, if h.kind[0][c] == ffb_fast::players::hire::MERCENARY { 0 } else { h.name[0][c] })
+        );
+        assert_eq!((a.categories(hs + 1), a.trainable(hs + 1), a.temps(hs + 1)), (h.rookie_categories[0][0], h.rookie_trainable[0][0], temp::STAB));
+        assert!(a.temps_known(hs) && a.temps_known(hs + 1));
+        // His zap: the frog of the virtual base, back at the unzap.
+        let mut z = a;
+        assert!(z.zap(hs + 1));
+        assert_eq!(z.temps(hs + 1), temp::STAB);
+        z.unzap_all();
+        assert_eq!(z[n + 1], a[n + 1]);
+        // A removal: the slots after move down with their players and temporaries.
+        let mut r = a;
+        assert!(r.remove_shift(0, n + 2));
+        for s in 0..n + 1 {
+            assert_eq!(r[s], a[s + 1], "{s}");
+            assert_eq!(r.temps(s as Slot), a.temps(s as Slot + 1), "{s}");
+        }
+        assert_eq!(r[n + 1], PlayerData::EMPTY);
+        assert_eq!(r.categories(n as Slot + 1), CATEGORIES_UNKNOWN);
+        assert_eq!(r.categories(n as Slot - 1), h.categories[0][c]);
+        // The copy made before.
+        assert_eq!(g.pos().players.identity(), table);
+        assert_eq!(g.hash(), g.clone().hash());
+        for s in 0..SLOTS {
+            assert_eq!(g.pos().players[s], base[s]);
+        }
+    }
+
+    /// (m37 r18) The cost of the state hash on the release layout of the players: a plain game,
+    /// one with one prayer's temporary on a player, one with a zapped player (best of many
+    /// short batches): `cargo test --release -p ffb-fast-start probe_hash_cost -- --ignored
+    /// --nocapture`.
+    #[test]
+    #[ignore]
+    fn probe_hash_cost() {
+        use std::hint::black_box;
+        let home = TeamSpec::lineman("home", "lineman");
+        let away = TeamSpec::lineman("away", "lineman");
+        let (g, _) = start_game(&home, &away, data25::BASELINE_OPTIONS, 3).unwrap();
+        let time = |name: &str, g: &ffb_fast::game::Game<ffb_fast::dice::SeededDice>| {
+            let (mut best, mut acc) = (f64::MAX, 0u64);
+            for _ in 0..400 {
+                let t = std::time::Instant::now();
+                for _ in 0..5_000 {
+                    acc ^= black_box(g).hash();
+                }
+                best = best.min(t.elapsed().as_nanos() as f64 / 5_000.0);
+            }
+            black_box(acc);
+            println!("HASH {name:8} {best:.1} ns");
+        };
+        println!(
+            "SIZES Position {} Players {}",
+            std::mem::size_of::<ffb_fast::state::Position>(),
+            std::mem::size_of::<ffb_fast::players::Players>()
+        );
+        time("plain", &g);
+        let mut prayed = g.clone();
+        assert!(prayed.parts_mut().1.pos.players.add_temp(3, ffb_fast::players::temp::STAB));
+        time("prayer", &prayed);
+        let mut zapped = g.clone();
+        assert!(zapped.parts_mut().1.pos.players.zap(3));
+        time("zap", &zapped);
+        // (step 8) How often the hash takes its one-word case (every slot reads his own table
+        // player, no zap held) in ordinary drafted games played from the legal lists.
+        use ffb_fast::game::Status;
+        use ffb_fast::legal::{LegalBuf, Scratch, Status as Listed};
+        let mut fx = Box::new(Fx::new());
+        let mut buf = Box::new(LegalBuf::new());
+        let mut s = Box::new(Scratch::new());
+        let (mut one, mut all, mut games_any) = (0u64, 0u64, 0u64);
+        let races = ["human", "orc", "dwarf", "skaven", "elf", "nurgle", "necromantic", "chaos_dwarf", "amazon", "lizardmen"];
+        for (i, pair) in races.windows(2).enumerate() {
+            for seed in 0..4u64 {
+                let (Ok(home), Ok(away)) = (TeamSpec::drafted(pair[0], "home"), TeamSpec::drafted(pair[1], "away")) else { continue };
+                let Ok((mut g, _)) = start_game(&home, &away, data25::BASELINE_OPTIONS, 100 + seed + 10 * i as u64) else { continue };
+                let mut any = false;
+                for k in 0..4000u64 {
+                    if !matches!(g.status(), Status::Decision(_)) {
+                        break;
+                    }
+                    let (_, _, form, zq, _) = g.pos().players.canon();
+                    let plain = zq[0] == ffb_fast::board::NO_SLOT && form.iter().enumerate().all(|(s, f)| *f as usize == s);
+                    one += plain as u64;
+                    all += 1;
+                    any |= !plain;
+                    let st = g.legal(&mut buf, &mut s);
+                    if st == Listed::Unsupported(ffb_fast::enums::StepId::BuyInducements) {
+                        g.apply_seeded(Action::new(ffb_fast::rules::act::BUY_NOTHING, 0, 0), k, &mut fx);
+                        continue;
+                    }
+                    if st != Listed::Listed || buf.n == 0 {
+                        break;
+                    }
+                    let c = buf.as_slice()[(k as usize * 7 + 3) % buf.n];
+                    g.apply_code(c, &buf, k, &mut fx);
+                }
+                games_any += any as u64;
+            }
+        }
+        println!("ONE-WORD decisions {one} of {all} ({:.2} %), games with another form at some point {games_any}", 100.0 * one as f64 / all.max(1) as f64);
+    }
+
+    /// (m37 r18 step 5) The prayers' temporaries are the position's, their forms appended to the
+    /// table's store (`append_forms`): two threads giving the same temporaries to positions of
+    /// one table, in opposite orders and with appends of their own between, read the same
+    /// players and hash the same; a copy made before an append reads what it read, for ever,
+    /// with every form the store moved into a new block since.
+    #[test]
+    fn two_threads_pray_on_one_table_as_one() {
+        use ffb_fast::players::temp;
+        let home = TeamSpec::lineman("home", "lineman");
+        let away = TeamSpec::lineman("away", "lineman");
+        let (g, _) = start_game(&home, &away, data25::BASELINE_OPTIONS, 3).unwrap();
+        let base = g.pos().players;
+        let before = g.clone();
+        let snapshot: Vec<ffb_fast::state::PlayerData> = (0..SLOTS).map(|s| before.pos().players[s]).collect();
+        let order: Vec<(Slot, u16)> = (0..11).map(|s| (s as Slot, temp::STAB)).chain((0..11).map(|s| (TEAM_SLOTS as Slot + s, temp::AV_UP))).collect();
+        let run = move |reverse: bool, extra: u16| {
+            let mut p = base;
+            let mut it: Vec<(Slot, u16)> = order.clone();
+            if reverse {
+                it.reverse();
+            }
+            for (k, (s, c)) in it.iter().enumerate() {
+                assert!(p.add_temp(*s, *c), "slot {s}");
+                // Appends of this thread alone, on a copy (another code, other slots).
+                let mut q = p;
+                assert!(q.add_temp((k % 11) as Slot, extra) || q.temps((k % 11) as Slot) & extra != 0);
+            }
+            assert!(!p.add_temp(0, temp::STAB), "a prayer bit twice");
+            p
+        };
+        let run2 = run.clone();
+        let ta = std::thread::spawn(move || run(false, temp::PRO));
+        let tb = std::thread::spawn(move || run2(true, temp::MIGHTY_BLOW));
+        let (a, b) = (ta.join().unwrap(), tb.join().unwrap());
+        let (mut ga, mut gb) = (g.clone(), g.clone());
+        ga.parts_mut().1.pos.players = a;
+        gb.parts_mut().1.pos.players = b;
+        assert_eq!(ga.hash(), gb.hash());
+        assert_ne!(ga.hash(), g.hash());
+        for s in 0..SLOTS {
+            assert_eq!(a[s], b[s], "slot {s}");
+            assert_eq!(a.key(s), b.key(s));
+        }
+        assert!(a[0].has_skill(ffb_fast::enums::SkillId::Stab));
+        assert_eq!(a[TEAM_SLOTS].stats, {
+            let mut st = base[TEAM_SLOTS].stats;
+            st[ffb_fast::state::stat::AV] += 1;
+            st
+        });
+        // The copy made before reads what it read, and hashes as before.
+        for s in 0..SLOTS {
+            assert_eq!(before.pos().players[s], snapshot[s]);
+        }
+        assert_eq!(before.hash(), g.hash());
+        // A zapped player's frog holds his temporaries.
+        let mut z = a;
+        assert!(z.zap(0));
+        assert!(z[0].has_skill(ffb_fast::enums::SkillId::Stab), "the frog keeps his original's temporaries");
+        assert_eq!(z.temps(0), temp::STAB);
+    }
+
+    /// A zap is the position's (m37 r18 step 3b: the slot's form and a zap entry; the table
+    /// holds every player's frog from the start): a fork copies it, a sibling fork keeps its
+    /// own. Zapping in one fork changes nothing of the other; while zapped the forks hash apart;
+    /// the drive end (`end_turn::unzap_players`, as `StepEndTurn` runs it) puts the original back
+    /// in the zapped fork and leaves the other untouched, and the two are then the same game
+    /// again.
     #[test]
     fn a_zap_in_one_fork_never_reaches_its_sibling() {
         use ffb_fast::steps::{end_turn::unzap_players, special_effect::zapped};
@@ -965,23 +1416,21 @@ mod tests {
             // The ZAP branch's table change (`special_effect::zap_player`).
             let pos = &mut a.parts_mut().1.pos;
             assert_eq!(pos.players.raise().zap_plain >> frog & 1, 1);
-            let raise = pos.players.raise().with_zapped(frog, orig).unwrap();
-            let mut t = *pos.players;
-            t[frog as usize] = zapped(&orig);
-            pos.players = pos.players.remade(&t, &raise).unwrap();
+            assert!(pos.players.zap(frog));
             pos.g.zapped[0] |= 1 << frog;
         }
-        assert_ne!(a.pos().players[frog as usize], orig);
+        assert_eq!(a.pos().players[frog as usize], zapped(&orig));
         assert_eq!(b.pos().players[frog as usize], orig);
+        // (m37 r18 step 3b) The zap is the position's (a form and an entry): the table stays.
         assert_eq!(b.pos().players.identity(), g.pos().players.identity());
-        assert_eq!(b.pos().players.raise().zap_slot, [NO_SLOT; ffb_fast::players::ZAP_HELD]);
-        assert_ne!(a.pos().players.identity(), b.pos().players.identity());
+        assert_eq!(a.pos().players.identity(), g.pos().players.identity());
+        assert_eq!(b.pos().players.zap_held(), 0);
         assert_ne!(a.hash(), b.hash());
         // A fork of the zapped game holds the zap; a fork of the other does not.
         let mut c = b.clone();
         c.copy_from(&a);
         assert_eq!(c.hash(), a.hash());
-        assert_eq!(c.pos().players.raise().zap_slot[0], frog);
+        assert!(c.pos().players.has_zap_entry(frog));
         // The drive end in both.
         unzap_players(&mut a.parts_mut().1.pos);
         unzap_players(&mut b.parts_mut().1.pos);
@@ -1010,7 +1459,7 @@ mod tests {
         let free = (0..TEAM_SLOTS).find(|s| g.pos().players[*s] == PlayerData::EMPTY).unwrap() as Slot;
         {
             let pos = &mut g.parts_mut().1.pos;
-            let mut t = *pos.players;
+            let mut t = pos.players.to_table();
             let mut s = *t[ghost as usize].skills();
             s.insert(SkillId::Incorporeal);
             t[ghost as usize].set_skills(s);
@@ -1031,6 +1480,8 @@ mod tests {
         }
         assert_eq!(a.pos().players.grant(), Some(ffb_fast::players::Grant { slot: ghost, skill: SkillId::Incorporeal }));
         assert_eq!(a.pos().players[free as usize], g.pos().players[0]);
+        // (m37 r18 step 4) Neither the raise nor the grant makes a table.
+        assert_eq!(a.pos().players.identity(), src);
         assert_eq!((b.pos().players.identity(), c.pos().players.identity()), (src, src));
         assert_ne!(a.hash(), b.hash());
         // Grant, then raise: the same table, the same game.

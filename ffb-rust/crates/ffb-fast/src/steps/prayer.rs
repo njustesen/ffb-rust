@@ -18,7 +18,7 @@
 //!
 //!
 //! The prayers that change a player (the player enhancements of `apply_prayer_player_effect`;
-//! a changed player is a new players' table, `Players::remade`):
+//! m37 r18 step 5: the position's temporaries, `Players::add_temp`, the table stays):
 //! - 3 Stiletto (one own player, Stab), 6 Bad Habits (a **D3**, then that many opponents, Loner
 //!   "2"), 7 Greasy Cleats (one opponent, MA - 1), 8 Blessing of Nuffle (from the server
 //!   revision PRAYER_BLESSING_OF_NUFFLE, `pg::BLESSING_OF_NUFFLE`: one own player, Pro): the
@@ -40,8 +40,8 @@
 //!   `apply_skill_selection` default to nothing); then NEXT_STEP.
 //!
 //! Unported: a step without a team; a stat change on a player whose stat has a modifier already
-//! is read as one without (no player of a pre-game has one); a table that cannot be remade (a
-//! tracked skill enhancement, a raised player: none in a pre-game).
+//! is read as one without (no player of a pre-game has one); temporaries the position cannot
+//! hold (a tracked skill enhancement, a raised player: none in a pre-game).
 //!
 //! Not carried: the prayer roll report and its event, the animation, the prayer added to the
 //! team's inducement set (`add_prayer`: read at the end of the game only), the prayer
@@ -268,44 +268,24 @@ fn second_run(pos: &mut Position, e: &mut Entry) -> Flow {
     if e.p[SKILL] != 0 {
         if e.p[ROLL] == roll::INTENSIVE_TRAINING && held(pos) {
             let skill = SkillId::from_u8((e.p[SKILL] - 1) as u8);
-            // (m37 r14) A learner who holds the Wisdom grant learns in the table without it, and
-            // the grant is taken again in the new table (`Players::keep_wisdom`), as the zap does.
-            let mut from = pos.players;
-            let regrant = match from.wisdom() {
-                Some(w) if w.slot == player as Slot => {
-                    if !from.unwisdom() {
-                        debug_assert!(false, "a Wisdom table that does not know the table without the grant");
-                        return Flow::Unported;
-                    }
-                    Some(w)
-                }
-                _ => None,
-            };
-            let mut t = *from;
-            // (m37 r14) The learned skill is a temporary one, listed last: a free jump skill's
-            // place is held in `Raise::jump` (`Raise::with_learned`), so a Leap learned next to
-            // Very Long Legs stands after it, as the engine lists them.
-            let raise = from
-                .raise()
-                .with_temp(player as Slot, (skill as u16 + 1) << temp::TRAINED_SHIFT)
-                .with_learned(player as Slot, &t[player as usize], skill);
-            if !learn(&mut t[player as usize], skill) {
+            let mut want = pos.players[player as usize];
+            if !learn(&mut want, skill) {
                 // (a) The dialog offers only skills the player does not have
                 // (`eligible_skills`), and the agents answer from its list.
                 debug_assert!(false, "Intensive Training: a skill the player has");
                 return Flow::Unported;
             }
-            let Some(mut players) = from.remade(&t, &raise) else {
+            // (m37 r18 step 5) The learned skill is one of the position's temporaries
+            // (`Players::add_temp`: the trained skill of the code; a Wisdom grant on him kept),
+            // listed last: a free jump skill's place follows from it (`Players::jump`), so a
+            // Leap learned next to Very Long Legs stands after it, as the engine lists them.
+            // The player as `learn` makes him, checked.
+            let mut players = pos.players;
+            if !players.add_temp(player as Slot, (skill as u16 + 1) << temp::TRAINED_SHIFT) || players[player as usize] != want {
                 // (a) A tracked skill enhancement lasts for an activation; no player acts during
-                // the prayers (pre-game and kick-off).
-                debug_assert!(false, "Intensive Training: a table that cannot be remade");
+                // the prayers (pre-game and kick-off), and `learn` gives what `temp::apply` gives.
+                debug_assert!(false, "Intensive Training: a skill the position cannot hold");
                 return Flow::Unported;
-            };
-            if let Some(w) = regrant {
-                if !players.keep_wisdom(w) {
-                    debug_assert!(false, "a learner who cannot keep the Wisdom grant");
-                    return Flow::Unported;
-                }
             }
             pos.players = players;
         } else if e.p[ROLL] == roll::INTENSIVE_TRAINING && player >= 0 {
@@ -377,14 +357,10 @@ fn draw<D: Dice>(ctx: &mut Ctx<D>, team: usize, added: Option<SkillId>, n: usize
     (picked, k)
 }
 
-/// The prayer's enhancement (`apply_prayer_player_effect`) for each of the players, in one new
-/// table. `false`: one the fast core does not hold, or no table (nothing changed).
+/// The prayer's enhancement (`apply_prayer_player_effect`) for each of the players: (m37 r18
+/// step 5) the position's temporaries (`Players::add_temp`, the table stays), each player as
+/// `enhance` makes him, checked. `false`: one the fast core does not hold (nothing changed).
 fn enhance_all(pos: &mut Position, players: &[Slot], r: i16) -> bool {
-    if players.is_empty() {
-        return true;
-    }
-    let mut t = *pos.players;
-    let mut raise = *pos.players.raise();
     let code = match r {
         roll::STILETTO => temp::STAB,
         roll::IRON_MAN => temp::AV_UP,
@@ -393,25 +369,15 @@ fn enhance_all(pos: &mut Position, players: &[Slot], r: i16) -> bool {
         roll::BAD_HABITS => temp::LONER,
         _ => temp::PRO,
     };
+    let mut p = pos.players;
     for &s in players {
-        if !enhance(&mut t[s as usize], r) {
+        let mut want = p[s as usize];
+        if !enhance(&mut want, r) || !p.add_temp(s, code) || p[s as usize] != want {
             return false;
         }
-        raise = raise.with_temp(s, code);
     }
-    remake(pos, &t, &raise)
-}
-
-/// The position's players become `t` with the raise candidates `raise` (`Players::remade`).
-/// `false`: no table.
-fn remake(pos: &mut Position, t: &crate::players::Table, raise: &crate::players::Raise) -> bool {
-    match pos.players.remade(t, raise) {
-        Some(p) => {
-            pos.players = p;
-            true
-        }
-        None => false,
-    }
+    pos.players = p;
+    true
 }
 
 /// `TemporaryStatIncrementer` / `Decrementer` with the bb2025 limit (`stat_limit`) on a stat

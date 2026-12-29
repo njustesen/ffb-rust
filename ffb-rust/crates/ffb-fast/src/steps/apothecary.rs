@@ -806,8 +806,8 @@ pub(crate) fn can_raise_infected(pos: &Position, t: usize, attacker: Slot, dead:
 /// (`put_player_into_box`, a new arrival stamp). `false`: the candidate or the slot is not the
 /// table's (nothing changed).
 pub(crate) fn raise_player(pos: &mut Position, team: usize, choice: usize) -> bool {
-    let r = pos.players.raise();
-    let (slot, missing) = (r.slot[team], r.missing[team]);
+    // (m37 r18 step 7) The raise slot is the position's (a hire or a rookie moved it).
+    let (slot, missing) = (pos.players.raise_slot(team), pos.players.raise().missing[team]);
     if team * TEAM_SLOTS + pos.g.team_players[team] as usize != slot as usize
         || pos.board.state(slot).is_some()
         || pos.board.coord(slot).is_some()

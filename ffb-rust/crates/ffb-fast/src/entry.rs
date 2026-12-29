@@ -60,7 +60,7 @@ pub const SWOOP_DISTANCE_HELD: u8 = 100;
 /// bb2025 (`StateMechanic::reset_inducements` resets the CONDITIONAL_REROLL inducement only)
 /// and only the wizard zaps, so no game from `pos` holds more entries than this.
 pub fn zaps_possible(pos: &Position) -> usize {
-    let held = pos.players.raise().zap_slot.iter().filter(|s| **s != crate::board::NO_SLOT).count();
+    let held = pos.players.zap_held();
     held + pos.turn[0].wizards.max(0) as usize + pos.turn[1].wizards.max(0) as usize
 }
 
