@@ -250,7 +250,8 @@ pub const UNSET: &[&str] = &[
     "selectedBlockTargets",
 ];
 
-/// The payload word of a dispatch action.
+/// The payload word of a dispatch action (the tests' builder, this crate's and the bridge's;
+/// production writes the word through `init_selecting::dispatch_word`).
 pub const fn dispatch_word(a: Option<PlayerAction>) -> i16 {
     match a {
         Some(a) => a as i16 + 1,

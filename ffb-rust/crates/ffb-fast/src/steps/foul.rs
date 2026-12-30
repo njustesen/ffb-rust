@@ -1,7 +1,7 @@
 //! `StepFoul`: `ffb-engine/src/step/mixed/foul/step_foul.rs` (the class `make_step_for` builds
 //! for BB2025).
 //!
-//! Ported: no defender, the next step; else the foul's injury (`injury::handle_foul`, with the
+//! Ported: no defender, the next step; else the foul's injury (`injury::handle_foul_modified`, with the
 //! Fouling Frenzy prayer `InjuryTypeFoulForSpp`), END_TURN when the armour broke and the option
 //! CHAINSAW_TURNOVER is "allAvBreaks", and the drop-player context of a player that is already
 //! down.
@@ -18,9 +18,9 @@
 //!
 //! A fouler or a victim with a chainsaw fouls as without it unless `usingChainsaw`
 //! (`InjuryTypeFoulChainsaw`: the chainsaw's armour modifier, kind FOUL_CHAINSAW); a victim
-//! with Iron Hard Skin as `injury::handle_foul` describes.
+//! with Iron Hard Skin as `injury::handle_foul_modified` describes.
 //!
-//! Unported: a foul without an acting player, and what `injury::handle_foul` does not hold
+//! Unported: a foul without an acting player, and what `injury::handle_foul_modified` does not hold
 //! (`Scalars::foul_unheld`: a card that breaks armour without a roll).
 //!
 //! Payload: the chainsaw flag.

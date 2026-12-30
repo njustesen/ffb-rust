@@ -71,7 +71,7 @@
 //! an injury modification), and those are unported. The Apothecary step's `injuryResult` is
 //! loaded (`FieldKind::Injury`): the step waits with it at the apothecary prompt.
 //!
-//! A knock-down in a block (`StepDropFallingPlayers`, [`handle_block`]) is the same with
+//! A knock-down in a block (`StepDropFallingPlayers`, [`handle_block_modified`]) is the same with
 //! `InjuryTypeBlock`: the other player of the block is the injury's attacker, and when he is
 //! an opponent his Claws (armour above 8 breaks on 8) or his Mighty Blow (its value on the
 //! armour roll the dice did not break, else on the injury roll) count. The defender's context
@@ -1400,7 +1400,7 @@ pub fn handle_fall<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, mode: ApothecaryMo
 /// A Ball & Chain defender (`placedProneCausesInjuryRoll`; these types place a failed armour
 /// prone, so `handle_injury` breaks his armour before the type runs): no armour dice, the Arm
 /// Bar on the injury roll; `convertStunToKO` makes a STUNNED a KNOCKED_OUT, and such a
-/// knocked-out Ball & Chain player gets no apothecary (as [`handle_block`]).
+/// knocked-out Ball & Chain player gets no apothecary (as [`handle_block_modified`]).
 fn fall_with_arm_bar<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, mode: ApothecaryMode, kind: u8, arm_bar: bool) -> Option<Injury> {
     if defender as usize >= SLOTS {
         return None;
@@ -1877,20 +1877,12 @@ pub fn handle_sabotaged<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slo
 /// STUNNED a KNOCKED_OUT, and such a knocked-out Ball & Chain player gets no apothecary; the
 /// attacker's injury modification then plays its `modify_injury` on him
 /// ([`block_injury_alternate`], no armour modification fires without an armour roll).
-/// `None`: an outcome or a pair that is not held: a chainsaw, an injury modification of the
-/// attacker that gives an alternate result ([`handle_block_modified`] holds it), a defender
-/// with Dwarfen Grit or a property that ignores the first armour break or prevents armour or
-/// injury modifications.
-pub fn handle_block<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, mode: ApothecaryMode) -> Option<Injury> {
-    match handle_block_modified(ctx, attacker, defender, mode)? {
-        (injury, None) => Some(injury),
-        (_, Some(_)) => None,
-    }
-}
-
-/// [`handle_block`] with the modified injury context: the result and, when the attacker's
-/// injury modification fired (`modification_aware_handle_injury`, [`block_with_modification`]),
-/// the alternate result (`InjuryContext::modified_injury_context`).
+///
+/// With the modified injury context: the result and, when the attacker's injury modification
+/// fired (`modification_aware_handle_injury`, [`block_with_modification`]), the alternate
+/// result (`InjuryContext::modified_injury_context`). `None`: an outcome or a pair that is not
+/// held: a chainsaw, a defender with Dwarfen Grit or a property that ignores the first armour
+/// break or prevents armour or injury modifications.
 pub fn handle_block_modified<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, mode: ApothecaryMode) -> Option<(Injury, Option<Injury>)> {
     if attacker as usize >= SLOTS || defender as usize >= SLOTS {
         return None;
@@ -2850,7 +2842,7 @@ pub fn handle_chainsaw_modified<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defen
 /// injury modifiers (Stunty and Thick Skull as [`injury_roll`] applies them). A Ball & Chain
 /// defender (`placedProneCausesInjuryRoll`, BOMB_BALL_AND_CHAIN_NO_ARMOUR_ROLL) has his armour
 /// broken without dice; `convertStunToKO` makes a STUNNED a KNOCKED_OUT, and such a knocked-out
-/// Ball & Chain player gets no apothecary (`evaluate_injury_context`, as [`handle_block`]).
+/// Ball & Chain player gets no apothecary (`evaluate_injury_context`, as [`handle_block_modified`]).
 ///
 /// `None`, no die drawn: a defender who is not plain but for a chainsaw and those two
 /// properties (the bomb adds no armour modifier); and as [`handle_fall`] for the outcome. (A
@@ -2954,7 +2946,7 @@ pub fn handle_fireball<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Inju
 ///
 /// The chainsaw of either player (12-26: the attacker's is allowed) adds 3 to the armour roll
 /// the dice did not break, unless the defender ignores the armour modifiers of skills; without
-/// `mbStacksAgainstChainsaw` alone, with it Claws and Mighty Blow as in [`handle_block`]. A Ball
+/// `mbStacksAgainstChainsaw` alone, with it Claws and Mighty Blow as in [`handle_block_modified`]. A Ball
 /// & Chain defender (`placedProneCausesInjuryRoll`) has his armour broken without a roll;
 /// `convertStunToKO` makes a STUNNED a KNOCKED_OUT, and such a knocked-out Ball & Chain player
 /// gets no apothecary (`evaluated_converting`).
@@ -2993,7 +2985,7 @@ pub fn handle_savagery<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot
     } else if chainsaw != 0 && !mb_stacks {
         sum + chainsaw >= av
     } else if claws {
-        // As in `handle_block`: Claws alone, then with Mighty Blow (or it in their place, and
+        // As in `handle_block_modified`: Claws alone, then with Mighty Blow (or it in their place, and
         // only then with the chainsaw).
         match mighty_blow {
             _ if sum >= 8 => true,
@@ -3114,9 +3106,9 @@ pub const FOUL_NO_ARMOUR_ROLL: i32 = 4;
 /// `None`: `Scalars::foul_unheld`; a fouler and a defender of one team; a defender that is
 /// not plain (but for the chainsaw and Ball & Chain); Iron Hard Skin marked used; a fouler with A Sneaky Pair,
 /// or with two unused injury modification skills; after the dice, a fouler's injury
-/// modification (Old Pro, Savage Mauling, Lone Fouler) that may give the armour or the injury
-/// an alternate context (`armour_may_fire`, `injury_may_fire`; 12-26: before, any such skill
-/// refused the foul). (A niggling injury: as [`handle_crowd_push`].)
+/// modification other than the three held below (Lone Fouler, Old Pro, Savage Mauling) that
+/// may give the armour or the injury an alternate context (`armour_may_fire`,
+/// `injury_may_fire`; 12-26: before, any such skill refused the foul). (A niggling injury: as [`handle_crowd_push`].)
 ///
 /// `using_chainsaw` (`InjuryTypeFoulChainsaw`, kind [`kind::FOUL_CHAINSAW`]): the first armour
 /// roll takes the chainsaw's 3 as well when the fouler blocks like a chainsaw and the defender
@@ -3125,14 +3117,8 @@ pub const FOUL_NO_ARMOUR_ROLL: i32 = 4;
 /// With the Fouling Frenzy prayer of the team that plays (`Scalars::fouling_frenzy`) the type
 /// is `InjuryTypeFoulForSpp` (kind [`kind::FOUL_FOR_SPP`], with or without the chainsaw): the
 /// same rolls, the "for SPP" modification types.
-pub fn handle_foul<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, using_chainsaw: bool) -> Option<(Injury, i32)> {
-    match handle_foul_modified(ctx, attacker, defender, using_chainsaw)? {
-        (injury, doubles, None) => Some((injury, doubles)),
-        (_, _, Some(_)) => None,
-    }
-}
-
-/// [`handle_foul`] with the fouler's injury modification (`modification_aware_handle_injury`):
+///
+/// With the fouler's injury modification (`modification_aware_handle_injury`):
 /// the result, its doubles, and the alternate result with its own doubles
 /// (`InjuryContext::modified_injury_context`) when the modification fired. Held:
 ///
@@ -3151,7 +3137,7 @@ pub fn handle_foul<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, us
 ///   spotted foul), the injury dice re-rolled (**D6, D6**, the casualty dice) with the same
 ///   modifiers.
 ///
-/// `None` as [`handle_foul`]; a Pro or a stalling roll that cannot be told.
+/// Also `None`: a Pro or a stalling roll that cannot be told.
 pub fn handle_foul_modified<D: Dice>(
     ctx: &mut Ctx<D>,
     attacker: Slot,
@@ -3673,6 +3659,25 @@ mod tests {
     use crate::geom::Path;
     use crate::pstate::{PState, BIT_ACTIVE, BIT_ROOTED, MOVING, STANDING};
     use crate::state::SkillSet;
+
+    /// The live block injury (`handle_block_modified`, as `drop_falling_players` calls it) of a
+    /// block whose attacker's injury modification does not fire: the result, the alternate
+    /// asserted absent.
+    fn block_plain<D: Dice>(c: &mut Ctx<D>, attacker: Slot, defender: Slot, mode: ApothecaryMode) -> Option<Injury> {
+        handle_block_modified(c, attacker, defender, mode).map(|(i, alt)| {
+            assert_eq!(alt, None, "an alternate result");
+            i
+        })
+    }
+
+    /// The live foul injury (`handle_foul_modified`, as `steps::foul` calls it) with no
+    /// alternate: the result and its doubles.
+    fn foul_plain<D: Dice>(c: &mut Ctx<D>, attacker: Slot, defender: Slot, using_chainsaw: bool) -> Option<(Injury, i32)> {
+        handle_foul_modified(c, attacker, defender, using_chainsaw).map(|(i, doubles, alt)| {
+            assert_eq!(alt, None, "an alternate result");
+            (i, doubles)
+        })
+    }
 
     pub struct Fixed(pub &'static [i32], pub usize);
     impl Dice for Fixed {
@@ -4242,7 +4247,7 @@ mod tests {
         let mut skills = SkillSet::EMPTY;
         skills.insert(CrushingBlow);
         c.pos.players[5].set_skills(skills);
-        assert_eq!(handle_block(&mut c, 5, P, ApothecaryMode::Defender).map(|i| i.base), Some(PRONE));
+        assert_eq!(block_plain(&mut c, 5, P, ApothecaryMode::Defender).map(|i| i.base), Some(PRONE));
         // Ram: +1 on a held armour; on a broken one +1 on the injury roll (7 + 1 a knock-out).
         assert_eq!(block(&[4, 4, 3, 3], 9, &[Ram], &none), (Some(((PRONE, false), Some((STUNNED, true)))), 4));
         assert_eq!(block(&[5, 5, 3, 4], 9, &[Ram], &none), (Some(((STUNNED, true), Some((KNOCKED_OUT, true)))), 4));
@@ -4267,16 +4272,16 @@ mod tests {
         assert_eq!(block(&[5, 5, 3, 3], 9, &[KrumpAndSmash], &none), (Some(((STUNNED, true), None)), 4));
         assert_eq!(block(&[1, 1, 5, 5, 3, 3], 9, &[KrumpAndSmash], &none), (Some(((PRONE, false), Some((STUNNED, true)))), 6));
         assert_eq!(block(&[1, 1, 1, 2], 9, &[KrumpAndSmash], &none), (Some(((PRONE, false), Some((PRONE, false)))), 4));
-        // `handle_block` refuses every alternate.
+        // Ram's modification fires: the live function gives the alternate with the result.
         let mut c = ctx(&[4, 4, 3, 3], 9);
         let mut skills = SkillSet::EMPTY;
         skills.insert(Ram);
         c.pos.players[A as usize].set_skills(skills);
-        assert_eq!(handle_block(&mut c, A, P, ApothecaryMode::Defender), None);
+        assert!(matches!(handle_block_modified(&mut c, A, P, ApothecaryMode::Defender), Some((_, Some(_)))));
     }
 
     /// `block_armour` (`InjuryTypeBlock::armour_roll` past the dice) against the existing path of
-    /// [`handle_block`] (`claws_break_high_armour_on_8`, `handleChainsawAndMb`): every armour
+    /// [`handle_block_modified`] (`claws_break_high_armour_on_8`, `handleChainsawAndMb`): every armour
     /// value, dice sum and modifier combination breaks the same and leaves the same Mighty Blow
     /// for the injury roll.
     #[test]
@@ -5123,7 +5128,7 @@ mod tests {
             c.pos.g.options |= options;
             c
         };
-        let broken = |c: &mut Ctx<Fixed>| handle_foul(c, A, P, false).unwrap().0.armor_broken;
+        let broken = |c: &mut Ctx<Fixed>| foul_plain(c, A, P, false).unwrap().0.armor_broken;
         // 4 + 4 against 9: held without the bonus, broken with either option.
         assert!(!broken(&mut game(&[4, 4, 1, 2], 0)));
         assert!(broken(&mut game(&[4, 4, 1, 2], opt::FOUL_BONUS)));
@@ -5167,7 +5172,7 @@ mod tests {
             c.pos.players[A as usize].set_skills(skills);
         };
         let foul = |c: &mut Ctx<Fixed>| {
-            let r = handle_foul(c, A, P, false);
+            let r = foul_plain(c, A, P, false);
             (r.map(|(i, d)| (i.base, i.armor_broken, d)), c.dice.main_calls())
         };
         // `chainsaw_foul_adds_chainsaw_modifier`, `chainsaw_foul_no_chainsaw_on_attacker_no_modifier`:
@@ -5177,16 +5182,16 @@ mod tests {
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::Chainsaw);
         c.pos.players[A as usize].set_skills(skills);
-        let r = handle_foul(&mut c, A, P, true).unwrap().0;
+        let r = foul_plain(&mut c, A, P, true).unwrap().0;
         assert_eq!((r.kind, r.base, r.armor_broken), (kind::FOUL_CHAINSAW, STUNNED, true));
         assert_eq!(Injury::unpack(r.pack()), Some(r));
-        let r = handle_foul(&mut game(&[4, 2], 9), A, P, true).unwrap().0;
+        let r = foul_plain(&mut game(&[4, 2], 9), A, P, true).unwrap().0;
         assert_eq!((r.kind, r.base, r.armor_broken), (kind::FOUL_CHAINSAW, PRONE, false));
         // No assists, no skills: 2D6 against the armour, then the injury roll.
         assert_eq!(foul(&mut game(&[4, 4], 9)), (Some((PRONE, false, FOUL_ARMOUR_DOUBLE)), 2));
         assert_eq!(foul(&mut game(&[4, 5, 3, 3], 9)), (Some((STUNNED, true, FOUL_INJURY_DOUBLE)), 4));
         assert_eq!(foul(&mut game(&[3, 6, 3, 5], 9)), (Some((KNOCKED_OUT, true, 0)), 4));
-        let r = handle_foul(&mut game(&[4, 5, 3, 4], 9), A, P, false).unwrap().0;
+        let r = foul_plain(&mut game(&[4, 5, 3, 4], 9), A, P, false).unwrap().0;
         assert_eq!((r.kind, r.mode, r.attacker, r.defender), (kind::FOUL, ApothecaryMode::Defender, A, P));
         // step_foul.rs `fouling_frenzy_prayer_selects_for_spp_injury_type` /
         // `without_fouling_frenzy_foul_is_not_worth_spp`, injury_type_foul_for_spp.rs
@@ -5198,7 +5203,7 @@ mod tests {
             let mut c = game(&[4, 5, 3, 4], 9);
             c.pos.g.fouling_frenzy = frenzy;
             c.pos.g.home_playing = home_playing;
-            let r = handle_foul(&mut c, A, P, false).unwrap().0;
+            let r = foul_plain(&mut c, A, P, false).unwrap().0;
             assert_eq!((r.kind == kind::FOUL_FOR_SPP, r.base, r.armor_broken, r.attacker), (want, STUNNED, true, A));
             assert_eq!(Injury::unpack(r.pack()), Some(r));
         }
@@ -5208,12 +5213,12 @@ mod tests {
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::Chainsaw);
         c.pos.players[A as usize].set_skills(skills);
-        let r = handle_foul(&mut c, A, P, true).unwrap().0;
+        let r = foul_plain(&mut c, A, P, true).unwrap().0;
         assert_eq!((r.kind, r.base, r.armor_broken), (kind::FOUL_FOR_SPP, STUNNED, true));
         let mut c = game(&[4, 4], 9);
         c.pos.g.fouling_frenzy = [false, true];
         c.pos.g.home_playing = false;
-        assert_eq!(handle_foul(&mut c, A, P, false).map(|(i, d)| (i.kind, i.base, d)), Some((kind::FOUL_FOR_SPP, PRONE, FOUL_ARMOUR_DOUBLE)));
+        assert_eq!(foul_plain(&mut c, A, P, false).map(|(i, d)| (i.kind, i.base, d)), Some((kind::FOUL_FOR_SPP, PRONE, FOUL_ARMOUR_DOUBLE)));
         // Dirty Player: on an armour roll one short, and then not on the injury roll (3 + 4
         // stays a stun); else on the injury roll (3 + 4 + 1 is a knock-out).
         let mut c = game(&[4, 4, 3, 4], 9);
@@ -5309,13 +5314,21 @@ mod tests {
         // (skill-set game old_world_alliance_ogre_sk seed 31024): Lone Fouler is offered on an
         // unbroken armour and on a broken double, not on a broken roll without a double (no
         // stalling roll here).
-        // (12-26: the alternate is made, `handle_foul_modified`; `handle_foul` gives none.)
-        for (rolls, want) in [(&[4, 4, 1, 2][..], None), (&[6, 6, 1, 2, 3, 4][..], None), (&[4, 5, 3, 3][..], Some((STUNNED, true, FOUL_INJURY_DOUBLE)))] {
+        // (12-26: the alternate is made, `handle_foul_modified`: offered, it holds an alternate.)
+        for (rolls, offered, want) in [
+            (&[4, 4, 1, 2][..], true, None),
+            (&[6, 6, 1, 2, 3, 4][..], true, None),
+            (&[4, 5, 3, 3][..], false, Some((STUNNED, true, FOUL_INJURY_DOUBLE))),
+        ] {
             let mut c = game(rolls, 9);
             let mut skills = SkillSet::EMPTY;
             skills.insert(SkillId::LoneFouler);
             c.pos.players[A as usize].set_skills(skills);
-            assert_eq!(foul(&mut c).0, want, "{rolls:?}");
+            if offered {
+                assert!(matches!(handle_foul_modified(&mut c, A, P, false), Some((_, _, Some(_)))), "{rolls:?}");
+            } else {
+                assert_eq!(foul(&mut c).0, want, "{rolls:?}");
+            }
             assert_eq!(c.dice.main_calls() as usize, rolls.len(), "{rolls:?}");
         }
         // A defender's unused Dwarfen Grit on the broken armour: after the armour dice.
@@ -5323,7 +5336,7 @@ mod tests {
         with_skill(&mut c, SkillId::DwarfenGrit);
         assert_eq!(foul(&mut c), (None, 2));
         let mut c = game(&[6, 6], 9);
-        assert_eq!(handle_foul(&mut c, 5, P, false), None);
+        assert_eq!(foul_plain(&mut c, 5, P, false), None);
         assert_eq!(c.dice.main_calls(), 0);
         // bb2025 injury_modifiers.rs `no_niggling_modifiers`: a niggling injury adds nothing
         // to the injury roll (6 + 6, then 3 + 4 stays a stun).
@@ -5345,7 +5358,7 @@ mod tests {
             if dirty_player {
                 dirty(&mut b);
             }
-            let (i, d) = handle_foul(&mut b, A, P, false).unwrap();
+            let (i, d) = foul_plain(&mut b, A, P, false).unwrap();
             assert_eq!((i.base, i.armor_broken, i.request, i.kind), (base, true, request, kind::FOUL), "{rolls:?}");
             let double = if rolls[0] == rolls[1] { FOUL_INJURY_DOUBLE } else { 0 };
             assert_eq!(d, FOUL_NO_ARMOUR_ROLL | double);
@@ -5509,7 +5522,7 @@ mod tests {
                 skills.insert(s);
                 c.pos.players[A as usize].set_skills(skills);
             }
-            let r = handle_block(&mut c, A, P, ApothecaryMode::Defender);
+            let r = block_plain(&mut c, A, P, ApothecaryMode::Defender);
             (r.map(|i| (i.base, i.armor_broken, i.mode)), c.dice.main_calls())
         };
         assert_eq!(block(&[4, 4], 9, None), (Some((PRONE, false, ApothecaryMode::Defender)), 2));
@@ -5519,10 +5532,14 @@ mod tests {
         // Claws do nothing against armour 8 or less.
         assert_eq!(block(&[3, 4], 8, Some(SkillId::Claw)), (Some((PRONE, false, ApothecaryMode::Defender)), 2));
         // Old Pro without Pro gives no alternate (`has_prerequisite`); Ram's +1 that breaks the
-        // armour does (refused by `handle_block` after the alternate's dice), one that does not
-        // break it does not.
+        // armour does (the alternate after its dice), one that does not break it does not.
         assert_eq!(block(&[4, 4], 9, Some(SkillId::OldPro)), (Some((PRONE, false, ApothecaryMode::Defender)), 2));
-        assert_eq!(block(&[4, 4, 3, 3], 9, Some(SkillId::Ram)), (None, 4));
+        let mut c = ctx(&[4, 4, 3, 3], 9);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Ram);
+        c.pos.players[A as usize].set_skills(skills);
+        assert!(matches!(handle_block_modified(&mut c, A, P, ApothecaryMode::Defender), Some((_, Some(_)))));
+        assert_eq!(c.dice.main_calls(), 4);
         assert_eq!(block(&[3, 4], 9, Some(SkillId::Ram)), (Some((PRONE, false, ApothecaryMode::Defender)), 2));
         // The attacker's own chainsaw adds nothing to a block injury.
         assert_eq!(block(&[4, 4], 9, Some(SkillId::Chainsaw)), (Some((PRONE, false, ApothecaryMode::Defender)), 2));
@@ -5539,14 +5556,14 @@ mod tests {
         skills.insert(SkillId::MightyBlow);
         c.pos.players[A as usize].set_skills(skills);
         c.pos.players[A as usize].mighty_blow = 2;
-        assert_eq!(handle_block(&mut c, A, P, ApothecaryMode::Defender).map(|i| i.base), Some(STUNNED));
+        assert_eq!(block_plain(&mut c, A, P, ApothecaryMode::Defender).map(|i| i.base), Some(STUNNED));
         let mut c = ctx(&[4, 4], 9);
         c.pos.players[A as usize].set_skills(skills);
         c.pos.board.set_state(A, PState(MOVING | crate::pstate::BIT_CONFUSED));
-        assert_eq!(handle_block(&mut c, A, P, ApothecaryMode::Defender).map(|i| i.base), Some(PRONE));
+        assert_eq!(block_plain(&mut c, A, P, ApothecaryMode::Defender).map(|i| i.base), Some(PRONE));
         let mut c = ctx(&[4, 4], 9);
         c.pos.players[5].set_skills(skills);
-        assert_eq!(handle_block(&mut c, 5, P, ApothecaryMode::Defender).map(|i| i.base), Some(PRONE));
+        assert_eq!(block_plain(&mut c, 5, P, ApothecaryMode::Defender).map(|i| i.base), Some(PRONE));
         // Claws with Mighty Blow against armour 10 (`InjuryTypeBlock::armour_roll`, the Claws
         // branch): 8 breaks by the Claws alone and Mighty Blow goes on the injury roll (3 + 4 + 1
         // a knock-out); 7 breaks with Mighty Blow on the armour roll (3 + 4 a stun); 6 holds.
@@ -5558,7 +5575,7 @@ mod tests {
             if no_stack {
                 c.pos.g.options |= crate::state::opt::CLAW_DOES_NOT_STACK;
             }
-            let r = handle_block(&mut c, A, P, ApothecaryMode::Defender);
+            let r = block_plain(&mut c, A, P, ApothecaryMode::Defender);
             (r.map(|i| (i.base, i.armor_broken)), c.dice.main_calls())
         };
         assert_eq!(both(&[4, 4, 3, 4], false), (Some((KNOCKED_OUT, true)), 4));
@@ -5572,7 +5589,7 @@ mod tests {
         let mut skills = SkillSet::EMPTY;
         skills.insert(SkillId::Claw);
         c.pos.players[5].set_skills(skills);
-        assert_eq!(handle_block(&mut c, 5, P, ApothecaryMode::Defender).map(|i| i.base), Some(PRONE));
+        assert_eq!(block_plain(&mut c, 5, P, ApothecaryMode::Defender).map(|i| i.base), Some(PRONE));
     }
 
     /// The chainsaw of the player who falls (`InjuryTypeBlock::armour_roll` with
@@ -5595,7 +5612,7 @@ mod tests {
             if stacks {
                 c.pos.g.options |= crate::state::opt::MB_STACKS_AGAINST_CHAINSAW;
             }
-            let r = handle_block(&mut c, attacker, P, ApothecaryMode::Defender);
+            let r = block_plain(&mut c, attacker, P, ApothecaryMode::Defender);
             (r.map(|i| (i.base, i.armor_broken)), c.dice.main_calls())
         };
         for stacks in [false, true] {
@@ -5625,7 +5642,7 @@ mod tests {
         assert_eq!(handle_fall(&mut c, P, ApothecaryMode::Attacker, kind::GFI).map(|i| i.base), Some(PRONE));
         let mut c = ctx(&[3, 3], 9);
         c.pos.players[P as usize].set_skills(skills);
-        assert_eq!(handle_block(&mut c, A, P, ApothecaryMode::Defender).map(|i| i.base), Some(PRONE));
+        assert_eq!(block_plain(&mut c, A, P, ApothecaryMode::Defender).map(|i| i.base), Some(PRONE));
     }
 
     /// A Ball & Chain player knocked down in a block (`handle_injury` with `InjuryTypeBlock`,
@@ -5638,7 +5655,7 @@ mod tests {
         const A: Slot = 40;
         let mut c = ctx(&[3, 4], 9);
         with_skill(&mut c, SkillId::BallAndChain);
-        let r = handle_block(&mut c, A, P, ApothecaryMode::Defender);
+        let r = block_plain(&mut c, A, P, ApothecaryMode::Defender);
         assert_eq!(r.map(|i| (i.base, i.armor_broken, i.request)), Some((KNOCKED_OUT, true, false)));
         assert_eq!(c.dice.main_calls(), 2);
         // A Mighty Blow attacker's value is on the injury roll; still a knock-out.
@@ -5648,7 +5665,7 @@ mod tests {
         skills.insert(SkillId::MightyBlow);
         c.pos.players[A as usize].set_skills(skills);
         c.pos.players[A as usize].mighty_blow = 1;
-        let r = handle_block(&mut c, A, P, ApothecaryMode::Defender);
+        let r = block_plain(&mut c, A, P, ApothecaryMode::Defender);
         assert_eq!(r.map(|i| (i.base, i.armor_broken)), Some((KNOCKED_OUT, true)));
         assert_eq!(c.dice.main_calls(), 2);
     }
@@ -5728,7 +5745,7 @@ mod tests {
         };
         let block = |rolls, attacker: &[SkillId]| {
             let mut c = game(rolls, attacker);
-            let r = handle_block(&mut c, A, P, ApothecaryMode::Defender);
+            let r = block_plain(&mut c, A, P, ApothecaryMode::Defender);
             (r.map(|i| (i.base, i.armor_broken)), c.dice.main_calls())
         };
         // Claws do not cap the armour; Mighty Blow does not break it, and adds to the injury
@@ -5762,7 +5779,7 @@ mod tests {
             c.pos.board.set_coord(5, Coord::new(7, 5));
             c.pos.board.set_state(5, PState(MOVING | BIT_ACTIVE));
             assert_eq!(net_foul_assists(&c.pos, A, P), -1);
-            (handle_foul(&mut c, A, P, false).map(|(i, _)| (i.base, i.armor_broken)), c.dice.main_calls())
+            (foul_plain(&mut c, A, P, false).map(|(i, _)| (i.base, i.armor_broken)), c.dice.main_calls())
         };
         assert_eq!(foul(&[4, 5, 3, 4], &[]), (Some((STUNNED, true)), 4));
         assert_eq!(foul(&[4, 4], &[SkillId::DirtyPlayer]), (Some((PRONE, false)), 2));

@@ -326,6 +326,7 @@ impl TurnData {
 
     /// `acted_player_ids.contains`.
     #[inline]
+    #[cfg(test)]
     pub const fn has_acted(&self, s: Slot) -> bool {
         self.acted >> (s as usize % TEAM_SLOTS) & 1 == 1
     }
@@ -1835,13 +1836,14 @@ mod tests {
         assert!(!UsedSet([!0, !0]).has(SkillId::Guard));
     }
 
-    /// The copy size of a position (F15): the used sets are 16 bytes a slot; the rest of the
-    /// position, its player table apart (a test build holds the table in the position), is
-    /// 3,496 bytes with the two references (16 bytes) the release build holds.
+    /// The copy size of a position (F15): the used sets are 16 bytes a slot; the position
+    /// without its players is 3,480 bytes. (m38) The whole position, 3,696 bytes with the
+    /// production `Players` (216), is tested where `ffb-fast` is linked without `cfg(test)`:
+    /// `ffb-fast-start/tests/position_size.rs`. Here `Players` is the test twin.
     #[test]
-    fn a_position_is_3496_bytes() {
+    fn a_position_without_its_players_is_3480_bytes() {
         assert_eq!(std::mem::size_of::<UsedSet>(), 16);
-        assert_eq!(std::mem::size_of::<Position>() - std::mem::size_of::<Players>() + 16, 3_496);
+        assert_eq!(std::mem::size_of::<Position>() - std::mem::size_of::<Players>(), 3_480);
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //!
 //! Ported: nobody falls (neither the acting player nor the game's defender is FALLING, the
 //! defender not HIT_ON_GROUND either): the next step. A FALLING defender on the pitch: the
-//! block injury (`injury::handle_block`, the armour and injury dice) with the acting player as
+//! block injury (`injury::handle_block_modified`, the armour and injury dice) with the acting player as
 //! its attacker, published as a steady-footing context that holds the drop-player context
 //! (`end_turn` for a team-mate knocked down, no Safe Pair of Hands after a ball knocked
 //! loose); a team-mate without a square: END_TURN. A FALLING attacker on the pitch: END_TURN,
@@ -43,7 +43,7 @@
 //! - the BlockProne / BlockStunned "for SPP" types (a Ball and Chain with
 //!   `grantsSppFromSpecialActionsCas` against an opponent);
 //! - a fall from a rush (Ball and Chain: a DropGFI with an attacker);
-//! - an injury `handle_block` / `handle_sabotaged` does not hold (drawn first): the skills
+//! - an injury `handle_block_modified` / `handle_sabotaged` does not hold (drawn first): the skills
 //!   listed there.
 //!
 //! Payload: the old defender state (`PlayerState` id), `ball_knocked_loose`, and the Saboteur

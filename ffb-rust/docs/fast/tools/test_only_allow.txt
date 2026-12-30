@@ -1,0 +1,65 @@
+# Allow-list of test_only_fns.py: pub fns of crates/ffb-fast with no production caller in
+# crates/ that stay. One key per line; `#` starts a comment (the reason).
+
+# The search API (docs/fast/SEARCH_API.md): for search code outside crates/.
+game::Game::at_decision
+game::Game::into_parts
+game::Game::apply_with
+game::Game::dice
+game::Game::parts_mut
+game::Game::with_dice
+game::Game::half
+game::Game::turns
+game::Game::turn
+game::Game::home_playing
+game::Game::turn_mode
+game::Game::is_over
+legal::Game::apply_code
+legal::Game::apply_code_own
+legal::odds::block_dice
+legal::odds::pass_minimum
+legal::odds::catch_minimum
+legal::odds::foul_armour_target
+legal::odds::p_skill_roll
+legal::odds::p_2d6_at_least
+legal::prompt::skill_name
+legal::prompt::Game::decider
+
+# Downstream crates' tests (ffb-fast-bridge codec tests, ffb-fast-start game_start tests), which
+# compile ffb-fast without cfg(test).
+players::Players::to_table
+
+# block_class.rs as a whole has no production caller ("nothing here is called by a step";
+# LEGAL_ACTIONS_DESIGN.md §8: "a cross-check only. Not part of legal"). Kept pending the
+# coordinator's decision on the module (m38 lane T report).
+block_class::FaceClasses::stumble_as
+block_class::FaceClasses::classes
+block_class::FaceClasses::outcomes
+block_class::Outcome::roll
+block_class::Outcome::dice
+block_class::Outcome::shows
+block_class::Choices::class
+block_class::Choices::die_index
+block_class::Choices::action
+block_class::Choices::of_class
+block_class::Outcomes::dice
+block_class::Outcomes::total
+block_class::Outcomes::outcome
+block_class::Outcomes::ways
+block_class::Outcomes::index_of
+block_class::BlockNode::outcome
+block_class::BlockNode::outcomes
+block_class::BlockNode::home_chooses
+block_class::set_roll
+
+# Generated (crates/ffb-fast/src/enums.rs by scripts/fast_gen_enums.py, "do not edit"): every
+# enum gets from_u8; StepId's has no caller.
+enums::StepId::from_u8
+
+# Used by downstream crates' tests only (cfg(test) cannot reach another crate).
+game::Status::decision  # a search-facing accessor of game::Status; ffb-fast-start game_start tests
+players::Players::trainable  # ffb-fast-start game_start tests
+steps::end_selecting::dispatch_word  # the bridge's runner tests (production: init_selecting::dispatch_word)
+
+# The other lane's (its only user is a test under legal/).
+steps::block_roll::defender_chooses  # dead in production (set_half sets PH_DEFENDER_DIE); used by a legal/prompt.rs test

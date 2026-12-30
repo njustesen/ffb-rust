@@ -18,7 +18,7 @@
 //! target square of the sequence (`Coord::pack` + 1; the engine step does not save it, and the
 //! step takes it when it runs).
 
-use crate::board::{Slot, NO_SLOT, SLOTS};
+use crate::board::{NO_SLOT, SLOTS};
 use crate::dice::Dice;
 use crate::enums::{Label, ParamKey, PlayerAction};
 use crate::geom::Coord;
@@ -238,18 +238,20 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
     Recv::Pass
 }
 
-/// The slot of a payload word that holds slot + 1.
-pub fn slot_of(word: i16) -> Slot {
+/// The slot of a payload word that holds slot + 1 (the tests' reader).
+#[cfg(test)]
+pub fn slot_of(word: i16) -> crate::board::Slot {
     if word == 0 {
         NO_SLOT
     } else {
-        (word - 1) as Slot
+        (word - 1) as crate::board::Slot
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::board::Slot;
     use crate::dice::SeededDice;
     use crate::enums::{StepId, Weather};
     use crate::geom::Path;

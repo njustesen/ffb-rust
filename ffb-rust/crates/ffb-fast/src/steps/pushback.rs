@@ -19,7 +19,7 @@
 //! the parameters of each push. A Stand Firm, a rooted or a chomped player in the chain empties
 //! the stack and nobody moves. The engine keeps that stack outside its JSON; this step keeps it
 //! in [`CHAIN`] (the game's defender, then the direction of each chosen square), and the bridge
-//! finds it from the position when it enters inside a chain ([`chains`]).
+//! finds it from the position when it enters inside a chain ([`chains_full`]).
 //!
 //! Unported:
 //! - (m37 r12: `start` without a starting square waits as the engine does, and a missing old
@@ -362,7 +362,7 @@ pub fn load_answers(e: &mut Entry, h: &mut Held, map: usize, entries: &[(Slot, b
 pub const PH_OPEN: u8 = 1 << 0;
 /// `Entry::phase`, set only by the bridge on a loaded step: a pushback square on the field is
 /// locked (a push of a chain is on the engine's stack). The bridge fills [`CHAIN`] from the
-/// position ([`chains`]) and clears the bit before the step runs.
+/// position ([`chains_full`]) and clears the bit before the step runs.
 pub const PH_LOCKED: u8 = 1 << 2;
 
 /// The number of pushes a [`CHAIN`] word holds.
@@ -430,30 +430,12 @@ fn chain_pushes(pos: &Position, e: &Entry, h: &Held) -> Option<([(Slot, Coord); 
     (player != NO_SLOT).then_some((out, k))
 }
 
-/// The [`CHAIN`] words of the stacks of pushes that end on `last` (with its direction, when
-/// given) and that the position admits: each square chosen from three squares on the pitch
-/// that all held a player (the first behind the game's defender, each later one behind the
-/// square before, within one eighth of a turn of the push before), nobody having moved. Up to
-/// four are written to `out`; the number found is returned. For the bridge, which enters a
-/// waiting step inside a chain: the engine's JSON holds the last square, not the stack.
-pub fn chains(pos: &Position, last: Coord, last_dir: Option<Dir>, out: &mut [i16; 4]) -> usize {
-    let mut full = [Chain::EMPTY; 4];
-    let found = chains_full(pos, last, last_dir, &mut full);
-    let mut n = 0;
-    for c in &full[..found.min(4)] {
-        if (c.n as usize) <= CHAIN_MAX {
-            let mut w = 0;
-            for d in &c.dirs[..c.n as usize] {
-                w = chain_with(w, DIRS[*d as usize]).unwrap_or(w);
-            }
-            out[n] = w;
-            n += 1;
-        }
-    }
-    n
-}
-
-/// (m37 r14) [`chains`] of any length (up to [`CHAIN_CAP`]), as [`Chain`]s.
+/// The stacks of pushes (up to [`CHAIN_CAP`] long, as [`Chain`]s) that end on `last` (with its
+/// direction, when given) and that the position admits: each square chosen from three squares
+/// on the pitch that all held a player (the first behind the game's defender, each later one
+/// behind the square before, within one eighth of a turn of the push before), nobody having
+/// moved. Up to four are written to `out`; the number found is returned. For the bridge, which
+/// enters a waiting step inside a chain: the engine's JSON holds the last square, not the stack.
 pub fn chains_full(pos: &Position, last: Coord, last_dir: Option<Dir>, out: &mut [Chain; 4]) -> usize {
     let d = pos.g.defender;
     if d == NO_SLOT || !pos.board.coord(d).is_on_pitch() || !last.is_on_pitch() {
@@ -472,38 +454,11 @@ pub fn chains_full(pos: &Position, last: Coord, last_dir: Option<Dir>, out: &mut
     found
 }
 
-/// [`chains`] for a waiting step the bridge loads with [`PH_LOCKED`]: the last square is the
-/// starting square (selected and locked, with its direction), or, without one, the square of
-/// the chain-pushed player who side-stepped (the one player other than the game's defender
-/// whose Side Step answer is "yes"). 0 for anything else.
-pub fn loaded_chains(pos: &Position, e: &Entry, out: &mut [i16; 4]) -> usize {
-    let w = e.p[SIDE_STEP] as u16;
-    let mut yes = [NO_SLOT; 2];
-    let mut n = 0;
-    for b in [w & 0xff, w >> 8] {
-        if b != 0 && b & 0x80 != 0 {
-            yes[n] = ((b & 0x7f) - 1) as Slot;
-            n += 1;
-        }
-    }
-    let mut full = [Chain::EMPTY; 4];
-    let found = loaded_chains_full(pos, e, &yes[..n], &mut full);
-    let mut k = 0;
-    for c in &full[..found.min(4)] {
-        if (c.n as usize) <= CHAIN_MAX {
-            let mut w = 0;
-            for d in &c.dirs[..c.n as usize] {
-                w = chain_with(w, DIRS[*d as usize]).unwrap_or(w);
-            }
-            out[k] = w;
-            k += 1;
-        }
-    }
-    k
-}
-
-/// (m37 r14) [`loaded_chains`] of any length; `side_yes`: the players whose Side Step answer
-/// is "yes" (the whole map, which the bridge reads from the engine's).
+/// [`chains_full`] for a waiting step the bridge loads with [`PH_LOCKED`]: the last square is
+/// the starting square (selected and locked, with its direction), or, without one, the square
+/// of the chain-pushed player who side-stepped (the one player other than the game's defender
+/// in `side_yes`, the players whose Side Step answer is "yes": the whole map, which the bridge
+/// reads from the engine's). 0 for anything else.
 pub fn loaded_chains_full(pos: &Position, e: &Entry, side_yes: &[Slot], out: &mut [Chain; 4]) -> usize {
     let word = e.p[STARTING_SQUARE];
     if word != 0 {
@@ -589,16 +544,6 @@ pub const fn square_of(word: i16) -> (Coord, Dir) {
     (Coord::new((w & 31) as i8, ((w >> 5) & 15) as i8), DIRS[((w >> 9) & 7) as usize])
 }
 
-/// `find_pushback_squares_standard`: is one of the three squares behind `from` (seen along
-/// `dir`) on the pitch and free?
-pub fn has_free_square(pos: &Position, from: Coord, dir: Dir) -> bool {
-    let d = dir as usize;
-    [DIRS[(d + 7) % 8], dir, DIRS[(d + 1) % 8]].iter().any(|side| {
-        let c = from.step(*side, 1);
-        c.is_on_pitch() && pos.board.player_at(c) == NO_SLOT
-    })
-}
-
 /// The player the coming push moves (`state.defender`, `chain_pushed_player`) and his square:
 /// with an empty stack of pushes the game's defender, on the starting square (or, waiting
 /// without one after a side step or a Grab, on his own); else the player on the square the
@@ -649,13 +594,6 @@ pub fn waiting_player(pos: &Position, e: &Entry, h: &Held) -> Option<(Slot, Coor
 /// One entry of an answer map: slot + 1 in bits 0-6, the answer in bit 7.
 const fn answer_byte(player: Slot, answer: bool) -> u16 {
     (player as u16 + 1) | (answer as u16) << 7
-}
-
-/// An answer map of the step (`usingStandFirm`, `usingSideStep`) holding one player, as a
-/// payload word: 0 = empty, else slot + 1 with his answer in bit 7. A map of two players holds
-/// the one with the lower slot in bits 0-7 and the other in bits 8-15 ([`answer_set`]).
-pub const fn answer_word(player: Slot, answer: bool) -> i16 {
-    answer_byte(player, answer) as i16
 }
 
 /// The answer an answer map word holds for `player`.
@@ -1244,6 +1182,12 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
 mod tests {
     use super::*;
 
+    /// A one-player answer map word as the payload holds it (the format `answer_set` writes):
+    /// slot + 1 in bits 0-6, the answer in bit 7.
+    fn answer_word(player: Slot, answer: bool) -> i16 {
+        (player as i16 + 1) | (answer as i16) << 7
+    }
+
     /// (m37 r13) The hooks' skills and their properties go together in bb2025: each property
     /// the hooks ask for belongs to its skill only, and the skill has it. (No bb2025 temporary
     /// grant carries any of them: the engine's `add_temporary_properties` grants Prevent
@@ -1320,16 +1264,17 @@ mod tests {
     /// occupied`, `pushback_all_occupied_returns_all_three_for_crowd_push`.
     #[test]
     fn the_three_squares_lie_behind_the_defender() {
+        // The live `squares` (`find_pushback_squares_standard`): free, a chain, the crowd.
         let mut c = game();
-        assert!(has_free_square(&c.pos, Coord::new(6, 5), Dir::East));
+        assert_eq!(squares(&c.pos, Coord::new(6, 5), Dir::East), Squares::Free);
         place(&mut c, 41, 7, 4);
         place(&mut c, 42, 7, 5);
-        assert!(has_free_square(&c.pos, Coord::new(6, 5), Dir::East));
+        assert_eq!(squares(&c.pos, Coord::new(6, 5), Dir::East), Squares::Free);
         place(&mut c, 43, 7, 6);
-        assert!(!has_free_square(&c.pos, Coord::new(6, 5), Dir::East));
+        assert_eq!(squares(&c.pos, Coord::new(6, 5), Dir::East), Squares::Chain);
         // Towards the sideline nothing is on the pitch.
-        assert!(!has_free_square(&c.pos, Coord::new(6, 0), Dir::North));
-        assert!(has_free_square(&c.pos, Coord::new(6, 0), Dir::Northeast));
+        assert_eq!(squares(&c.pos, Coord::new(6, 0), Dir::North), Squares::Crowd);
+        assert_eq!(squares(&c.pos, Coord::new(6, 0), Dir::Northeast), Squares::Free);
         // The word keeps the square.
         for (i, dir) in DIRS.iter().enumerate() {
             assert_eq!(*dir as usize, i);
@@ -1415,9 +1360,9 @@ mod tests {
         assert_eq!(e.p[CHAIN], chain_with(0, Dir::Northeast).unwrap());
         assert_eq!((c.pos.board.coord(DEF), c.pos.board.coord(41)), (Coord::new(6, 5), Coord::new(7, 4)));
         // The bridge finds the same stack from the position.
-        let mut found = [0; 4];
-        assert_eq!(chains(&c.pos, Coord::new(7, 4), Some(Dir::Northeast), &mut found), 1);
-        assert_eq!(found[0], e.p[CHAIN]);
+        let mut found = [Chain::EMPTY; 4];
+        assert_eq!(chains_full(&c.pos, Coord::new(7, 4), Some(Dir::Northeast), &mut found), 1);
+        assert_eq!(found[0], chain_of(&e, &Held::NONE));
         let (flow, out) = push(&mut c, &mut e, Coord::new(8, 3));
         assert_eq!(flow, Flow::Next);
         assert_eq!((c.pos.board.coord(DEF), c.pos.board.coord(41)), (Coord::new(7, 4), Coord::new(8, 3)));
@@ -1459,7 +1404,7 @@ mod tests {
 
     /// The engine's `while (!pushbackStack.isEmpty())` with three pushes, and a chain that ends
     /// in the crowd: the last pushed player goes first, each player then onto the square the
-    /// next one left, the parameters in that order; `chains` finds each stack.
+    /// next one left, the parameters in that order; `chains_full` finds each stack.
     #[test]
     fn a_chain_of_three_pushes_and_a_chain_into_the_crowd() {
         let mut c = game();
@@ -1472,9 +1417,9 @@ mod tests {
         assert_eq!(push(&mut c, &mut e, Coord::new(8, 5)), (Flow::Continue, vec![]));
         assert_eq!(chain_len(e.p[CHAIN]), 2);
         assert_eq!((chain_dir(e.p[CHAIN], 0), chain_dir(e.p[CHAIN], 1)), (Dir::East, Dir::East));
-        let mut found = [0; 4];
-        assert_eq!(chains(&c.pos, Coord::new(8, 5), Some(Dir::East), &mut found), 1);
-        assert_eq!(found[0], e.p[CHAIN]);
+        let mut found = [Chain::EMPTY; 4];
+        assert_eq!(chains_full(&c.pos, Coord::new(8, 5), Some(Dir::East), &mut found), 1);
+        assert_eq!(found[0], chain_of(&e, &Held::NONE));
         let (flow, out) = push(&mut c, &mut e, Coord::new(9, 6));
         assert_eq!(flow, Flow::Next);
         assert_eq!(
@@ -1990,8 +1935,8 @@ mod tests {
             let h = m.apply::<Bb25<SeededDice>>(&mut c, Action::new(act::PUSH_TO, Coord::new(x, 5).pack(), 0), &mut fx);
             assert_eq!(h, crate::machine::Halt::Decision);
             let want = if x - 6 > CHAIN_MAX as i8 { 1 } else { 0 };
-            assert_eq!(m.conts_on_top(), want, "x {x}");
-            assert_eq!(m.stack.len(), want);
+            assert_eq!(m.stack.len(), want, "x {x}");
+            assert!(m.stack.entries().iter().all(|t| t.flags & crate::stack::F_CONT != 0), "x {x}: only the continuation entry");
             let held = Held::of_stack(&m.stack);
             assert_eq!(chain_count(m.current().unwrap(), &held), (x - 6) as usize);
         }

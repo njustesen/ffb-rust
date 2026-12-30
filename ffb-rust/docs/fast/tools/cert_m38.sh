@@ -1,0 +1,228 @@
+#!/bin/bash
+# m38 certification: every set of both lanes' m37 certificates, in one script, one cache
+# directory, one output directory. Prepared by lane T (m38); run by the final merge on the frozen
+# code line. Nothing here runs Java, Maven, ffb-parity or a script under scripts/.
+#
+# Before it (by hand, on the frozen commit):
+#   cargo build --release -j 5 --target-dir $TARGET -p ffb-fast-bridge --bin fast-bench
+#   cargo build --profile debugopt -j 5 --target-dir $TARGET -p ffb-fast-bridge --bin fast-bench
+#   copy both exes to fixed names (e.g. D:/ffb_fast/m38_cert.exe, m38_cert_debug.exe) and
+#   record their sha256; the certificate names those copies.
+#
+# Usage: bash cert_m38.sh EXE DEBUG_EXE THREADS [SET...]
+#   THREADS: 3 or 4 (a job runs with 2 when less than 6 GB is free when it starts).
+#   SET...: the set names below (none: all, in the order of ALL_SETS). `table` prints the table.
+# Environment (all optional):
+#   REPO        the ffb-rust tree to check and test (default: this script's ../../..)
+#   O           the output directory (default D:/ffb_fast/cert_m38)
+#   CACHE       the one cache directory (default D:/ffb_fast/cache_m38_cert)
+#   SEED_CACHE  copied to CACHE when CACHE does not exist yet. D:/ffb_fast/cache_m37 (both lanes'
+#               certified recordings) saves the slow engine's side of every recorded set if the
+#               existing engine and the slow key have not changed; the copy keeps the shared
+#               cache unwritten (a read writes conversions into the cache it reads).
+#   TARGET      the cargo target directory of the unit suites (default D:/ffb_fast/target_m38_cert)
+#   JOBS        cargo -j (default 5)
+#
+# Resumable: a set that ended with exit 0 leaves $O/<set>.done and is skipped; one that failed
+# leaves $O/<set>.fail and is skipped too (delete the .fail file to run it again). Every set's
+# output is $O/<set>.log and, for a run set, the directory $O/<set>/ (summary.txt, legal.txt,
+# engine_selfplay.txt or selfplay.txt). The end prints the done / fail list and writes
+# $O/cert_table.md (cert_table.py: listed, input, truncated, unsupported, overflow, bad_code,
+# no-inverse beside the differences, STOPs, OUTs and the oracle per set).
+#
+# Every --diff set carries --cert, so every one has a legal probe (fast-bench fails --cert
+# without one): the oracle with the early side check where m37 had it, `--legal` on the debug
+# sets that had none (the listing at every decision under the debug asserts), --legal-dialog and
+# --legal-engine-selfplay on their own sets.
+E="$1"; D="$2"; T="$3"; shift 3
+REPO="${REPO:-$(cd "$(dirname "$0")/../../.." && pwd)}"
+O="${O:-D:/ffb_fast/cert_m38}"
+C="${CACHE:-D:/ffb_fast/cache_m38_cert}"
+TARGET="${TARGET:-D:/ffb_fast/target_m38_cert}"
+JOBS="${JOBS:-5}"
+TOOLS="$REPO/docs/fast/tools"
+MS=D:/ffb_fast/runs_start/matchups       # lane S: the m37s_r17e sets, scenes and forced files
+MR=D:/ffb_fast/runs/matchups             # the m36 files: skill_dir, forced2, star
+ML=D:/ffb_fast/runs_legal                # lane T: k1_scope, f1_matchups18, the 46031 line
+MT="$REPO/docs/fast/matchups"            # lane T's forced files and both lanes' self-play lists
+BIAS="--coverage-bias 1"
+CASH="--inducement-cash 2000000"
+ORA="--legal-oracle --legal-early --cert"
+
+ALL_SETS=(
+  # Source checks (no exe).
+  chk_unported chk_accepted chk_ledger chk_test_only chk_source chk_source_bridge
+  # Unit suites (built from REPO).
+  unit_release unit_debug
+  # Small sets first, the long ones last: a kill costs the least.
+  inducement_same inducement options2 bias forced3 forced forced2 skill_dir options
+  scenes wisdom_forced setup bc1 rg1
+  t_bnc t_bnc2 t_feed t_options t_fo t_lashout t_lashany t_lashmate t_zapwisdom t_zap2 t_mercvi t_mercvll
+  t_bncrush t_live46031 t_skill_dir_m36 t_forced2_m36
+  t_legal_skill_dir t_dialog_skill_dir t_dialog_k1 t_eng_k1 t_eng_f1
+  fastpath_lineman fastpath_nurgle
+  selfplay t_selfplay_f1
+  debug_scenes debug_wisdom_forced t_dbg_zap2 t_dbg_lashmate t_dbg_mercvi t_dbg_forced2 t_dbg_bncrush
+  t_dbg_eng_f1 t_dbg_selfplay_f1 debug_selfplay
+  star full
+  table
+)
+# The diff and self-play sets, in the table's order.
+TABLE_SETS=(
+  full star options skill_dir forced2 forced bias forced3 options2 inducement inducement_same
+  scenes wisdom_forced setup bc1 rg1
+  t_bnc t_bnc2 t_feed t_options t_fo t_lashout t_lashany t_lashmate t_zapwisdom t_zap2 t_mercvi t_mercvll
+  t_bncrush t_live46031 t_skill_dir_m36 t_forced2_m36 t_legal_skill_dir t_dialog_skill_dir t_dialog_k1
+  t_eng_k1 t_eng_f1 selfplay t_selfplay_f1
+  debug_scenes debug_wisdom_forced t_dbg_zap2 t_dbg_lashmate t_dbg_mercvi t_dbg_forced2 t_dbg_bncrush
+  t_dbg_eng_f1 t_dbg_selfplay_f1 debug_selfplay
+)
+
+free_gb() {
+  kb=$(powershell -NoProfile -Command "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory" | tr -d '\r ')
+  echo $((kb / 1048576))
+}
+
+report() {
+  name="$1"
+  grep -h -E '^(FASTDIFF|STOPS|OUTS|CACHE |FASTPATH .*checked|SELFPLAY games|SELFPLAY-END|LEGAL-COVERAGE|LEGAL-UNLISTED|LEGAL-TRUNCATED|FAIL|test result|UNPORTED|ACCEPTED|UNIT_LEDGER|test_only_fns|games .* no engine inverse)' \
+    "$O/$name.log" "$O/$name/summary.txt" "$O/$name/engine_selfplay.txt" "$O/$name/selfplay.txt" 2>/dev/null | head -40
+}
+
+# run NAME ARGS...: the word THREADS in ARGS becomes the thread count of the moment.
+run() {
+  name="$1"; shift
+  if [ -e "$O/$name.done" ]; then echo "SKIP $name (done)"; return; fi
+  if [ -e "$O/$name.fail" ]; then echo "SKIP $name (failed before; delete $O/$name.fail to re-run)"; return; fi
+  g=$(free_gb)
+  t=$T
+  if [ "$g" -lt 6 ]; then t=2; fi
+  args=()
+  for a in "$@"; do
+    if [ "$a" = THREADS ]; then args+=("$t"); else args+=("$a"); fi
+  done
+  echo "START $name $(date +%H:%M:%S) free_gb=$g threads=$t"
+  start=$(date +%s)
+  "${args[@]}" > "$O/$name.log" 2>&1
+  code=$?
+  echo "END $name $(date +%H:%M:%S) exit=$code seconds=$(( $(date +%s) - start ))"
+  report "$name"
+  if [ $code -eq 0 ]; then echo done > "$O/$name.done"; else echo "exit $code" > "$O/$name.fail"; fi
+}
+
+# diff NAME EXE ARGS...: a --diff run with --threads and --out added.
+diff_set() {
+  name="$1"; exe="$2"; shift 2
+  run "$name" "$exe" --diff "$@" --threads THREADS --out "$O/$name"
+}
+
+set_line() {
+  s="$1"
+  case $s in
+    # --- source checks ---
+    chk_unported) run $s python -I "$TOOLS/unported_sites.py" --check --strict-d ;;
+    chk_accepted) run $s python -I "$TOOLS/accepted_codes.py" --check ;;
+    chk_ledger) run $s python -I "$TOOLS/unit_ledger.py" --check ;;
+    chk_test_only) run $s python -I "$TOOLS/test_only_fns.py" --check ;;
+    chk_source) run $s cargo test --release --manifest-path "$REPO/Cargo.toml" --target-dir "$TARGET" -j "$JOBS" \
+                  -p ffb-fast --test source_checks ;;
+    chk_source_bridge) run $s cargo test --release --manifest-path "$REPO/Cargo.toml" --target-dir "$TARGET" -j "$JOBS" \
+                  -p ffb-fast-bridge --test bridge_source_checks ;;
+    # --- unit suites: ffb-fast, ffb-fast-bridge, ffb-fast-start, the whole suite ---
+    unit_release) run $s cargo test --release --manifest-path "$REPO/Cargo.toml" --target-dir "$TARGET" -j "$JOBS" \
+                    -p ffb-fast -p ffb-fast-bridge -p ffb-fast-start -- --test-threads THREADS ;;
+    unit_debug) run $s cargo test --manifest-path "$REPO/Cargo.toml" --target-dir "$TARGET" -j "$JOBS" \
+                  -p ffb-fast -p ffb-fast-bridge -p ffb-fast-start -- --test-threads THREADS ;;
+    # --- lane S: the eleven sets with the skill echo, oracle and early check ---
+    full|options|skill_dir|star) diff_set $s "$E" --cache "$C" $ORA --agent both --matchups $MS/m37s_r17e_$s.txt ;;
+    bias|forced) diff_set $s "$E" --cache "$C" $ORA $BIAS --agent both --matchups $MS/m37s_r17e_$s.txt ;;
+    inducement|forced2|options2|forced3) diff_set $s "$E" --cache "$C" $ORA $BIAS $CASH --agent both --matchups $MS/m37s_r17e_$s.txt ;;
+    inducement_same) diff_set $s "$E" --cache "$C" $ORA $BIAS $CASH --hire-same-star --agent both --matchups $MS/m37s_r17e_inducement_same.txt ;;
+    # --- lane S: scenes and forced sets ---
+    scenes) diff_set $s "$E" --no-cache $ORA --agent both --matchups $MS/m37s_r16_search_probe.txt ;;
+    wisdom_forced) diff_set $s "$E" --cache "$C" $ORA --agent both --matchups $MS/m37s_r18_wisdom_forced.txt ;;
+    setup) diff_set $s "$E" --cache "$C" $ORA $BIAS $CASH --agent random --matchups $MS/m37s_r18_setup.txt ;;
+    bc1) diff_set $s "$E" --no-cache $ORA --agent both --matchups $MS/m37s_r18_bc1.txt ;;
+    rg1) diff_set $s "$E" --no-cache $ORA --agent both --matchups $MS/m37s_r18_rg1.txt ;;
+    # --- lane T: the twelve forced sets (the options are in the matchup lines) ---
+    t_bnc|t_bnc2|t_feed|t_options|t_fo|t_lashout|t_lashany|t_lashmate)
+      diff_set $s "$E" --ledger --cache "$C" $ORA $BIAS --agent both --matchups "$MT/m37t_${s#t_}.txt" ;;
+    t_zapwisdom|t_zap2|t_mercvi|t_mercvll)
+      diff_set $s "$E" --ledger --cache "$C" $ORA $BIAS $CASH --agent both --matchups "$MT/m37t_${s#t_}.txt" ;;
+    # --- lane T: constructed scenes (live: a constructed scene has no recording), the 46031 line,
+    #     the m36 files under the oracle ---
+    t_bncrush) diff_set $s "$E" --no-cache $ORA $BIAS --agent both --matchups "$MT/m37t_bncrush.txt" ;;
+    t_live46031) diff_set $s "$E" --no-cache $ORA $BIAS $CASH --agent random --matchups $ML/matchups/m37t_c17_46031.txt ;;
+    t_skill_dir_m36) diff_set $s "$E" --ledger --cache "$C" $ORA --agent both --matchups $MR/skill_dir.txt ;;
+    t_forced2_m36) diff_set $s "$E" --ledger --cache "$C" $ORA $BIAS $CASH --agent both --matchups $MR/forced2.txt ;;
+    # Not in ALL_SETS (lane S's star covers the star rosters with the echo): the m36 star file.
+    t_star_m36) diff_set $s "$E" --ledger --cache "$C" $ORA --agent both --matchups $MR/star.txt ;;
+    # --- lane T: legal (sound and bad codes), dialog, engine self-play ---
+    t_legal_skill_dir) diff_set $s "$E" --cache "$C" --legal --cert --agent both --matchups $MR/skill_dir.txt ;;
+    t_dialog_skill_dir) diff_set $s "$E" --cache "$C" --legal-dialog --cert --agent both --matchups $MR/skill_dir.txt ;;
+    t_dialog_k1) diff_set $s "$E" --no-cache --legal-dialog --cert --agent both --matchups $ML/k1_scope.txt ;;
+    t_eng_k1) diff_set $s "$E" --legal-engine-selfplay --cert --no-cache --agent random --matchups $ML/k1_scope.txt ;;
+    t_eng_f1) diff_set $s "$E" --legal-engine-selfplay --cert --no-cache --agent random --matchups $ML/f1_matchups18.txt ;;
+    # --- fast paths ---
+    fastpath_lineman) run $s "$E" --speed --verify-fastpath --matchup lineman,lineman --seeds 1-20 --reps 3 ;;
+    fastpath_nurgle) run $s "$E" --speed --verify-fastpath --matchup nurgle_sk,nurgle_sk --seeds 1-20 --reps 3 ;;
+    # --- fast self-play on legal codes, release and debug: every game over or an engine stall ---
+    selfplay) run $s "$E" --selfplay --cert --reps 0 --threads THREADS --matchups "$MT/m37s_selfplay_wide.txt" --out "$O/$s" ;;
+    debug_selfplay) run $s "$D" --selfplay --cert --reps 0 --threads THREADS --matchups "$MT/m37s_selfplay_wide.txt" --out "$O/$s" ;;
+    t_selfplay_f1) run $s "$E" --selfplay --cert --threads THREADS --matchups $ML/f1_matchups18.txt --out "$O/$s" ;;
+    t_dbg_selfplay_f1) run $s "$D" --selfplay --cert --threads THREADS --matchups $ML/f1_matchups18.txt --out "$O/$s" ;;
+    # --- debug build (debug asserts and overflow checks on) ---
+    debug_scenes) diff_set $s "$D" --no-cache --legal-oracle --cert --agent both --matchups $MS/m37s_r16_search_probe.txt ;;
+    debug_wisdom_forced) diff_set $s "$D" --no-cache --legal-oracle --cert --agent both --matchups $MS/m37s_r18_wisdom_forced.txt ;;
+    t_dbg_zap2) diff_set $s "$D" --ledger --no-cache --legal --cert $BIAS $CASH --agent both --matchups "$MT/m37t_zap2.txt" ;;
+    t_dbg_lashmate) diff_set $s "$D" --ledger --no-cache --legal --cert $BIAS --agent both --matchups "$MT/m37t_lashmate.txt" ;;
+    t_dbg_mercvi) diff_set $s "$D" --ledger --no-cache --legal --cert $BIAS $CASH --agent both --matchups "$MT/m37t_mercvi.txt" ;;
+    t_dbg_forced2) diff_set $s "$D" --ledger --no-cache --legal --cert $BIAS $CASH --agent both --matchups $MR/forced2.txt ;;
+    t_dbg_bncrush) diff_set $s "$D" --no-cache --legal-oracle --cert $BIAS --agent both --matchups "$MT/m37t_bncrush.txt" ;;
+    t_dbg_eng_f1) diff_set $s "$D" --legal-engine-selfplay --cert --no-cache --agent random --matchups $ML/f1_matchups18.txt ;;
+    # --- the table ---
+    table)
+      targs=()
+      for n in "${TABLE_SETS[@]}"; do
+        if [ -d "$O/$n" ]; then targs+=("$n=$O/$n"); fi
+      done
+      python -I "$TOOLS/cert_table.py" "${targs[@]}" > "$O/cert_table.md"
+      cat "$O/cert_table.md"
+      ;;
+    *) echo "unknown set $s" ;;
+  esac
+}
+
+# Every input must exist before the first set starts.
+preflight() {
+  bad=0
+  for f in "$E" "$D" $MS/m37s_r17e_full.txt $MS/m37s_r17e_star.txt $MS/m37s_r17e_options.txt $MS/m37s_r17e_skill_dir.txt \
+           $MS/m37s_r17e_bias.txt $MS/m37s_r17e_forced.txt $MS/m37s_r17e_inducement.txt $MS/m37s_r17e_forced2.txt \
+           $MS/m37s_r17e_options2.txt $MS/m37s_r17e_forced3.txt $MS/m37s_r17e_inducement_same.txt \
+           $MS/m37s_r16_search_probe.txt $MS/m37s_r18_wisdom_forced.txt $MS/m37s_r18_setup.txt $MS/m37s_r18_bc1.txt \
+           $MS/m37s_r18_rg1.txt $MR/skill_dir.txt $MR/forced2.txt $MR/star.txt $ML/k1_scope.txt $ML/f1_matchups18.txt \
+           $ML/matchups/m37t_c17_46031.txt "$MT/m37s_selfplay_wide.txt" "$MT/m37t_bncrush.txt"; do
+    if [ ! -e "$f" ]; then echo "MISSING $f"; bad=1; fi
+  done
+  for s in bnc bnc2 feed options fo lashout lashany lashmate zapwisdom zap2 mercvi mercvll; do
+    if [ ! -e "$MT/m37t_$s.txt" ]; then echo "MISSING $MT/m37t_$s.txt"; bad=1; fi
+  done
+  return $bad
+}
+
+mkdir -p "$O"
+if ! preflight; then echo "STOP: missing inputs"; exit 2; fi
+if [ ! -d "$C" ] && [ -n "$SEED_CACHE" ]; then
+  echo "SEED $C from $SEED_CACHE $(date +%H:%M:%S)"
+  cp -r "$SEED_CACHE" "$C"
+fi
+echo "CERT m38 exe=$E debug=$D threads=$T repo=$REPO out=$O cache=$C $(date '+%Y-%m-%d %H:%M:%S')"
+echo "HEAD $(git -C "$REPO" rev-parse HEAD)"
+sets=("$@")
+if [ ${#sets[@]} -eq 0 ]; then sets=("${ALL_SETS[@]}"); fi
+for s in "${sets[@]}"; do
+  set_line "$s"
+done
+echo "DONE: $(cd "$O" && ls *.done 2>/dev/null | sed 's/\.done$//' | tr '\n' ' ')"
+echo "FAIL: $(cd "$O" && ls *.fail 2>/dev/null | sed 's/\.fail$//' | tr '\n' ' ')"
+echo "ALL DONE $(date +%H:%M:%S)"
