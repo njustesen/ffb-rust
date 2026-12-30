@@ -4634,7 +4634,17 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                     }
                 }
             }
-            l.ends();
+            // (m38) Direct, the two ends are read as accepted: `init_throw_team_mate::command`
+            // sets the flag and `execute` goes to the step's end label with END_PLAYER_ACTION or
+            // END_TURN published (init_throw_team_mate.rs :63-97), whatever else the step holds,
+            // so the action ends (the acting player changes). Debug builds and the oracle try
+            // both (`put_alike`).
+            if direct {
+                l.put_alike(Action::new(act::END_PLAYER_ACTION, 0, 0), Trial::Accepted);
+                l.put_alike(Action::new(act::END_TURN, 0, 0), Trial::Accepted);
+            } else {
+                l.ends();
+            }
         }
         // StepWisdomOfTheWhiteDwarf (m34, the dialog rule): without a team-mate the WISDOM
         // player choice (the team-mates in reach); with one the skill choice (the skills of
