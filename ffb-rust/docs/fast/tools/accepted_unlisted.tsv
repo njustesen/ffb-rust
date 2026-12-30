@@ -1,0 +1,13 @@
+# step	kind	verdict	reason (rows of docs/fast/tools/accepted_codes.py; tab-separated)
+InitFeeding	ACTIVATE	client_never_sends	The feeding wait is DialogPlayerChoice (mode FEED); DialogPlayerChoiceHandler :68 sends CLIENT_PLAYER_CHOICE only, and bb2025 StepInitFeeding :102-123 handles nothing else. The fast arm re-runs the step as the engine port does.
+InitFeeding	MOVE	client_never_sends	As ACTIVATE: the FEED player choice dialog sends the choice only (DialogPlayerChoiceHandler :68).
+Followup	PUSH_TO	client_never_sends	DialogFollowupChoiceHandler :35 sends CLIENT_FOLLOWUP_CHOICE only; the step takes a push square because the engine's agents answer the follow-up with one (followup.rs :265-267).
+BuyInducements	BUY_INDUCEMENTS	not_reached	The fast game starts after the purchases: start_game takes them as input (ffb-fast-start buy_inducements::buy), and the lister returns Unsupported for the step.
+BuyInducements	BUY_NOTHING	not_reached	As BUY_INDUCEMENTS.
+RightStuff	USE_SKILL	client_never_sends	The step reads USE_SKILL for Swoop (ttmScattersInSingleDirection, StepRightStuff :146-152), but the re-roll dialog (StepRightStuff :245-246, no skill given) names only a single-die re-roll skill (bb2025 RollMechanic.findReRollOptions :598-603), so DialogReRollPropertiesHandler has no Swoop button; the Swoop source is listed as USE_RE_ROLL naming the skill.
+Apothecary	USE_SKILL	alias	The REGENERATION re-roll dialog names the player's single-die skill (RollMechanic.findReRollOptions :598-603), whose button sends USE_SKILL; apothecary.rs :291-305 plays USE_SKILL(s, 1) as USE_RE_ROLL naming s and USE_SKILL(s, 0) as DECLINE_RE_ROLL, both listed (rerolls).
+ApothecaryMultiple	USE_SKILL	alias	As Apothecary: multi_block.rs regen_offer_answer plays the single-die skill's use as the re-roll naming it (StepApothecaryMultiple :206-215); the re-roll answers are listed.
+MoveDodge	MOVE	no_op	handle_command_1121's last arm: a move changes nothing and the step waits on (move_dodge.rs :318-322); a code that changes nothing is never listed.
+RaidingParty	END_TURN	client_never_sends	The first wait is DialogPlayerChoice (choice only); the square wait is RaidingPartyLogicModule, which has no end-turn path (sendEndTurn is called by HitAndRun, Trickster, Move, Select, Block, PassBlock, KickoffReturn, HighKick, Setup, SyncMultiBlock and Blastin logic modules only).
+AutoGazeZoat	END_TURN	client_never_sends	The step waits behind DialogPlayerChoiceParameter (AUTO_GAZE_ZOAT), a modal dialog whose handler sends the choice only (DialogPlayerChoiceHandler :68).
+BlackInk	END_TURN	client_never_sends	The step waits behind DialogPlayerChoiceParameter (BLACK_INK, StepBlackInk :166), whose handler sends the choice only (DialogPlayerChoiceHandler :68).

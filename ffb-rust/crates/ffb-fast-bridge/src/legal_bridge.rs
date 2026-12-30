@@ -369,6 +369,19 @@ fn engine_action(a: &Action, map: &SlotMap, game: &GameState) -> Option<EngineAc
     candidates(a, map, game).into_iter().find(|e| action_of(e, map).as_ref() == Some(a))
 }
 
+/// (12-30) The engine command played before `a`'s own: the fast core lists the end of a
+/// committed, unmoved blitz as one ACKNOWLEDGE at StepInitSelecting (`init_selecting::deselect`
+/// waits on the confirmation, which the position implies); the client sends two commands, the
+/// deselect (END_PLAYER_ACTION), which opens DialogConfirmEndAction (bb2025 StepInitSelecting
+/// :149-154), and its yes, CLIENT_CONFIRM (DialogConfirmEndActionHandler :34-35, taken at
+/// :103-106). The engine takes the confirm only while that dialog is up, so the bridge sends
+/// the deselect first when it is not.
+fn pre_command(a: &Action, step: Option<ffb_fast::enums::StepId>, game: &GameState) -> Option<EngineAction> {
+    use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+    let open = matches!(game.game().dialog_parameter, Some(DialogParameter::ConfirmEndAction(_)));
+    (a.kind == act::ACKNOWLEDGE && step == Some(ffb_fast::enums::StepId::InitSelecting) && !open).then_some(EngineAction::EndPlayerAction)
+}
+
 /// The engine game of `spec` played again through `actions`.
 fn replay(seed: u64, spec: &GameSpec, actions: &[(TeamSide, EngineAction)]) -> Option<GameState> {
     let mut g = new_oracle_game_with(seed, spec, &[]);
@@ -446,6 +459,9 @@ pub fn bridge_game(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Le
                         continue;
                     }
                     let c = st.by_kind.entry(kind_of(code)).or_default();
+                    if let Some(p) = pre_command(&a, f.m.current().map(|e| e.step), &g2) {
+                        let _ = g2.apply(side, p);
+                    }
                     if let Err(e) = g2.apply(side, ea.clone()) {
                         c.engine_refused += 1;
                         if st.samples.len() < SAMPLES {
@@ -644,6 +660,11 @@ fn selfplay_game(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledg
                         let mut f2 = Fast { m: f.m, ctx: ffb_fast::rules::Ctx { pos: f.ctx.pos, dice: f.ctx.dice.clone(), path: f.ctx.path } };
                         let halt = f2.m.apply::<Rules>(&mut f2.ctx, a, &mut fx);
                         let hash = g.state_hash();
+                        if let Some(p) = pre_command(&a, step, &g) {
+                            if g.apply(side, p.clone()).is_ok() {
+                                actions.push((side, p));
+                            }
+                        }
                         // (An unchanged parity hash is no proof the engine ignored the command:
                         // the hash leaves out some fields; the positions are compared below.)
                         let engine = match g.apply(side, ea.clone()) {

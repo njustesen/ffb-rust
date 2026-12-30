@@ -1060,6 +1060,7 @@ mod tests {
     use crate::pstate::{PState, BIT_ACTIVE, PRONE, STANDING};
     use crate::state::{PlayerData, SkillSet};
 
+    #[derive(Clone)]
     struct Fixed(&'static [i32], usize);
     impl Dice for Fixed {
         fn die(&mut self, _sides: u32, _kind: RollKind) -> i32 {
@@ -1225,6 +1226,39 @@ mod tests {
         assert_eq!(c.dice.main_calls(), 1);
         assert_eq!(published(&fx), vec![(ParamKey::Jumped, 1)]);
         assert_eq!(modifier_option(&c.pos, &e), None);
+    }
+
+    /// (12-30, accepted_codes) The list at the modifier choice: CLIENT_RE_ROLL_MODIFIER_CHOICE
+    /// naming Swift as the Breeze (DialogReRollPropertiesHandler's option button) is listed with
+    /// the decline, direct and oracle alike, and its trial is accepted. No roster in `data/`
+    /// holds the skill (only `skills/mixed_skills.json`), so no coverage set reaches it: this
+    /// test is its coverage (docs/fast/ACCEPTED_CODES.md).
+    #[test]
+    fn the_modifier_choice_is_listed() {
+        std::thread::Builder::new().stack_size(64 << 20).spawn(modifier_choice_case).unwrap().join().unwrap();
+    }
+
+    fn modifier_choice_case() {
+        use crate::legal::{decode, legal, trial, LegalBuf, Scratch, Status, Trial};
+        let mut c = breeze(&[3], 0, true);
+        let mut e = entry();
+        assert_eq!(start(&mut c, &mut e, &mut Box::new(Fx::new())), Flow::Continue);
+        let m = crate::machine::Machine::at_decision(crate::stack::Stack::new(), e);
+        let choice = Action::new(act::RE_ROLL_MODIFIER_CHOICE, SkillId::SwiftAsTheBreeze as i16, 0);
+        let mut lists = Vec::new();
+        for oracle in [false, true] {
+            let (mut buf, mut s) = (Box::new(LegalBuf::new()), Box::new(Scratch::new()));
+            s.oracle = oracle;
+            assert_eq!(legal(&m, &*c, &mut buf, &mut s), Status::Listed);
+            let mut list: Vec<Action> = buf.as_slice().iter().map(|&x| decode(x, &buf)).collect();
+            assert!(list.contains(&choice), "oracle {oracle}: {list:?}");
+            assert!(list.contains(&Action::new(act::DECLINE_RE_ROLL, 0, 0)), "{list:?}");
+            assert!(!list.iter().any(|a| a.kind == act::RE_ROLL_MODIFIER_CHOICE && a.a != SkillId::SwiftAsTheBreeze as i16), "{list:?}");
+            assert_eq!(trial(&m, &*c, choice, &mut s), Trial::Accepted);
+            list.sort_by_key(|a| (a.kind, a.a, a.b));
+            lists.push(list);
+        }
+        assert_eq!(lists[0], lists[1]);
     }
 
     /// (m37 r11) 1121 leap :1051-1056: after a used re-roll fails again the option is still asked

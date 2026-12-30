@@ -1534,6 +1534,26 @@ impl<D: Dice + Clone> Lister<'_, D> {
         self.try_(Action::new(kind, a, b))
     }
 
+    /// The wizard's spells (StepWizard). (12-30) Direct, they are read alike: the step waits in
+    /// the WIZARD turn mode with no spell set (steps/wizard.rs `execute`), and a spell of the
+    /// range on a pitch square sets SPELL and a TARGET that is never none, so `execute` always
+    /// ends the step (the cast, or nothing for Lightning or a spent wizard; Java mixed
+    /// StepWizard :106-118 sets spell and target, :139 then casts). One trial; debug builds and
+    /// the oracle try each. (Out of line: `legal`'s frame stays small for nested trials.)
+    #[inline(never)]
+    fn wizard_spells(&mut self) {
+        let mut first = None;
+        for spell in crate::seqs::special_effect_key::LIGHTNING..=crate::seqs::special_effect_key::ZAP {
+            for i in 0..SQUARES {
+                let b = Coord::from_index(i).pack();
+                match first {
+                    Some(t) if self.direct => self.put_alike(Action::new(act::WIZARD_SPELL, spell as i16, b), t),
+                    _ => first = Some(self.try_kind(act::WIZARD_SPELL, spell as i16, b)),
+                }
+            }
+        }
+    }
+
     /// Lists `a` when `t` is accepted, without a trial: `t` is the trial of another command
     /// the waiting step reads alike (the step's code gives both one outcome; the oracle and
     /// debug builds try `a` itself: debug builds assert the two agree).
@@ -1646,6 +1666,44 @@ impl<D: Dice + Clone> Lister<'_, D> {
     fn ends(&mut self) {
         self.try_kind(act::END_PLAYER_ACTION, 0, 0);
         self.try_kind(act::END_TURN, 0, 0);
+    }
+
+    /// (12-30, accepted_codes) A blitzer waiting at StepInitMoving: the client is in its BLITZ
+    /// state (`BlitzLogicModule`), which sends CLIENT_BLITZ_MOVE (:77) and, before the block,
+    /// CLIENT_BLOCK on the selected target (`BlockLogicExtension.isBlockable` :202-208);
+    /// bb2025 StepInitMoving takes both (:147-160, :176-190). Tried.
+    fn blitz_at_init_moving(&mut self) {
+        let pos = self.pos();
+        let slot = pos.acting.slot;
+        let action = pos.acting.action;
+        let putrid = action == Some(PlayerAction::PutridRegurgitationBlitz);
+        if slot == NO_SLOT || !(matches!(action, Some(PlayerAction::BlitzMove) | Some(PlayerAction::KickEmBlitz)) || putrid) {
+            return;
+        }
+        // Every route is tried: at this wait StepInitMoving takes the path itself (its trim and
+        // the move steps after it), which the search does not read (self-play goblin mirror
+        // 992568: an untried route was refused). The wait is rare.
+        // (c13d) The routes are the MOVE listing's (`moves(MOVE, false)` ran before, the same
+        // first steps, so the same search: the table is not rebuilt, and the MOVE codes still
+        // decode to their paths; a second search with other first steps rebuilt it, star:
+        // 4390 decisions with MOVE codes decoding wrong).
+        let first = self.buf.n;
+        self.moves(act::BLITZ_MOVE, false);
+        if self.overflow {
+            return;
+        }
+        self.filter_from(first);
+        let pos = self.pos();
+        if pos.acting.flag(crate::state::ap::HAS_BLOCKED) && !putrid {
+            return;
+        }
+        let selected = pos.target.map_or(NO_SLOT, |t| t.selected);
+        for t in 0..SLOTS as u8 {
+            let pos = self.pos();
+            if block_target(pos, slot, t) && (selected == NO_SLOT || selected == t) {
+                self.try_kind(act::BLOCK, t as i16, 0);
+            }
+        }
     }
 
     /// The players a prompt can be about: the acting player, the defender, the thrower.
@@ -1971,14 +2029,58 @@ impl<D: Dice + Clone> Lister<'_, D> {
             self.route_block = Some((first, self.buf.n - first));
         }
         // Outside a regular or blitz turn (a pass-block move, a kick-off return) the steps cap
-        // the move further than the search: every route is tried.
+        // the move further than the search: every route is tried by the oracle.
+        //
+        // (12-30) Direct, the route's first step decides, one trial per first step. The path is
+        // cut by `trim_unsafe_move_stack` (moves.rs :126-165, Java
+        // UtilServerPlayerMove.trimUnsafeMoveStack: no rush in these modes, cut at a dodge or a
+        // gap), which keeps the first square; StepInitMoving moves the player onto it when it is
+        // a move square (`update_move_squares`: has_move_left's 3-square cap, moves.rs :74-81,
+        // Java UtilPlayer.hasMoveLeft; the pass-block distance :934-936; the kick-off-return
+        // half rule :928-933) and the code changes the game; when it is not, the Move sequence
+        // ends at once (init_moving.rs :304-308), the same for every route through that first
+        // square. So the routes of one first square share its verdict. A jumping player's
+        // routes (a jump first) are all tried.
         if !regular {
+            self.capped_routes(first, from, pos.acting.flag(crate::state::ap::JUMPING));
+        }
+    }
+
+    /// The routes pushed since `first` outside a regular or blitz turn, tried (see `moves`):
+    /// direct and not jumping, the routes of one first step share its trial (debug builds try
+    /// each and assert the two agree).
+    #[inline(never)]
+    fn capped_routes(&mut self, first: usize, from: Coord, jumping: bool) {
+        {
+            let shared = self.direct && !jumping;
+            let mut verdict: [Option<Trial>; 8] = [None; 8];
             let mut kept = first;
             for i in first..self.buf.n {
                 let c = self.buf.codes[i];
                 let a = decode(c, self.buf);
-                self.buf.trials += 1;
-                match trial(self.m, self.ctx, a, self.s) {
+                let dir = a.path.as_slice().first().and_then(|t| routes::DIRS.iter().position(|&(dx, dy)| from.add(dx, dy) == *t));
+                let known = if shared { dir.and_then(|d| verdict[d]) } else { None };
+                let tr = match known {
+                    Some(t) => {
+                        #[cfg(debug_assertions)]
+                        {
+                            let own = trial(self.m, self.ctx, a, self.s);
+                            debug_assert_eq!(own, t, "a route read by its first step differs: {:?}", a);
+                        }
+                        t
+                    }
+                    None => {
+                        self.buf.trials += 1;
+                        let t = trial(self.m, self.ctx, a, self.s);
+                        if shared {
+                            if let Some(d) = dir {
+                                verdict[d] = Some(t);
+                            }
+                        }
+                        t
+                    }
+                };
+                match tr {
                     Trial::Accepted => {
                         self.buf.codes[kept] = c;
                         kept += 1;
@@ -3287,6 +3389,17 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 if !bomb_turn(&ctx.pos) {
                     l.ends();
                 }
+                // (12-30, accepted_codes) The end of a committed blitz that has neither moved
+                // nor blocked: the client's deselect opens DialogConfirmEndAction (bb2025
+                // StepInitSelecting :149-154; the fast core's step waits unchanged, the dialog
+                // implied by the position, `confirm_open`) and its yes sends CLIENT_CONFIRM
+                // (DialogConfirmEndActionHandler :34-35), which ends the action (:103-106). No
+                // other code reaches that outcome, so the two commands are listed as the one
+                // that changes the game, ACKNOWLEDGE; the bridge sends the engine both
+                // (`legal_bridge::pre_command`).
+                if crate::init_selecting::blitz_wait(&ctx.pos) && crate::init_selecting::confirm_open(&ctx.pos) {
+                    l.try_kind(act::ACKNOWLEDGE, 0, 0);
+                }
                 if !second_pass || crate::init_selecting::blitz_block_skill(&ctx.pos) {
                     l.skill_uses();
                 }
@@ -3329,9 +3442,11 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 }
             }
             l.skill_uses_direct();
+            l.blitz_at_init_moving();
         }
         StepId::InitMoving => {
             l.moves(act::MOVE, false);
+            l.blitz_at_init_moving();
             l.ends();
             l.try_kind(act::DECLARE_JUMP, 0, 0);
             if matches!(ctx.pos.acting.action, Some(PlayerAction::PassMove | PlayerAction::HailMaryPass)) {
@@ -3435,6 +3550,17 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                 l.put_alike(Action::new(act::USE_BRAWLER, 0, 0), after_use(src::BRAWLER, None));
             } else {
                 l.try_kind(act::USE_BRAWLER, 0, 0);
+            }
+            // (12-30) CLIENT_USE_HATRED, which `block_roll::command` takes like USE_BRAWLER (the
+            // source "Hatred"): never listed before, a gap the per-kind reach showed (no set
+            // played kind 83; the dwarf roster holds Hatred). Listed (tried) when the dialog
+            // offers it (`block_roll::hatred_offered`, undecided included); otherwise
+            // client_never_sends: the client sends it only for the dialog's HATRED source
+            // (`DialogBlockRollPropertiesHandler.dialogClosed`, :99-100). (Listing it for every
+            // block, by the Brawler rule, let the self-play reach a Pushback with nothing
+            // listed: amazon mirror 990195.)
+            if crate::steps::block_roll::hatred_offered(&ctx.pos, e) != Some(false) {
+                l.try_kind(act::USE_HATRED, 0, 0);
             }
             // An accept naming its source is unported at StepBlockRoll (`steps::command`): only
             // the bare accept is tried (the oracle tries each).
@@ -4000,6 +4126,9 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
                     let c = ctx.pos.move_squares.as_slice()[i].c;
                     l.try_kind(act::TRICKSTER_MOVE, c.pack(), 0);
                 }
+                // (12-30, accepted_codes) The client's END_MOVE: CLIENT_END_TURN in the mode
+                // TRICKSTER (TricksterLogicModule :58-61), the trickster stays where he is.
+                l.try_kind(act::END_TURN, 0, 0);
             } else if w == WAIT_PICK_UP {
                 l.yes_no(act::PICK_UP_CHOICE);
             } else if direct {
@@ -4012,7 +4141,11 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         }
         StepId::HitAndRun => {
             l.squares_near(act::HIT_AND_RUN, acting_at, 1);
-            l.try_kind(act::SELECT_NONE, 0, 0);
+            // (12-30, accepted_codes) The decline: the client's HIT_AND_RUN action button sends
+            // CLIENT_END_TURN (HitAndRunLogicModule :46-49), which the step takes (bb2025
+            // StepHitAndRun :103-107). SELECT_NONE was listed before: a command the step does
+            // not read, which waited again unchanged.
+            l.try_kind(act::END_TURN, 0, 0);
         }
         StepId::Swoop => {
             // The dialog rule (12-27): while the direction re-roll is offered (the team re-roll
@@ -4060,6 +4193,13 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         StepId::InitPunt => {
             l.squares(act::PUNT);
             l.yes_no(act::PUNT_TO_CROWD);
+            // (12-30, accepted_codes) At the square wait the client is in its PUNT state, a
+            // MoveLogicModule (PuntLogicModule :27, END_MOVE :163): the end of the action and
+            // of the turn, both taken by bb2025 StepInitPunt (:76-91). Not at the punt-to-crowd
+            // question (a dialog).
+            if e.phase & crate::steps::punt_steps::init_punt::PH_CROWD_SET != 0 {
+                l.ends();
+            }
         }
         StepId::BloodLust => {
             for v in 0..4 {
@@ -4692,11 +4832,7 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         // The wizard: a spell on a square (the home team's frame), or the acknowledgement.
         StepId::Wizard => {
             l.try_kind(act::ACKNOWLEDGE, 0, 0);
-            for spell in crate::seqs::special_effect_key::LIGHTNING..=crate::seqs::special_effect_key::ZAP {
-                for i in 0..SQUARES {
-                    l.try_kind(act::WIZARD_SPELL, spell as i16, Coord::from_index(i).pack());
-                }
-            }
+            l.wizard_spells();
         }
         // A prayer's player choice (the mode in `b`; nobody or a player) and the skill choice of
         // Intensive Training.
@@ -5259,6 +5395,17 @@ mod tests {
     /// The list at `m`: listed, every code accepted by a trial, and (unless `direct_only`) the
     /// same set as the trial oracle's.
     fn checked(m: &Machine<Action>, ctx: &Ctx<SeededDice>, direct_only: bool) -> Vec<Action> {
+        on_big_stack(|| checked_here(m, ctx, direct_only))
+    }
+
+    /// (12-30) Runs `f` on a thread with a 64 MB stack: a debug build's trials of a whole list
+    /// (a recursive machine copy per trial) need more than the 2 MB test thread, so a test run
+    /// alone overflowed (a_kick_off_lists_every_square and others).
+    fn on_big_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+        std::thread::scope(|s| std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(s, f).unwrap().join().unwrap())
+    }
+
+    fn checked_here(m: &Machine<Action>, ctx: &Ctx<SeededDice>, direct_only: bool) -> Vec<Action> {
         let mut buf = Box::new(LegalBuf::new());
         let mut s = Box::new(Scratch::new());
         let st = legal(m, ctx, &mut buf, &mut s);
@@ -5285,19 +5432,23 @@ mod tests {
     /// The list at `m`, decoded, without trials (for machines built bare, whose apply may run
     /// past the step into sequences a bare stack does not hold).
     fn listed(m: &Machine<Action>, ctx: &Ctx<SeededDice>) -> Vec<Action> {
-        let mut buf = Box::new(LegalBuf::new());
-        let mut s = Box::new(Scratch::new());
-        assert_eq!(legal(m, ctx, &mut buf, &mut s), Status::Listed);
-        buf.as_slice().iter().map(|&c| decode(c, &buf)).collect()
+        on_big_stack(|| {
+            let mut buf = Box::new(LegalBuf::new());
+            let mut s = Box::new(Scratch::new());
+            assert_eq!(legal(m, ctx, &mut buf, &mut s), Status::Listed);
+            buf.as_slice().iter().map(|&c| decode(c, &buf)).collect()
+        })
     }
 
     /// The trial oracle's list at `m`.
     fn oracle_list(m: &Machine<Action>, ctx: &Ctx<SeededDice>) -> Vec<Action> {
-        let mut buf = Box::new(LegalBuf::new());
-        let mut s = Box::new(Scratch::new());
-        s.oracle = true;
-        assert_eq!(legal(m, ctx, &mut buf, &mut s), Status::Listed);
-        buf.as_slice().iter().map(|&c| decode(c, &buf)).collect()
+        on_big_stack(|| {
+            let mut buf = Box::new(LegalBuf::new());
+            let mut s = Box::new(Scratch::new());
+            s.oracle = true;
+            assert_eq!(legal(m, ctx, &mut buf, &mut s), Status::Listed);
+            buf.as_slice().iter().map(|&c| decode(c, &buf)).collect()
+        })
     }
 
     /// A player holding a Wisdom of the White Dwarf enhancement while nobody acts: a MOVE given
@@ -5829,6 +5980,157 @@ mod tests {
         }
     }
 
+    /// (12-30, accepted_codes) StepHitAndRun: the decline is CLIENT_END_TURN
+    /// (HitAndRunLogicModule :46-49), listed and accepted besides the squares; SELECT_NONE (a
+    /// command the step does not read) is not.
+    #[test]
+    fn hit_and_run_lists_the_decline() {
+        big_stack(hit_and_run_case);
+    }
+
+    fn hit_and_run_case() {
+        let mut pos = two_players();
+        let mut skills = SkillSet([0; 4]);
+        skills.insert(SkillId::HitAndRun);
+        pos.players[0].set_skills(skills);
+        pos.acting.slot = 0;
+        pos.acting.action = Some(PlayerAction::Block);
+        let mut ctx = Ctx { pos, dice: SeededDice::new(7), path: crate::geom::Path::EMPTY };
+        let mut e = Entry::new(StepId::HitAndRun);
+        assert_eq!(crate::steps::hit_and_run::start(&mut ctx, &mut e, &mut Box::new(Fx::new())), crate::machine::Flow::Continue);
+        let m = Machine::at_decision(Stack::new(), e);
+        let list = checked(&m, &ctx, false);
+        assert!(list.contains(&Action::new(act::END_TURN, 0, 0)), "{list:?}");
+        assert!(list.iter().any(|a| a.kind == act::HIT_AND_RUN), "{list:?}");
+        assert!(!list.iter().any(|a| a.kind == act::SELECT_NONE), "{list:?}");
+    }
+
+    /// (12-30, accepted_codes) StepInitPunt at the square wait: the client's PUNT state is a
+    /// MoveLogicModule, so the ends are listed (StepInitPunt :76-91 takes both); at the
+    /// punt-to-crowd question (a dialog) they are not.
+    #[test]
+    fn init_punt_lists_the_ends_at_the_square_wait() {
+        big_stack(init_punt_case);
+    }
+
+    fn init_punt_case() {
+        let mut pos = two_players();
+        let mut skills = SkillSet([0; 4]);
+        skills.insert(SkillId::Punt);
+        pos.players[0].set_skills(skills);
+        pos.acting.slot = 0;
+        pos.acting.action = Some(PlayerAction::Punt);
+        for (x, ends) in [(10, true), (0, false)] {
+            let mut pos = pos;
+            pos.board.set_coord(0, Coord::new(x, 7));
+            let mut ctx = Ctx { pos, dice: SeededDice::new(7), path: crate::geom::Path::EMPTY };
+            let mut e = Entry::new(StepId::InitPunt);
+            assert_eq!(crate::steps::punt_steps::init_punt::start(&mut ctx, &mut e, &mut Box::new(Fx::new())), crate::machine::Flow::Continue);
+            let m = Machine::at_decision(Stack::new(), e);
+            let list = checked(&m, &ctx, false);
+            for k in [act::END_TURN, act::END_PLAYER_ACTION] {
+                assert_eq!(list.contains(&Action::new(k, 0, 0)), ends, "x {x}: {list:?}");
+            }
+        }
+    }
+
+    /// (12-30, accepted_codes) The second pass of a blitz that has neither moved nor blocked:
+    /// committed, the end of the action (the deselect and the confirmation, listed as one
+    /// ACKNOWLEDGE) is listed and accepted, and the deselect alone (END_PLAYER_ACTION, which
+    /// only opens the dialog) is not; uncommitted, the deselect ends it and no confirm is listed.
+    #[test]
+    fn a_committed_blitz_lists_the_confirmed_end() {
+        big_stack(committed_blitz_case);
+    }
+
+    /// (A debug build's trials of a whole selection list need more than the test thread's
+    /// stack.)
+    fn big_stack(f: fn()) {
+        std::thread::Builder::new().stack_size(64 << 20).spawn(f).unwrap().join().unwrap();
+    }
+
+    fn committed_blitz_case() {
+        use crate::state::{ts, TargetSel};
+        let mut pos = two_players();
+        pos.acting.slot = 0;
+        pos.acting.action = Some(PlayerAction::BlitzMove);
+        for committed in [false, true] {
+            pos.target = Some(TargetSel { status: ts::SELECTED, selected: 32, committed, ..TargetSel::NEW });
+            let (m, ctx) = at(StepId::InitSelecting, pos);
+            let list = checked(&m, &ctx, true);
+            assert_eq!(list.contains(&Action::new(act::ACKNOWLEDGE, 0, 0)), committed, "committed {committed}: {list:?}");
+            assert_eq!(list.contains(&Action::new(act::END_PLAYER_ACTION, 0, 0)), !committed, "committed {committed}: {list:?}");
+        }
+    }
+
+    /// (12-30, accepted_codes) A blitzer waiting at StepInitMoving: the client's BLITZ state
+    /// sends BLITZ_MOVE and the block of the selected target (BlitzLogicModule :77,
+    /// BlockLogicExtension :202-208); both listed and accepted, direct and oracle alike.
+    #[test]
+    fn a_blitzer_at_init_moving_lists_the_blitz_move_and_the_block() {
+        big_stack(blitzer_at_init_moving_case);
+    }
+
+    fn blitzer_at_init_moving_case() {
+        use crate::state::{ts, TargetSel};
+        let mut pos = two_players();
+        pos.board.set_coord(32, Coord::new(11, 7));
+        pos.acting.slot = 0;
+        pos.acting.action = Some(PlayerAction::BlitzMove);
+        pos.target = Some(TargetSel { status: ts::SELECTED, selected: 32, committed: true, ..TargetSel::NEW });
+        let (m, ctx) = at(StepId::InitMoving, pos);
+        let list = checked(&m, &ctx, false);
+        assert!(list.contains(&Action::new(act::BLOCK, 32, 0)), "{list:?}");
+        assert!(list.iter().any(|a| a.kind == act::BLITZ_MOVE), "{list:?}");
+        // (c13d) One route table: every route decodes to a path, and each blitz move's path is a
+        // move's path (the MOVE codes were not left decoding against a rebuilt table).
+        let paths = |k: u8| list.iter().filter(move |a| a.kind == k).map(|a| a.path).collect::<Vec<_>>();
+        let (moves, blitz) = (paths(act::MOVE), paths(act::BLITZ_MOVE));
+        assert!(moves.iter().chain(&blitz).all(|p| !p.is_empty()));
+        assert!(blitz.iter().all(|p| moves.contains(p)), "{blitz:?}");
+    }
+
+    /// (12-30) CLIENT_USE_HATRED at StepBlockRoll: listed (it was never) when the dialog offers
+    /// it (a Hatred holder, a Skull, a hated defender), accepted; not for a player without the
+    /// skill (client_never_sends); the list equals the trial oracle's.
+    #[test]
+    fn a_block_roll_lists_the_hatred_re_roll() {
+        // (A debug build's trials of the whole BlockRoll list need more than the test thread's
+        // stack.)
+        std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn(|| {
+                hatred_case(false);
+                hatred_case(true);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    fn hatred_case(hatred: bool) {
+        use crate::steps::block_roll::{BLOCK_ROLL, NR_OF_DICE};
+        let mut pos = two_players();
+        pos.acting.slot = 0;
+        pos.acting.action = Some(PlayerAction::Block);
+        pos.g.defender = 32;
+        pos.board.set_coord(32, Coord::new(11, 7));
+        let mut skills = SkillSet([0; 4]);
+        if hatred {
+            skills.insert(SkillId::Hatred);
+        }
+        pos.players[0].set_skills(skills);
+        pos.players[0].hatred = 1 << 11;
+        pos.players[32].keywords = 1 << 11;
+        // A Skull (die 1) and a Push.
+        let e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 2).with(BLOCK_ROLL, crate::steps::pack_dice(&[1, 3]));
+        assert_eq!(crate::steps::block_roll::hatred_offered(&pos, &e), Some(hatred));
+        let m = Machine::at_decision(Stack::new(), e);
+        let ctx = Ctx { pos, dice: SeededDice::new(7), path: crate::geom::Path::EMPTY };
+        let list = checked(&m, &ctx, false);
+        assert_eq!(list.contains(&Action::new(act::USE_HATRED, 0, 0)), hatred, "hatred {hatred}: {list:?}");
+    }
+
     /// StepRightStuff's team re-roll offer for a failed landing: the thrown player, whom
     /// `about` does not name, gets his own skills' USE_RE_ROLL codes listed (the step takes
     /// any USE_RE_ROLL as the team re-roll; round 5, star slice).
@@ -6323,6 +6625,47 @@ mod tests {
         let list = checked(&m, &ctx, false);
         assert_eq!(list.len(), SQUARES);
         assert!(list.iter().all(|a| a.kind == act::KICK_BALL));
+    }
+
+    /// (12-30) The wizard's spell dialog: the direct list reads the spells alike (one trial)
+    /// and equals the trial oracle's: the cancel and every spell on every square.
+    #[test]
+    fn the_wizard_lists_every_spell_on_every_square() {
+        big_stack(wizard_case);
+    }
+
+    fn wizard_case() {
+        let mut pos = two_players();
+        pos.g.turn_mode = crate::enums::TurnMode::Wizard;
+        let (m, ctx) = at(StepId::Wizard, pos);
+        let list = checked(&m, &ctx, false);
+        let spells = (crate::seqs::special_effect_key::ZAP - crate::seqs::special_effect_key::LIGHTNING + 1) as usize;
+        assert_eq!(list.len(), 1 + spells * SQUARES, "{list:?}");
+        assert!(list.contains(&Action::new(act::ACKNOWLEDGE, 0, 0)));
+    }
+
+    /// (12-30) A pass-block move and a kick-off return at StepInitMoving: the direct list
+    /// shares one trial among the routes of a first step (StepInitMoving reads a path by its
+    /// first square: a move square, under has_move_left's 3-square cap and the kick-off-return
+    /// half rule, or the end of the move) and equals the trial oracle's, which tries every
+    /// route. (A first step out of the own half at a kick-off return ends the action, which
+    /// changes the game: listed by both.)
+    #[test]
+    fn a_capped_move_lists_the_routes_of_the_move_squares() {
+        big_stack(capped_move_case);
+    }
+
+    fn capped_move_case() {
+        for mode in [crate::enums::TurnMode::PassBlock, crate::enums::TurnMode::KickoffReturn] {
+            let mut pos = two_players();
+            pos.board.set_coord(0, Coord::new(12, 3));
+            pos.acting.slot = 0;
+            pos.acting.action = Some(PlayerAction::Move);
+            pos.g.turn_mode = mode;
+            let (m, ctx) = at(StepId::InitMoving, pos);
+            let list = checked(&m, &ctx, false);
+            assert!(list.iter().any(|a| a.kind == act::MOVE), "{mode:?}");
+        }
     }
 
     /// (m37 r8) The early-stop tests use their own tiny set (the coin choice and the weather), so

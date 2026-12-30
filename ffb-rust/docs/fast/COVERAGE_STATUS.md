@@ -151,8 +151,26 @@ purchase is a start input), PRAYER_CHOICE, MULTI_BLOCK, BLOCK_CHOICE_FOR_TARGET,
 RE_ROLL_FOR_TARGET, USE_HATRED, FURIOUS_OUTBURST_SQUARE, INTERCEPT_WITH_SKILL,
 RE_ROLL_MODIFIER_CHOICE, KICKOFF_RESULT_CHOICE, DWARFEN_WISDOM_CHOICE.
 - Why: the list is mirrors of fixed rosters with no stars, no inducements and no overtime.
-- Those kinds are covered by the diff sets' oracle (star, inducement, forced, scenes), not by
-  this job.
+- Those kinds are covered by the diff sets, not by this job. Each kind maps to a set where the
+  agents play it (12-30, c9, `legal.txt` AGENT-KIND lines):
+
+| kind | set that plays it (count) |
+|---|---|
+| 50 SELECT_SKILL | forced2 (94) |
+| 51 RAIDING_PARTY_TARGET | star (100) |
+| 53 USE_SINGLE_BLOCK_DIE | forced |
+| 54 USE_MULTI_BLOCK_DICE | forced2 (6) |
+| 55 ACTIVATE_SKILL_MOVE | wisdom_forced |
+| 56 FOUL | options2 |
+| 64 USE_INDUCEMENT, 65 ACKNOWLEDGE, 66 SELECT_WEATHER, 67 WIZARD_SPELL, 68 BUY_INDUCEMENTS, 69 PRAYER_CHOICE | forced2 (3,388 / 687 / 833 / 1,520 / 1,520 / 176) |
+| 80 MULTI_BLOCK, 81 BLOCK_CHOICE_FOR_TARGET | options2 |
+| 82 RE_ROLL_FOR_TARGET | forced |
+| 90 FURIOUS_OUTBURST_SQUARE | star (50) |
+| 91 INTERCEPT_WITH_SKILL | star (4) |
+| 100 KICKOFF_RESULT_CHOICE | options2 |
+| 101 DWARFEN_WISDOM_CHOICE | forced2 (160) |
+| **83 USE_HATRED** | **no set.** No list held it: StepBlockRoll takes it, but the lister never listed it, so the agents never sent it, and neither did the self-play or the oracle (the oracle uses the same lister). Fixed 12-30: the BlockRoll lister lists it when the dialog offers it (`block_roll::hatred_offered`: the attacker holds Hatred unused, a Skull among the dice, the defender carries a hated keyword; Java `evaluateHatredAvailability` and DialogBlockRollPropertiesHandler :99-100), unit test `a_block_roll_lists_the_hatred_re_roll`. The dwarf roster holds Hatred. A first cut (c10) listed it for every block, as the step takes it from anyone: the wide self-play then played it by non-holders and stopped at a Pushback with nothing listed (amazon mirror 990195); for a player without the dialog's offer it is client_never_sends. |
+| **92 RE_ROLL_MODIFIER_CHOICE** | **no set.** Listed at StepJump for Swift as the Breeze, but no roster or star in `data/` holds that skill (only `skills/mixed_skills.json`), so no fielded team can reach it. (12-30) Covered by the unit test `steps::jump::tests::the_modifier_choice_is_listed` (the list and the command from bb2025 StepJump; direct list = oracle, the trial accepted); noted in `docs/fast/ACCEPTED_CODES.md`, the table of accepted-but-unlisted codes (`docs/fast/tools/accepted_codes.py --check`, in the cert script). |
 - `selfplay.txt` prints `SELFPLAY-STEP-ALL`, `SELFPLAY-KIND` and `SELFPLAY-KIND-NEVER` lines
   for it.
 

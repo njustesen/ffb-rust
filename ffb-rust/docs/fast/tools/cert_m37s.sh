@@ -78,6 +78,11 @@ set_line() {
   esac
 }
 mkdir -p "$O"
+# (12-30) The source checks first (no exe): every code a waiting step's command accepts is
+# listed or has a verdict row (accepted_codes.py), and the unported-site table is current.
+TOOLS=C:/Users/Admin/niels/ffb-fast-start-wt/ffb-rust/docs/fast/tools
+echo "CHECK accepted_codes: $(python -I $TOOLS/accepted_codes.py --check)"
+echo "CHECK unported_sites: $(python -I $TOOLS/unported_sites.py --check)"
 sets=("$@")
 if [ ${#sets[@]} -eq 0 ]; then
   sets=(inducement_same inducement options2 bias forced3 forced forced2 skill_dir options
