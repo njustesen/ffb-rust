@@ -9,6 +9,66 @@ runs on the same code, so read the ratios and the per-kind rows, not the absolut
 Executables (kept under `D:/ffb_fast/runs_start/`): `p1_bench_A.exe` is m31 as merged,
 `p1_bench_F.exe` is the kept state. `B` to `E` are the intermediate builds named below.
 
+## State at m38 (12-30, lane S line through `bcfb5d013`, exe `D:/ffb_fast/runs_start/m37s_c20.exe`)
+
+The m38 tuning round, after the c13d-c17 cuts (the BLITZ_MOVE routes without trials at
+InitMoving, the bare team-mate throw of a standing thrower and the Prayer dialog by rule) and
+c20 (InitThrowTeamMate's two ends without trials). Interleaved, 5 rounds, medians
+(`docs/fast/tools/speed_abc_m38s.sh 5 ...`, `speed_median.py`), one thread each. **Shared
+machine, under load**: differences under about 5 % are noise. m37 = `m37s_cert.exe` (the m37
+certified source), c9 = `m37s_c9.exe` (the m37 lane S line before the m38 cuts).
+
+| measure (m37 / c9 / m38) | lineman | k1_scope | star (Morg v Varag) |
+|---|---|---|---|
+| `legal_hot` TOTAL ns | 4,056 / 1,969 / 1,957 | 5,711 / 2,771 / 2,294 | 6,138 / 3,001 / 2,387 |
+| trials per decision | 5.3 / 1.8 / 1.8 | 9.8 / 2.0 / 1.7 | 7.6 / 2.1 / 1.7 |
+| hash ns | 371 / 442 / 387 | 391 / 448 / 404 | 415 / 474 / 417 |
+| self-play ns per decision | 11,236 / 6,272 / 6,587 | 14,388 / 8,085 / 7,987 | 16,540 / 9,196 / 7,849 |
+| self-play µs per game | 2,625 / 1,518 / 1,598 | 3,194 / 1,773 / 1,748 | 3,381 / 1,952 / 1,667 |
+| split start / legal / pick / apply ns (c9 / m38; m37 does not print it) | 312 / 3,209 / 1,741 / 1,378 → 320 / 3,103 / 1,673 / 1,271 | 410 / 4,558 / 2,200 / 1,507 → 436 / 3,885 / 2,260 / 1,587 | 482 / 4,674 / 2,587 / 1,587 → 455 / 3,827 / 2,585 / 1,451 |
+| `--speed` copy + apply mean / min ns | 337 / 292, 349 / 300, 350 / 301 | (nurgle_sk) 404 / 344, 420 / 357, 414 / 357 | (human+Morg v orc+Varag) 369 / 316, 378 / 326, 384 / 330 |
+
+`legal_hot` by step, star, ns per decision of the kind (m37 / c9 / m38): select 6,080 / 4,634 /
+2,865; InitThrowTeamMate 31,160 / 9,628 / 6,230; InitBlocking 37,005 / 3,701 / 3,633; BlockRoll
+2,725 / 915 / 904; InitSelecting (declared) 12,716 / 9,785 / 12,911; InitMoving 2,272 / 2,171 /
+2,334; Setup 1,875 / 1,192 / 1,251.
+
+The round's rule was "a cut that gives under 3 % of `legal_hot` is dropped". The select lister
+cut (the near-player distances read only for the blockable opponents; the always-listed
+declarations Move, Blitz, PassMove, HandOverMove and SecureTheBall without the per-declaration
+arms) measured 2.5-2.9 % (select 2,897 → 2,650 ns on star, 2,525 → 2,261 on lineman, 3 rounds
+against c18) and was dropped. The c20 cut measured InitThrowTeamMate 10,197 → 6,248 ns (star),
+about 7 % of star's `legal_hot`.
+
+### Measured remaining costs (not done)
+
+Share of `legal_hot` × its TOTAL, ns per average decision, m38 build, the table above (lineman /
+k1_scope / star):
+
+1. **The select lister** (InitSelecting with nobody declared, no trials): 534 / 697 / 740. An
+   rdtsc probe of `activations_direct` (star, 12,672 calls) split it into the declaration loop
+   about 52 %, the per-player setup (masks, near players, `allowed`) about 31 %, the prelude
+   about 10 %. The cost is spread over many small pieces; the two cheapest ideas together gave
+   under 3 % (above). What is left is a different structure: a per-team cache of the
+   declaration codes kept between decisions (the list changes only for players who moved or
+   changed state), which needs a key or an invalidation rule in the `Lister`.
+2. **InitThrowTeamMate**: - / 245 / 284. The bands' snapshot trials (one per Quick/Short band
+   that runs past the throw) are what is left; each square is a code write.
+3. **Setup** (PlacePlayer / ConfirmSetup lists): 223 / 262 / 279. A placement list writes up
+   to 195 free squares of the half per player.
+4. **BlockRoll**: 372 / 258 / 224. The trials left after the r19 class cuts (re-roll and dice
+   choices).
+5. **InitSelecting (declared)**: 223 / 184 / 169. The declared player's route codes (MOVE and
+   BLITZ_MOVE) and the per-player tests; the route search itself is about 140 ns.
+6. **InitMoving**: 153 / 140 / 119. Code emission of 250-570 route codes; no trials.
+7. **InitBlocking**: 74 / 96 / 95.
+8. **Intensive Training's skill trials** (inducement sets only: about 91 trials per Prayer
+   decision, 1.2 ms a decision in the inducement diff set) and **ApplyKickoffResult** (3.5 trials,
+   0.2 % of star): not cut, by the round's choice.
+9. Outside `legal()`: the agent's pick is 1.7-2.6 µs per decision in self-play (more than
+   `legal_hot`), apply 1.3-1.6 µs; copy + apply in `--speed` is unchanged since m37 (about
+   300-360 ns min).
+
 ## State at m37 (12-29, the certified source `886f5ca35`, exe `D:/ffb_fast/m37.exe`)
 
 The early stop is on by default (every trial stops at its first die; CERTIFICATION.md §1, §6),
