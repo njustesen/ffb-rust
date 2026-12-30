@@ -390,6 +390,61 @@ mod tests {
         assert!(same_pushes(&fx, &ended(true, false)));
     }
 
+    /// (m37 ledger) bb2025 Give and Go (`canMoveAfterQuickPass`, `canMoveAfterHandOff`): after a
+    /// caught quick pass or hand-off the thrower moves on (the action MOVE, the Move sequence);
+    /// a short pass ends the action. StepHandOver publishes no END_PLAYER_ACTION for a thrower
+    /// with the skill, one without it.
+    // Java: ffb-common/src/main/java/com/fumbbl/ffb/skill/bb2025/GiveAndGo.java
+    // Java: ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/pass/StepEndPassing.java
+    // Java: ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/pass/StepHandOver.java
+    #[test]
+    fn give_and_go_moves_on_after_a_quick_pass_or_a_hand_off() {
+        use crate::steps::pass_steps::hand_over;
+        let mut set = SkillSet::EMPTY;
+        set.insert(SkillId::GiveAndGo);
+        let mut moved = Box::new(Fx::new());
+        seqs::move_(&mut moved, &seqs::MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE, bloodlust_action: None });
+        for (action, distance) in [(PlayerAction::Pass, Some(0)), (PlayerAction::HandOver, None)] {
+            let mut c = game(action);
+            c.pos.players[THROWER as usize].set_skills(set);
+            let mut params = vec![(ParamKey::CatcherId, MATE as i32)];
+            if let Some(d) = distance {
+                params.push((ParamKey::PassingDistance, d));
+            }
+            let mut e = step(&params);
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next, "{action:?}");
+            assert!(same_pushes(&fx, &moved), "{action:?}");
+            assert_eq!(c.pos.acting.action, Some(PlayerAction::Move));
+        }
+        // A short pass ends the action.
+        let mut c = game(PlayerAction::Pass);
+        c.pos.players[THROWER as usize].set_skills(set);
+        let mut e = step(&[(ParamKey::CatcherId, MATE as i32), (ParamKey::PassingDistance, 1)]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert!(same_pushes(&fx, &ended(true, false)));
+        // Without the skill a caught hand-off ends the action too.
+        let mut c = game(PlayerAction::HandOver);
+        let mut e = step(&[(ParamKey::CatcherId, MATE as i32)]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next);
+        assert!(same_pushes(&fx, &ended(true, false)));
+        // StepHandOver: END_PLAYER_ACTION only without the skill.
+        for skill in [false, true] {
+            let mut c = game(PlayerAction::HandOver);
+            if skill {
+                c.pos.players[THROWER as usize].set_skills(set);
+            }
+            let mut e = Entry::new(StepId::HandOver);
+            hand_over::set_param(&mut e, &Param { key: ParamKey::CatcherId, v: MATE as i32 });
+            let mut fx = Box::new(Fx::new());
+            assert_eq!(hand_over::start(&mut c, &mut e, &mut fx), Flow::Next);
+            let ends = (0..4).filter_map(|i| fx.published(i)).any(|p| p.key == ParamKey::EndPlayerAction);
+            assert_eq!(ends, !skill, "skill {skill}");
+        }
+    }
+
     /// step_end_passing.rs `interception_increments_player_result` (the second half): the
     /// acting player's intercepted pass puts the ball on the interceptor, stops it, and the
     /// ball with an opponent ends the turn. A failed interception (no success flag) leaves

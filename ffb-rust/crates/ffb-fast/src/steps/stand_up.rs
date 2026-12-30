@@ -344,6 +344,45 @@ mod tests {
         }
     }
 
+    /// (m37 ledger) Timmm-ber! (`allowStandUpAssists`): a player with MA below 3 standing up
+    /// adds one per free team-mate next to him to the roll (`isStandUpSuccessful`: roll > 1 and
+    /// roll + assists > 3): a 2 with two helpers stands; without the skill a 2 or a 3 fails; a 1
+    /// fails whatever the help.
+    // Java: ffb-common/src/main/java/com/fumbbl/ffb/skill/mixed/Timmmber.java
+    #[test]
+    fn timmmber_counts_the_free_team_mates_on_the_stand_up_roll() {
+        use crate::pstate::STANDING;
+        for (rolls, skilled, up) in [
+            (&[2][..], true, true),
+            (&[1][..], true, false),
+            (&[2][..], false, false),
+            (&[3][..], false, false),
+        ] {
+            let rolls: &'static [i32] = match rolls[0] {
+                1 => &[1],
+                2 => &[2],
+                _ => &[3],
+            };
+            let mut c = roller(rolls, PlayerAction::Move, 0);
+            if skilled {
+                let mut skills = SkillSet::EMPTY;
+                skills.insert(SkillId::Timmmber);
+                c.pos.players[P1 as usize].set_skills(skills);
+                assert!(c.pos.players[P1 as usize].has_prop(prop::ALLOW_STAND_UP_ASSISTS));
+            }
+            // P1 is at (5, 5); two free team-mates above him.
+            for (n, x) in [(10, 4), (11, 5)] {
+                c.pos.board.set_coord(n, Coord::new(x, 4));
+                c.pos.board.set_state(n, PState(STANDING));
+            }
+            assert_eq!(stand_up_assists(&c.pos, P1), 2);
+            let mut fx = Box::new(Fx::new());
+            let flow = start(&mut c, &mut entry(), &mut fx);
+            assert_eq!(flow, if up { Flow::Next } else { FAILED }, "{rolls:?} {skilled}");
+            assert_eq!(c.dice.main_calls(), 1);
+        }
+    }
+
     struct Fixed(&'static [i32], usize);
     impl Dice for Fixed {
         fn die(&mut self, sides: u32, _kind: RollKind) -> i32 {

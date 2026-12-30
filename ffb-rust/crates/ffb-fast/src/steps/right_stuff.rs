@@ -620,6 +620,41 @@ mod tests {
         assert_eq!(with(MATE, SkillId::Loner, 0, 0), Flow::Next);
     }
 
+    /// (m37 ledger) Reliable (Deeproot; `fumbledPlayerLandsSafely`): after a FUMBLE by a thrower
+    /// with the skill, the landing succeeds whatever the die (still rolled first,
+    /// `isSkillRollSuccessful` then overridden); an inaccurate throw lands on the die as
+    /// without it, and a thrown player's own Reliable does nothing.
+    // Java: ffb-common/src/main/java/com/fumbbl/ffb/skill/mixed/special/Reliable.java
+    // Java: ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/ttm/StepRightStuff.java
+    #[test]
+    fn reliable_lands_a_fumbled_team_mate_safely() {
+        // PASS_RESULT values (the `PassOutcome` discriminant): 1 inaccurate, 2 fumble.
+        const INACCURATE: i32 = 1;
+        const FUMBLE: i32 = 2;
+        let throw = |slot: Option<Slot>, result: i32| {
+            let mut c = game(&[2, 3, 4]);
+            if let Some(slot) = slot {
+                let mut skills = SkillSet::EMPTY;
+                skills.insert(SkillId::Reliable);
+                c.pos.players[slot as usize].set_skills(skills);
+                assert!(c.pos.players[slot as usize].has_prop(prop::FUMBLED_PLAYER_LANDS_SAFELY));
+            }
+            let mut fx = Box::new(Fx::new());
+            let flow = start(&mut c, &mut step(result), &mut fx);
+            (flow, c.dice.1, published(&fx))
+        };
+        // A 2 against 4: landed by Reliable, the die rolled.
+        let (flow, rolls, p) = throw(Some(THROWER), FUMBLE);
+        assert_eq!((flow, rolls), (Flow::Goto(Label::END_THROW_TEAM_MATE), 1));
+        assert_eq!(p, vec![(ParamKey::ThrownPlayerState, OLD), (ParamKey::ThrownPlayerCoordinate, NONE_AT)]);
+        // Without it, an inaccurate throw, or the skill on the thrown player: the landing fails
+        // (the die, then the armour dice).
+        for (slot, result) in [(None, FUMBLE), (Some(THROWER), INACCURATE), (Some(MATE), FUMBLE)] {
+            let (flow, rolls, _) = throw(slot, result);
+            assert_eq!((flow, rolls), (Flow::Next, 3), "{slot:?} {result}");
+        }
+    }
+
     /// step_right_stuff.rs `handle_command` (1121): a command that is no re-roll answer falls
     /// through to `execute_step` with the source the offer set, the team re-roll, which is used.
     #[test]

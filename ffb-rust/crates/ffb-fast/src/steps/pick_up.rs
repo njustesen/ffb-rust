@@ -978,4 +978,37 @@ mod tests {
         assert_eq!(answer(&mut c, &mut e, act::DECLINE_RE_ROLL).0, Flow::Next);
         assert_eq!(c.dice.main_calls(), 1);
     }
+
+    /// (m37 ledger) bb2025 Big Hand (`ignoreTacklezonesWhenPickingUp`,
+    /// `ignoreWeatherWhenPickingUp`, a pick-up modifier of 0): the pick-up ignores the opposing
+    /// tackle zones and the pouring rain; a helping modifier (Extra Arms) still counts.
+    // Java: ffb-common/src/main/java/com/fumbbl/ffb/skill/bb2025/BigHand.java
+    #[test]
+    fn big_hand_ignores_the_negative_pick_up_modifiers() {
+        let rig = |skills: &[SkillId]| {
+            let mut pos = Position::blank();
+            pos.g.weather = Weather::PouringRain;
+            pos.board.set_coord(1, Coord::new(10, 7));
+            pos.board.set_state(1, PState(STANDING | BIT_ACTIVE));
+            for (s, at) in [(40, Coord::new(11, 7)), (41, Coord::new(9, 8))] {
+                pos.board.set_coord(s, at);
+                pos.board.set_state(s, PState(STANDING));
+            }
+            let mut set = SkillSet::EMPTY;
+            for s in skills {
+                set.insert(*s);
+            }
+            pos.players[1].set_skills(set);
+            pos
+        };
+        // Rain 1 and two tackle zones.
+        assert_eq!(modifier_sum(&rig(&[]), 1), 3);
+        assert_eq!(minimum_roll(3, modifier_sum(&rig(&[]), 1)), 6);
+        let big = rig(&[SkillId::BigHand]);
+        assert!(big.players[1].has_prop(prop::IGNORE_TACKLEZONES_WHEN_PICKING_UP));
+        assert!(big.players[1].has_prop(prop::IGNORE_WEATHER_WHEN_PICKING_UP));
+        assert_eq!(modifier_sum(&big, 1), 0);
+        assert_eq!(minimum_roll(3, modifier_sum(&big, 1)), 3);
+        assert_eq!(modifier_sum(&rig(&[SkillId::BigHand, SkillId::ExtraArms]), 1), -1);
+    }
 }
