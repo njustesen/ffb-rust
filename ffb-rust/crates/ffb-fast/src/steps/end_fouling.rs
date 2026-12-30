@@ -54,7 +54,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             debug_assert!(false, "Blood Lust without an acting player");
             return Flow::Unported;
         }
-        crate::select::change_player_action_held(pos, slot, action, false);
+        crate::select::change_player_action_held(pos, &mut ctx.dice, slot, action, false);
         seqs::move_(
             fx,
             &seqs::MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: crate::geom::Coord::NONE, bloodlust_action: None },
@@ -65,7 +65,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let end_turn = e.p[FLAGS] & F_END_TURN != 0;
     if !end_turn && on_pitch && pos.players[slot as usize].has_prop(prop::CAN_MOVE_AFTER_FOUL) && is_next_move_possible(pos, false) {
         seqs::select(fx, &seqs::SelectParams { update_persistence: true, is_blitz_move: false });
-        crate::select::change_player_action_held(pos, slot, PlayerAction::Move, false);
+        crate::select::change_player_action_held(pos, &mut ctx.dice, slot, PlayerAction::Move, false);
         pos.acting.set_flag(ap::STANDING_UP, false);
         pos.acting.set_flag(ap::MOVE_AFTER_FOUL, true);
         return Flow::Next;

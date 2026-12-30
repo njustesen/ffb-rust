@@ -116,7 +116,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let slot = pos.acting.slot;
         if slot != NO_SLOT {
             let to = PlayerAction::from_u8((e.p[BLOODLUST_ACTION] - 1) as u8);
-            crate::select::change_player_action_held(pos, slot, to, false);
+            crate::select::change_player_action_held(pos, &mut ctx.dice, slot, to, false);
         }
         seqs::move_(fx, &seqs::MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: Coord::NONE, bloodlust_action: None });
         return Flow::Next;

@@ -380,13 +380,13 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             e.p[END_PLAYER_ACTION] = 1;
             execute_step(&mut ctx.pos, e, fx, NO_PLAYER, false)
         }
-        act::ACTIVATE => activate(&mut ctx.pos, e, fx, a.a as Slot, PlayerAction::from_u8(a.b as u8)),
-        act::ACTIVATE_BLOCK => activate_block(&mut ctx.pos, e, fx, a.a as Slot, a.b),
+        act::ACTIVATE => activate(&mut ctx.pos, &mut ctx.dice, e, fx, a.a as Slot, PlayerAction::from_u8(a.b as u8)),
+        act::ACTIVATE_BLOCK => activate_block(&mut ctx.pos, &mut ctx.dice, e, fx, a.a as Slot, a.b),
         act::ACTIVATE_SKILL_MOVE => {
             if a.a < 0 || a.a >= crate::board::SLOTS as i16 {
                 return Flow::Unported;
             }
-            activate_skill_move(&mut ctx.pos, e, fx, a.a as Slot, a.b)
+            activate_skill_move(&mut ctx.pos, &mut ctx.dice, e, fx, a.a as Slot, a.b)
         }
         act::ACTIVATE_WITH_TARGET => {
             let fired = a.b & act::FIRED != 0;
@@ -394,7 +394,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             if target < 0 || target >= crate::board::SLOTS as i16 || (a.b & 0xff) as usize >= PlayerAction::COUNT {
                 return Flow::Unported;
             }
-            activate_with_target(&mut ctx.pos, e, fx, a.a as Slot, PlayerAction::from_u8((a.b & 0xff) as u8), target, fired)
+            activate_with_target(&mut ctx.pos, &mut ctx.dice, e, fx, a.a as Slot, PlayerAction::from_u8((a.b & 0xff) as u8), target, fired)
         }
         act::BLOCK => {
             // `client_block`: BLITZ with a target selection, else BLOCK; the defender, the five
@@ -457,7 +457,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             if !selectable || !limits::allows(pos, slot, Some(PlayerAction::Move)) {
                 return Flow::Unported;
             }
-            match declared_move(pos, e, slot, true) {
+            match declared_move(pos, &mut ctx.dice, e, slot, true) {
                 Ok(()) => Flow::Continue,
                 Err(Unported(_)) => Flow::Unported,
             }
@@ -474,7 +474,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             if slot == NO_SLOT {
                 return execute_step(pos, e, fx, NO_PLAYER, false);
             }
-            crate::select::change_player_action_held(pos, slot, PlayerAction::MultipleBlock, false);
+            crate::select::change_player_action_held(pos, &mut ctx.dice, slot, PlayerAction::MultipleBlock, false);
             e.p[DISPATCH] = dispatch_word(PlayerAction::MultipleBlock);
             let flow = execute_step(pos, e, fx, NO_PLAYER, false);
             if flow == Flow::Unported {
@@ -504,7 +504,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 return Flow::Continue;
             }
             if pass_action == PlayerAction::Pass {
-                crate::select::change_player_action_held(pos, slot, PlayerAction::Pass, false);
+                crate::select::change_player_action_held(pos, &mut ctx.dice, slot, PlayerAction::Pass, false);
             }
             fx.publish(ParamKey::DispatchPlayerAction, pass_action as i32);
             // `PassRangeService::ignores_client_pass` (after the change: the action read is the
@@ -642,7 +642,7 @@ fn deselect(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
 /// (`NO_PLAYER` for none): the action is dispatched at once (`forceGotoOnDispatch`), the
 /// defender rides to EndSelecting as BLOCK_DEFENDER_ID, and with a defender the Select
 /// sequence's jump is told to skip the stand-up (USE_ALTERNATE_LABEL).
-fn activate_block(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, defender: i16) -> Flow {
+fn activate_block<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, fx: &mut Fx, slot: Slot, defender: i16) -> Flow {
     let selectable = pos.is_active_team(slot)
         && pos.board.state(slot).is_some_and(|ps| ps.is_active())
         && !interrupted_by_dump_off(pos, slot);
@@ -650,7 +650,7 @@ fn activate_block(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, de
         return Flow::Continue;
     }
     declare_pass_state(pos, slot, PlayerAction::Block);
-    crate::select::change_player_action_held(pos, slot, PlayerAction::Block, false);
+    crate::select::change_player_action_held(pos, dice, slot, PlayerAction::Block, false);
     e.p[FORCE_GOTO] = 1;
     e.p[DISPATCH] = dispatch_word(PlayerAction::Block);
     if defender == NO_PLAYER {
@@ -672,9 +672,9 @@ fn activate_block(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, de
 /// stalling check; `execute_step` publishes the dispatch, the defender and the block kind the
 /// acting action names, and the Select sequence's jump is told to skip the stand-up
 /// (USE_ALTERNATE_LABEL). (The selectable gate and the once-per-turn limit ran in the caller.)
-fn activate_special_block(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared: PlayerAction, defender: i16) -> Flow {
+fn activate_special_block<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, fx: &mut Fx, slot: Slot, declared: PlayerAction, defender: i16) -> Flow {
     declare_pass_state(pos, slot, declared);
-    crate::select::change_player_action_held(pos, slot, declared, false);
+    crate::select::change_player_action_held(pos, dice, slot, declared, false);
     e.p[FORCE_GOTO] = 1;
     e.p[DISPATCH] = dispatch_word(PlayerAction::Block);
     if apply_moving_activation_updates(pos, slot, declared).is_err() || check_for_staller(pos).is_err() {
@@ -720,7 +720,7 @@ fn block_kind_of(action: Option<PlayerAction>) -> Option<ParamKey> {
 }
 
 /// The `Action::ActivatePlayer` arm for a choice that declares `declared` and nothing else.
-fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared: PlayerAction) -> Flow {
+fn activate<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, fx: &mut Fx, slot: Slot, declared: PlayerAction) -> Flow {
     let selectable = pos.is_active_team(slot)
         && pos.board.state(slot).is_some_and(|ps| ps.is_active())
         && !interrupted_by_dump_off(pos, slot);
@@ -732,7 +732,7 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
     // for the targets (`act::MULTI_BLOCK`).
     if declared == PlayerAction::MultipleBlock {
         pos.g.original_bombardier = NO_SLOT;
-        crate::select::change_player_action_held(pos, slot, PlayerAction::MultipleBlock, false);
+        crate::select::change_player_action_held(pos, dice, slot, PlayerAction::MultipleBlock, false);
         if check_for_staller(pos).is_err() {
             return Flow::Unported;
         }
@@ -753,7 +753,7 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
             | PlayerAction::ThenIStartedBlastin
     ) {
         pos.g.original_bombardier = NO_SLOT;
-        crate::select::change_player_action_held(pos, slot, PlayerAction::Move, false);
+        crate::select::change_player_action_held(pos, dice, slot, PlayerAction::Move, false);
         e.p[DISPATCH] = dispatch_word(declared);
         e.p[FORCE_GOTO] = 1;
         if check_for_staller(pos).is_err() {
@@ -764,7 +764,7 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
     // TREACHEROUS: the same with the action PASS_MOVE (the client's CLIENT_ACTING_PLAYER(PASS_MOVE)).
     if declared == PlayerAction::Treacherous {
         pos.g.original_bombardier = NO_SLOT;
-        crate::select::change_player_action_held(pos, slot, PlayerAction::PassMove, false);
+        crate::select::change_player_action_held(pos, dice, slot, PlayerAction::PassMove, false);
         e.p[DISPATCH] = dispatch_word(declared);
         e.p[FORCE_GOTO] = 1;
         if check_for_staller(pos).is_err() {
@@ -777,7 +777,7 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
         if pos.target.is_some() {
             return Flow::Unported;
         }
-        return match declare_blitz(pos, e, slot) {
+        return match declare_blitz(pos, dice, e, slot) {
             Ok(()) => execute_step(pos, e, fx, NO_PLAYER, false),
             Err(Unported(_)) => Flow::Unported,
         };
@@ -798,7 +798,7 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
         if pos.target.is_some() {
             return Flow::Unported;
         }
-        return match declare_targetless(pos, e, slot, declared) {
+        return match declare_targetless(pos, dice, e, slot, declared) {
             Ok(()) => execute_step(pos, e, fx, NO_PLAYER, false),
             Err(Unported(_)) => Flow::Unported,
         };
@@ -809,7 +809,7 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
         if pos.target.is_some() {
             return Flow::Unported;
         }
-        if declare_targetless(pos, e, slot, declared).is_err() {
+        if declare_targetless(pos, dice, e, slot, declared).is_err() {
             return Flow::Unported;
         }
         e.p[FORCE_GOTO] = (declared == PlayerAction::KickEmBlitz) as i16;
@@ -823,7 +823,7 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
             return Flow::Unported;
         }
         declare_pass_state(pos, slot, PlayerAction::Gaze);
-        crate::select::change_player_action_held(pos, slot, PlayerAction::GazeMove, false);
+        crate::select::change_player_action_held(pos, dice, slot, PlayerAction::GazeMove, false);
         if check_for_staller(pos).is_err() {
             return Flow::Unported;
         }
@@ -843,12 +843,12 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
     }
     // A block alternative declared without a defender: the special block's arm with none.
     if is_special_block(declared) {
-        return activate_special_block(pos, e, fx, slot, declared, NO_PLAYER);
+        return activate_special_block(pos, dice, e, fx, slot, declared, NO_PLAYER);
     }
     if declared != PlayerAction::Move {
         return Flow::Unported;
     }
-    match plain_move(pos, e, slot) {
+    match plain_move(pos, dice, e, slot) {
         Ok(()) => Flow::Continue,
         Err(Unported(_)) => Flow::Unported,
     }
@@ -857,8 +857,9 @@ fn activate(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, declared
 /// The `Action::ActivatePlayer` arm for a THROW_TEAM_MATE declared with the team-mate to throw
 /// (the folded target): the declaration of the targetless throw, then the dispatch with the
 /// thrown player. Every other declared action is unported.
-fn activate_with_target(
+fn activate_with_target<D: Dice>(
     pos: &mut Position,
+    dice: &mut D,
     e: &mut Entry,
     fx: &mut Fx,
     slot: Slot,
@@ -880,10 +881,10 @@ fn activate_with_target(
             PlayerAction::HandOver => PlayerAction::HandOverMove,
             _ => return Flow::Unported,
         };
-        crate::select::change_player_action_held(pos, slot, first, false);
+        crate::select::change_player_action_held(pos, dice, slot, first, false);
     }
     if declared == PlayerAction::Foul {
-        return match declare_foul(pos, e, slot) {
+        return match declare_foul(pos, dice, e, slot) {
             Ok(()) => execute_step(pos, e, fx, target, false),
             Err(Unported(_)) => Flow::Unported,
         };
@@ -892,13 +893,13 @@ fn activate_with_target(
         if fired {
             return Flow::Unported;
         }
-        return activate_special_block(pos, e, fx, slot, declared, target);
+        return activate_special_block(pos, dice, e, fx, slot, declared, target);
     }
     if declared == PlayerAction::Gaze {
         if fired || pos.target.is_some() {
             return Flow::Unported;
         }
-        return match declare_gaze(pos, e, slot) {
+        return match declare_gaze(pos, dice, e, slot) {
             Ok(()) => execute_step(pos, e, fx, target, false),
             Err(Unported(_)) => Flow::Unported,
         };
@@ -916,7 +917,7 @@ fn activate_with_target(
     ) {
         return Flow::Unported;
     }
-    match declare_targetless(pos, e, slot, declared) {
+    match declare_targetless(pos, dice, e, slot, declared) {
         Ok(()) => execute_step(pos, e, fx, target, false),
         Err(Unported(_)) => Flow::Unported,
     }
@@ -927,7 +928,7 @@ fn activate_with_target(
 /// arm of CLIENT_USE_SKILL; the move parks), Shot to Nothing (the PASS_MOVE declaration, its
 /// stalling check, then the `canGainHailMary` arm) and the fired Shot to Nothing (PASS_MOVE and
 /// PASS with the receiver, then the skill). A target selection is not looked into here.
-fn activate_skill_move(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slot, b: i16) -> Flow {
+fn activate_skill_move<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, fx: &mut Fx, slot: Slot, b: i16) -> Flow {
     let kind = b & 0xff;
     let declared = match kind {
         act::SKILL_MOVE_INCORPOREAL => PlayerAction::Move,
@@ -950,7 +951,7 @@ fn activate_skill_move(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slo
             // The move squares of this change and of the skill are written again by the moving
             // updates below; the stalling check in between reads no move square.
             // (m37, class a) Refuses nothing (`select::change_player_action_held`).
-            let changed = change_player_action_before_moving_updates(pos, slot, PlayerAction::Move, false);
+            let changed = change_player_action_before_moving_updates(pos, dice, slot, PlayerAction::Move, false);
             debug_assert!(changed.is_ok(), "change_player_action refused");
             e.p[FORCE_GOTO] = 0;
             e.p[DISPATCH] = NO_ACTION;
@@ -963,7 +964,7 @@ fn activate_skill_move(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slo
             Flow::Continue
         }
         act::SKILL_MOVE_SHOT_TO_NOTHING => {
-            if declare_targetless(pos, e, slot, PlayerAction::PassMove).is_err() || gain_hail_mary(pos, slot).is_err() {
+            if declare_targetless(pos, dice, e, slot, PlayerAction::PassMove).is_err() || gain_hail_mary(pos, slot).is_err() {
                 return Flow::Unported;
             }
             execute_step(pos, e, fx, NO_PLAYER, false)
@@ -973,8 +974,8 @@ fn activate_skill_move(pos: &mut Position, e: &mut Entry, fx: &mut Fx, slot: Slo
             if !(0..crate::board::SLOTS as i16).contains(&target) {
                 return Flow::Unported;
             }
-            crate::select::change_player_action_held(pos, slot, PlayerAction::PassMove, false);
-            if declare_targetless(pos, e, slot, PlayerAction::Pass).is_err()
+            crate::select::change_player_action_held(pos, dice, slot, PlayerAction::PassMove, false);
+            if declare_targetless(pos, dice, e, slot, PlayerAction::Pass).is_err()
                 || gain_hail_mary(pos, slot).is_err()
             {
                 return Flow::Unported;
@@ -1042,10 +1043,10 @@ fn gain_hail_mary(pos: &mut Position, slot: Slot) -> Result<(), Unported> {
 /// A FOUL declared with the player to foul: the engine replays the client's two commands, the
 /// declaration (FOUL_MOVE) and the foul (FOUL); the dispatch is FOUL (not forced), then the
 /// stand-up movement, the move squares and the stalling check.
-fn declare_foul(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Unported> {
+fn declare_foul<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, slot: Slot) -> Result<(), Unported> {
     declare_pass_state(pos, slot, PlayerAction::Foul);
-    change_player_action(pos, slot, PlayerAction::FoulMove, false)?;
-    change_player_action(pos, slot, PlayerAction::Foul, false)?;
+    change_player_action(pos, dice, slot, PlayerAction::FoulMove, false)?;
+    change_player_action(pos, dice, slot, PlayerAction::Foul, false)?;
     e.p[FORCE_GOTO] = 0;
     e.p[DISPATCH] = dispatch_word(PlayerAction::Foul);
     apply_moving_activation_updates(pos, slot, PlayerAction::Foul)?;
@@ -1055,10 +1056,10 @@ fn declare_foul(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Unp
 /// A GAZE declared with its victim: the engine replays the client's two commands, the
 /// declaration (GAZE_MOVE) and CLIENT_GAZE (GAZE); the dispatch is GAZE (not forced), then the
 /// stand-up movement, the move squares and the stalling check.
-fn declare_gaze(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Unported> {
+fn declare_gaze<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, slot: Slot) -> Result<(), Unported> {
     declare_pass_state(pos, slot, PlayerAction::Gaze);
-    change_player_action(pos, slot, PlayerAction::GazeMove, false)?;
-    change_player_action(pos, slot, PlayerAction::Gaze, false)?;
+    change_player_action(pos, dice, slot, PlayerAction::GazeMove, false)?;
+    change_player_action(pos, dice, slot, PlayerAction::Gaze, false)?;
     e.p[FORCE_GOTO] = 0;
     e.p[DISPATCH] = dispatch_word(PlayerAction::Gaze);
     apply_moving_activation_updates(pos, slot, PlayerAction::Gaze)?;
@@ -1083,9 +1084,9 @@ fn targetless_throw(a: PlayerAction) -> bool {
 /// tail of the `Action::ActivatePlayer` arm): the action changes, it is the dispatch (not
 /// forced), a team-mate thrower does not stand up, then the stand-up movement, the move squares
 /// and the stalling check. `execute_step` then gives the action up (no target).
-fn declare_targetless(pos: &mut Position, e: &mut Entry, slot: Slot, declared: PlayerAction) -> Result<(), Unported> {
+fn declare_targetless<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, slot: Slot, declared: PlayerAction) -> Result<(), Unported> {
     declare_pass_state(pos, slot, declared);
-    change_player_action(pos, slot, declared, false)?;
+    change_player_action(pos, dice, slot, declared, false)?;
     e.p[FORCE_GOTO] = 0;
     // ALL_YOU_CAN_EAT dispatches its delegate, THROW_BOMB.
     e.p[DISPATCH] = dispatch_word(crate::acting::delegate(declared));
@@ -1099,11 +1100,11 @@ fn declare_targetless(pos: &mut Position, e: &mut Entry, slot: Slot, declared: P
 /// A BLITZ declared without a target selection: the action is BLITZ_MOVE, BLITZ_SELECT is
 /// dispatched at once (`forceGotoOnDispatch`), then the stand-up movement, the move squares and
 /// the stalling check.
-fn declare_blitz(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Unported> {
+fn declare_blitz<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, slot: Slot) -> Result<(), Unported> {
     // The engine's blitz arm resets the bombardier alone (the two-bomb flag stays).
     pos.g.original_bombardier = NO_SLOT;
     // The move squares of this change are written again by the moving updates below.
-    change_player_action_before_moving_updates(pos, slot, PlayerAction::BlitzMove, false)?;
+    change_player_action_before_moving_updates(pos, dice, slot, PlayerAction::BlitzMove, false)?;
     e.p[DISPATCH] = dispatch_word(PlayerAction::BlitzSelect);
     e.p[FORCE_GOTO] = 1;
     apply_moving_activation_updates(pos, slot, PlayerAction::BlitzMove)?;
@@ -1112,17 +1113,17 @@ fn declare_blitz(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Un
 
 /// A plain MOVE declaration parks: no dispatch, the stalling check, the stand-up movement and
 /// the move squares; the step then waits for the path or the deselect.
-pub(crate) fn plain_move(pos: &mut Position, e: &mut Entry, slot: Slot) -> Result<(), Unported> {
-    declared_move(pos, e, slot, false)
+pub(crate) fn plain_move<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, slot: Slot) -> Result<(), Unported> {
+    declared_move(pos, dice, e, slot, false)
 }
 
 /// [`plain_move`], `jumping` as declared (`declare_player(.., jumping)`: a jump declared at a
 /// parked MOVE parks again with the jump squares).
-fn declared_move(pos: &mut Position, e: &mut Entry, slot: Slot, jumping: bool) -> Result<(), Unported> {
+fn declared_move<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, slot: Slot, jumping: bool) -> Result<(), Unported> {
     declare_pass_state(pos, slot, PlayerAction::Move);
     // The move squares of this change are written again by the moving updates below; the
     // stalling check in between reads no move square and leaves the acting player's slot.
-    change_player_action_before_moving_updates(pos, slot, PlayerAction::Move, jumping)?;
+    change_player_action_before_moving_updates(pos, dice, slot, PlayerAction::Move, jumping)?;
     e.p[FORCE_GOTO] = 0;
     e.p[DISPATCH] = NO_ACTION;
     check_for_staller(pos)?;

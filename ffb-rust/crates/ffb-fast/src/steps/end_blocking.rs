@@ -388,7 +388,7 @@ fn rest<D: Dice>(
             pos.board.set_state(defender, crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]));
         }
         pos.g.defender = NO_SLOT;
-        change_player_action_held(pos, attacker, action, false);
+        change_player_action_held(pos, &mut ctx.dice, attacker, action, false);
         seqs::move_(
             fx,
             &seqs::MoveParams { move_stack_len: 0, gaze_victim: NO_SLOT, move_start: crate::geom::Coord::NONE, bloodlust_action: None },
@@ -557,7 +557,7 @@ fn rest<D: Dice>(
         // Used: the action PUTRID_REGURGITATION_BLOCK, no target selection, and a Block sequence
         // that publishes its defender (the game's defender stays).
         let jumping = pos.acting.flag(ap::JUMPING);
-        change_player_action_held(pos, attacker, PlayerAction::PutridRegurgitationBlock, jumping);
+        change_player_action_held(pos, &mut ctx.dice, attacker, PlayerAction::PutridRegurgitationBlock, jumping);
         pos.target = None;
         seqs::block_publishing_defender(fx, 0);
         return Flow::Next;
@@ -587,7 +587,7 @@ fn rest<D: Dice>(
         // Used: the action is FOUL and the Pile Driver sequence fouls the target. (The fouls
         // count of the player's result and the dice decorations are not held.)
         let jumping = pos.acting.flag(ap::JUMPING);
-        change_player_action_held(pos, attacker, PlayerAction::Foul, jumping);
+        change_player_action_held(pos, &mut ctx.dice, attacker, PlayerAction::Foul, jumping);
         seqs::pile_driver(fx, pile_target);
         return Flow::Next;
     }
@@ -611,7 +611,7 @@ fn rest<D: Dice>(
         } else {
             PlayerAction::BlitzMove
         };
-        change_player_action_held(pos, attacker, next, jumping);
+        change_player_action_held(pos, &mut ctx.dice, attacker, next, jumping);
         if flashes_blade {
             let _ = crate::moves::update_move_squares(pos, jumping);
         }
@@ -658,7 +658,7 @@ fn rest<D: Dice>(
     {
         pos.g.defender = NO_SLOT;
         pos.g.last_defender = defender;
-        change_player_action_held(pos, attacker, PlayerAction::MaximumCarnage, false);
+        change_player_action_held(pos, &mut ctx.dice, attacker, PlayerAction::MaximumCarnage, false);
         if is_blitz {
             seqs::blitz_block(fx, &seqs::BlitzBlockParams { block_defender: NO_SLOT, publish_defender: true });
         } else {

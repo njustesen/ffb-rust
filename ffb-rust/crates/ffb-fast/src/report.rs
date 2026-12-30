@@ -1,0 +1,112 @@
+//! The report records (F17.1, `docs/fast/F17_SCOPE.md` "F17.1 design").
+//!
+//! One compact `Copy` record per report the existing engine adds to `Game::report_list`. Each
+//! record carries the report's fields as slots, small numbers, flags and modifier sets as bits;
+//! `ffb-fast-bridge` `reports.rs` rebuilds the engine's own report type from it (player ids,
+//! enum names, modifier names, text), so nothing here is a string.
+//!
+//! A step makes a record through its dice (`Dice::report`), only when the dice record
+//! (`Dice::RECORDS`): `if D::RECORDS { ctx.dice.report(Rep::..) }`. With the search's dice the
+//! branch is a constant false and the record is never built.
+//!
+//! A report whose engine form holds a list is made of item records followed by the record
+//! that closes it (the bridge folds them): [`Rep::TurnEndKo`] items, then [`Rep::TurnEnd`].
+//!
+//! Each variant names the engine report (its `ReportId` name) and the engine file that adds it.
+
+use crate::board::Slot;
+use crate::enums::PlayerAction;
+
+/// Which `ReportSkillRoll` a [`Rep::Roll`] is (the engine report class and its `ReportId`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum RollId {
+    /// `ReportGoForItRoll`, `goForItRoll`.
+    GoForIt,
+    /// `ReportDodgeRoll`, `dodgeRoll`.
+    Dodge,
+    /// `ReportPickupRoll`, `pickUpRoll`.
+    PickUp,
+}
+
+/// The modifier bits of a [`Rep::Roll`] of [`RollId::GoForIt`]
+/// (`GoForItModifierFactory` for BB2025: Blizzard, Moles under the Pitch, Drunkard).
+pub mod gfi_mod {
+    pub const BLIZZARD: u64 = 1 << 0;
+    pub const MOLES: u64 = 1 << 1;
+    pub const DRUNKARD: u64 = 1 << 2;
+}
+
+/// The modifier bits of a [`Rep::Roll`] of [`RollId::Dodge`] (bb2025 1121
+/// `dodge_modifier_selection_service::modifiers` with no selected skill): the number of tackle
+/// zones on the target (`TZ_SHIFT`) and of Prehensile Tails at the source (`PT_SHIFT`), Two
+/// Heads, Titchy, the Diving Tackle modifier.
+pub mod dodge_mod {
+    pub const TWO_HEADS: u64 = 1 << 0;
+    pub const TITCHY: u64 = 1 << 1;
+    pub const DIVING_TACKLE: u64 = 1 << 2;
+    pub const TZ_SHIFT: u32 = 8;
+    pub const TZ_MASK: u64 = 0xf << TZ_SHIFT;
+    pub const PT_SHIFT: u32 = 12;
+    pub const PT_MASK: u64 = 0xf << PT_SHIFT;
+}
+
+/// The modifier bits of a [`Rep::Roll`] of [`RollId::PickUp`] (`PickupModifierFactory`):
+/// Pouring Rain, the number of tackle zones (`TZ_SHIFT`, 0 for none), Extra Arms, the Big Hand
+/// marker; `SECURE` is the report's `secureTheBallUsed`, not a modifier.
+pub mod pickup_mod {
+    pub const RAIN: u64 = 1 << 0;
+    pub const EXTRA_ARMS: u64 = 1 << 1;
+    pub const BIG_HAND: u64 = 1 << 2;
+    pub const TZ_SHIFT: u32 = 8;
+    pub const TZ_MASK: u64 = 0xf << TZ_SHIFT;
+    pub const SECURE: u64 = 1 << 63;
+}
+
+/// `PlayerAction::action_type` (`ffb-model/src/enums/player.rs`): the action's type number, 0
+/// for the actions without one.
+pub const fn action_type(a: PlayerAction) -> u8 {
+    use PlayerAction as A;
+    match a {
+        A::Move => 1,
+        A::Block => 2,
+        A::Blitz | A::BlitzMove | A::BlitzSelect | A::StandUpBlitz => 3,
+        A::HandOver | A::HandOverMove => 5,
+        A::Pass | A::PassMove | A::HailMaryPass | A::DumpOff | A::ThrowBomb | A::HailMaryBomb => 7,
+        A::Foul | A::FoulMove => 9,
+        A::StandUp => 11,
+        A::ThrowTeamMate | A::ThrowTeamMateMove => 12,
+        A::RemoveConfusion => 14,
+        A::Gaze | A::GazeSelect | A::GazeMove => 15,
+        A::MultipleBlock => 16,
+        A::Swoop => 30,
+        A::KickTeamMateMove | A::KickTeamMate => 31,
+        A::SquigRage => 58,
+        _ => 0,
+    }
+}
+
+/// `PlayerAction::force_log`: the two Putrid Regurgitation block actions.
+pub const fn force_log(a: PlayerAction) -> bool {
+    matches!(a, PlayerAction::PutridRegurgitationBlitz | PlayerAction::PutridRegurgitationBlock)
+}
+
+/// One report.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Rep {
+    /// `ReportPlayerAction` (`playerAction`): `util_server_steps::change_player_action`.
+    PlayerAction { slot: Slot, action: PlayerAction },
+    /// A `ReportSkillRoll` (`id` names which): the player, success, the roll, the minimum
+    /// roll, whether it is the re-roll, the modifiers as bits of the roll's table.
+    Roll { id: RollId, slot: Slot, ok: bool, roll: i8, minimum: i8, re_rolled: bool, mods: u64 },
+    /// An item of [`Rep::TurnEnd`]'s `knockoutRecoveryArray` (`KnockoutRecovery::with_roll`):
+    /// the player, whether he recovered, the roll, the team's knock-out recovery bonus.
+    TurnEndKo { slot: Slot, recovered: bool, roll: i8, bonus: i8 },
+    /// An item of [`Rep::TurnEnd`]'s `heatExhaustionArray` (`HeatExhaustion::new(player, 0)`).
+    TurnEndHeat { slot: Slot },
+    /// `ReportTurnEnd` (`turnEnd`), closing its items: bb2025 `StepEndTurn::
+    /// recover_knockouts_and_fainting` at every turn end. The scorer (`NO_SLOT` for none), the
+    /// fainting count (`heatRoll`), the number of zapped players given back (their whole
+    /// players are the report's `unzapArray`; not rebuilt).
+    TurnEnd { scorer: Slot, fainting: i8, unzapped: u8 },
+}

@@ -31,6 +31,7 @@ pub mod passing;
 pub mod players;
 pub mod props;
 pub mod pstate;
+pub mod report;
 pub mod reroll;
 pub mod rules;
 pub mod select;

@@ -123,7 +123,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if thrower != NO_SLOT {
         // (m37, class a) Total: `acting::change_acting_player` no longer refuses (the Wisdom
         // grant's removal is held) and `moves::update_move_squares` never does.
-        let changed = change_player_action(pos, thrower, action, false);
+        let changed = change_player_action(pos, &mut ctx.dice, thrower, action, false);
         debug_assert!(changed.is_ok(), "change_player_action refused");
     }
     fx.publish(ParamKey::ThrownPlayerId, thrown as i32);

@@ -7,6 +7,7 @@
 //! kick-off return or when it hangs on a trap door square.
 
 use crate::acting::Unported;
+use crate::dice::Dice;
 use crate::board::{is_home_slot, Slot, NO_SLOT};
 use crate::enums::{PlayerAction, TurnMode};
 use crate::geom::{Coord, FIELD_WIDTH};
@@ -44,19 +45,36 @@ pub fn apply_moving_activation_updates(pos: &mut Position, slot: Slot, action: P
 }
 
 /// `util_server_steps::change_player_action(game, player, action, jumping)` for a player: the
-/// acting-player change, then the move squares. (The report and the dice decorations are not
-/// carried.)
-pub fn change_player_action(pos: &mut Position, slot: Slot, action: PlayerAction, jumping: bool) -> Result<(), Unported> {
+/// acting-player change, its report (recording dice only), then the move squares. (The dice
+/// decorations are not carried.)
+pub fn change_player_action<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, action: PlayerAction, jumping: bool) -> Result<(), Unported> {
+    let old = (pos.acting.slot, pos.acting.action);
     crate::acting::change_acting_player(pos, slot, action, jumping)?;
+    report_player_action(dice, old, slot, action);
     update_move_squares(pos, jumping)
+}
+
+/// (F17.1) `ReportPlayerAction` of `change_player_action`: for a player, when the acting player
+/// changed and the action type differs from the old action's (or there was none), or the action
+/// forces a log. (The Squig Rage clause, a declaration after an activation without one, needs
+/// an acting Squig Rage carrier, whom entry refuses.)
+#[inline(always)]
+pub fn report_player_action<D: Dice>(dice: &mut D, old: (Slot, Option<PlayerAction>), slot: Slot, action: PlayerAction) {
+    if D::RECORDS && slot != NO_SLOT {
+        let changed = old.0 != slot;
+        let different = old.1.map_or(true, |o| crate::report::action_type(o) != crate::report::action_type(action));
+        if (changed && different) || crate::report::force_log(action) {
+            dice.report(crate::report::Rep::PlayerAction { slot, action });
+        }
+    }
 }
 
 /// [`change_player_action`], which refuses nothing since m37 (`acting::change_acting_player`
 /// holds the Wisdom grant's removal, `moves::update_move_squares` never refuses): for the
 /// callers, which no longer have a refusal to answer. (The `Result` of
 /// [`change_player_action`] stays for the callers that keep it.)
-pub fn change_player_action_held(pos: &mut Position, slot: Slot, action: PlayerAction, jumping: bool) {
-    let r = change_player_action(pos, slot, action, jumping);
+pub fn change_player_action_held<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, action: PlayerAction, jumping: bool) {
+    let r = change_player_action(pos, dice, slot, action, jumping);
     debug_assert!(r.is_ok(), "change_player_action refused");
 }
 
@@ -71,14 +89,17 @@ pub fn change_player_action_held(pos: &mut Position, slot: Slot, action: PlayerA
 /// would have written is cleared and written again there (or, without an acting player,
 /// neither call writes). What is left of this call is whether it reports itself unported,
 /// which `moves::move_squares_unported` answers by the same checks in the same order.
-pub fn change_player_action_before_moving_updates(
+pub fn change_player_action_before_moving_updates<D: Dice>(
     pos: &mut Position,
+    dice: &mut D,
     slot: Slot,
     action: PlayerAction,
     jumping: bool,
 ) -> Result<(), Unported> {
     debug_assert!(is_moving(action));
+    let old = (pos.acting.slot, pos.acting.action);
     crate::acting::change_acting_player(pos, slot, action, jumping)?;
+    report_player_action(dice, old, slot, action);
     crate::moves::move_squares_unported(pos, jumping)
 }
 

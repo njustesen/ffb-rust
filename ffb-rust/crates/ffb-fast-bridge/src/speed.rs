@@ -253,7 +253,7 @@ fn micro_activation(ctx0: &Ctx<SeededDice>, m0: &Machine<Action>, a: &Action, re
     add(11, micro_loop(reps, || {
         c.pos = black_box(ctx0).pos;
         let ok = ffb_fast::limits::allows(&c.pos, black_box(slot), Some(PlayerAction::Move));
-        let _ = black_box(ffb_fast::select::change_player_action_before_moving_updates(&mut c.pos, slot, PlayerAction::Move, false));
+        let _ = black_box(ffb_fast::select::change_player_action_before_moving_updates(&mut c.pos, &mut c.dice, slot, PlayerAction::Move, false));
         black_box((&mut c, ok));
     }));
     add(12, micro_loop(reps, || {

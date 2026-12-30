@@ -99,7 +99,7 @@ pub fn has_block_target(pos: &Position, slot: Slot) -> bool {
 
 /// `start`.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
-    execute_step(&mut ctx.pos, e, fx)
+    execute_step(&mut ctx.pos, &mut ctx.dice, e, fx)
 }
 
 /// `handle_command`: a block names the defender (the five block kinds cleared), the end of the
@@ -126,11 +126,11 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         act::END_PLAYER_ACTION => set_flag(e, F_END_PLAYER_ACTION, true),
         _ => {}
     }
-    execute_step(pos, e, fx)
+    execute_step(pos, &mut ctx.dice, e, fx)
 }
 
 /// `execute_step`.
-fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
+fn execute_step<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, fx: &mut Fx) -> Flow {
     let label = Label::from_u8(e.p[GOTO_ON_END] as u8);
     // The return from the block-kind choice restores the turn mode; the setter records
     // SELECT_BLOCK_KIND as the last mode.
@@ -213,7 +213,7 @@ fn execute_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     pos.board.set_state(defender, old_state.change_base(BLOCKED));
     if action == Some(PlayerAction::BlitzMove) && slot != NO_SLOT {
         let jumping = pos.acting.flag(ap::JUMPING);
-        crate::select::change_player_action_held(pos, slot, PlayerAction::Blitz, jumping);
+        crate::select::change_player_action_held(pos, dice, slot, PlayerAction::Blitz, jumping);
     }
     let square = pos.board.coord(defender);
     let square = if square.is_none() { Coord::new(0, 0) } else { square };

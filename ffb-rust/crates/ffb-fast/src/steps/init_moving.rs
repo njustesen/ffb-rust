@@ -183,7 +183,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             let slot = pos.acting.slot;
             if slot != NO_SLOT {
                 if let Some(action) = pos.acting.action {
-                    crate::select::change_player_action_held(pos, slot, action, true);
+                    crate::select::change_player_action_held(pos, &mut ctx.dice, slot, action, true);
                 }
             }
             execute_step(ctx, e, fx, None)

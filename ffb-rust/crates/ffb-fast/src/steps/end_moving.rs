@@ -121,7 +121,7 @@ fn dispatch<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let slot = pos.acting.slot;
     if slot != NO_SLOT {
         let jumping = pos.acting.flag(ap::JUMPING);
-        crate::select::change_player_action_held(pos, slot, action, jumping);
+        crate::select::change_player_action_held(pos, &mut ctx.dice, slot, action, jumping);
     }
     // The block defender the step holds, else the game's.
     let held = block_defender_of(e);

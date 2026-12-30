@@ -103,7 +103,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
         ts::SELECTED => {
             if slot != NO_SLOT {
-                crate::select::change_player_action_held(pos, slot, PlayerAction::BlitzMove, false);
+                crate::select::change_player_action_held(pos, &mut ctx.dice, slot, PlayerAction::BlitzMove, false);
             }
             if t.selected != NO_SLOT {
                 pos.folded_blitz_target = t.selected;
@@ -120,7 +120,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 }
                 pos.g.defender = NO_SLOT;
                 if slot != NO_SLOT {
-                    crate::select::change_player_action_held(pos, slot, action, false);
+                    crate::select::change_player_action_held(pos, &mut ctx.dice, slot, action, false);
                 }
                 pos.set_blitz_used(true);
                 seqs::move_(
@@ -140,7 +140,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
         ts::SKIPPED => {
             if slot != NO_SLOT {
-                crate::select::change_player_action_held(pos, slot, PlayerAction::BlitzMove, false);
+                crate::select::change_player_action_held(pos, &mut ctx.dice, slot, PlayerAction::BlitzMove, false);
             }
             pos.set_blitz_used(true);
             pos.acting.set_flag(ap::HAS_MOVED, true);

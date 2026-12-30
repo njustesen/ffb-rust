@@ -51,6 +51,17 @@ pub trait Dice {
         None
     }
 
+    /// (F17.1) Whether these dice record reports (`report.rs`). A report site is written
+    /// `if D::RECORDS { dice.report(..) }`: with `false` (every dice but the bridge's recorder)
+    /// the branch is a constant and the record is never built. While it holds, the rule set
+    /// plays without its fast paths (`rules::Bb25::shortcut` / `tail`), on the step machine,
+    /// where the report sites are.
+    const RECORDS: bool = false;
+
+    /// (F17.1) One report, in the engine's order. Nothing unless [`Dice::RECORDS`].
+    #[inline(always)]
+    fn report(&mut self, _r: crate::report::Rep) {}
+
     /// `GameRng::d6`.
     #[inline]
     fn d6(&mut self, kind: RollKind) -> i32 {

@@ -1376,7 +1376,7 @@ fn plain_activation<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Acti
     }
     // From here on nothing is left to the machine.
     let mut e = cur;
-    let parked = crate::init_selecting::plain_move(pos, &mut e, slot);
+    let parked = crate::init_selecting::plain_move(pos, &mut ctx.dice, &mut e, slot);
     debug_assert!(parked.is_ok());
     m.wait_at(e);
     if parked.is_err() {
@@ -1899,7 +1899,7 @@ fn plain_block<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w
     // stand up. Neither function answers unported here: nobody is retired, the action does not
     // move, and `plain_pair` named the properties the stalling check does not port.)
     crate::init_selecting::declare_pass_state(pos, slot, PlayerAction::Block);
-    let changed = crate::select::change_player_action(pos, slot, PlayerAction::Block, false);
+    let changed = crate::select::change_player_action(pos, &mut ctx.dice, slot, PlayerAction::Block, false);
     debug_assert!(changed.is_ok() && !pos.acting.flag(ap::STANDING_UP));
     let judged = crate::select::check_for_staller(pos);
     debug_assert!(judged.is_ok());
@@ -1987,7 +1987,7 @@ fn plain_blitz_block<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Act
     pos.g.defender = defender;
     pos.acting.strength = pos.players[slot as usize].stats[stat::ST] as i16;
     pos.board.set_state(defender, old.change_base(BLOCKED));
-    let changed = crate::select::change_player_action(pos, slot, PlayerAction::Blitz, false);
+    let changed = crate::select::change_player_action(pos, &mut ctx.dice, slot, PlayerAction::Blitz, false);
     debug_assert!(changed.is_ok());
     // GoForIt, the first of the two (the player does not rush after a block).
     pos.set_blitz_used(true);

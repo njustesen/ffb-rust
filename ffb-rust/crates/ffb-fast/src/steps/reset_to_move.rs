@@ -34,7 +34,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let slot = pos.acting.slot;
     if slot != crate::board::NO_SLOT {
         let jumping = pos.acting.flag(crate::state::ap::JUMPING);
-        crate::select::change_player_action_held(pos, slot, action, jumping);
+        crate::select::change_player_action_held(pos, &mut ctx.dice, slot, action, jumping);
     }
     pos.g.defender = crate::board::NO_SLOT;
     fx.clear_stack();

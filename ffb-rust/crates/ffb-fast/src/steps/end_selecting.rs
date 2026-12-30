@@ -350,7 +350,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 let pos = &mut ctx.pos;
                 let slot = pos.acting.slot;
                 if slot != NO_SLOT {
-                    crate::select::change_player_action_held(pos, slot, PlayerAction::Move, false);
+                    crate::select::change_player_action_held(pos, &mut ctx.dice, slot, PlayerAction::Move, false);
                 }
             }
             return dispatch_player_action(ctx, e, fx, bl, !is_moving(bl));
@@ -365,7 +365,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                     let slot = pos.acting.slot;
                     if slot != NO_SLOT {
                         let jumping = pos.acting.flag(ap::JUMPING);
-                        crate::select::change_player_action_held(pos, slot, PlayerAction::Blitz, jumping);
+                        crate::select::change_player_action_held(pos, &mut ctx.dice, slot, PlayerAction::Blitz, jumping);
                     }
                 } else if dpa == PlayerAction::Gaze {
                     set_gaze_victim(e, NO_SLOT);
@@ -377,7 +377,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 let slot = pos.acting.slot;
                 if pos.acting.action.is_some_and(|a| !is_moving(a)) && slot != NO_SLOT {
                     let jumping = pos.acting.flag(ap::JUMPING);
-                    crate::select::change_player_action_held(pos, slot, PlayerAction::Move, jumping);
+                    crate::select::change_player_action_held(pos, &mut ctx.dice, slot, PlayerAction::Move, jumping);
                 }
                 let action = ctx.pos.acting.action.unwrap_or(PlayerAction::Move);
                 dispatch_player_action(ctx, e, fx, action, false)

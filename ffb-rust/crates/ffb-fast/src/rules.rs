@@ -387,13 +387,21 @@ impl<D: Dice> Steps for Bb25<D> {
         crate::interest::takes(step, key)
     }
 
+    /// (F17.1) Dice that record reports play on the step machine alone: the report sites are
+    /// there, not in `fastpath.rs` (a constant branch for every other dice).
     #[inline]
     fn shortcut(m: &mut crate::machine::Machine<Action>, ctx: &mut Ctx<D>, a: &Action) -> Option<crate::machine::Halt> {
+        if D::RECORDS {
+            return None;
+        }
         crate::fastpath::shortcut(m, ctx, a)
     }
 
     #[inline]
     fn tail(m: &mut crate::machine::Machine<Action>, ctx: &mut Ctx<D>, e: &Entry) -> crate::machine::Tail {
+        if D::RECORDS {
+            return crate::machine::Tail::No;
+        }
         crate::fastpath::tail(m, ctx, e)
     }
 
