@@ -10,6 +10,7 @@ use crate::harness::new_oracle_game;
 #[cfg(test)]
 use ffb_engine::game_engine::GameEngine;
 use crate::stack_convert::{label_of_java, oracle_stack, OracleStack, OracleStep};
+use crate::reports::ReportSide;
 use crate::view::{prompt_name, EngineSide, Live, Miss, StackView, View};
 use ffb_engine::action::Action as EngineAction;
 use ffb_engine::action::PlayerActionChoice;
@@ -3828,7 +3829,7 @@ pub fn diff_game_with(
 /// The differential game against an engine side (the live engine, or a recording of it:
 /// `cache.rs`). `Err`: the side could not answer a question (a recording that lacks it); the
 /// ledger then holds a part of the game.
-pub(crate) fn diff_game_on(seed: u64, s: &mut impl EngineSide, ledger: &mut Ledger) -> Result<(), Miss> {
+pub(crate) fn diff_game_on(seed: u64, s: &mut (impl EngineSide + ReportSide), ledger: &mut Ledger) -> Result<(), Miss> {
     diff_game_from(seed, s, ledger, None, None)
 }
 
@@ -3838,7 +3839,7 @@ pub(crate) fn diff_game_on(seed: u64, s: &mut impl EngineSide, ledger: &mut Ledg
 /// collects the fast actions applied.
 pub(crate) fn diff_game_from(
     seed: u64,
-    s: &mut impl EngineSide,
+    s: &mut (impl EngineSide + ReportSide),
     ledger: &mut Ledger,
     first: Option<Fast>,
     sink: Option<&mut Vec<Action>>,
@@ -3850,7 +3851,7 @@ pub(crate) fn diff_game_from(
 /// read: `true` when it changed the engine's game (`constructed.rs`: a position built through
 /// the engine's public API). The fast game is then dropped and entered again from the engine's
 /// changed state (the slot map too, read again).
-pub(crate) fn diff_game_core<S: EngineSide>(
+pub(crate) fn diff_game_core<S: EngineSide + ReportSide>(
     seed: u64,
     s: &mut S,
     ledger: &mut Ledger,
@@ -3859,6 +3860,10 @@ pub(crate) fn diff_game_core<S: EngineSide>(
     rebuild: &mut dyn FnMut(&mut S) -> bool,
 ) -> Result<(), Miss> {
     let mut fx = Box::new(Fx::new());
+    // (F17.1) The report comparison (`reports.rs`): the recording copy's buffer, and what one
+    // natively played apply recorded.
+    let reports_on = crate::reports::on();
+    let mut rec_fx = if reports_on { Some(Box::new(Fx::new())) } else { None };
     let standalone = first.is_some();
     if standalone {
         ledger.entered += 1;
@@ -4015,6 +4020,8 @@ pub(crate) fn diff_game_core<S: EngineSide>(
         // The fast core played this action to the end of its stack: the game is over, and the
         // engine's game must be too, on the same position.
         let mut ended: Option<Fast> = None;
+        // (F17.1) The records of this apply, when the fast core played it natively.
+        let mut recorded: Option<Vec<ffb_fast::report::Rep>> = None;
         if let Some(f) = fast.as_mut() {
             let mapped = action_of(&action, mp);
             // F13: the legal-action differential (`legal_probe.rs`), when a run turned it on.
@@ -4028,7 +4035,19 @@ pub(crate) fn diff_game_core<S: EngineSide>(
                 p.push(a);
             }
             let halt = match mapped {
-                Some(a) => f.m.apply::<Rules>(&mut f.ctx, a, &mut fx),
+                Some(a) => {
+                    let copy = rec_fx.as_deref_mut().map(|rfx| crate::reports::play(f, a, rfx));
+                    let h = f.m.apply::<Rules>(&mut f.ctx, a, &mut fx);
+                    if let Some((ch, cm, cctx)) = copy {
+                        if matches!(h, Halt::Decision | Halt::Empty | Halt::Finished) {
+                            match crate::reports::copy_differs(f, ch, &cm, &cctx, h) {
+                                None => recorded = Some(cctx.dice.recs),
+                                Some(what) => crate::reports::note_copy_difference(seed, d, &what),
+                            }
+                        }
+                    }
+                    h
+                }
                 None => {
                     let at = f.m.current().map(|e| e.step);
                     let named = match &action {
@@ -4079,7 +4098,15 @@ pub(crate) fn diff_game_core<S: EngineSide>(
                 }
             }
         }
-        if let Err((e, prompt)) = s.apply(side, action)? {
+        let mark = if reports_on { s.report_mark() } else { 0 };
+        let applied = s.apply(side, action)?;
+        if let (Some(recs), Ok(())) = (recorded.as_ref(), &applied) {
+            let engine = s.reports_since(mark)?;
+            // A difference is the report comparison's own (`reports.txt`); the state comparison
+            // goes on.
+            let _ = crate::reports::compare(seed, d, recs, &engine, mp);
+        }
+        if let Err((e, prompt)) = applied {
             // The engine refused the agent's action: the game ends here, as its own category
             // (the numbers of the message are dropped so the reasons group).
             let e: String = e.chars().filter(|c| !c.is_ascii_digit()).take(120).collect();

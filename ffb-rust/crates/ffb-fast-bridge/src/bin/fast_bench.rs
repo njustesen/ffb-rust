@@ -481,6 +481,15 @@ fn diff_run(
         std::fs::write(format!("{out_dir}/summary.txt"), &text).expect("write summary.txt");
         cert_fail = true;
     }
+    // (F17.1) The report comparison: its file, and its total and kind lines in the summary.
+    if ffb_fast_bridge::reports::on() {
+        let r = ffb_fast_bridge::reports::report();
+        std::fs::write(format!("{out_dir}/reports.txt"), &r).expect("write reports.txt");
+        for line in r.lines().filter(|l| l.starts_with("REPORTS ") || l.starts_with("REPORTKIND ")) {
+            writeln!(text, "{line}").unwrap();
+        }
+        std::fs::write(format!("{out_dir}/summary.txt"), &text).expect("write summary.txt");
+    }
     if ledger_mode {
         std::fs::write(format!("{out_dir}/ledger.tsv"), total.cov.tsv()).expect("write ledger.tsv");
         println!("fast-bench --diff: wrote {out_dir}/ledger.tsv ({} rows)", total.cov.rows.len());
@@ -773,6 +782,13 @@ fn main() {
             // prints a FAIL line and the run exits non-zero (`legal_probe::coverage`).
             "--cert" => {
                 ffb_fast_bridge::legal_probe::enable_cert();
+                i += 1;
+                continue;
+            }
+            // (F17.1) The report comparison at every natively played decision (`reports.rs`);
+            // its report is `reports.txt` under `--out`.
+            "--reports" => {
+                ffb_fast_bridge::reports::enable();
                 i += 1;
                 continue;
             }

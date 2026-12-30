@@ -1443,6 +1443,42 @@ impl EngineSide for Replay {
     }
 }
 
+/// (F17.1) The reports of an apply, for the report comparison (`reports.rs`): the live
+/// engine's report list (recording), the interval the recording keeps (replay). A read of what
+/// is there; nothing a recording keeps changes.
+impl crate::reports::ReportSide for Recorder<'_> {
+    fn report_mark(&self) -> usize {
+        crate::reports::ReportSide::report_mark(&self.live)
+    }
+    fn reports_since(&mut self, mark: usize) -> Result<Vec<crate::reports::EngineReport>, Miss> {
+        Ok(crate::reports::live_reports_since(&self.live.g, mark))
+    }
+}
+
+impl crate::reports::ReportSide for Replay {
+    /// The state of the next apply.
+    fn report_mark(&self) -> usize {
+        self.state
+    }
+    /// The reports of the interval of state `mark` (the inducement rows are not reports).
+    fn reports_since(&mut self, mark: usize) -> Result<Vec<crate::reports::EngineReport>, Miss> {
+        let iv = self.rec.states.get(mark).and_then(|s| s.interval.as_ref()).ok_or_else(|| Miss(format!("state {mark}: no engine work")))?;
+        let mut out = Vec::with_capacity(iv.reports.len());
+        for (id, json) in &iv.reports {
+            let id = self.string(*id)?.to_string();
+            if id == INDUCEMENT_ROW {
+                continue;
+            }
+            let v = match json {
+                Some(j) => Some(serde_json::from_str::<Value>(self.string(*j)?).map_err(|e| Miss(format!("report JSON: {e}")))?),
+                None => None,
+            };
+            out.push((id, v));
+        }
+        Ok(out)
+    }
+}
+
 /// A recording whose engine's side is not the engine's: the dice count of the view at `at`.
 #[cfg(test)]
 pub(crate) fn tamper_calls(rec: &mut GameRec, at: usize) {
@@ -1853,7 +1889,9 @@ mod tests {
             // recording change).
             // m38: `conv_key` hashes the codec's FORMAT_VERSION and the self-check maps the
             // codec's typed error (the conversion key changes; the engine's side does not).
-            (&b"FFBDIFF4"[..], "c4f55235f0100e7a"),
+            // F17.1: `ReportSide` for `Recorder` and `Replay` (read accessors of the reports a
+            // recording already holds; no recording change).
+            (&b"FFBDIFF4"[..], "5609eb71a54a8931"),
             "cache.rs changed: bump MAGIC if a recording's content can change, then update the pair"
         );
     }

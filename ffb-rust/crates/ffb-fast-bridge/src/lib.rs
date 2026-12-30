@@ -23,6 +23,7 @@ pub mod legal_probe;
 pub mod legal_selfplay;
 mod legal_routes_ref;
 pub mod props_gen;
+pub mod reports;
 pub mod runner;
 pub mod search_api;
 pub mod speed;

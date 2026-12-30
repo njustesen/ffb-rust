@@ -325,6 +325,15 @@ impl EngineSide for Counting<'_> {
     }
 }
 
+impl crate::reports::ReportSide for Counting<'_> {
+    fn report_mark(&self) -> usize {
+        crate::reports::ReportSide::report_mark(&self.live)
+    }
+    fn reports_since(&mut self, mark: usize) -> Result<Vec<crate::reports::EngineReport>, Miss> {
+        crate::reports::ReportSide::reports_since(&mut self.live, mark)
+    }
+}
+
 /// `runner::diff_game` for a job, live, with its coverage ledger.
 pub fn diff_game_ledger(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mut Ledger, cov: &mut CoverageLedger) {
     ffb_model::skill_touch::set_enabled(true);

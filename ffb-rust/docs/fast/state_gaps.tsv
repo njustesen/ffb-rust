@@ -1,0 +1,2 @@
+gap	kinds	what the report needs	what Position holds	where the data is	effect if added
+koBonusSplit	turnEnd	per knock-out recovery the team's Bloodweiser Babes and Bugman's XXXXXX values apart (bloodweiserBabes, bugmansXXXXXXModifier)	one sum per team (ko_recovery_bonus, convert::turn_data)	the team's inducement counts (Game turn data / inducement set), fixed for the game after the pregame	not added; the model view could keep it beside Position (fixed per game), no hash change

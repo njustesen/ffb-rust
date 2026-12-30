@@ -17,8 +17,19 @@ R = "D:/ffb_fast/runs_start"
 STEPS = ["InitSelecting (select)", "InitThrowTeamMate", "Setup", "BlockRoll", "InitSelecting (declared)", "InitMoving", "InitBlocking"]
 
 
+SPREAD = False
+
+
 def med(xs):
     return statistics.median(xs) if xs else float("nan")
+
+
+def cell(v):
+    """A measure as printed: the median, with --spread also the range over the rounds."""
+    xs = v[2]
+    if not SPREAD or not xs:
+        return f"{v[0]:.1f}"
+    return f"{v[0]:.1f} [{min(xs):.1f}..{max(xs):.1f}]"
 
 
 def selfplay(label, cfg):
@@ -50,7 +61,7 @@ def selfplay(label, cfg):
                 elif name in STEPS:
                     out.setdefault(f"legal_hot {name}", []).append(float(row["legal_hot_ns"]))
                     out.setdefault(f"share {name}", []).append(float(row["legal_hot_share%"]))
-    return {k: (med(v), len(v)) for k, v in out.items()}
+    return {k: (med(v), len(v), v) for k, v in out.items()}
 
 
 def speed(label, tag):
@@ -61,7 +72,7 @@ def speed(label, tag):
         if m:
             out.setdefault("copy+apply mean", []).append(float(m.group(1)))
             out.setdefault("copy+apply min", []).append(float(m.group(2)))
-    return {k: (med(v), len(v)) for k, v in out.items()}
+    return {k: (med(v), len(v), v) for k, v in out.items()}
 
 
 def main(labels):
@@ -71,13 +82,17 @@ def main(labels):
         keys = sorted({k for r in rows.values() for k in r})
         print("measure\t" + "\t".join(labels))
         for k in keys:
-            print(k + "\t" + "\t".join(f"{rows[lab][k][0]:.1f}" if k in rows[lab] else "-" for lab in labels))
+            print(k + "\t" + "\t".join(cell(rows[lab][k]) if k in rows[lab] else "-" for lab in labels))
     for tag in ["lineman", "nurgle_sk", "human"]:
         print(f"== --speed {tag}")
         rows = {lab: speed(lab, tag) for lab in labels}
         for k in ["copy+apply mean", "copy+apply min"]:
-            print(k + "\t" + "\t".join(f"{rows[lab][k][0]:.1f}" if k in rows[lab] else "-" for lab in labels))
+            print(k + "\t" + "\t".join(cell(rows[lab][k]) if k in rows[lab] else "-" for lab in labels))
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    args = sys.argv[1:]
+    if args[:1] == ["--spread"]:
+        SPREAD = True
+        args = args[1:]
+    main(args)
