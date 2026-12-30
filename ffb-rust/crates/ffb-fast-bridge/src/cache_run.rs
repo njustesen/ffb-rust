@@ -670,6 +670,26 @@ impl Cache {
     }
 }
 
+/// (12-30, tests) The engine's variables every cache key reads, set to the values the tests and
+/// runs set for good (`FFB_TEAMS_DIR`, `FFB_STARS_DIR`; every such set is "when not set", with
+/// these values), under `jobs::TEAMS`; the guard returned holds the lock. A test that reads a
+/// key twice holds it across both reads: `jobs::side_team_locked` changes the variables for a
+/// moment under the same lock, and a first set by another test between two reads made them
+/// differ (`cache::tests::the_keys_cover_the_engine_side_and_the_conversion_apart`, once in a
+/// full debug run). Do not build a team while holding it (the lock is not reentrant). (Here, not
+/// in `jobs.rs`, whose text outside its tests is in the slow key.)
+#[cfg(test)]
+pub(crate) fn pinned_env() -> std::sync::MutexGuard<'static, ()> {
+    let lock = crate::jobs::TEAMS.lock().unwrap_or_else(|e| e.into_inner());
+    if std::env::var_os("FFB_TEAMS_DIR").is_none() {
+        std::env::set_var("FFB_TEAMS_DIR", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/teams"));
+    }
+    if std::env::var_os("FFB_STARS_DIR").is_none() {
+        std::env::set_var("FFB_STARS_DIR", crate::jobs::root().join("data/star_players"));
+    }
+    lock
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -681,13 +701,7 @@ mod tests {
     /// together (`a_cache_only_run_knows_the_key_with_the_stars_directory_the_other_way`, once
     /// in a full debug run). Each test calls it first.
     fn pin_env() {
-        let _lock = crate::jobs::TEAMS.lock().unwrap_or_else(|e| e.into_inner());
-        if std::env::var_os("FFB_TEAMS_DIR").is_none() {
-            std::env::set_var("FFB_TEAMS_DIR", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/teams"));
-        }
-        if std::env::var_os("FFB_STARS_DIR").is_none() {
-            std::env::set_var("FFB_STARS_DIR", crate::jobs::root().join("data/star_players"));
-        }
+        drop(super::pinned_env());
     }
 
     /// A recording's place names the key, the game and the agent (with its scale).
@@ -736,13 +750,20 @@ mod tests {
         let plain = GameSpec::plain("orc", "human");
         assert_eq!(cache.spec_path(12, &plain, agent), cache.path(12, "orc", "human", agent));
         // (m37 r19) The identity ends in the team files' digest.
-        let teams = format!("|teams {}", crate::jobs::team_files_digest(&plain));
+        // (12-30) The digest read under the team lock, as `spec_identity_under` reads it: a
+        // parallel test's `side_team_locked` points FFB_TEAMS_DIR elsewhere for a moment (the
+        // flake of the 20-run proof, run 6: digest 9fb1ac46 against cc9615e8).
+        let digest = |s: &GameSpec| {
+            let _lock = crate::jobs::TEAMS.lock().unwrap_or_else(|e| e.into_inner());
+            crate::jobs::team_files_digest(s)
+        };
+        let teams = format!("|teams {}", digest(&plain));
         assert_eq!(cache.spec_identity(12, &plain, agent), format!("{}{teams}", cache.identity(12, "orc", "human", agent)));
         let star = GameSpec { home: crate::jobs::Side::parse("orc+star.morg_n_thorg").unwrap(), ..plain.clone() };
         let opts = GameSpec { opts: vec![("foulBonus".into(), "true".into())], ..plain.clone() };
         for s in [&star, &opts] {
             assert_ne!(cache.spec_path(12, s, agent), cache.path(12, "orc", "human", agent));
-            assert!(cache.spec_identity(12, s, agent).ends_with(&format!("{}|teams {}", s.extra(), crate::jobs::team_files_digest(s))));
+            assert!(cache.spec_identity(12, s, agent).ends_with(&format!("{}|teams {}", s.extra(), digest(s))));
         }
         assert_ne!(cache.spec_path(12, &star, agent), cache.spec_path(12, &opts, agent));
     }

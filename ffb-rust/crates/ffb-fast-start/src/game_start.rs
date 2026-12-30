@@ -1009,6 +1009,69 @@ pub fn start_game(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], se
     start(home, away, options, seed).map(Started::into_game)
 }
 
+/// (12-30) [`start_game`] with the purchases as the start's input: `buys[0]` the home team's,
+/// `buys[1]` the away team's, each an `act::BUY_INDUCEMENTS` command (`buy_inducements`'
+/// path form, `b` 1 for home) or `None` for the empty purchase. Each given purchase is checked
+/// first on the pre-game position ([`buy_inducements::buy`], its hires); then every
+/// BuyInducements dialog of the start is answered by its team's purchase through the step's own
+/// command, which makes Java's checks (the gold among them). The game is at the coin toss.
+/// `Err`: a refused purchase, a purchase for a team the start never asks, or a start error.
+pub fn start_game_bought(
+    home: &TeamSpec,
+    away: &TeamSpec,
+    options: &[(&str, &str)],
+    seed: u64,
+    buys: [Option<&Action>; 2],
+) -> Result<(Game, Slots), String> {
+    use ffb_fast::game::Status;
+    use ffb_fast::rules::act;
+    let (mut g, slots) = start_game(home, away, options, seed)?;
+    for (t, b) in buys.iter().enumerate() {
+        if let Some(a) = b {
+            if a.kind != act::BUY_INDUCEMENTS || a.b != (t == 0) as i16 {
+                return Err(format!("purchase {t}: not a BUY_INDUCEMENTS command of its team"));
+            }
+            let mut pos = *g.pos();
+            if buy_inducements::buy(&mut pos, t, a).is_none() {
+                return Err(format!("purchase {t}: a hire refused"));
+            }
+        }
+    }
+    let mut asked = [false; 2];
+    let mut fx = Box::new(Fx::new());
+    loop {
+        match g.status() {
+            Status::Decision(d) if d.step == ffb_fast::enums::StepId::BuyInducements => {}
+            _ => break,
+        }
+        // The team whose dialog it is: the step's phase (HOME, AWAY).
+        let t = match g.machine().current().map(|e| e.p[buy_inducements::PHASE]) {
+            Some(buy_inducements::HOME) => 0,
+            Some(buy_inducements::AWAY) => 1,
+            p => return Err(format!("a purchase dialog in the phase {p:?}")),
+        };
+        if asked[t] {
+            return Err(format!("purchase {t}: asked twice"));
+        }
+        asked[t] = true;
+        let a = match buys[t] {
+            Some(a) => *a,
+            None => Action::new(act::BUY_NOTHING, 0, 0),
+        };
+        let before = g.hash();
+        g.apply(a, &mut fx);
+        if g.hash() == before {
+            return Err(format!("purchase {t}: refused by the step"));
+        }
+    }
+    for t in 0..2 {
+        if buys[t].is_some() && !asked[t] {
+            return Err(format!("purchase {t}: the start asks this team for none"));
+        }
+    }
+    Ok((g, slots))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1080,6 +1143,37 @@ mod tests {
         assert!(matches!(st, Status::Decision(_)), "{st:?}");
         assert_ne!(f.hash(), g.hash());
         assert_eq!(g.status().decision().map(|d| d.step), Some(ffb_fast::enums::StepId::CoinChoice));
+    }
+
+    /// (12-30) The purchase as the start's input: with 100k free inducement cash and equal team
+    /// values both teams are asked (home first, in parallel). A purchase within the gold plays
+    /// (the game reaches the coin toss, another game than the empty purchases'); one over the
+    /// gold is refused by the step (StepBuyInducements.java:179-183); a purchase of another
+    /// team's form, or for a team the start never asks (no free cash), is refused.
+    #[test]
+    fn the_purchases_are_the_starts_input() {
+        use ffb_fast::rules::act;
+        let home = TeamSpec::lineman("home", "lineman");
+        let away = TeamSpec::lineman("away", "lineman");
+        let mut opts: Vec<(&str, &str)> = data25::BASELINE_OPTIONS.to_vec();
+        opts.push(("freeInducementCash", "100000"));
+        let training = |home: bool, n: i8| Action {
+            kind: act::BUY_INDUCEMENTS,
+            a: 0,
+            b: home as i16,
+            path: Path::from_slice(&[Coord::new(ity::EXTRA_TEAM_TRAINING as i8, n)]).unwrap(),
+        };
+        let (none, _) = start_game_bought(&home, &away, &opts, 3, [None, None]).unwrap();
+        let one = training(true, 1);
+        let (g, _) = start_game_bought(&home, &away, &opts, 3, [Some(&one), None]).unwrap();
+        assert_eq!(g.status().decision().map(|d| d.step), Some(ffb_fast::enums::StepId::CoinChoice));
+        assert_eq!(none.status().decision().map(|d| d.step), Some(ffb_fast::enums::StepId::CoinChoice));
+        assert_ne!(g.hash(), none.hash());
+        let two = training(false, 2);
+        let err = |r: Result<(Game, Slots), String>| r.err().unwrap_or_default();
+        assert!(err(start_game_bought(&home, &away, &opts, 3, [None, Some(&two)])).contains("refused by the step"));
+        assert!(err(start_game_bought(&home, &away, &opts, 3, [None, Some(&one)])).contains("of its team"));
+        assert!(err(start_game_bought(&home, &away, data25::BASELINE_OPTIONS, 3, [Some(&one), None])).contains("asks this team for none"));
     }
 
     /// Thread safety (`SEARCH_API.md`, "Guarantees"): `Game` is `Send` and `Sync`; two threads

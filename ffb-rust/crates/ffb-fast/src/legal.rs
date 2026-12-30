@@ -2650,8 +2650,9 @@ fn hand_off_target(pos: &Position, acting: Slot, slot: Slot) -> bool {
 /// Whether `a` is a command the engine takes and the Java client never sends at this decision,
 /// for the cases where the list leaves such commands out on purpose (the probe counts them apart
 /// from list gaps): a hand-off of a HAND_OVER_MOVE player to anybody but an adjacent team-mate
-/// with tackle zones (`hand_off_target`), and a declaration other than MOVE in a kick-off return
-/// or pass block turn (`move_only_turn`).
+/// with tackle zones (`hand_off_target`), a declaration other than MOVE in a kick-off return
+/// or pass block turn (`move_only_turn`), a block of a team-mate (12-30), an MVP nomination of
+/// another size (12-29).
 pub fn client_never_sends(pos: &Position, a: &Action) -> bool {
     let acting = pos.acting.slot;
     match a.kind {
@@ -2666,6 +2667,11 @@ pub fn client_never_sends(pos: &Position, a: &Action) -> bool {
                     && (a.a < 0 || a.a as usize >= SLOTS || !hail_mary_offered(pos, a.a as Slot))
         }
         act::ACTIVATE_BLOCK => move_only_turn(pos),
+        // (12-30) A block of a team-mate of the acting player: the client blocks only a player it
+        // can select as a block target, an opponent (`BlockLogicExtension.isBlockable` →
+        // `isValidBlitzTarget`: `game.getTeamAway().hasPlayer(player)`, the client's own team
+        // being home; :202-216). StepInitBlocking takes one.
+        act::BLOCK => acting != NO_SLOT && a.a >= 0 && (a.a as usize) < SLOTS && a.a as Slot != acting && is_home_slot(a.a as Slot) == is_home_slot(acting),
         // (12-29) StepMvp's dialog (PlayerChoiceMode.MVP) asks for exactly
         // k = min(mvpNominations, eligible) players: another number of nominees (the step
         // takes any non-empty list) is never sent. The team is the first nominee's.
@@ -3654,10 +3660,18 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             // die, are not the ones it left (the step's entry is gone, the defender is set).
             // Accepted without a trial when the early stop is settled at the first die (the
             // trials it replaced were all accepted at their first die); debug builds try each.
+            // (12-30) A BLOCK naming a team-mate is client_never_sends: the client blocks only a
+            // player it can select as a block target, an opponent (`BlockLogicExtension
+            // .isBlockable` → `isValidBlitzTarget`: `game.getTeamAway().hasPlayer(player)`, the
+            // client's own team being home; :202-216). The engine takes one (a block on a
+            // team-mate, then a team-mate's dump-off: the eng self-play, black_orc v dark_elf
+            // 61559), so the list drops it.
             for slot in 0..SLOTS as u8 {
                 if on_pitch(&ctx.pos, slot) {
                     if slot == acting {
                         l.skip(Action::new(act::BLOCK, slot as i16, 0));
+                    } else if client_never_sends(&ctx.pos, &Action::new(act::BLOCK, slot as i16, 0)) {
+                        // Taken by the step, never sent: left out without a trial.
                     } else if early_stop::EARLY_STOP_ALL {
                         l.put_alike(Action::new(act::BLOCK, slot as i16, 0), Trial::Accepted);
                     } else {
@@ -3685,7 +3699,15 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             }
         }
         StepId::InitBlocking | StepId::InitFouling => {
-            l.players(act::BLOCK);
+            // (12-30) A BLOCK naming a team-mate is client_never_sends (the direct arm above).
+            for slot in 0..SLOTS as u8 {
+                if !on_pitch(&ctx.pos, slot) {
+                    continue;
+                }
+                if !(step == StepId::InitBlocking && client_never_sends(&ctx.pos, &Action::new(act::BLOCK, slot as i16, 0))) {
+                    l.try_kind(act::BLOCK, slot as i16, 0);
+                }
+            }
             l.players(act::SELECT_PLAYER);
             l.try_kind(act::SELECT_NONE, 0, 0);
             l.ends();
@@ -6986,6 +7008,28 @@ mod tests {
         e.p[GOTO_ON_SUCCESS] = crate::enums::Label::END_BLOCKING as i16;
         let m = Machine::at_decision(Stack::new(), e);
         assert_eq!(listed(&m, &ctx), vec![no, yes]);
+    }
+
+    /// (12-30) The block target at InitBlocking: an opponent is listed, a team-mate is not (the
+    /// client blocks only an opponent: `BlockLogicExtension.isValidBlitzTarget`), though the step
+    /// takes the command (a trial accepts it).
+    #[test]
+    fn a_block_target_is_an_opponent_only() {
+        use crate::props::PropSet;
+        use crate::pstate::{PState, BIT_ACTIVE, STANDING};
+        let mut pos = two_players();
+        pos.board.set_coord(1, Coord::new(10, 8));
+        pos.board.set_state(1, PState(STANDING | BIT_ACTIVE));
+        pos.players[1] = crate::state::PlayerData::new([6, 3, 3, 4, 9], SkillSet([0; 4]), PropSet::EMPTY);
+        pos.board.set_coord(32, Coord::new(11, 7));
+        pos.acting.slot = 0;
+        pos.acting.action = Some(PlayerAction::Block);
+        let ctx = Ctx { pos, dice: SeededDice::new(7), path: crate::geom::Path::EMPTY };
+        let m = Machine::at_decision(Stack::new(), Entry::new(StepId::InitBlocking));
+        let blocks: Vec<i16> = checked(&m, &ctx, true).into_iter().filter(|a| a.kind == act::BLOCK).map(|a| a.a).collect();
+        assert_eq!(blocks, vec![32]);
+        let mut s = Box::new(Scratch::new());
+        assert_eq!(trial(&m, &ctx, Action::new(act::BLOCK, 1, 0), &mut s), Trial::Accepted);
     }
 
     /// A Solid Defence choice: the sets of at most `allowed` players in the Solid Defence mode

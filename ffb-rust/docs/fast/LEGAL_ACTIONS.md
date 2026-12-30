@@ -1196,7 +1196,9 @@ InitSelecting (declared) 124,169 → 115,575 ns. `--speed --verify-fastpath`: 9,
   samples "off-dialog agent ..."), not under `agent_miss`. The rule is
   `legal::client_never_sends`: a HAND_OVER_MOVE player's hand-off to anybody but an adjacent
   team-mate with tackle zones while he holds the ball, and a declaration other than MOVE (or
-  any block declaration) in a kick-off return or pass block turn. So the 68 forced2 hand-offs,
+  any block declaration) in a kick-off return or pass block turn; since 12-30 also a BLOCK at
+  StepInitBlocking that names a team-mate (`BlockLogicExtension.isValidBlitzTarget` needs an
+  opponent), and since 12-29 an MVP nomination of another size. So the 68 forced2 hand-offs,
   the vampire's distant hand-off and the five kick-off-return gazes are off-dialog, and
   `agent_miss` counts list gaps only.
 - **Final numbers.** `--legal` full matrix with q1_h (`q1_legal_full2`): 10,310,090 decisions,

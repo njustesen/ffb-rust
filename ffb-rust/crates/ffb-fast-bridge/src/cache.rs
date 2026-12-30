@@ -1787,6 +1787,8 @@ mod tests {
     /// position's types, not the fast core's rules.
     #[test]
     fn the_keys_cover_the_engine_side_and_the_conversion_apart() {
+        // (12-30) Pinned, and the lock held across the two reads (`cache_run::pinned_env`).
+        let _env = crate::cache_run::pinned_env();
         let a = cache_key();
         assert_eq!(a.len(), 64);
         assert_eq!(a, cache_key());

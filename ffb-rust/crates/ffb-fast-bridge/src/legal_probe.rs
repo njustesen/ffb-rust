@@ -283,6 +283,10 @@ static UNLISTED: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
 /// which sets reach a Drive Bonus re-roll where (the NAMED lines of `legal.txt`).
 static NAMED: Mutex<BTreeMap<(String, u16), u64>> = Mutex::new(BTreeMap::new());
 
+/// (12-30) The agent's commands by action kind (`act`): which set plays which kind (the
+/// AGENT-KIND lines of `legal.txt`, for the self-play reach in COVERAGE_STATUS).
+static AGENT_KINDS: Mutex<[u64; 256]> = Mutex::new([0; 256]);
+
 /// The name of a `reroll::named` value for the NAMED lines.
 fn named_text(n: u16) -> String {
     use ffb_fast::reroll::named;
@@ -521,6 +525,7 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
         key.push_str(" (jumping)");
     }
     if let Some(a) = agent {
+        AGENT_KINDS.lock().unwrap()[a.kind as usize] += 1;
         if a.kind == act::USE_RE_ROLL && a.a != 0 {
             *NAMED.lock().unwrap().entry((key.clone(), a.a as u16)).or_default() += 1;
         }
@@ -1161,6 +1166,15 @@ pub fn report() -> String {
         if s.truncated != 0 {
             writeln!(out, "TRUNCATED {k}: {}", s.truncated).unwrap();
         }
+    }
+    // (12-30) The agent's commands by action kind, and the kinds 1-101 it never sent.
+    {
+        let kinds = AGENT_KINDS.lock().unwrap();
+        for (k, n) in kinds.iter().enumerate().filter(|p| *p.1 > 0) {
+            writeln!(out, "AGENT-KIND {k} {n}").unwrap();
+        }
+        let never: Vec<String> = (1..=101usize).filter(|k| kinds[*k] == 0).map(|k| k.to_string()).collect();
+        writeln!(out, "AGENT-KIND-NEVER {}", never.join(" ")).unwrap();
     }
     writeln!(out, "AGENT_OFF_DIALOG total {}", total.agent_off_dialog).unwrap();
     for (k, s) in &rows {

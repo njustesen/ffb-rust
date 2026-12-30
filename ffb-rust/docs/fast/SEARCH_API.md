@@ -130,10 +130,21 @@ differences. `start` (the same, returning the machine and context apart) and
 `Started::into_game` are the lower-level forms. Unit test:
 `ffb-fast-start` `game_start::tests::the_started_game_is_a_search_game`.
 
+**The purchase as a start input (12-30).** `ffb_fast_start::start_game_bought(home, away,
+options, seed, buys: [Option<&Action>; 2])` is `start_game` with each team's purchase given:
+`buys[0]` home, `buys[1]` away, each an `act::BUY_INDUCEMENTS` command in
+`buy_inducements`' path form (`b` 1 for home; the inducement counts, then the hires), `None`
+for the empty purchase. The hires are checked first on the pre-game position
+(`buy_inducements::buy`). Each BuyInducements dialog is then answered by its team's
+purchase through the step's own command, which makes Java's checks (gold included). The game
+is returned at the coin toss. `Err` means a refused purchase, a purchase for a team the start
+never asks, or a start error. The BuyInducements decision has no legal list (Unsupported):
+this input is the purchase. Unit test: `game_start::tests::the_purchases_are_the_starts_input`.
+
 What it does not build yet (it returns `Err`): players with advancement skills; see
-`STANDALONE_START.md` for the teams and options it holds. A purchase of inducements at the
-BuyInducements decision is played by the fast core when it hires nobody; a hire of a star or
-mercenary is `Status::Unported`.
+`STANDALONE_START.md` for the teams and options it holds. A purchase is played by the fast
+core, hires included (step 7). A hire the fast core does not play is refused (`Err` from
+`start_game_bought`; the step's command turns it away and the game is unchanged).
 
 ### A mid-game position from the existing engine
 

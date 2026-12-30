@@ -416,6 +416,19 @@ fn hire_players(pos: &mut Position, t: usize, n: usize, hires: &[Hire; HIRES_CAP
     Some(gold)
 }
 
+/// (12-30) The hires of the purchase `a` for team `t` (0 home, 1 away) on `pos`: [`hire_players`]
+/// (its raise slots set by `set_raise_slots`), the hires' gold in thousands. `None`: a hire out of
+/// form or one the fast core does not play (the refusal). A purchase with no hire: `Some(0)`,
+/// nothing changed. The command (`apply_purchase`) and the game start (`game_start`, checking
+/// a purchase input on the pre-game position) take this one path.
+pub fn buy(pos: &mut Position, t: usize, a: &Action) -> Option<i32> {
+    let (n, hires) = hires_of(a)?;
+    if n == 0 {
+        return Some(0);
+    }
+    hire_players(pos, t, n, &hires)
+}
+
 /// A player joins team `t` (`team.players.push`, `set_player_state(RESERVE)`,
 /// `put_player_into_box`): the team's next slot holds `d`, made from origin `o` (m37 r18 step 7:
 /// [`Players::hire`](crate::players::Players::hire), his Intensive Training count, categories,
@@ -519,7 +532,6 @@ fn apply_purchase(pos: &mut Position, e: &mut Entry, a: &Action) -> bool {
     let home = a.b != 0;
     let t = !home as usize;
     let Some(counts) = purchase_counts(a) else { return false };
-    let Some((n_hires, hires)) = hires_of(a) else { return false };
     // `inducementCosts(team, set)`: value × the cost of the type (prayers included).
     let mut cost: i32 = 0;
     for (k, &n) in counts.iter().enumerate() {
@@ -545,11 +557,9 @@ fn apply_purchase(pos: &mut Position, e: &mut Entry, a: &Action) -> bool {
         return false;
     }
     // `starCost + staffCost + mercCost`.
-    if n_hires > 0 {
-        match hire_players(pos, t, n_hires, &hires) {
-            Some(g) => cost += g,
-            None => return false,
-        }
+    match buy(pos, t, a) {
+        Some(g) => cost += g,
+        None => return false,
     }
     if cost > i16::MAX as i32 {
         return false;

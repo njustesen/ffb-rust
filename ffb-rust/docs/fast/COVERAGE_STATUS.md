@@ -81,7 +81,46 @@ dark_elf 61559: a block on a team-mate who holds the ball and has Dump-Off). Dum
 checks no team. The fast Pass sequence's dump-off is ported for the opposing defender only, and
 its listed USE_SKILL then hit pass_steps' "a pass the fast core never starts" after the list's
 early stop. `dump_off::command` now refuses that answer before any die (class d), with a test.
-Porting the team-mate dump-off is a gap left open.
+Settled (12-30): it is client_never_sends, one step earlier.
+- A probe showed what happened in 61559. Dark elf 36 (away, the active team) declared a BLOCK
+  on his own team-mate 38, who held the ball and has Dump-Off.
+- The fast list offered that BLOCK, because the InitBlocking lister listed every player on the
+  pitch.
+- The existing engine takes it: it offers the dump-off, and on yes plays the team-mate's pass
+  (DumpOffBehaviour checks no team).
+- The Java client never sends it. It blocks only a player `BlockLogicExtension.isBlockable`
+  accepts: `isValidBlitzTarget` needs `game.getTeamAway().hasPlayer(player)`, an opponent from
+  the client's side (BlockLogicExtension.java:202-216). The other way a team-mate is hit,
+  Animal Savagery's lash-out, pushes no block sequence (no DumpOff step).
+- Why getTeamAway() means "opponent" in the client: each client's model has its own coach as
+  home. The server sends the away coach a transformed game (ServerCommunication.java:568,
+  `sendAwaySession(gameState, gameStateCommand.transform())`). `Game.transform` swaps the
+  teams, the turn data and `homePlaying` (Game.java:658-666).
+- The list now drops a BLOCK naming a team-mate (`legal::client_never_sends`, unit test
+  `a_block_target_is_an_opponent_only`). The dump-off refusal stays, as the answer that only
+  follows such a block.
+- The diff runs never showed it because the engine-side agents (random, heuristic) pick block
+  targets among opponents. Only the engine self-play, which plays the fast list's own codes,
+  sent one.
+- After the change: eng f1 under `--cert` gives no engine inverse 0 and out of sync 0, with 715
+  games over. The 5 "engine without prompt" games (black_orc v dark_elf 61522, 61524, 61540,
+  61550, 61553) all end on `Away PuntToCrowd { punt_to_crowd: true }`: the punt stall below.
+  forced2 is unchanged (0 differences, agent misses 0).
+
+The same rule checked on every target declaration the listers make (12-30). Only the
+InitBlocking BLOCK named a team-mate; it is fixed above.
+
+| Declaration | Lister (legal.rs) | Target side listed | Client check |
+|---|---|---|---|
+| BLOCK at StepInitBlocking | the InitBlocking arms | opponents (was: anybody) | `BlockLogicExtension.isBlockable`: opponent |
+| BLOCK at a declared player's wait (StepInitSelecting) | the trial arm | opponents | the same |
+| Block declaration with defender (ACTIVATE_BLOCK) | `activations` / `activations_trial`, `block_target` | adjacent blockable opponents | the same |
+| Blitz target (SELECT_PLAYER at StepSelectBlitzTarget) | `blitz_targets` | the blitzer himself or a valid opponent | `SelectBlitzTargetLogicModule` / `isValidBlitzTarget` |
+| Multiple block targets (MULTI_BLOCK) | `multi_blocks`, `block_target` | opponents | `SynchronousMultiBlockLogicModule` (`isBlockable`) |
+| Foul (FOUL at InitMoving or InitFouling; the Foul composite) | `foul_target`, `target_side` | downed opponents | the foul state: opponent |
+| Gaze, Stab, Breathe Fire, Chainsaw, Chomp, Projectile Vomit, Flashing Blade, Kick 'Em, Vicious Vines, bomb, keg (ACTIVATE_WITH_TARGET) | `composite_side` / `target_side` = opponent | opponents | `GazeLogicModule` (actor team != victim team), `isBlockable` for the block alternatives |
+| Pass, hand-off, Throw/Kick Team-Mate (ACTIVATE_WITH_TARGET, PASS, HAND_OFF) | `target_side` = team-mate | team-mates | Java targets a team-mate: left as is |
+| All You Can Eat bombs | any side | anybody | the agents aim at team-mates too; left as is |
 
 **The two engine stalls of the self-play are Java's, and the existing engine stalls the same
 way.**
