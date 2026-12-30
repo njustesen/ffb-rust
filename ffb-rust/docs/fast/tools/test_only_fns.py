@@ -289,11 +289,18 @@ def main():
         names = aliases(name, mod_last)
         if any(a in names and q != p for a, q in qual.get(name, ())):
             return True
+        # `super::name` in a child module's file (steps/x.rs naming steps/mod.rs's fn).
+        def child(q):
+            return q != p and crate_of(q) == crate_of(p) and module_of(q)[:-1] == path
+        if any(a == "super" and child(q) for a, q in qual.get(name, ())):
+            return True
         for q, items in uses.items():
             if q == p or name not in body_words[q]:
                 continue
             for _, u in items:
                 w = words(u)
+                if "super" in w and name in w and child(q):
+                    return True
                 if names & w and (name in w or re.search(r"\b(?:" + "|".join(map(re.escape, names)) + r")\s*::\s*\*", u)):
                     return True
         return False

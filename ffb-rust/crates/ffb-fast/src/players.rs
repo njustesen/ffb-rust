@@ -395,7 +395,7 @@ pub struct Hires {
     pub merc_keep: [[SkillSet; HIRE_CANDIDATES]; 2],
     /// (m37 round 10) Per slot `skill_categories_normal` (bit = `SkillCategory` discriminant),
     /// [`CATEGORIES_UNKNOWN`] not known: with the count maker ([`set_trainable_count`]) the
-    /// Intensive Training count is made from the player as he is ([`trainable_count`]).
+    /// Intensive Training count is made from the player as he is ([`trainable_count_with`]).
     pub categories_slots: [u16; SLOTS],
     /// The candidates' and the rookies' (as `categories_slots`).
     pub categories: [[u16; HIRE_CANDIDATES]; 2],
@@ -418,15 +418,10 @@ pub fn set_trainable_count(f: TrainableCount) {
 }
 
 /// The Intensive Training count of the slot's player as he is now (his temporary skills
-/// included, as `eligible_skills` reads `has_skill` and `has_skill_property_in`). `None`: his
-/// categories are not known, no count maker, or he has a temporary property (which the
-/// conflicts read and the skill table does not).
-pub fn trainable_count(players: &Players, slot: Slot) -> Option<u8> {
-    trainable_count_with(players, slot, None)
-}
-
-/// (m37 r14) [`trainable_count`] with the skill `extra` added to the player's (a skill the
-/// overlay gives him: the Hatred gained by Getting Even). A frog is counted as he is: the zap
+/// included, as `eligible_skills` reads `has_skill` and `has_skill_property_in`), with the skill
+/// `extra` added to the player's (m37 r14: a skill the overlay gives him, the Hatred gained by
+/// Getting Even; `None` for none). `None`: his categories are not known, no count maker, or he
+/// has a temporary property (which the conflicts read and the skill table does not). A frog is counted as he is: the zap
 /// leaves the original's `skill_categories_normal` (`Game::add_zapped_player` changes the
 /// stats, the skills and the keywords only), which `eligible_skills` reads.
 pub fn trainable_count_with(players: &Players, slot: Slot, extra: Option<crate::enums::SkillId>) -> Option<u8> {
@@ -517,7 +512,7 @@ impl Raise {
 
     /// `self` with the temporaries `code` added to the slot's player (a prayer's enhancement):
     /// recorded when his temporaries were known and the code holds them, else they stay not
-    /// known (the code 0; [`Raise::changed`] clears the `zap_plain` bit of a changed player).
+    /// known (the code 0; the `zap_plain` bit of a changed player is cleared where he changes).
     /// (m38) The test table's (`Players::add_temp` under `cfg(test)`); the production table
     /// keeps temporaries in its forms (`give_temps`).
     #[cfg(test)]
@@ -549,27 +544,6 @@ impl Raise {
             return r;
         }
         r.jump[s] = learned_jump(r.jump[s], p, k);
-        r
-    }
-
-
-    /// `self` with the [`Raise::zap_plain`] bit of every slot whose player differs between
-    /// `old` and `new` cleared, and set for a slot that was empty in `old`.
-    pub fn changed(&self, old: &Table, new: &Table) -> Raise {
-        let mut r = *self;
-        let mut s = 0;
-        while s < SLOTS {
-            if old[s] == PlayerData::EMPTY && new[s] != PlayerData::EMPTY {
-                // A player added (a hire, a rookie: `buy_inducements::add_player`) is made from
-                // his position with nothing temporary (12-26).
-                r.zap_plain |= 1u64 << s;
-                r.temps[s] = 0;
-                r.jump[s] = 0;
-            } else if old[s] != new[s] {
-                r.zap_plain &= !(1u64 << s);
-            }
-            s += 1;
-        }
         r
     }
 

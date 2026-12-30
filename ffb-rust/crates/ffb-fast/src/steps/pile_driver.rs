@@ -34,7 +34,8 @@ pub const FIELDS: &[Field] = &[
 ];
 pub const UNSET: &[&str] = &[];
 
-/// A fresh entry: no target.
+/// A fresh entry: no target (the tests'; the machine makes the entry from the sequence).
+#[cfg(test)]
 pub fn fresh() -> Entry {
     Entry::new(crate::enums::StepId::PileDriver).with(TARGET, NO_PLAYER)
 }

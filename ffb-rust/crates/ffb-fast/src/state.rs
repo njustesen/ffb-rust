@@ -326,6 +326,7 @@ impl TurnData {
 
     /// `acted_player_ids.contains`.
     #[inline]
+    #[cfg(test)]
     pub const fn has_acted(&self, s: Slot) -> bool {
         self.acted >> (s as usize % TEAM_SLOTS) & 1 == 1
     }

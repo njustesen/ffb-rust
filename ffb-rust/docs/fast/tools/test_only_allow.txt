@@ -52,17 +52,14 @@ block_class::BlockNode::outcomes
 block_class::BlockNode::home_chooses
 block_class::set_roll
 
-# Untriaged (m38): found by the module-qualified scanner after the m37 list of 22; to triage.
+# Generated (crates/ffb-fast/src/enums.rs by scripts/fast_gen_enums.py, "do not edit"): every
+# enum gets from_u8; StepId's has no caller.
 enums::StepId::from_u8
-game::Status::decision
-machine::Fx::published
-players::trainable_count
-players::Raise::changed
-players::Players::trainable
-state::TurnData::has_acted
-steps::block_roll::defender_chooses  # dead (set_half sets PH_DEFENDER_DIE); used by a legal/prompt.rs test (the other lane's)
-steps::end_selecting::dispatch_word
-steps::init_passing::slot_of
-steps::drop_held
-steps::pile_driver::fresh
-steps::punt_steps::end_punt::catcher
+
+# Used by downstream crates' tests only (cfg(test) cannot reach another crate).
+game::Status::decision  # a search-facing accessor of game::Status; ffb-fast-start game_start tests
+players::Players::trainable  # ffb-fast-start game_start tests
+steps::end_selecting::dispatch_word  # the bridge's runner tests (production: init_selecting::dispatch_word)
+
+# The other lane's (its only user is a test under legal/).
+steps::block_roll::defender_chooses  # dead in production (set_half sets PH_DEFENDER_DIE); used by a legal/prompt.rs test

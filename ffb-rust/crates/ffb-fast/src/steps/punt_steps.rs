@@ -116,7 +116,8 @@ fn re_roll_answer(w: &mut i16, kind: u8, used: bool, skill: i16) -> Result<Optio
     Ok(None)
 }
 
-/// The slot of a payload word that holds slot + 1 (0 = none).
+/// The slot of a payload word that holds slot + 1 (0 = none; the tests' reader).
+#[cfg(test)]
 fn slot_of(word: i16) -> Slot {
     if word == 0 {
         NO_SLOT
@@ -581,7 +582,9 @@ pub mod punt_distance {
 /// action ended, END_TURN as held). CATCHER_ID, PLAYER_ID, END_TURN and BALL_OUT_OF_BOUNDS (which
 /// sets END_TURN) are consumed.
 pub mod end_punt {
-    use super::{put_slot, slot_of};
+    use super::put_slot;
+    #[cfg(test)]
+    use super::slot_of;
     use crate::dice::Dice;
     use crate::enums::ParamKey;
     use crate::machine::{Flow, Fx, Param, Recv};
@@ -606,7 +609,8 @@ pub mod end_punt {
     ];
     pub const UNSET: &[&str] = &[];
 
-    /// The catcher the step holds.
+    /// The catcher the step holds (the tests' reader).
+    #[cfg(test)]
     pub fn catcher(e: &Entry) -> crate::board::Slot {
         slot_of(e.p[CATCHER])
     }

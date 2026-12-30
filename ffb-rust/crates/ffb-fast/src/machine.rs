@@ -257,6 +257,7 @@ impl Fx {
     }
 
     /// The `n`-th parameter published so far (`publish` and `then_publish`), in call order.
+    #[cfg(test)]
     pub fn published(&self, n: usize) -> Option<Param> {
         self.ops[..self.n_ops as usize]
             .iter()
