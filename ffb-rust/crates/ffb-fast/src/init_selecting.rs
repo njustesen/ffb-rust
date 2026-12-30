@@ -562,7 +562,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
 /// (m37 r14) Whether `deselect`'s confirmation dialog is up: a committed target selection of a
 /// blitz that has neither blocked nor moved (the dialog `deselect` waits on; a command that
 /// changes any of these closes it).
-fn confirm_open(pos: &Position) -> bool {
+pub(crate) fn confirm_open(pos: &Position) -> bool {
     let Some(t) = pos.target else { return false };
     let only_standing_up = pos.acting.flag(ap::STANDING_UP) && pos.acting.current_move == 3;
     let unmoved = pos.acting.current_move == 0 || only_standing_up;

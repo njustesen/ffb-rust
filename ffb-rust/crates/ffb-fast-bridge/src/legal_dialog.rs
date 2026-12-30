@@ -139,16 +139,21 @@ pub fn offer(gs: &GameState) -> Option<Offer> {
             k(&[act::BLOCK_CHOICE])
         }
     };
+    // (12-30) The end of a committed, unmoved blitz: the client's deselect opens
+    // DialogConfirmEndAction (bb2025 StepInitSelecting :149-154) and its yes sends
+    // CLIENT_CONFIRM; the fast list holds the two as one ACKNOWLEDGE (listed only while
+    // `init_selecting::confirm_open` holds; the bridge sends both, `legal_bridge::pre_command`).
+    const CONFIRM: Kinds = Kinds::of(&[act::ACKNOWLEDGE]);
     let kinds = match prompt {
         P::ActivatePlayer { .. } => k(&[act::ACTIVATE, act::ACTIVATE_BLOCK, act::ACTIVATE_WITH_TARGET, act::ACTIVATE_SKILL_MOVE, act::END_TURN]),
-        P::Move { .. } | P::KickoffReturn { .. } => ACTION,
+        P::Move { .. } | P::KickoffReturn { .. } => ACTION.or(CONFIRM),
         P::BlockTarget { .. } | P::ReBlockTarget { .. } | P::BlockKind { .. } => {
-            k(&[act::BLOCK, act::USE_SKILL, act::SELECT_PLAYER]).or(ENDS)
+            k(&[act::BLOCK, act::USE_SKILL, act::SELECT_PLAYER]).or(ENDS).or(CONFIRM)
         }
         // The Gored by the Bull question at a blitz: the client is still in its BLITZ state
         // (`BlitzLogicModule`, a MoveLogicModule): the blitzer may move on, jump, end, or block
         // with or without the skill (12-27; the moves were flagged before).
-        P::BlitzBlockSkill { .. } => k(&[act::BLOCK, act::USE_SKILL, act::SELECT_PLAYER, act::MOVE, act::BLITZ_MOVE, act::DECLARE_JUMP]).or(ENDS),
+        P::BlitzBlockSkill { .. } => k(&[act::BLOCK, act::USE_SKILL, act::SELECT_PLAYER, act::MOVE, act::BLITZ_MOVE, act::DECLARE_JUMP]).or(ENDS).or(CONFIRM),
         // The engine's prompt names the opponents next to the blitzer only; the client's
         // `SelectBlitzTargetLogicModule` also sends a reachable one and the blitzer himself
         // (12-27: the "residue" of round m31 was this map, not the list). The players are not
@@ -161,14 +166,16 @@ pub fn offer(gs: &GameState) -> Option<Offer> {
         P::PuntTarget { .. } => k(&[act::PUNT, act::PUNT_TO_CROWD]).or(ENDS),
         P::PuntToCrowd { .. } => k(&[act::PUNT_TO_CROWD]),
         P::SwoopTarget { .. } => k(&[act::SWOOP]),
-        P::HitAndRun { .. } => k(&[act::HIT_AND_RUN]),
+        // (12-30) The decline: HitAndRunLogicModule :46-49 sends CLIENT_END_TURN.
+        P::HitAndRun { .. } => k(&[act::HIT_AND_RUN, act::END_TURN]),
         P::FuriousOutburstSquare { .. } => k(&[act::FURIOUS_OUTBURST_SQUARE]).or(ENDS),
         P::RaidingParty { .. } => k(&[act::RAIDING_PARTY_TARGET]),
         P::BlastinTarget { candidates, .. } => {
             players = Some(slots(gs, candidates));
             k(&[act::SELECT_PLAYER, act::END_TURN])
         }
-        P::TricksterMove { .. } => k(&[act::TRICKSTER_MOVE]),
+        // (12-30) END_MOVE: TricksterLogicModule :58-61 sends CLIENT_END_TURN (TRICKSTER).
+        P::TricksterMove { .. } => k(&[act::TRICKSTER_MOVE, act::END_TURN]),
         P::PlaceBallSquare { .. } => k(&[act::PLACE_BALL_SQUARE]),
         P::PlaceCarriedPlayer { .. } => Kinds(0),
         P::Pushback { .. } => k(&[act::PUSH_TO]),

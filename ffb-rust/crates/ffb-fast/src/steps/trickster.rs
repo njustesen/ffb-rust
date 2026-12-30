@@ -633,6 +633,16 @@ mod tests {
     /// and leave TRICKSTER behind it (self-play gnome v imperial_nobility 61042: an empty stack).
     #[test]
     fn the_square_wait_lists_the_eligible_squares_only() {
+        big_stack(eligible_squares_case);
+    }
+
+    /// (12-30) A debug build's trials of the square wait's list (its END_TURN on a bare stack)
+    /// need more than the test thread's stack.
+    fn big_stack(f: fn()) {
+        std::thread::Builder::new().stack_size(64 << 20).spawn(f).unwrap().join().unwrap();
+    }
+
+    fn eligible_squares_case() {
         use crate::legal::{decode, legal, LegalBuf, Scratch, Status};
         use crate::machine::Machine;
         use crate::stack::Stack;
@@ -686,6 +696,34 @@ mod tests {
         assert_eq!(flow, Flow::Next);
         assert_eq!((ctx.pos.g.turn_mode, ctx.pos.g.home_playing), (TurnMode::Regular, true));
         assert!(ctx.pos.move_squares.as_slice().is_empty());
+    }
+
+    /// (12-30, accepted_codes) The square wait lists the client's END_MOVE (CLIENT_END_TURN in
+    /// the mode TRICKSTER, TricksterLogicModule :58-61) besides the squares, direct and oracle
+    /// alike, and the trial accepts it.
+    #[test]
+    fn the_square_wait_lists_the_end_of_the_move() {
+        big_stack(end_of_the_move_case);
+    }
+
+    fn end_of_the_move_case() {
+        let mut ctx = trickster();
+        let mut e = entry(trickster_trigger::BLOCK);
+        run(&mut ctx, &mut e);
+        use_skill(&mut ctx, &mut e);
+        assert_eq!(wait(&e), WAIT_SQUARE);
+        let m = crate::machine::Machine::at_decision(crate::stack::Stack::new(), e);
+        let end = Action::new(act::END_TURN, 0, 0);
+        for oracle in [false, true] {
+            let mut buf = Box::new(crate::legal::LegalBuf::new());
+            let mut s = Box::new(crate::legal::Scratch::new());
+            s.oracle = oracle;
+            assert_eq!(crate::legal::legal(&m, &ctx, &mut buf, &mut s), crate::legal::Status::Listed);
+            let list: Vec<Action> = buf.as_slice().iter().map(|&c| crate::legal::decode(c, &buf)).collect();
+            assert!(list.contains(&end), "oracle {oracle}: {list:?}");
+            assert!(list.iter().any(|a| a.kind == act::TRICKSTER_MOVE), "{list:?}");
+            assert_eq!(crate::legal::trial(&m, &ctx, end, &mut s), crate::legal::Trial::Accepted);
+        }
     }
 
     /// `landing_on_the_loose_ball_asks_the_defender_to_pick_up`,
