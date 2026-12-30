@@ -1692,7 +1692,25 @@ impl<D: Dice + Clone> Lister<'_, D> {
         if self.overflow {
             return;
         }
-        self.filter_from(first);
+        // (12-30) Direct, the blitz moves share the moves' verdict: StepInitMoving's
+        // CLIENT_BLITZ_MOVE arm is its CLIENT_MOVE arm without the Blood Lust discard and the
+        // pinned check (init_moving.rs :65-124; bb2025 StepInitMoving :147-160 against
+        // :176-190). The direct arm runs without the discard flag, so for a blitzer that is not
+        // pinned before moving the two arms read a path alike, and the routes are the MOVE
+        // listing's (the same table), listed without a trial as those are. A pinned blitzer that
+        // has not moved (MOVE ends his action, BLITZ_MOVE moves him) and the oracle try each.
+        // Debug builds try every one and assert it is accepted.
+        let pos = self.pos();
+        let pinned_unmoved = !pos.acting.flag(crate::state::ap::HAS_MOVED) && pos.board.state(slot).is_some_and(|ps| ps.is_pinned());
+        if self.direct && !pinned_unmoved && !pos.acting.flag(crate::state::ap::BLOOD_LUST_DISCARDS_MOVE_STACK) {
+            #[cfg(debug_assertions)]
+            for i in first..self.buf.n {
+                let a = decode(self.buf.codes[i], self.buf);
+                debug_assert_eq!(trial(self.m, self.ctx, a, self.s), Trial::Accepted, "a blitz move read as its move: {:?}", a);
+            }
+        } else {
+            self.filter_from(first);
+        }
         let pos = self.pos();
         if pos.acting.flag(crate::state::ap::HAS_BLOCKED) && !putrid {
             return;
@@ -1757,6 +1775,10 @@ impl<D: Dice + Clone> Lister<'_, D> {
                 continue;
             }
             for s in new_skills(&mut seen, self.pos().players[slot as usize].skills()) {
+                // (12-30) A cancelled canDropBall (My Ball): Fumblerooskie is not offered.
+                if s == SkillId::Fumblerooskie && client_never_sends(self.pos(), &Action::new(act::USE_SKILL, 1, s as i16)) {
+                    continue;
+                }
                 self.try_kind(act::USE_SKILL, 0, s as i16);
                 self.try_kind(act::USE_SKILL, 1, s as i16);
             }
@@ -1771,7 +1793,7 @@ impl<D: Dice + Clone> Lister<'_, D> {
             && !seen.has(SkillId::Fumblerooskie)
             && slot != NO_SLOT
             && (slot as usize) < SLOTS
-            && pos.players[slot as usize].has_prop(prop::CAN_DROP_BALL)
+            && offers_fumblerooskie(pos, slot)
             && fumblerooskie_drops(pos)
         {
             self.try_kind(act::USE_SKILL, 1, SkillId::Fumblerooskie as i16);
@@ -1787,6 +1809,10 @@ impl<D: Dice + Clone> Lister<'_, D> {
                 continue;
             }
             for s in new_skills(&mut seen, self.pos().players[slot as usize].skills()) {
+                // (12-30) A cancelled canDropBall (My Ball): Fumblerooskie is not offered.
+                if s == SkillId::Fumblerooskie && client_never_sends(self.pos(), &Action::new(act::USE_SKILL, 1, s as i16)) {
+                    continue;
+                }
                 self.try_kind(act::USE_SKILL, 0, s as i16);
                 self.try_kind(act::USE_SKILL, 1, s as i16);
             }
@@ -1993,6 +2019,14 @@ impl<D: Dice + Clone> Lister<'_, D> {
         }
         // MOVE and BLITZ_MOVE of one player share the table when their first steps agree.
         if self.searched != Some(ok) {
+            // (12-30) One route table per list: a route code is a square and a length read
+            // through it, so a search after route codes were listed would leave them decoding
+            // through the new table (the c13c blitzer bug: star 4390 decisions).
+            debug_assert!(
+                !self.buf.as_slice().iter().any(|&c| matches!(form(kind_of(c)), Form::Route)),
+                "a second route search after route codes were listed, at {:?}",
+                self.step
+            );
             self.buf.routes.through_ball = true;
             self.buf.routes.search_with(pos, ok);
             self.searched = Some(ok);
@@ -2221,6 +2255,9 @@ impl<D: Dice + Clone> Lister<'_, D> {
                 team_allowed
             };
             debug_assert_eq!(allowed, declarable_mask(pos, slot, move_only));
+            // (12-30) The ball declarations the client's menu never offers him (My Ball, No
+            // Hands, Unsteady, ...): [`client_prevented_decls`].
+            let allowed = allowed & !client_prevented_decls(pos, slot);
             // (m37 r20) The skill declarations of a player without any of their skills list
             // nothing: left out without walking their arms.
             let mut left = if pos.players[slot as usize].skills().intersects(&SKILL_ONLY_SKILLS) { allowed } else { allowed & !SKILL_ONLY_DECL };
@@ -2461,7 +2498,7 @@ impl<D: Dice + Clone> Lister<'_, D> {
             if p.has_skill(SkillId::Incorporeal) && !incorporeal_again && crate::limits::allows(pos, slot, Some(PlayerAction::Move)) {
                 self.put_kind(act::ACTIVATE_SKILL_MOVE, slot as i16, act::SKILL_MOVE_INCORPOREAL);
             }
-            if p.has_skill(SkillId::ShotToNothing) && crate::limits::allows(pos, slot, Some(PlayerAction::PassMove)) {
+            if p.has_skill(SkillId::ShotToNothing) && crate::limits::allows(pos, slot, Some(PlayerAction::PassMove)) && !p.has_prop(prop::PREVENT_REGULAR_PASS_ACTION) {
                 self.put_kind(act::ACTIVATE_SKILL_MOVE, slot as i16, act::SKILL_MOVE_SHOT_TO_NOTHING);
             }
         }
@@ -2655,7 +2692,7 @@ impl<D: Dice + Clone> Lister<'_, D> {
         // the bb2025 roster skill Fumblerooski among them) sends CLIENT_USE_FUMBLEROOSKIE, the
         // command `UseSkill { Fumblerooskie, true }` whatever the skill (12-27: the 32 misses of
         // the full matrix were players with Fumblerooski).
-        if slot != NO_SLOT && (slot as usize) < SLOTS && pos.players[slot as usize].has_prop(prop::CAN_DROP_BALL) && fumblerooskie_drops(pos) {
+        if slot != NO_SLOT && (slot as usize) < SLOTS && offers_fumblerooskie(pos, slot) && fumblerooskie_drops(pos) {
             self.put_kind(act::USE_SKILL, 1, SkillId::Fumblerooskie as i16);
         }
         for who in self.about() {
@@ -2694,6 +2731,9 @@ impl<D: Dice + Clone> Lister<'_, D> {
                 if a == PlayerAction::HailMaryPass && !hail_mary_offered(&pos, slot) {
                     continue;
                 }
+                if client_prevented_decls(&pos, slot) & decl_bit(a) != 0 {
+                    continue;
+                }
                 self.try_kind(act::ACTIVATE, slot as i16, a as i16);
                 // The composite form with its target player: one code per target.
                 if let Some(team_mates) = composite_side(&pos, slot, a) {
@@ -2718,7 +2758,7 @@ impl<D: Dice + Clone> Lister<'_, D> {
             if pos.players[slot as usize].has_skill(SkillId::Incorporeal) {
                 self.try_kind(act::ACTIVATE_SKILL_MOVE, slot as i16, act::SKILL_MOVE_INCORPOREAL);
             }
-            if pos.players[slot as usize].has_skill(SkillId::ShotToNothing) {
+            if pos.players[slot as usize].has_skill(SkillId::ShotToNothing) && !pos.players[slot as usize].has_prop(prop::PREVENT_REGULAR_PASS_ACTION) {
                 self.try_kind(act::ACTIVATE_SKILL_MOVE, slot as i16, act::SKILL_MOVE_SHOT_TO_NOTHING);
             }
         }
@@ -2764,11 +2804,17 @@ pub fn client_never_sends(pos: &Position, a: &Action) -> bool {
                 && (a.a < 0 || a.a as usize >= SLOTS || !hand_off_target(pos, acting, a.a as Slot))
         }
         act::ACTIVATE | act::ACTIVATE_WITH_TARGET => {
-            move_only_turn(pos) && (a.b & 0xff) != PlayerAction::Move as i16
+            (a.a >= 0 && (a.a as usize) < SLOTS && client_prevented_decls(pos, a.a as Slot) & decl_bit_of(a.b & 0xff) != 0)
+                || move_only_turn(pos) && (a.b & 0xff) != PlayerAction::Move as i16
                 || (a.b & 0xff) == PlayerAction::HailMaryPass as i16
                     && (a.a < 0 || a.a as usize >= SLOTS || !hail_mary_offered(pos, a.a as Slot))
         }
         act::ACTIVATE_BLOCK => move_only_turn(pos),
+        // (12-30) Shot to Nothing is a pass (SelectLogicModule :155-160, :182-190, offered under
+        // `isPassActionAvailable` :311-315): not for a player who cannot pass.
+        act::ACTIVATE_SKILL_MOVE => {
+            a.b == act::SKILL_MOVE_SHOT_TO_NOTHING && a.a >= 0 && (a.a as usize) < SLOTS && pos.players[a.a as usize].has_prop(prop::PREVENT_REGULAR_PASS_ACTION)
+        }
         // (12-30) A block of a team-mate of the acting player: the client blocks only a player it
         // can select as a block target, an opponent (`BlockLogicExtension.isBlockable` →
         // `isValidBlitzTarget`: `game.getTeamAway().hasPlayer(player)`, the client's own team
@@ -2782,6 +2828,11 @@ pub fn client_never_sends(pos: &Position, a: &Action) -> bool {
             let t = (first.x as usize / TEAM_SLOTS).min(1);
             let k = (pos.g.mvp_nominations.max(0) as u32).min(mvp_eligible(pos, t).count_ones());
             a.path.len() as u32 != k
+        }
+        // (12-30) Fumblerooskie of a player whose own skill cancels canDropBall (My Ball): the
+        // client does not offer it (`offers_fumblerooskie`); the step takes it.
+        act::USE_SKILL => {
+            a.b == SkillId::Fumblerooskie as i16 && acting != NO_SLOT && (acting as usize) < SLOTS && pos.players[acting as usize].has_prop(prop::CAN_DROP_BALL) && !offers_fumblerooskie(pos, acting)
         }
         _ => false,
     }
@@ -2933,6 +2984,35 @@ const fn decl_bit(a: PlayerAction) -> u64 {
         i += 1;
     }
     0
+}
+
+/// [`decl_bit`] of a declaration's number (0 for none of [`DECLARABLE`]).
+fn decl_bit_of(b: i16) -> u64 {
+    DECLARABLE.iter().position(|&a| a as i16 == b).map_or(0, |i| 1 << i)
+}
+
+/// (12-30) The declarations the client's action menu never offers `slot` for a property of
+/// his own skills (bb2025 SelectLogicModule :311-321, :362): `isPassActionAvailable` (Pass, and
+/// Shot to Nothing under it) without `preventRegularPassAction` (LogicModule :382),
+/// `isHandOverActionAvailable` without `preventRegularHandOverAction` (:404),
+/// `isSecureTheBallActionAvailable` without `preventSecureTheBallAction` (:340). My Ball, No
+/// Hands, No Ball and Ball & Chain carry the first two, Unsteady, No Ball and Ball & Chain the
+/// third. The server's StepInitSelecting does not read them: the list is their only home.
+fn client_prevented_decls(pos: &Position, slot: Slot) -> u64 {
+    const PASSES: u64 = decl_bit(PlayerAction::Pass) | decl_bit(PlayerAction::PassMove) | decl_bit(PlayerAction::HailMaryPass);
+    const HAND_OVERS: u64 = decl_bit(PlayerAction::HandOver) | decl_bit(PlayerAction::HandOverMove);
+    let p = &pos.players[slot as usize];
+    let mut m = 0;
+    if p.has_prop(prop::PREVENT_REGULAR_PASS_ACTION) {
+        m |= PASSES;
+    }
+    if p.has_prop(prop::PREVENT_REGULAR_HAND_OVER_ACTION) {
+        m |= HAND_OVERS;
+    }
+    if p.has_prop(prop::PREVENT_SECURE_THE_BALL_ACTION) {
+        m |= decl_bit(PlayerAction::SecureTheBall);
+    }
+    m
 }
 
 /// (m37 r20) The throws whose composite form needs the ball on the thrower's square.
@@ -3333,6 +3413,16 @@ fn fumblerooskie_drops(pos: &Position) -> bool {
         && pos.acting.action.is_some_and(crate::moves::is_moving)
         && crate::select::has_ball(pos, slot)
         && !(pos.g.ball_moving && pos.acting.flag(crate::state::ap::FUMBLEROOSKIE_PENDING))
+}
+
+/// (12-30) The client offers Fumblerooskie (`LogicModule.isFumblerooskieAvailable` :579-582)
+/// on `UtilCards.hasUncanceledSkillWithProperty(player, canDropBall)` (UtilCards :47-53): a
+/// skill with the property and none of the player's own skills cancelling it, which My Ball
+/// does (`cancelsCanDropBall`). The only uncancelled-property test of the client's logic
+/// modules besides the multiple block's (LogicModule :305-308, `multi_blocks`).
+fn offers_fumblerooskie(pos: &Position, slot: Slot) -> bool {
+    let p = &pos.players[slot as usize];
+    p.has_prop(prop::CAN_DROP_BALL) && !p.has_prop(prop::CANCELS_CAN_DROP_BALL)
 }
 
 /// Every legal action at the decision `m` waits for, in `buf` (`buf.n` codes).
@@ -7154,6 +7244,89 @@ mod tests {
         let (m, ctx) = at(StepId::InitMoving, pos);
         assert!(!checked(&m, &ctx, true).contains(&drop));
         assert!(!oracle_list(&m, &ctx).contains(&drop));
+    }
+
+    /// (12-30) My Ball cancels canDropBall: the client offers Fumblerooskie on
+    /// `UtilCards.hasUncanceledSkillWithProperty(player, canDropBall)` (LogicModule
+    /// `isFumblerooskieAvailable` :579-582, UtilCards :47-53), so a carrier with Fumblerooski
+    /// and My Ball is not offered it (the step would take it: client_never_sends).
+    #[test]
+    fn my_ball_cancels_the_fumblerooskie_command() {
+        let mut pos = two_players();
+        let mut skills = SkillSet([0; 4]);
+        skills.insert(SkillId::Fumblerooski);
+        skills.insert(SkillId::MyBall);
+        pos.players[0].set_skills(skills);
+        pos.acting.slot = 0;
+        pos.acting.action = Some(PlayerAction::Move);
+        pos.g.ball = Coord::new(10, 7);
+        pos.g.ball_in_play = true;
+        let drop = Action::new(act::USE_SKILL, 1, SkillId::Fumblerooskie as i16);
+        assert!(client_never_sends(&pos, &drop));
+        for step in [StepId::InitMoving, StepId::InitSelecting] {
+            let (m, ctx) = at(step, pos);
+            assert!(!checked(&m, &ctx, true).contains(&drop), "{step:?}");
+            assert!(!oracle_list(&m, &ctx).contains(&drop), "{step:?}");
+        }
+    }
+
+    /// (12-30) My Ball (preventRegularPassAction, preventRegularHandOverAction) and Unsteady
+    /// (preventSecureTheBallAction): properties only the client's LogicModule reads
+    /// (`isPassActionAvailable` :382, `isHandOverActionAvailable` :404,
+    /// `isSecureTheBallActionAvailable` :340; bb2025 SelectLogicModule :311-321, :362), the
+    /// server's StepInitSelecting not: the list leaves the declarations out, in every form, and
+    /// lists them without the skill.
+    #[test]
+    fn my_ball_and_unsteady_leave_out_the_ball_declarations() {
+        fn on(c: &Action, a: PlayerAction) -> bool {
+            matches!(c.kind, act::ACTIVATE | act::ACTIVATE_WITH_TARGET) && c.a == 0 && (c.b & 0xff) == a as i16
+        }
+        big_stack(|| {
+            let passes = [PlayerAction::Pass, PlayerAction::PassMove, PlayerAction::HailMaryPass, PlayerAction::HandOver, PlayerAction::HandOverMove];
+            // The carrier, a team-mate in reach.
+            let carrier = |skill: Option<SkillId>| {
+                let mut pos = two_players();
+                pos.board.set_coord(1, Coord::new(8, 3));
+                pos.board.set_state(1, crate::pstate::PState(crate::pstate::STANDING | crate::pstate::BIT_ACTIVE));
+                pos.players[1] = crate::state::PlayerData::new([6, 3, 3, 4, 9], SkillSet([0; 4]), crate::props::PropSet::EMPTY);
+                let mut skills = SkillSet([0; 4]);
+                if let Some(s) = skill {
+                    skills.insert(s);
+                }
+                pos.players[0].set_skills(skills);
+                pos.g.ball = Coord::new(10, 7);
+                pos.g.ball_in_play = true;
+                pos
+            };
+            let (m, ctx) = at(StepId::InitSelecting, carrier(None));
+            let list = checked(&m, &ctx, true);
+            assert!(list.iter().any(|c| on(c, PlayerAction::PassMove)), "{list:?}");
+            assert!(list.iter().any(|c| on(c, PlayerAction::HandOverMove)), "{list:?}");
+            let (m, ctx) = at(StepId::InitSelecting, carrier(Some(SkillId::MyBall)));
+            let list = checked(&m, &ctx, true);
+            let oracle = oracle_list(&m, &ctx);
+            for a in passes {
+                assert!(!list.iter().any(|c| on(c, a)), "{a:?} {list:?}");
+                assert!(!oracle.iter().any(|c| on(c, a)), "{a:?}");
+                assert!(client_never_sends(&ctx.pos, &Action::new(act::ACTIVATE, 0, a as i16)), "{a:?}");
+            }
+            assert!(list.iter().any(|c| on(c, PlayerAction::Move)));
+            // Secure the ball: the ball loose and moving, nobody two squares away.
+            let loose = |skill: Option<SkillId>| {
+                let mut pos = carrier(skill);
+                pos.g.ball = Coord::new(12, 7);
+                pos.g.ball_moving = true;
+                pos
+            };
+            let (m, ctx) = at(StepId::InitSelecting, loose(None));
+            let without = checked(&m, &ctx, true).iter().filter(|c| on(c, PlayerAction::SecureTheBall)).count();
+            let (m, ctx) = at(StepId::InitSelecting, loose(Some(SkillId::Unsteady)));
+            let list = checked(&m, &ctx, true);
+            assert!(!list.iter().any(|c| on(c, PlayerAction::SecureTheBall)), "{list:?}");
+            assert!(!oracle_list(&m, &ctx).iter().any(|c| on(c, PlayerAction::SecureTheBall)));
+            assert!(client_never_sends(&ctx.pos, &Action::new(act::ACTIVATE, 0, PlayerAction::SecureTheBall as i16)));
+            assert!(without >= 1, "secure the ball is listed without Unsteady");
+        });
     }
 
     /// A kick-off return and a pass block: the selection lists the MOVE declarations only (the

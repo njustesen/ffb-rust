@@ -673,10 +673,35 @@ pub fn observe(m: &Machine<Action>, ctx: &Ctx<SeededDice>, agent: Option<&Action
                 let oc: Vec<u32> = ok.iter().map(|x| x.1).collect();
                 declaration_census(&mut st, ctx, &oc);
             }
+            // (12-30) The commands, not only the code values: a route code is a square and a
+            // length read through its list's route table, so two lists can hold the same code
+            // for different paths (a table rebuilt after the codes were listed). Every route code
+            // both lists hold is decoded through each list's table and the paths compared; a
+            // difference counts as a bad code and the lists as unequal.
+            let mut decoded_differ = 0u64;
+            if ostatus == Status::Listed {
+                for &(k, c) in &dk {
+                    if !matches!(kind_of(c), act::MOVE | act::BLITZ_MOVE) {
+                        continue;
+                    }
+                    if let Ok(j) = ok.binary_search_by_key(&k, |x| x.0) {
+                        let (a, b) = (decode(c, buf), decode(ok[j].1, obuf));
+                        if a.path != b.path {
+                            decoded_differ += 1;
+                            if st.oracle_samples.len() < SAMPLES {
+                                st.oracle_samples.push(format!("decoded differently: list {} oracle {}", describe(&a), describe(&b)));
+                            }
+                        }
+                    }
+                }
+                st.sound_bad_code += decoded_differ;
+            }
             if ostatus != Status::Listed {
                 st.oracle_samples.push(format!("oracle status {ostatus:?}"));
-            } else if d == o {
+            } else if d == o && decoded_differ == 0 {
                 st.oracle_equal = 1;
+            } else if d == o {
+                *st.oracle_hist.entry("decoded differently (route codes)".to_string()).or_default() += decoded_differ;
             } else {
                 for &(k, c) in &ok {
                     if d.binary_search(&k).is_err() {
@@ -1130,6 +1155,27 @@ pub fn coverage() -> (String, bool) {
         }
     }
     (format!("LEGAL-COVERAGE decisions={d} listed={l} unsupported={u} overflow={o} input={input} truncated={tr}\n{lines}"), u + o > 0 || bad_cut)
+}
+
+/// (12-30) What fails a certification run in the lists themselves, beside the unlisted
+/// decisions of [`coverage`]: a bad code (a route code without a path, a code that does not
+/// encode back, or a route code decoded to another path than the oracle's), a listed code the
+/// trial turns away or that reaches an unported branch, and a list unequal to the oracle's.
+/// One `LEGAL-FAULT` line per step with any; `None` when there are none.
+pub fn cert_faults() -> Option<String> {
+    let mut lines = String::new();
+    for (k, s) in &stats() {
+        let unequal = s.oracle_checks - s.oracle_equal.min(s.oracle_checks);
+        if s.sound_bad_code + s.sound_refused + s.sound_unported + unequal > 0 {
+            writeln!(
+                lines,
+                "LEGAL-FAULT {k} bad_code={} sound_refused={} sound_unported={} oracle_unequal={} (missing={} extra_refused={} extra_unported={} extra_accepted={})",
+                s.sound_bad_code, s.sound_refused, s.sound_unported, unequal, s.oracle_missing, s.oracle_extra_refused, s.oracle_extra_unported, s.oracle_extra_accepted
+            )
+            .unwrap();
+        }
+    }
+    (!lines.is_empty()).then_some(lines)
 }
 
 /// The report `fast-bench --diff --legal` writes (`legal.txt`).

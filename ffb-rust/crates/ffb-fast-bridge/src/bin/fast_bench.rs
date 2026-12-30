@@ -450,6 +450,15 @@ fn diff_run(
             text.push_str("FAIL a certification run with decisions that have no list (LEGAL-UNLISTED)\n");
             cert_fail = true;
         }
+        // (12-30) The lists' own faults: bad codes (incl. route codes decoded to another path
+        // than the oracle's), listed codes turned away, lists unequal to the oracle's.
+        if let Some(faults) = ffb_fast_bridge::legal_probe::cert_faults() {
+            text.push_str(&faults);
+            if ffb_fast_bridge::legal_probe::cert() {
+                text.push_str("FAIL a certification run with list faults (LEGAL-FAULT)\n");
+                cert_fail = true;
+            }
+        }
         std::fs::write(format!("{out_dir}/summary.txt"), &text).expect("write summary.txt");
     } else if ffb_fast_bridge::legal_probe::cert() && !ffb_fast_bridge::legal_bridge::on() {
         text.push_str("FAIL a certification run (--cert) without the legal probe (--legal-oracle)\n");
@@ -476,7 +485,7 @@ fn diff_run(
     println!("fast-bench --diff: wrote {games_path} and {out_dir}/summary.txt");
     if cert_fail {
         // A non-zero exit (the fast crates name no process API: ground rule 2).
-        panic!("FAIL: a certification run (summary.txt: LEGAL-UNLISTED, LEGAL-TRUNCATED or the engine self-play)");
+        panic!("FAIL: a certification run (summary.txt: LEGAL-UNLISTED, LEGAL-TRUNCATED, LEGAL-FAULT or the engine self-play)");
     }
 }
 
