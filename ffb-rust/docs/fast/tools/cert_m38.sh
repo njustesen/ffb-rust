@@ -4,10 +4,15 @@
 # code line. Nothing here runs Java, Maven, ffb-parity or a script under scripts/.
 #
 # Before it (by hand, on the frozen commit):
-#   cargo build --release -j 5 --target-dir $TARGET -p ffb-fast-bridge --bin fast-bench
-#   cargo build --profile debugopt -j 5 --target-dir $TARGET -p ffb-fast-bridge --bin fast-bench
-#   copy both exes to fixed names (e.g. D:/ffb_fast/m38_cert.exe, m38_cert_debug.exe) and
-#   record their sha256; the certificate names those copies.
+#   RUSTFLAGS=-Awarnings cargo build --profile fast -j 5 --target-dir $TARGET -p ffb-fast-bridge --bin fast-bench
+#   RUSTFLAGS=-Awarnings cargo build --profile debugopt -j 5 --target-dir $TARGET -p ffb-fast-bridge --bin fast-bench
+#   copy both exes to fixed names (m38: D:/ffb_fast/m38.exe from target/fast, D:/ffb_fast/m38_debug.exe
+#   from target/debugopt) and record their sha256; the certificate names those copies.
+#
+# Two copies may run at once on disjoint set lists (m38: the release sets in one, the source
+# checks, unit suites and debug sets in the other). Only the release sets read or write CACHE
+# (every debug set is --no-cache), and only the second copy runs cargo; run `table` once, after
+# both have ended.
 #
 # Usage: bash cert_m38.sh EXE DEBUG_EXE THREADS [SET...]
 #   THREADS: 3 or 4 (a job runs with 2 when less than 6 GB is free when it starts).
