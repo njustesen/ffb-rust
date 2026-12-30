@@ -81,6 +81,76 @@ slow-engine runs that gate needs.
   - F16.13 for F17.11.
   - The user's word for F17.10 and F17.13.
 
+## F17.1 design: the report sink (12-30, lane F17)
+
+The sink rides on the dice. Every step already takes `Ctx<D: Dice>`, and every helper that
+rolls takes `&mut D`, so the dice type reaches every rule path that can make a report. No step
+signature changes, and no second generic parameter goes through 180 modules.
+
+- **`ffb_fast::report`** holds `Rep`, one compact `Copy` record per report kind of the existing
+  engine (slots, rolls, minimum rolls, flags, modifier sets as bits; no heap, no strings: the
+  hot-path rules of `tests/source_checks.rs` hold). Its variants are named after the engine's
+  `ReportId`s.
+- **`Dice` gets two provided items:** `const RECORDS: bool = false` and
+  `fn report(&mut self, _r: Rep) {}`, both inlined. A report site is written
+  `if D::RECORDS { ctx.dice.report(Rep::..) }`. With `RECORDS` false the branch is a constant
+  and the record is never built. `SeededDice`, the search's dice and the test dice keep the
+  defaults, so the search hot path is unchanged:
+  - no field is added to `Position`, `Ctx`, `Machine` or the dice;
+  - `state_hash` is untouched;
+  - no m38 behaviour changes.
+  A helper that makes a report and has no dice today takes the dice as one more argument.
+- **The fast paths are off while recording.** `Bb25::shortcut` and `Bb25::tail` return `None`
+  and `Tail::No` when `D::RECORDS` holds. Every report site is in the step machine's path, and
+  `fastpath.rs` stays free of report code. The fast paths are proven equal to the machine,
+  so states do not change; the comparison mode checks that again on every decision.
+- **`ffb-fast-bridge` `reports.rs`:**
+  - `Rec<D>` wraps a dice value, sets `RECORDS`, and appends each `Rep` to a `Vec`.
+  - `engine_report` rebuilds each record as the engine's own report type (`ffb_model::report`)
+    with the slot map's player ids. Its `to_json` is what gets compared, so the field names,
+    the enum names and the text are the engine's by construction.
+- **Comparison (`fast-bench --diff --reports`).** At each decision the fast core plays natively:
+  - The runner applies the action a second time, to a copy that runs on `Rec` dice (the
+    machine path).
+  - It checks that the copy ends equal to the normal fast game, in position and machine.
+  - It compares the copy's records with the reports the engine added in the same apply,
+    kind and every field, in order.
+  - Only the kinds the ledger lists as ported are compared. The engine's other kinds are
+    counted per kind, as the work still to do.
+- **The engine's reports come from the cache.** A recording already keeps, per apply, every
+  report's id and JSON (`IntervalRec::reports`, kept for the coverage ledger since m30), and
+  live games read `Game::report_list`. The cache format does not change and nothing is
+  recorded again. `cache.rs` gains a read accessor only: the guard hash changes and `MAGIC`
+  does not, so the slow key and every recording stay valid.
+- **"Done" is checkable.** `docs/fast/tools/report_ledger.py` writes
+  `docs/fast/REPORT_LEDGER.md`: every report kind the engine makes under BB2025, the fast step
+  modules that emit it (found from their `Rep::` sites), and its status, ported or not yet.
+  The list of compared kinds (`reports::PORTED`) is checked against it.
+
+As built (12-30):
+- `engine_report` is `reports::engine_json`; the engine side is the `ReportSide` trait
+  (`Live`, `Counting`, `Recorder`: the live report list; `Replay`: the recording's interval).
+- A report that holds a list is made of item records and the record that closes it
+  (`Rep::TurnEndKo`, `Rep::TurnEndHeat`, then `Rep::TurnEnd`); the bridge folds them.
+- No projection. Data a report needs that `Position` lacks is a **state gap**
+  (`reports::STATE_GAPS`, `docs/fast/state_gaps.tsv`, listed in `REPORT_LEDGER.md`). A report
+  that differs from the engine's by a gap alone is counted as `REPORTGAP`, not as equal. The
+  first gap is `koBonusSplit`: the position holds a team's knock-out recovery bonus as one sum
+  (Bloodweiser Babes plus Bugman's XXXXXX), and `turnEnd` names the two apart. The gaps decide
+  whether the model view needs state beyond `Position`. Nothing is added to `Position` without
+  a decision that states the size and hash effect.
+- **How the replacement records.** The copy is for the comparison only. The replacement plays
+  each apply once, on recording dice (`Game<Rec<D>>`: the step machine path, the fast paths
+  off), and takes the records after the apply. There is no second play. The search and the
+  agents keep the non-recording dice. The test
+  `reports::tests::recording_directly_gives_the_reports_of_the_copy` checks the two ways
+  against each other: whole games, one game on recording dice from start to end, against a
+  per-decision copy of the normal game. It checks the same records at every decision, and the
+  same position, machine and dice.
+- The cache key holds the build profile, so `cache_m38_cert` serves the `fast` profile's exe
+  only; a `debugopt` run records its own engine side (a copy of the cache is used for that,
+  `D:/ffb_fast/cache_f17`).
+
 ## A cheaper interim, for the decision only
 
 A `FastEngine` that keeps the classic engine beside it as a follower would take `Game`, reports
