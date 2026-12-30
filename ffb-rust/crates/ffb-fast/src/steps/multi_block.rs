@@ -1050,6 +1050,16 @@ pub mod block_roll_multiple {
     /// parameters.
     fn next_step<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let consume = e.phase & PH_CONSUME != 0;
+        // (F17.1) The dice of each roll's `ReportBlockChoice`, in the order the choices run
+        // (the first roll first): item records. A choice that runs in a later apply finds
+        // none (the `blockChoiceDice` state gap).
+        if D::RECORDS {
+            for r in 0..rolls(e) {
+                if (selected(e, r).max(0) as usize) < nr(e, r) as usize {
+                    ctx.dice.report(crate::report::Rep::BlockChoiceDice { dice: dice_word(e, r) });
+                }
+            }
+        }
         let mut r = rolls(e);
         while r > 0 {
             r -= 1;

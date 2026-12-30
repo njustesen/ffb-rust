@@ -34,6 +34,7 @@ use crate::enums::{Label, ParamKey};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
 use crate::pstate::{PState, FALLING};
+use crate::report::Rep;
 use crate::rules::Ctx;
 use crate::stack::Entry;
 use crate::state::{opt, Position};
@@ -123,13 +124,33 @@ pub(crate) fn init_pushback(pos: &Position, fx: &mut Fx) {
 
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
-    let pos = &mut ctx.pos;
     // (m37, class a) BlockRoll (and the multiple block) publishes the result before this step
     // runs; without one the engine waits (`None => cont`): a debug assertion, and the wait.
     if e.p[BLOCK_RESULT] == 0 {
         debug_assert!(false, "BlockChoice without a block result");
         return Flow::Continue;
     }
+    let flow = choose(&mut ctx.pos, e, fx);
+    // (F17.1) `ReportBlockChoice`, after the result's effects; the dice come from BlockRoll's
+    // item record (`Rep::BlockChoiceDice`).
+    if D::RECORDS {
+        let w = e.p[REPORT] as i32;
+        let nr = ((w << 29) >> 29) as i8;
+        ctx.dice.report(Rep::BlockChoice {
+            nr,
+            dice_index: ((w >> 3) & 7) as i8,
+            result: (e.p[BLOCK_RESULT] - 1) as i8,
+            defender: ctx.pos.g.defender,
+            suppress: w & (1 << 6) != 0,
+            show_name: w & (1 << 7) != 0,
+            id: ((w >> 8) & 0x7f) as i8,
+        });
+    }
+    flow
+}
+
+/// The result's effects (`execute_step`'s match on the block result).
+fn choose(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     let old_state = word_state(e.p[OLD_DEFENDER_STATE]);
     let pushback = Label::from_u8(e.p[GOTO_ON_PUSHBACK] as u8);
     let defender = pos.g.defender;

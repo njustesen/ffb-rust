@@ -109,4 +109,17 @@ pub enum Rep {
     /// fainting count (`heatRoll`), the number of zapped players given back (their whole
     /// players are the report's `unzapArray`; not rebuilt).
     TurnEnd { scorer: Slot, fainting: i8, unzapped: u8 },
+    /// `ReportBlock`: the defender of a roll pass that rolls.
+    Block { defender: Slot },
+    /// `ReportBlockRoll` (`showBlockRollDialog`): whether the home team chooses, the dice
+    /// (`steps::pack_dice`), their number.
+    BlockRoll { home_chooses: bool, dice: i16, n: i8 },
+    /// `ReportBlockReRoll`: the acting player, the dice drawn, their number, the step's source
+    /// (`block_roll::src`).
+    BlockReRoll { slot: Slot, dice: i16, n: i8, source: i8 },
+    /// The dice of the next `BlockChoice` (BlockRoll publishes them; BlockChoice does not hold
+    /// them): an item record, joined to that report.
+    BlockChoiceDice { dice: i16 },
+    /// `ReportBlockChoice`: the step's report word and result, the defender.
+    BlockChoice { nr: i8, dice_index: i8, result: i8, defender: Slot, suppress: bool, show_name: bool, id: i8 },
 }

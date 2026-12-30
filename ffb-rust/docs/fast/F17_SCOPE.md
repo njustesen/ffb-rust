@@ -136,7 +136,10 @@ As built (12-30):
   (`reports::STATE_GAPS`, `docs/fast/state_gaps.tsv`, listed in `REPORT_LEDGER.md`). A report
   that differs from the engine's by a gap alone is counted as `REPORTGAP`, not as equal. The
   first gap is `koBonusSplit`: the position holds a team's knock-out recovery bonus as one sum
-  (Bloodweiser Babes plus Bugman's XXXXXX), and `turnEnd` names the two apart. The gaps decide
+  (Bloodweiser Babes plus Bugman's XXXXXX), and `turnEnd` names the two apart. The second is
+  `blockChoiceDice`: the BlockChoice entry does not hold the block dice (they are published to
+  it), so a multiple block's choice that runs in a later apply than the publishing one has no
+  dice in its record (7 of 13,226 choices on skill_dir). The gaps decide
   whether the model view needs state beyond `Position`. Nothing is added to `Position` without
   a decision that states the size and hash effect.
 - **How the replacement records.** The copy is for the comparison only. The replacement plays

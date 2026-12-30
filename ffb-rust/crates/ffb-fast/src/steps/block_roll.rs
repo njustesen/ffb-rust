@@ -64,6 +64,7 @@ use crate::enums::{ParamKey, PlayerAction, SkillId, TurnMode};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::props::prop;
 use crate::reroll::{self, action};
+use crate::report::Rep;
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
 use crate::state::{ap, opt, stat, Position};
@@ -374,8 +375,9 @@ fn replace_die(e: &mut Entry, i: usize, die: i32) {
 /// `handle_implicit_reroll_index`: one block die is drawn; the first die showing the face
 /// `face` (Brawler: Both Down) becomes the die index; the die at the die index, if there is
 /// one, is replaced.
-fn implicit_re_roll<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, face: i32) {
+fn implicit_re_roll<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, face: i32, source: i16) {
     let die = ctx.dice.block_die();
+    report_block_re_roll(ctx, &[die], source);
     let n = e.p[NR_OF_DICE].unsigned_abs() as usize;
     let mut i = 0;
     while i < n && i < 5 {
@@ -432,7 +434,33 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Option<(i16
             return Flow::Unported;
         }
     }
+    // (F17.1) `showBlockRollDialog`'s `ReportBlockRoll`: the team that chooses (the defender's
+    // when the dialog names it, `block_roll_report_team`) and the dice.
+    if D::RECORDS {
+        let defender_picks = e.phase & PH_DEFENDER_DIE != 0;
+        let home_chooses = ctx.pos.g.home_playing != defender_picks;
+        let n = (e.p[NR_OF_DICE].unsigned_abs() as i8).min(5);
+        ctx.dice.report(Rep::BlockRoll { home_chooses, dice: e.p[BLOCK_ROLL], n });
+    }
     Flow::Continue
+}
+
+/// (F17.1) `ReportBlock` of a roll pass that rolls (`do_roll`): the defender.
+#[inline(always)]
+fn report_block<D: Dice>(ctx: &mut Ctx<D>) {
+    if D::RECORDS && ctx.pos.g.defender != NO_SLOT {
+        let defender = ctx.pos.g.defender;
+        ctx.dice.report(Rep::Block { defender });
+    }
+}
+
+/// (F17.1) `ReportBlockReRoll`: the dice drawn, the acting player, the step's source.
+#[inline(always)]
+fn report_block_re_roll<D: Dice>(ctx: &mut Ctx<D>, dice: &[i32], source: i16) {
+    if D::RECORDS {
+        let slot = ctx.pos.acting.slot;
+        ctx.dice.report(Rep::BlockReRoll { slot, dice: pack_dice(dice), n: dice.len() as i8, source: source as i8 });
+    }
 }
 
 /// The engine's prompt at the wait a run of the step ends in (bb2025 `execute_step`): with a
@@ -576,6 +604,11 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
         fx.publish(ParamKey::BlockRoll, e.p[BLOCK_ROLL] as i32);
         fx.publish(ParamKey::DiceIndex, e.p[DICE_INDEX] as i32);
         fx.publish(ParamKey::BlockResult, e.p[BLOCK_RESULT] as i32 - 1);
+        // (F17.1) The dice of `ReportBlockChoice`, which BlockChoice reports (it does not hold
+        // them): an item record, joined to that report.
+        if D::RECORDS {
+            ctx.dice.report(Rep::BlockChoiceDice { dice: e.p[BLOCK_ROLL] });
+        }
         return Flow::Next;
     }
     if reroll::action_of(e.p[STATE], RR_SHIFT) == action::BLOCK {
@@ -599,8 +632,10 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
                 if !super::re_rolled(reroll::use_skill(pos, &mut ctx.dice, slot, skill)) {
                     return Flow::Continue;
                 }
+                report_block(ctx);
                 if e.p[DIE_INDEX] > 0 {
                     let die = ctx.dice.block_die();
+                    report_block_re_roll(ctx, &[die], s);
                     // The skill by its class name among the player's skills.
                     if ctx.pos.players[slot as usize].has_skill(skill) {
                         reroll::mark_skill_used(&mut ctx.pos, slot, skill);
@@ -641,6 +676,7 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
                 if !super::re_rolled(reroll::use_skill(pos, &mut ctx.dice, slot, SkillId::SavageBlow)) {
                     return Flow::Continue;
                 }
+                report_block(ctx);
                 if count == 0 {
                     // `rollBlockDice(fNrOfDice)`.
                     let n = e.p[NR_OF_DICE].unsigned_abs() as usize;
@@ -663,6 +699,7 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
                     dice[i] = ctx.dice.block_die();
                     i += 1;
                 }
+                report_block_re_roll(ctx, &dice[..(count as usize).min(5)], src::SAVAGE_BLOW);
                 let mut i = 0;
                 while i < count as usize && i < 5 {
                     replace_die(e, ((indexes >> (3 * i)) & 7) as usize, dice[i]);
@@ -687,7 +724,8 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
                         reroll::mark_skill_used(pos, slot, s);
                     }
                 }
-                implicit_re_roll(ctx, e, 2);
+                report_block(ctx);
+                implicit_re_roll(ctx, e, 2, src::BRAWLER);
                 return Flow::Continue;
             }
             // `use_reroll` (the skill branch: Hatred is of REGULAR usage, nothing is marked),
@@ -700,7 +738,8 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
                 if !super::re_rolled(reroll::use_skill(pos, &mut ctx.dice, slot, SkillId::Hatred)) {
                     return Flow::Continue;
                 }
-                implicit_re_roll(ctx, e, 1);
+                report_block(ctx);
+                implicit_re_roll(ctx, e, 1, src::HATRED);
                 return Flow::Continue;
             }
             src::PRO => {
@@ -712,11 +751,13 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
                 if !super::re_rolled(reroll::use_pro(pos, &mut ctx.dice, slot)) {
                     return Flow::Continue;
                 }
+                report_block(ctx);
                 // `handle_initial_roll_and_reroll_with_explicit_selection`, the Pro arm.
                 if let Some(s) = marked {
                     reroll::mark_skill_used(&mut ctx.pos, slot, s);
                 }
                 let die = ctx.dice.block_die();
+                report_block_re_roll(ctx, &[die], src::PRO);
                 if e.p[DIE_INDEX] > 0 {
                     replace_die(e, (e.p[DIE_INDEX] - 1) as usize, die);
                 }
@@ -733,6 +774,8 @@ fn roll_pass<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Optio
             return Flow::Continue;
         }
     }
+    report_block(ctx);
+    let pos = &mut ctx.pos;
     if e.p[NR_OF_DICE] == 0 {
         // (A block on a team-mate counts the assists as `find_block_strength_core` does: both
         // sides' "opponents" are the defender's team, which is the attacker's; `block_strength`.)

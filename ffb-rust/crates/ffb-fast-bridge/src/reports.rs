@@ -24,7 +24,7 @@ use std::sync::Mutex;
 
 /// The report kinds (engine `ReportId` names) the fast core makes at every site the engine
 /// does: the kinds compared. `docs/fast/tools/report_ledger.py` reads this list.
-pub const PORTED: &[&str] = &["goForItRoll", "pickUpRoll", "dodgeRoll", "playerAction", "turnEnd"];
+pub const PORTED: &[&str] = &["goForItRoll", "pickUpRoll", "dodgeRoll", "playerAction", "turnEnd", "block", "blockRoll", "blockReRoll", "blockChoice"];
 
 /// Dice that record: `D` with every report record kept in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -206,7 +206,17 @@ pub fn kind(r: &Rep) -> &'static str {
         Rep::TurnEndKo { .. } => "turnEnd",
         Rep::TurnEndHeat { .. } => "turnEnd",
         Rep::TurnEnd { .. } => "turnEnd",
+        Rep::Block { .. } => "block",
+        Rep::BlockRoll { .. } => "blockRoll",
+        Rep::BlockReRoll { .. } => "blockReRoll",
+        Rep::BlockChoiceDice { .. } => "blockChoice",
+        Rep::BlockChoice { .. } => "blockChoice",
     }
+}
+
+/// The dice of a `steps::pack_dice` word.
+fn unpack_dice(w: i16, n: i8) -> Vec<i32> {
+    (0..(n.max(0) as usize).min(5)).map(|i| ffb_fast::steps::packed_die(w, i)).collect()
 }
 
 /// The records rebuilt as the engine's report types, as their JSON (`IReport::to_json`). Item
@@ -217,8 +227,48 @@ pub fn engine_json(recs: &[Rep], map: &SlotMap) -> Result<Vec<EngineReport>, Str
     let mut out: Vec<EngineReport> = Vec::new();
     let mut kos: Vec<KnockoutRecovery> = Vec::new();
     let mut heats: Vec<HeatExhaustion> = Vec::new();
+    let mut choice_dice: std::collections::VecDeque<i16> = std::collections::VecDeque::new();
     for r in recs {
         let report: Box<dyn IReport> = match *r {
+            Rep::Block { defender } => {
+                let id = player_id(map, defender).ok_or("block: no defender")?;
+                Box::new(ffb_model::report::report_block::ReportBlock::new(id))
+            }
+            Rep::BlockRoll { home_chooses, dice, n } => Box::new(ffb_model::report::report_block_roll::ReportBlockRoll::new(
+                map.teams[!home_chooses as usize].clone(),
+                unpack_dice(dice, n),
+                None,
+            )),
+            Rep::BlockReRoll { slot, dice, n, source } => {
+                let name = ffb_fast::steps::block_roll::SOURCE_NAMES
+                    .get((source as usize).wrapping_sub(1))
+                    .ok_or_else(|| format!("blockReRoll: source {source}"))?;
+                Box::new(ffb_model::report::mixed::report_block_re_roll::ReportBlockReRoll::new(
+                    unpack_dice(dice, n),
+                    player_id(map, slot),
+                    Some(ffb_model::enums::ReRollSource::new(*name)),
+                ))
+            }
+            Rep::BlockChoiceDice { dice } => {
+                choice_dice.push_back(dice);
+                continue;
+            }
+            Rep::BlockChoice { nr, dice_index, result, defender, suppress, show_name, id } => {
+                // Without its dice item (the choice of a multiple block that runs in a later
+                // apply) the report has no dice: the `blockChoiceDice` state gap.
+                let dice = choice_dice.pop_front().map(|d| unpack_dice(d, nr.unsigned_abs() as i8)).unwrap_or_default();
+                let name = ffb_fast::steps::block_roll::RESULT_NAMES.get((result as i32 + 1) as usize).ok_or("blockChoice: result")?;
+                Box::new(ffb_model::report::report_block_choice::ReportBlockChoice::new(
+                    nr as i32,
+                    dice,
+                    dice_index as i32,
+                    name.to_string(),
+                    player_id(map, defender).unwrap_or_default(),
+                    suppress,
+                    show_name,
+                    id as i32,
+                ))
+            }
             Rep::TurnEndKo { slot, recovered, roll, bonus } => {
                 let id = player_id(map, slot).ok_or("turnEnd: a knock-out recovery of no player")?;
                 // The position holds the team's bonus as one sum (Bloodweiser Babes and Bugman's
@@ -290,6 +340,7 @@ pub fn engine_json(recs: &[Rep], map: &SlotMap) -> Result<Vec<EngineReport>, Str
     if !kos.is_empty() || !heats.is_empty() {
         return Err("turnEnd: items without their report".into());
     }
+    // (Dice items left over are the choices of a multiple block that run in a later apply.)
     Ok(out)
 }
 
@@ -322,6 +373,8 @@ struct Tally {
     partial: BTreeMap<String, u64>,
     /// Recording copies that did not end where the fast game did.
     copy_differs: u64,
+    /// Decisions whose records did not rebuild as the engine's reports.
+    rebuild_failures: u64,
     /// Decisions whose ported reports differed only by state gaps ([`STATE_GAPS`]).
     gapped: u64,
     /// Per state gap: the reports that differed by it alone.
@@ -351,11 +404,29 @@ pub(crate) fn note_copy_difference(seed: u64, d: usize, what: &str) {
 /// The state gaps: data a report needs that `Position` does not hold (`docs/fast/REPORT_LEDGER.md`,
 /// "State gaps"). A report that differs from the engine's only by a gap is not equal: it is
 /// counted under the gap (`REPORTGAP`), apart from the differences.
-pub const STATE_GAPS: &[&str] = &["koBonusSplit"];
+pub const STATE_GAPS: &[&str] = &["koBonusSplit", "blockChoiceDice"];
 
 /// The state gap a differing report pair comes down to, if any.
 fn state_gap(e: &EngineReport, f: &EngineReport) -> Option<&'static str> {
-    (e.0 == "turnEnd" && fold_ko_bonus(e) == fold_ko_bonus(f)).then_some("koBonusSplit")
+    if e.0 == "turnEnd" && fold_ko_bonus(e) == fold_ko_bonus(f) {
+        return Some("koBonusSplit");
+    }
+    // `blockChoiceDice`: the fast report has no dice (BlockChoice does not hold them; the
+    // multiple block published them in an earlier apply); all else equal.
+    if e.0 == "blockChoice" && f.0 == "blockChoice" {
+        let fast_empty = f.1.as_ref().and_then(|v| v.get("blockRoll")).and_then(|d| d.as_array()).is_some_and(|d| d.is_empty());
+        let strip = |r: &EngineReport| {
+            let mut v = r.1.clone();
+            if let Some(o) = v.as_mut().and_then(|v| v.as_object_mut()) {
+                o.remove("blockRoll");
+            }
+            v
+        };
+        if fast_empty && strip(e) == strip(f) {
+            return Some("blockChoiceDice");
+        }
+    }
+    None
 }
 
 /// `koBonusSplit`: `turnEnd`'s knock-out recoveries carry the team's Bloodweiser Babes and
@@ -392,6 +463,7 @@ pub(crate) fn compare(seed: u64, d: usize, recs: &[Rep], engine: &[EngineReport]
         let fast = match fast {
             Ok(f) => f,
             Err(e) => {
+                t.rebuild_failures += 1;
                 verdict = Err(format!("a record does not rebuild: {e}"));
                 return;
             }
@@ -452,11 +524,12 @@ pub fn report() -> String {
     let mut s = String::new();
     writeln!(
         s,
-        "REPORTS decisions={} equal={} gapped={} differences={} copy_differs={} ported_kinds={} todo_kinds={}",
+        "REPORTS decisions={} equal={} gapped={} differences={} rebuild_failures={} copy_differs={} ported_kinds={} todo_kinds={}",
         t.decisions,
         t.equal,
         t.gapped,
         differences,
+        t.rebuild_failures,
         t.copy_differs,
         PORTED.len(),
         t.todo.len()
@@ -547,7 +620,7 @@ mod tests {
         let rec = Rep::Roll { id: RollId::GoForIt, slot: 0, ok: true, roll: 4, minimum: 2, re_rolled: false, mods: 0 };
         let same = json(&ReportGoForItRoll::new(Some("home_01".into()), true, 4, 2, false, vec![]));
         let other = json(&ReportGoForItRoll::new(Some("home_01".into()), true, 5, 2, false, vec![]));
-        let unported = ("blockRoll".to_string(), None);
+        let unported = ("passRoll".to_string(), None);
         assert!(compare(1, 0, &[rec], &[same.clone(), unported.clone()], &map()).is_ok());
         assert!(compare(1, 1, &[rec], &[other], &map()).is_err());
         assert!(compare(1, 2, &[], &[same], &map()).is_err());
@@ -613,6 +686,23 @@ mod tests {
         }
         eprintln!("decisions {decisions}, records {records}");
         assert!(decisions > 1_000 && records > 300, "decisions {decisions} records {records}");
+    }
+
+    /// The block records: the choosing team, the dice, and the choice's dice item joined to it
+    /// (without the item, no dice: the `blockChoiceDice` gap).
+    #[test]
+    fn block_records_are_the_engines_reports() {
+        use ffb_fast::steps::pack_dice;
+        let dice = pack_dice(&[6, 2]);
+        let out = engine_json(&[Rep::BlockRoll { home_chooses: false, dice, n: 2 }], &map()).unwrap();
+        assert_eq!(out[0].1.as_ref().unwrap()["choosingTeamId"], "teamAway");
+        assert_eq!(out[0].1.as_ref().unwrap()["blockRoll"], serde_json::json!([6, 2]));
+        let choice = Rep::BlockChoice { nr: -2, dice_index: 1, result: 4, defender: 40, suppress: false, show_name: false, id: 0 };
+        let with = engine_json(&[Rep::BlockChoiceDice { dice }, choice], &map()).unwrap();
+        let without = engine_json(&[choice], &map()).unwrap();
+        assert_eq!(with[0].1.as_ref().unwrap()["blockRoll"], serde_json::json!([6, 2]));
+        assert_eq!(with[0].1.as_ref().unwrap()["blockResult"], "POW");
+        assert_eq!(state_gap(&with[0], &without[0]), Some("blockChoiceDice"));
     }
 
     /// A knock-out recovery whose Bugman's value the position folds into the Babes is the

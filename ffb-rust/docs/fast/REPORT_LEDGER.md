@@ -9,7 +9,7 @@ sites), and its status:
 - **partial**: some sites record it, the kind is not compared yet;
 - **not yet**: no record.
 
-**5 ported, 0 partial, 121 not yet, of 126 kinds.**
+**9 ported, 0 partial, 117 not yet, of 126 kinds.**
 
 | kind | engine count | fast modules | status |
 |---|---|---|---|
@@ -18,9 +18,9 @@ sites), and its status:
 | turnEnd | 827603 | steps/end_turn.rs | ported |
 | goForItRoll | 533480 | steps/go_for_it.rs | ported |
 | confusionRoll | 410233 | - | not yet |
-| blockRoll | 405769 | - | not yet |
-| block | 403092 | - | not yet |
-| blockChoice | 370554 | - | not yet |
+| blockRoll | 405769 | steps/block_roll.rs | ported |
+| block | 403092 | steps/block_roll.rs | ported |
+| blockChoice | 370554 | steps/block_choice.rs, steps/block_roll.rs, steps/multi_block.rs | ported |
 | dodgeRoll | 355346 | steps/move_dodge.rs | ported |
 | selectBlitzTarget | 211516 | - | not yet |
 | reRoll | 136531 | - | not yet |
@@ -99,7 +99,7 @@ sites), and its status:
 | hypnoticGazeRoll | 1125 | - | not yet |
 | kickoffSequenceActivationsExhausted | 597 | - | not yet |
 | breatheFire | 596 | - | not yet |
-| blockReRoll | 504 | - | not yet |
+| blockReRoll | 504 | steps/block_roll.rs | ported |
 | penaltyShootout | 503 | - | not yet |
 | leader | 489 | - | not yet |
 | chainsawRoll | 429 | - | not yet |
@@ -150,3 +150,4 @@ beyond `Position`; no state is added to `Position` for them without a decision.
 | gap | kinds | what the report needs | what Position holds | where the data is | effect if added |
 |---|---|---|---|---|---|
 | koBonusSplit | turnEnd | per knock-out recovery the team's Bloodweiser Babes and Bugman's XXXXXX values apart (bloodweiserBabes, bugmansXXXXXXModifier) | one sum per team (ko_recovery_bonus, convert::turn_data) | the team's inducement counts (Game turn data / inducement set), fixed for the game after the pregame | not added; the model view could keep it beside Position (fixed per game), no hash change |
+| blockChoiceDice | blockChoice | the block dice of the choice (blockRoll) | not in the BlockChoice entry (its six payload words are taken); BlockRoll and the multiple block publish them, and the fast record takes them from that apply | the published BlockRoll parameter, delivered to BlockChoice and not held | one more payload word in the BlockChoice entry: the stack entry grows or a word is shared; the state hash changes |
