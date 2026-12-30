@@ -393,12 +393,14 @@ const INJURY_TYPES: &[(u8, &str)] = {
         (t::TTM_LANDING, "ttmLanding"),
         (t::TTM_HIT_PLAYER, "ttmHitPlayer"),
         (t::KEG_HIT, "kegHit"),
+        (t::TRAP_DOOR_FALL, "trapdoorFall"),
+        (t::TRAP_DOOR_FALL_FOR_SPP, "trapdoorFallForSpp"),
     ]
 };
 
 /// The injury types whose reports the fast core makes at every site the engine does: the
 /// `injury` reports compared (the others are counted as `injury:<type>`).
-pub const PORTED_INJURY: &[&str] = &["block", "dropGfi", "dropDodge", "dropLeap"];
+pub const PORTED_INJURY: &[&str] = &["block", "dropGfi", "dropDodge", "dropLeap", "crowdpush", "trapdoorFall", "trapdoorFallForSpp", "ttmLanding", "ttmHitPlayer", "kegHit"];
 
 /// The names of an injury modifier list (`report::imod`, in order).
 fn injury_mod_names(list: u32) -> Result<Vec<String>, String> {

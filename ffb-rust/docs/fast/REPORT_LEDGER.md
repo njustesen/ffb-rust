@@ -140,7 +140,7 @@ sites), and its status:
 | oldPro | 3 | - | not yet |
 | showStarReRoll | 1 | - | not yet |
 
-`injury` is compared for the injury types of `reports::PORTED_INJURY`: block, dropGfi, dropDodge, dropLeap. The engine's injury reports of the other types are counted as `injury:<type>`.
+`injury` is compared for the injury types of `reports::PORTED_INJURY`: block, dropGfi, dropDodge, dropLeap, crowdpush, trapdoorFall, trapdoorFallForSpp, ttmLanding, ttmHitPlayer, kegHit. The engine's injury reports of the other types are counted as `injury:<type>`.
 
 ## State gaps: carried in the recorder
 

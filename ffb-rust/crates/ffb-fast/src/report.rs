@@ -84,6 +84,8 @@ pub mod ity {
     pub const TTM_LANDING: u8 = 11;
     pub const TTM_HIT_PLAYER: u8 = 12;
     pub const KEG_HIT: u8 = 13;
+    pub const TRAP_DOOR_FALL: u8 = 14;
+    pub const TRAP_DOOR_FALL_FOR_SPP: u8 = 15;
 }
 
 /// The armour and injury modifier codes of a [`Rep::InjuryRolls`] (the names the engine's

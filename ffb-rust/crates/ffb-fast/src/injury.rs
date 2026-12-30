@@ -1799,13 +1799,25 @@ pub const fn eaten(defender: Slot) -> Injury {
 ///
 /// `None`: as [`handle_fall`] for the outcome.
 pub fn handle_crowd_push<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) -> Option<Injury> {
+    crowd_injury(ctx, attacker, defender, ApothecaryMode::CrowdPush, kind::CROWD_PUSH, crate::report::ity::CROWD_PUSH)
+}
+
+/// `crowd_handle_injury` with the injury type of the report (`ty`) in the mode and kind of the
+/// result: the roll of [`handle_crowd_push`], its rolls recorded (no armour roll; the injury
+/// modifiers are the defender's alone, CROWD_INJURY_NO_ATTACKER_MODIFIERS).
+fn crowd_injury<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, mode: ApothecaryMode, k: u8, ty: u8) -> Option<Injury> {
     debug_assert!((defender as usize) < SLOTS, "a crowd push off the slots");
     let (ball_and_chain, convert_stun) = ball_and_chain_props(&ctx.pos.players[defender as usize])?;
-    let rolled = injury_roll(ctx, defender, 0)?;
+    let (rolled, dice, cas) = injury_roll_full(ctx, defender, 0);
+    if D::RECORDS {
+        let mods = defender_injury_mods(&ctx.pos.players[defender as usize], dice.0 + dice.1);
+        let rolls = Rolls { kind: k, ty, alt: 0, armour: None, armour_mods: 0, injury: Some(dice), injury_mods: mods, cas };
+        report_rolls(ctx, defender, mode, rolls);
+    }
     let base = if rolled == KNOCKED_OUT || matches!(rolled, BADLY_HURT | SERIOUS_INJURY | RIP) { rolled } else { RESERVE };
     evaluated_converting(
         &ctx.pos,
-        Injury { defender, mode: ApothecaryMode::CrowdPush, base, armor_broken: true, attacker, request: false, kind: kind::CROWD_PUSH },
+        Injury { defender, mode, base, armor_broken: true, attacker, request: false, kind: k },
         convert_stun,
         ball_and_chain,
     )
@@ -1820,19 +1832,15 @@ pub fn handle_crowd_fall<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<In
     if defender as usize >= SLOTS {
         return None;
     }
-    let (ball_and_chain, convert_stun) = ball_and_chain_props(&ctx.pos.players[defender as usize])?;
-    let rolled = injury_roll(ctx, defender, 0)?;
-    let base = if rolled == KNOCKED_OUT || matches!(rolled, BADLY_HURT | SERIOUS_INJURY | RIP) { rolled } else { RESERVE };
-    let fallen = Injury { defender, mode: ApothecaryMode::Attacker, base, armor_broken: true, attacker: NO_SLOT, request: false, kind: kind::CROWD_PUSH };
-    evaluated_converting(&ctx.pos, fallen, convert_stun, ball_and_chain)
+    crowd_injury(ctx, NO_SLOT, defender, ApothecaryMode::Attacker, kind::CROWD_PUSH, crate::report::ity::CROWD_PUSH)
 }
 
 /// `StepTrapDoor::trap_door_triggered`'s `handle_injury`: `InjuryTypeTrapDoorFall` (`attacker`
 /// `NO_SLOT`) or `InjuryTypeTrapDoorFallForSpp`, whose `handle_injury` is the crowd's
 /// (`crowd_handle_injury`), in the mode TRAP_DOOR. `None` as [`handle_crowd_push`].
 pub fn handle_trap_door<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) -> Option<Injury> {
-    let fell = handle_crowd_push(ctx, attacker, defender)?;
-    Some(Injury { mode: ApothecaryMode::TrapDoor, kind: kind::TRAP_DOOR_FALL, ..fell })
+    let ty = if attacker == NO_SLOT { crate::report::ity::TRAP_DOOR_FALL } else { crate::report::ity::TRAP_DOOR_FALL_FOR_SPP };
+    crowd_injury(ctx, attacker, defender, ApothecaryMode::TrapDoor, kind::TRAP_DOOR_FALL, ty)
 }
 
 /// `StepInitFeeding`'s `handle_injury`: `InjuryTypeBitten` (`injury_type_bitten.rs`), the bite of
@@ -1859,8 +1867,7 @@ pub fn handle_bitten<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) 
 /// `TtmToCrowdHandler::handle`'s `handle_injury`: `InjuryTypeCrowdPush` for a thrown player who
 /// left the pitch, no attacker, in the mode THROWN_PLAYER. `None` as [`handle_crowd_push`].
 pub fn handle_ttm_crowd<D: Dice>(ctx: &mut Ctx<D>, thrown: Slot) -> Option<Injury> {
-    let pushed = handle_crowd_push(ctx, NO_SLOT, thrown)?;
-    Some(Injury { mode: ApothecaryMode::ThrownPlayer, ..pushed })
+    crowd_injury(ctx, NO_SLOT, thrown, ApothecaryMode::ThrownPlayer, kind::CROWD_PUSH, crate::report::ity::CROWD_PUSH)
 }
 
 /// `handle_injury` for `InjuryTypeThrowARockStalling` (`StallingExtension::handle_staller`, no
