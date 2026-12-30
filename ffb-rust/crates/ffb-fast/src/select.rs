@@ -48,7 +48,8 @@ pub fn apply_moving_activation_updates(pos: &mut Position, slot: Slot, action: P
 /// acting-player change, its report (recording dice only), then the move squares. (The dice
 /// decorations are not carried.)
 pub fn change_player_action<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, action: PlayerAction, jumping: bool) -> Result<(), Unported> {
-    let old = (pos.acting.slot, pos.acting.action);
+    // (The old action is read only when recording: the default dice read nothing more.)
+    let old = if D::RECORDS { (pos.acting.slot, pos.acting.action) } else { (NO_SLOT, None) };
     crate::acting::change_acting_player(pos, slot, action, jumping)?;
     report_player_action(dice, old, slot, action);
     update_move_squares(pos, jumping)
@@ -97,7 +98,7 @@ pub fn change_player_action_before_moving_updates<D: Dice>(
     jumping: bool,
 ) -> Result<(), Unported> {
     debug_assert!(is_moving(action));
-    let old = (pos.acting.slot, pos.acting.action);
+    let old = if D::RECORDS { (pos.acting.slot, pos.acting.action) } else { (NO_SLOT, None) };
     crate::acting::change_acting_player(pos, slot, action, jumping)?;
     report_player_action(dice, old, slot, action);
     crate::moves::move_squares_unported(pos, jumping)
