@@ -169,7 +169,7 @@ RE_ROLL_MODIFIER_CHOICE, KICKOFF_RESULT_CHOICE, DWARFEN_WISDOM_CHOICE.
 | 91 INTERCEPT_WITH_SKILL | star (4) |
 | 100 KICKOFF_RESULT_CHOICE | options2 |
 | 101 DWARFEN_WISDOM_CHOICE | forced2 (160) |
-| **83 USE_HATRED** | **no set.** No list held it: StepBlockRoll takes it, but the lister never listed it, so the agents never sent it, and neither did the self-play or the oracle (the oracle uses the same lister). Fixed 12-30: the BlockRoll lister lists it (the Brawler rule for a player without the skill), unit test `a_block_roll_lists_the_hatred_re_roll`. The dwarf roster holds Hatred. |
+| **83 USE_HATRED** | **no set.** No list held it: StepBlockRoll takes it, but the lister never listed it, so the agents never sent it, and neither did the self-play or the oracle (the oracle uses the same lister). Fixed 12-30: the BlockRoll lister lists it when the dialog offers it (`block_roll::hatred_offered`: the attacker holds Hatred unused, a Skull among the dice, the defender carries a hated keyword; Java `evaluateHatredAvailability` and DialogBlockRollPropertiesHandler :99-100), unit test `a_block_roll_lists_the_hatred_re_roll`. The dwarf roster holds Hatred. A first cut (c10) listed it for every block, as the step takes it from anyone: the wide self-play then played it by non-holders and stopped at a Pushback with nothing listed (amazon mirror 990195); for a player without the dialog's offer it is client_never_sends. |
 | **92 RE_ROLL_MODIFIER_CHOICE** | **no set.** Listed at StepJump for Swift as the Breeze, but no roster or star in `data/` holds that skill (only `skills/mixed_skills.json`), so no fielded team can reach it. |
 - `selfplay.txt` prints `SELFPLAY-STEP-ALL`, `SELFPLAY-KIND` and `SELFPLAY-KIND-NEVER` lines
   for it.

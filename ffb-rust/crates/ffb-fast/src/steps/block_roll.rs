@@ -634,6 +634,27 @@ pub fn attacker_re_rolls(pos: &Position, e: &Entry) -> Option<bool> {
     Some(false)
 }
 
+/// (12-30) Whether the block dialog offers the Hatred re-roll (`evaluateHatredAvailability`, the
+/// arm of [`attacker_re_rolls`]): no source held, the acting player's `canRerollSingleSkull`
+/// skill unused, a Skull among the dice, a defender with a hated keyword. `None`: a hated
+/// keyword not held (not decided). The client sends CLIENT_USE_HATRED only for that offer
+/// (`DialogBlockRollPropertiesHandler.dialogClosed`, the HATRED source, :99-100).
+pub fn hatred_offered(pos: &Position, e: &Entry) -> Option<bool> {
+    let slot = pos.acting.slot;
+    let d = pos.g.defender;
+    if source(e.p[STATE]) != src::NONE || slot == NO_SLOT || slot as usize >= SLOTS || d == NO_SLOT || d as usize >= SLOTS {
+        return Some(false);
+    }
+    let p = &pos.players[slot as usize];
+    let unused = p.has_skill(SkillId::Hatred) && !pos.used[slot as usize].has(SkillId::Hatred) && !pos.acting.used_skills.has(SkillId::Hatred);
+    let n = (e.p[NR_OF_DICE].unsigned_abs() as usize).min(5);
+    let skull = (0..n).any(|i| result_for_roll(packed_die(e.p[BLOCK_ROLL], i)) == result::SKULL);
+    if !(p.has_prop(prop::CAN_REROLL_SINGLE_SKULL) && skull && unused) {
+        return Some(false);
+    }
+    p.hatred_of(&pos.players[d as usize])
+}
+
 /// `execute_step`. `multi`: the dice indexes of the `CLIENT_USE_MULTI_BLOCK_DICE_RE_ROLL` this
 /// pass answers ([`pack_indexes`]); the engine keeps them in `dice_indexes`, which its JSON does
 /// not show, so a later pass with the Savage Blow source and without them is not decided here
