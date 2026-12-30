@@ -6,6 +6,40 @@ played once, live, in ledger mode (`--ledger`: no cache, both engines play every
 `--agent both --threads 4`. The machine was shared with another 12-thread run, so the wall
 times are not speed figures.
 
+## m38 certified (12-30, lane S)
+
+The m38 certificate: [CERTIFICATION.md](CERTIFICATION.md), `docs/fast_cert_manifest.json`.
+
+- Source `9f89c0b37` (fast-core-start). Exes `D:/ffb_fast/m38b.exe` (profile fast, sha256
+  `04104175…fdf4c6`) and `D:/ffb_fast/m38b_debug.exe` (debugopt, `cc301de7…11d6a7`).
+- One script, `docs/fast/tools/cert_m38.sh`, two copies on disjoint set lists into
+  `D:/ffb_fast/cert_m38b`, cache `D:/ffb_fast/cache_m38_cert` (copied from `cache_m37`, 100 %
+  hits). All 59 sets passed: the 6 source checks, the 2 unit suites, 37 release `--diff` sets,
+  8 debug `--diff` sets, 2 fast paths, 4 self-play runs.
+- Totals, release `--diff`: 36,399 games, 26,320,726 decisions, 0 differences, 0 panics, 0 OUTs,
+  248 STOPs (all stated: the engine random agent's skill loops in t_* sets, fo's 64 no-prompt
+  ends), oracle 24,450,597 equal of 24,450,597, missing 0, extra 0, early stops 6,344,143 with
+  0 wrong. Debug `--diff`: 3,872 games, 2,351,215 decisions, 0 differences, 0 panics, no
+  assert. Coverage columns over both: listed 28,259,693, input (purchases) 56,902, truncated
+  (Mvp) 470, unsupported 0, overflow 0, bad code 0, no-inverse 0, out of sync 0.
+- Self-play (wide 10,200 and f1 720, release and debug): 21,840 games, 4,820,118 decisions, 74
+  not over, all the two Java stalls (50 punts into the crowd, 24 JD-002 referee), 0 refused.
+- Found by the certification (first pass on `m38.exe` / `m38_debug.exe` from `2cc397d0d`, fault
+  finding only):
+  - the class-a assert at Intensive Training's held skill, reached by `legal()` trials in the
+    debug sets: `t_dbg_zap2` 22 panics (human v orc seed 944810, decision 2), `t_dbg_lashmate` 6
+    (lizardman+glotl_stop v human seed 945544). Fixed in `9f89c0b37` (class d, citing the Java
+    dialog; unit test).
+  - The script passed both sets (exit 0). Fixed in `5c700f82b` (`--cert` fails on differences and
+    panics; a verdict per set; `rescan`, which flipped no other set).
+  - The candidate list for the same pattern (class-a `debug_assert!(false)` a trial can reach
+    from a command): 12 decision sites and 3 post-die sites in command-reached functions, read
+    one by one, none reachable with a code a lister varies. The debug exe with the oracle on
+    inducement 200, options2 280, forced3 460 and skill_dir 862 (every code tried): 0
+    differences, 0 panics, 0 missing / extra.
+- The release sets of the first pass (all 41) were clean too; none of their results is in the
+  certificate.
+
 ## 12-29 The measurement hole closed (lane S, after m37)
 
 What `legal()` gives no list for is now counted and fails a certification run:

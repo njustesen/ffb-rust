@@ -5,10 +5,110 @@
   "oracle_certificate": "cert40 / cert40h (ece942a7e); the oracle commit is newer than that certificate and waits for cert41",
   "set_on": "2026-12-23",
   "fast_certificate": {
+    "name": "m38",
+    "date": "2026-12-30",
+    "status": "verified: one script, one exe pair, every set once into a fresh output directory, all 59 sets passed; awaiting the user's sign-off (F14.4 is a gate on the user's word)",
+    "report": "docs/fast/CERTIFICATION.md",
+    "detail": "docs/fast/COVERAGE_STATUS.md top section 'm38 certified'",
+    "source_commit": "9f89c0b37",
+    "branch": "fast-core-start",
+    "script": "docs/fast/tools/cert_m38.sh, two copies on disjoint set lists (A release sets, B source checks + unit suites + debug sets), 4 threads each, O=D:/ffb_fast/cert_m38b, 2026-12-30 18:01-20:34",
+    "table": "D:/ffb_fast/cert_m38b/cert_table.md",
+    "builds": {
+      "release": { "exe": "D:/ffb_fast/m38b.exe", "sha256": "04104175e92f64682cadf183f11abeaaddc796ac143e47486591680172fdf4c6", "recipe": "RUSTFLAGS=-Awarnings cargo build --profile fast -j 3 --target-dir D:/ffb_fast/target_start -p ffb-fast-bridge --bin fast-bench" },
+      "debugopt": { "exe": "D:/ffb_fast/m38b_debug.exe", "sha256": "cc301de713390e55585f30231468fb93d397ff32f317a8a1c8a5bc61d511d6a7", "recipe": "the same with --profile debugopt (opt-level 1, debug-assertions, overflow-checks)" },
+      "sizes_bytes": { "position": 3696, "machine": 3368 }
+    },
+    "engine_in_tree": { "crate": "crates/ffb-engine", "last_change": "ffe455631", "java_run": false },
+    "cache": {
+      "dir": "D:/ffb_fast/cache_m38_cert",
+      "seeded_from": "D:/ffb_fast/cache_m37 by copy (never written); every recording matched (key 433d3c4fe218bf34: 14,964 files, the most of any cache)",
+      "conversion_key": "b7310e4642ca9bc7",
+      "hits": "34,682 of 34,682 cached games, 0 misses, 0 mismatches, 0 failed, 0 recorded",
+      "slow_keys": "unchanged since m37 (1c9e00cb3b384f22, 433d3c4fe218bf34, a7efc619ad14d9a5, b8325c5733ad98d7, b5a2e94600121b75, 673c142102e883ae)"
+    },
+    "fail_rule": "fast-bench --cert exits non-zero on differences, panics, unsupported / overflow decisions, a cut list outside Mvp, LEGAL-UNLISTED / LEGAL-FAULT, a self-play end other than over and the two Java stalls, an engine self-play code with no engine command; cert_m38.sh fails a set on a FAIL line, differences or panics > 0, OUTS > 0, a STOP outside the stated ones, a self-play without SELFPLAY-CERT ok",
+    "coverage_columns": "listed (a full list), input (the BuyInducements purchase, a start input), truncated (Mvp lists past 17 eligible), unsupported, overflow, bad_code, no-inverse (engine self-play), out of sync",
+    "totals": {
+      "release_diff_sets": { "sets": 37, "games": 36399, "decisions": 26320726, "differences": 0, "panics": 0, "stops": 248, "outs": 0, "listed": 26069405, "oracle_equal": 24450597, "oracle_checks": 24450597, "oracle_missing": 0, "oracle_extra": 0, "input": 51398, "truncated": 363, "unsupported": 0, "overflow": 0, "bad_code": 0, "early_stops": 6344143, "early_wrong": 0 },
+      "debug_diff_sets": { "sets": 8, "games": 3872, "decisions": 2351215, "differences": 0, "panics": 0, "stops": 28, "outs": 0, "listed": 2190288, "oracle_equal": 353193, "oracle_missing": 0, "oracle_extra": 0, "input": 5504, "truncated": 107, "unsupported": 0, "overflow": 0, "bad_code": 0 },
+      "engine_selfplay": { "no_inverse": 0, "out_of_sync": 0, "differences": 0 },
+      "selfplay": { "runs": 4, "games": 21840, "decisions": 4820118, "not_over": 74, "not_over_reasons": "48 + 2 punt into the crowd (empty list CatchScatterThrowIn), 24 referee JD-002 (empty list Referee)", "refused": 0, "panics": 0 },
+      "stops_by_reason": "the engine random agent's skill loops in t_* sets (bnc 6, feed 3, options 9, lashout 10, lashany 13, lashmate 13 + debug 13, zapwisdom 1, skill_dir_m36 / legal / dialog 38 each, forced2_m36 15 + debug 15) and fo's 64 no-prompt endings"
+    },
+    "sets_lane_s": [
+      { "set": "full", "games": 13612, "decisions": 10240160, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "listed": 10220544, "oracle_equal": 10220544, "input": 19616, "truncated": 0, "early_stops": 2366825, "early_wrong": 0 },
+      { "set": "star", "games": 6560, "decisions": 4959042, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "listed": 4946210, "oracle_equal": 4946210, "input": 12832, "truncated": 0, "early_stops": 1193636, "early_wrong": 0 },
+      { "set": "options", "games": 1000, "decisions": 758401, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "listed": 758321, "oracle_equal": 758321, "input": 80, "truncated": 0, "early_stops": 186725, "early_wrong": 0 },
+      { "set": "skill_dir", "games": 862, "decisions": 646446, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "listed": 646002, "oracle_equal": 646002, "input": 444, "truncated": 0, "early_stops": 151693, "early_wrong": 0 },
+      { "set": "forced2", "games": 760, "decisions": 525383, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "listed": 523863, "oracle_equal": 523863, "input": 1520, "truncated": 120, "early_stops": 208956, "early_wrong": 0 },
+      { "set": "forced", "games": 720, "decisions": 492960, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "listed": 491680, "oracle_equal": 491680, "input": 1280, "truncated": 0, "early_stops": 139352, "early_wrong": 0 },
+      { "set": "bias", "games": 492, "decisions": 335936, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "listed": 335936, "oracle_equal": 335936, "input": 0, "truncated": 0, "early_stops": 86397, "early_wrong": 0 },
+      { "set": "forced3", "games": 460, "decisions": 319527, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "listed": 318607, "oracle_equal": 318607, "input": 920, "truncated": 0, "early_stops": 89483, "early_wrong": 0 },
+      { "set": "options2", "games": 280, "decisions": 219106, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "listed": 218546, "oracle_equal": 218546, "input": 560, "truncated": 40, "early_stops": 69106, "early_wrong": 0 },
+      { "set": "inducement", "games": 200, "decisions": 136967, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "listed": 136567, "oracle_equal": 136567, "input": 400, "truncated": 96, "early_stops": 55936, "early_wrong": 0 },
+      { "set": "inducement_same", "games": 20, "decisions": 14033, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "listed": 13993, "oracle_equal": 13993, "input": 40, "truncated": 0, "early_stops": 2935, "early_wrong": 0 },
+      { "set": "scenes", "games": 72, "decisions": 52726, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "listed": 52582, "oracle_equal": 52582, "input": 144, "early_stops": 11044, "early_wrong": 0 },
+      { "set": "wisdom_forced", "games": 120, "decisions": 92734, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "listed": 92494, "oracle_equal": 92494, "input": 240, "early_stops": 17078, "early_wrong": 0 },
+      { "set": "setup", "games": 10, "decisions": 7802, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "listed": 7782, "oracle_equal": 7782, "input": 20, "early_stops": 936, "early_wrong": 0 },
+      { "set": "bc1", "games": 2, "decisions": 1351, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "listed": 1347, "oracle_equal": 1347, "input": 4, "early_stops": 294, "early_wrong": 0 },
+      { "set": "rg1", "games": 2, "decisions": 1567, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "listed": 1563, "oracle_equal": 1563, "input": 4, "early_stops": 239, "early_wrong": 0 }
+    ],
+    "sets_lane_t": [
+      { "set": "t_bnc", "games": 120, "decisions": 84938, "differences": 0, "panics": 0, "stops": 6, "outs": 0, "oracle_equal": 84778, "early_wrong": 0 },
+      { "set": "t_bnc2", "games": 240, "decisions": 160555, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "oracle_equal": 160155, "early_wrong": 0 },
+      { "set": "t_feed", "games": 360, "decisions": 225774, "differences": 0, "panics": 0, "stops": 3, "outs": 0, "oracle_equal": 225294, "early_wrong": 0 },
+      { "set": "t_options", "games": 640, "decisions": 438714, "differences": 0, "panics": 0, "stops": 9, "outs": 0, "oracle_equal": 437954, "early_wrong": 0 },
+      { "set": "t_fo", "games": 200, "decisions": 118800, "differences": 0, "panics": 0, "stops": 64, "outs": 0, "oracle_equal": 118400, "early_wrong": 0 },
+      { "set": "t_lashout", "games": 600, "decisions": 412641, "differences": 0, "panics": 0, "stops": 10, "outs": 0, "oracle_equal": 411921, "early_wrong": 0 },
+      { "set": "t_lashany", "games": 600, "decisions": 399710, "differences": 0, "panics": 0, "stops": 13, "outs": 0, "oracle_equal": 398990, "early_wrong": 0 },
+      { "set": "t_lashmate", "games": 600, "decisions": 415900, "differences": 0, "panics": 0, "stops": 13, "outs": 0, "oracle_equal": 415180, "early_wrong": 0 },
+      { "set": "t_zapwisdom", "games": 640, "decisions": 471404, "differences": 0, "panics": 0, "stops": 1, "outs": 0, "oracle_equal": 470124, "early_wrong": 0 },
+      { "set": "t_zap2", "games": 320, "decisions": 225530, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "oracle_equal": 224890, "early_wrong": 0 },
+      { "set": "t_mercvi", "games": 960, "decisions": 666183, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "oracle_equal": 664263, "early_wrong": 0 },
+      { "set": "t_mercvll", "games": 960, "decisions": 677746, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "oracle_equal": 675826, "early_wrong": 0 },
+      { "set": "t_bncrush", "games": 320, "decisions": 208437, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "oracle_equal": 208117, "early_wrong": 0 },
+      { "set": "t_live46031", "games": 1, "decisions": 748, "differences": 0, "panics": 0, "stops": 0, "outs": 0, "oracle_equal": 746, "early_wrong": 0 },
+      { "set": "t_skill_dir_m36", "games": 862, "decisions": 655604, "differences": 0, "panics": 0, "stops": 38, "outs": 0, "oracle_equal": 655160, "early_wrong": 0 },
+      { "set": "t_forced2_m36", "games": 760, "decisions": 534282, "differences": 0, "panics": 0, "stops": 15, "outs": 0, "oracle_equal": 532762, "truncated": 107, "early_wrong": 0 },
+      { "set": "t_legal_skill_dir", "games": 862, "decisions": 655604, "agent_miss": 0, "agent_unmapped": 0, "agent_unported": 0, "sound_refused": 0, "sound_unported": 0, "bad_code": 0 },
+      { "set": "t_dialog_skill_dir / t_dialog_k1", "games": "862 / 400", "off_dialog_codes": 0 },
+      { "set": "t_eng_k1", "games": 200, "decisions": 44500, "differences": 0, "no_inverse": 0, "out_of_sync": 0 },
+      { "set": "t_eng_f1", "games": 720, "decisions": 155423, "differences": 0, "no_inverse": 0, "out_of_sync": 0, "ends": "719 over, 1 engine without prompt (the punt into the crowd)" }
+    ],
+    "selfplay": [
+      { "set": "selfplay (wide, release)", "games": 10200, "decisions": 2253961, "over": 10164, "catch_scatter_throw_in": 24, "referee": 12, "cert": "ok" },
+      { "set": "t_selfplay_f1 (release)", "games": 720, "decisions": 156098, "over": 719, "catch_scatter_throw_in": 1, "cert": "ok" },
+      { "set": "debug_selfplay (wide)", "games": 10200, "decisions": 2253961, "over": 10164, "catch_scatter_throw_in": 24, "referee": 12, "cert": "ok" },
+      { "set": "t_dbg_selfplay_f1", "games": 720, "decisions": 156098, "over": 719, "catch_scatter_throw_in": 1, "cert": "ok" }
+    ],
+    "debug_sets": "debug_scenes 72 (oracle 52,582), debug_wisdom_forced 120 (oracle 92,494), t_dbg_zap2 320, t_dbg_lashmate 600 (13 stated stops), t_dbg_mercvi 960, t_dbg_forced2 760 (15 stated stops), t_dbg_bncrush 320 (oracle 208,117), t_dbg_eng_f1 720: 0 differences, 0 panics, no assert",
+    "verify_fastpath": { "lineman": "18,885 checked, 87.5 % fast, 0 mismatches", "nurgle_sk": "18,862 checked, 83.3 % fast, 0 mismatches" },
+    "unit_tests": { "ffb_fast": "1653 release / 1659 debug passed, 6 ignored, source checks", "ffb_fast_bridge": "124 passed, 7 ignored", "ffb_fast_start": "17 passed, 1 ignored" },
+    "source_checks": { "unported_sites": "--check --strict-d ok", "accepted_codes": "11 kinds, all classified", "unit_ledger": "0 gaps", "test_only_fns": "ok" },
+    "sites": { "total": 745, "a": 397, "b": 1, "c": 96, "d": 251, "unclassified": 0, "blocking_post_die": 0, "d_after_die": 0, "early_stop_kinds": "178/178" },
+    "stated_limits": [
+      "at most 8 zaps a game (players::ZAP_HELD)",
+      "a raising team held up to 31 players, 32 slots a team",
+      "more than 12 distinct trap-door entrants in a loaded entry refused at entry",
+      "form store: 65,535 forms per table (u16 form index) and 4,096 base forms a variant key names (12 bits); past either the step refuses (Status::Unported)",
+      "MVP lists past 17 eligible players truncated at the list cap (marked; every listed and unlisted set of that size legal)",
+      "the BuyInducements purchase is a game-start input, not a listed decision",
+      "the two Java stalls: the referee after a foul on a Ball & Chain player (JD-002) and the throw-in after a punt into the crowd",
+      "the class-c entry gates (96 sites)"
+    ],
+    "entry_refusals_over_all_sets": 0,
+    "found_by_this_certification": [
+      "prayer.rs second_run: a class-a debug_assert on a SELECT_SKILL of a held skill at Intensive Training, reached by legal() trials in the debug sets (t_dbg_zap2 22 panics, t_dbg_lashmate 6, on the first-pass m38_debug.exe); now class d citing the Java dialog, refused before any die, unit test intensive_training_refuses_a_skill_the_player_has (9f89c0b37)",
+      "the script passed sets that panicked: fast-bench --cert now fails on differences and panics, cert_m38.sh has a verdict per set and a rescan (5c700f82b)"
+    ],
+    "speed": { "source": "SPEED.md 'State at m38' (release profile, the same rules code, shared machine, medians of 5 interleaved rounds)", "legal_hot_ns_m37_m38": { "lineman": [4056, 1957], "k1_scope": [5711, 2294], "star": [6138, 2387] }, "selfplay_ns_m37_m38": { "lineman": [11236, 6587], "k1_scope": [14388, 7987], "star": [16540, 7849] } }
+  },
+  "previous_fast_certificate": {
     "name": "m37",
     "date": "2026-12-29",
-    "status": "verified on both halves (lane S and lane T); awaiting the user's sign-off (F14.4 is a gate on the user's word)",
-    "report": "docs/fast/CERTIFICATION.md",
+    "status": "verified on both halves (lane S and lane T); superseded by m38 (2026-12-30) before sign-off",
+    "report": "docs/fast/CERTIFICATION.md at 682485752 (now the m38 report)",
     "detail": "docs/fast/COVERAGE_STATUS.md top section 'm37 certified', lane S rounds 16-19, lane T sections",
     "source_commit": "886f5ca35",
     "later_commits": "harness/docs only: 0e1ca7bba (cache_run.rs digest under the teams lock), the finalize docs and tools, the merge of ff980598d (docs/fast/matchups/m37t_bncrush.txt)",
@@ -92,7 +192,7 @@
     "speed_shared_machine": { "lineman": { "selfplay_ns": [12175, 10682, 10672], "legal_hot_ns": [3882, 3800, 4198], "copy_apply_ns": [346.5, 329.9, 319.3] }, "k1_scope": { "selfplay_ns": [14045, 13158, 13734], "legal_hot_ns": [5639, 5600, 5417] }, "star": { "selfplay_ns": [15846, 15510, 13830], "legal_hot_ns": [5945, 6190, 5541] } },
     "speed_quiet_lane_t": { "build": "s1 = 886f5ca35 plus a read API change", "copy_apply_min_ns": 170.9, "legal_hot_ns": 2858 }
   },
-  "previous_fast_certificate": {
+  "older_fast_certificate": {
     "name": "m36",
     "date": "2026-12-27",
     "status": "verified; awaiting the user's sign-off (F14.4 is a gate on the user's word)",
