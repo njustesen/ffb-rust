@@ -9,8 +9,7 @@ are the codes it cannot see. Each needs a verdict.
 
 | step | kind | verdict | reason |
 |---|---|---|---|
-| InitFeeding | ACTIVATE | client_never_sends | The feeding wait is DialogPlayerChoice (mode FEED); DialogPlayerChoiceHandler :68 sends CLIENT_PLAYER_CHOICE only, and bb2025 StepInitFeeding :102-123 handles nothing else. The fast arm re-runs the step as the engine port does. |
-| InitFeeding | MOVE | client_never_sends | As ACTIVATE: the FEED player choice dialog sends the choice only (DialogPlayerChoiceHandler :68). |
+| InitFeeding | MOVE | client_never_sends | The feeding wait is DialogPlayerChoice (mode FEED); DialogPlayerChoiceHandler :68 sends CLIENT_PLAYER_CHOICE only, and bb2025 StepInitFeeding :102-123 handles nothing else. The fast arm re-runs the step as the engine port does. |
 | Followup | PUSH_TO | client_never_sends | DialogFollowupChoiceHandler :35 sends CLIENT_FOLLOWUP_CHOICE only; the step takes a push square because the engine's agents answer the follow-up with one (followup.rs :265-267). |
 | BuyInducements | BUY_INDUCEMENTS | not_reached | The fast game starts after the purchases: start_game takes them as input (ffb-fast-start buy_inducements::buy), and the lister returns Unsupported for the step. |
 | BuyInducements | BUY_NOTHING | not_reached | As BUY_INDUCEMENTS. |
@@ -22,7 +21,7 @@ are the codes it cannot see. Each needs a verdict.
 | BlackInk | END_TURN | client_never_sends | The step waits behind DialogPlayerChoiceParameter (BLACK_INK, StepBlackInk :166), whose handler sends the choice only (DialogPlayerChoiceHandler :68). |
 | ApothecaryMultiple | USE_SKILL | alias | As Apothecary: multi_block.rs regen_offer_answer plays the single-die skill's use as the re-roll naming it (StepApothecaryMultiple :206-215); the re-roll answers are listed. |
 
-12 accepted-unlisted kinds; 0 unclassified; 0 rows no longer needed.
+11 accepted-unlisted kinds; 0 unclassified; 0 rows no longer needed.
 
 ## Fixed by this table's first run (12-30), each with a unit test
 

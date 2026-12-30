@@ -1,6 +1,5 @@
 # step	kind	verdict	reason (rows of docs/fast/tools/accepted_codes.py; tab-separated)
-InitFeeding	ACTIVATE	client_never_sends	The feeding wait is DialogPlayerChoice (mode FEED); DialogPlayerChoiceHandler :68 sends CLIENT_PLAYER_CHOICE only, and bb2025 StepInitFeeding :102-123 handles nothing else. The fast arm re-runs the step as the engine port does.
-InitFeeding	MOVE	client_never_sends	As ACTIVATE: the FEED player choice dialog sends the choice only (DialogPlayerChoiceHandler :68).
+InitFeeding	MOVE	client_never_sends	The feeding wait is DialogPlayerChoice (mode FEED); DialogPlayerChoiceHandler :68 sends CLIENT_PLAYER_CHOICE only, and bb2025 StepInitFeeding :102-123 handles nothing else. The fast arm re-runs the step as the engine port does.
 Followup	PUSH_TO	client_never_sends	DialogFollowupChoiceHandler :35 sends CLIENT_FOLLOWUP_CHOICE only; the step takes a push square because the engine's agents answer the follow-up with one (followup.rs :265-267).
 BuyInducements	BUY_INDUCEMENTS	not_reached	The fast game starts after the purchases: start_game takes them as input (ffb-fast-start buy_inducements::buy), and the lister returns Unsupported for the step.
 BuyInducements	BUY_NOTHING	not_reached	As BUY_INDUCEMENTS.

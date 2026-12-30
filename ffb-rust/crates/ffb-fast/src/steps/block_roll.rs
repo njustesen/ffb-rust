@@ -537,12 +537,6 @@ pub fn skill_half(pos: &Position, e: &Entry) -> Option<bool> {
     Some(false)
 }
 
-/// Whether a wait of the step's run is the defender's die ([`wait_half`] the die, with a
-/// negative dice count). `None`: not decided here.
-pub fn defender_chooses(pos: &Position, e: &Entry) -> Option<bool> {
-    Some(e.p[NR_OF_DICE] < 0 && wait_half(pos, e)? == Half::Die)
-}
-
 /// (12-30) Whether the block dialog offers the Hatred re-roll (`evaluateHatredAvailability`, in
 /// `StepBlockRoll`'s `actionToSource`): no source held, the acting player's `canRerollSingleSkull`
 /// skill unused, a Skull among the dice, a defender with a hated keyword. `None`: a hated

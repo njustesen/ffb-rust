@@ -274,7 +274,6 @@ themselves (the step that receives the `None` decides), so not in the per-file c
 | src/state.rs | hatred_of | 1 | yes |
 | src/steps/block_roll.rs | wait_half | 1 | yes |
 | src/steps/block_roll.rs | declined_half | 1 | no |
-| src/steps/block_roll.rs | defender_chooses | 1 | no |
 | src/steps/catch_scatter_throw_in.rs | may_use_skill_re_roll_automatically | 1 | yes |
 | src/steps/jump.rs | free_optional | 1 | yes |
 | src/steps/jump.rs | free_skills | 2 | yes |
@@ -610,13 +609,13 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/block_dodge.rs | command | 154 | flow | decision | own | d | `if a.kind != act::USE_SKILL { return Flow::Unported;` |  |
 | src/steps/block_dodge.rs | set_param | 170 | recv | post-die | helper | a | `None => return Recv::Unknown,` | OLD_DEFENDER_STATE is published by the fast core only, a held state |
 | src/steps/block_roll.rs | run | 432 | flow | post-die | helper | a | `None => { debug_assert!(false, "BlockRoll: wait_half undecided"); return Flow::Unported;` | m37 r7, debug assert: wait_half is total (skill_half always answers: only_skill_with always answers since m37) |
-| src/steps/block_roll.rs | roll_pass | 597 | flow | post-die | helper | a | `let Some(skill) = skill_of_source(s) else { return Flow::Unported };` | the four single-die skill sources each name a skill |
-| src/steps/block_roll.rs | command | 781 | flow | decision | own | d | `if a.a < 0 { return Flow::Unported;` | 12-29 before any die: the first check of a match arm; the start() calls above are in other arms |
-| src/steps/block_roll.rs | command | 800 | flow | decision | helper | d | `None => return Flow::Unported,` | 12-29 before any die: the decline arm draws nothing; the start() calls above are in other arms |
-| src/steps/block_roll.rs | command | 825 | flow | decision | own | d | `if a.a < 0 \|\| a.a >= i16::MAX { return Flow::Unported;` | 12-29 before any die: the first check of its match arm; the start() calls above are in other arms |
-| src/steps/block_roll.rs | command | 836 | flow | decision | own | d | `if a.a < 0 \|\| a.a >= i16::MAX \|\| !(src::LORD_OF_CHAOS..=src::WORKING_IN_TANDEM).contains(&a.b) { return Flow::Unported;` | 12-29 before any die: the first check of its match arm; the start() calls above are in other arms |
-| src/steps/block_roll.rs | command | 852 | flow | decision | own | d | `{ return Flow::Unported;` | 12-29 before any die: the first check of a match arm; the start() calls above are in other arms |
-| src/steps/block_roll.rs | command | 858 | flow | decision | own | d | `_ => Flow::Unported,` | 12-29 before any die: the match's last arm (a command the step does not take); the start() calls above are in other arms |
+| src/steps/block_roll.rs | roll_pass | 591 | flow | post-die | helper | a | `let Some(skill) = skill_of_source(s) else { return Flow::Unported };` | the four single-die skill sources each name a skill |
+| src/steps/block_roll.rs | command | 775 | flow | decision | own | d | `if a.a < 0 { return Flow::Unported;` | 12-29 before any die: the first check of a match arm; the start() calls above are in other arms |
+| src/steps/block_roll.rs | command | 794 | flow | decision | helper | d | `None => return Flow::Unported,` | 12-29 before any die: the decline arm draws nothing; the start() calls above are in other arms |
+| src/steps/block_roll.rs | command | 819 | flow | decision | own | d | `if a.a < 0 \|\| a.a >= i16::MAX { return Flow::Unported;` | 12-29 before any die: the first check of its match arm; the start() calls above are in other arms |
+| src/steps/block_roll.rs | command | 830 | flow | decision | own | d | `if a.a < 0 \|\| a.a >= i16::MAX \|\| !(src::LORD_OF_CHAOS..=src::WORKING_IN_TANDEM).contains(&a.b) { return Flow::Unported;` | 12-29 before any die: the first check of its match arm; the start() calls above are in other arms |
+| src/steps/block_roll.rs | command | 846 | flow | decision | own | d | `{ return Flow::Unported;` | 12-29 before any die: the first check of a match arm; the start() calls above are in other arms |
+| src/steps/block_roll.rs | command | 852 | flow | decision | own | d | `_ => Flow::Unported,` | 12-29 before any die: the match's last arm (a command the step does not take); the start() calls above are in other arms |
 | src/steps/block_statistics.rs | set_param | 44 | recv | post-die | helper | a | `Err(_) => return Recv::Unknown,` |  |
 | src/steps/blood_lust.rs | start | 188 | flow | post-die | own | a | `_ => { debug_assert!(false, "a Blood Lust re-roll from another source"); return Flow::Unported;` |  |
 | src/steps/blood_lust.rs | command | 267 | flow | decision | own | d | `_ => return Flow::Unported,` |  |

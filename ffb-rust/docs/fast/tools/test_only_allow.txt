@@ -60,6 +60,3 @@ enums::StepId::from_u8
 game::Status::decision  # a search-facing accessor of game::Status; ffb-fast-start game_start tests
 players::Players::trainable  # ffb-fast-start game_start tests
 steps::end_selecting::dispatch_word  # the bridge's runner tests (production: init_selecting::dispatch_word)
-
-# The other lane's (its only user is a test under legal/).
-steps::block_roll::defender_chooses  # dead in production (set_half sets PH_DEFENDER_DIE); used by a legal/prompt.rs test

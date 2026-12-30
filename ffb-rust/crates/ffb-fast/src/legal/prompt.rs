@@ -690,16 +690,18 @@ mod tests {
             assert_eq!(p.kind, PromptKind::BlockDice);
             assert_eq!(p.subject, att);
             assert_eq!(p.block, Some(BlockDice { n: 2, faces: [1, 6, 0, 0, 0], chooser_home: home, attacker_chooses: true }));
-            use crate::steps::block_roll::{defender_chooses, PH_DEFENDER_DIE};
-            // The step's wait records the dialog's choosing team (`PH_DEFENDER_DIE`, set by the
-            // step from `defender_chooses`).
+            use crate::steps::block_roll::{set_half, wait_half, Half, PH_DEFENDER_DIE};
+            // The step's wait records the dialog's choosing team: the phase bits of its
+            // `wait_half`, written by `set_half` (`PH_DEFENDER_DIE` for the die half with the dice
+            // against), as the step writes them at a wait.
             let with_bit = |e: Entry, pos: &Position| {
                 let mut e = e;
-                if defender_chooses(pos, &e) == Some(true) {
-                    e.phase |= PH_DEFENDER_DIE;
+                if let Some(h) = wait_half(pos, &e) {
+                    set_half(&mut e, h);
                 }
                 e
             };
+            let defender_die = |e: &Entry, pos: &Position| with_bit(*e, pos).phase & PH_DEFENDER_DIE != 0 && wait_half(pos, e) == Some(Half::Die);
             let against = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, -2).with(BLOCK_ROLL, crate::steps::pack_dice(&[3, 5]));
             assert_eq!(crate::reroll::team_available(&pos, att), Some(false), "a blank position holds no team re-roll");
             let (m, c) = at(with_bit(against, &pos), pos);
@@ -734,7 +736,7 @@ mod tests {
             // Pro used this activation: no longer listed.
             let mut used = pro;
             used.acting.used_skills.insert(SkillId::Pro);
-            assert_eq!(defender_chooses(&used, &against), Some(true));
+            assert!(defender_die(&against, &used));
         }
     }
 
