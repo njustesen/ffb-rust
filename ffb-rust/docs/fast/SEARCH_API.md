@@ -269,6 +269,26 @@ the used sets would need an incremental (Zobrist-style) key kept by `Board`'s se
 edits `board.rs` and `state.rs`, which this change keeps out of. It is the next step if the
 search finds the hash on its profile.
 
+(m37 r18, the strict split) The players' part, now that every player change is the position's.
+`ffb-fast-start` `game_start::tests::probe_hash_cost` (release, best of 400 batches, lineman v
+lineman at its start; the machine shared, so read the numbers as relative):
+
+| position | before r18 step 7 | after step 8 |
+|---|---|---|
+| plain (every slot his own table player, no zap) | 397.7 ns | 396.6 ns |
+| one player with a prayer's temporary | 447.2 ns | 447.7 ns |
+| one zapped player | 431.6 ns | 465.0 ns |
+
+- The plain case is one word (a block compare of the 64 forms against the identity, then
+  `0xF0F0`). In 36 drafted games without inducement cash (10 races, legal-list play), 128,000
+  of 128,000 decisions took it; no game read another form. Only a raise, a grant, a zap, a
+  prayer, Intensive Training, a hire, a rookie or a removal leaves it, and then the hash adds a
+  mask word and the changed slots' keys, two to a word (plus three words while a zap is held).
+- Interleaved A/B (`fast-bench --speed` and `--selfplay --kinds 2`, lineman v lineman, medians
+  of 5 rounds): self-play hash 415 ns before the split (s1), 426 ns after step 5, 431 ns after
+  step 8; copy+apply 298.7 ns before, 309.7 ns after (+3.7 %).
+- Sizes after the split: `Position` 3,696 bytes, `Players` 216.
+
 ## Legal actions on a `Game` (branch fast-core-legal)
 
 The generator (`LEGAL_ACTIONS.md`) is reached through two methods on `Game`, defined in
