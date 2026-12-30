@@ -270,9 +270,11 @@ fn second_run(pos: &mut Position, e: &mut Entry) -> Flow {
             let skill = SkillId::from_u8((e.p[SKILL] - 1) as u8);
             let mut want = pos.players[player as usize];
             if !learn(&mut want, skill) {
-                // (a) The dialog offers only skills the player does not have
-                // (`eligible_skills`), and the agents answer from its list.
-                debug_assert!(false, "Intensive Training: a skill the player has");
+                // (d, m38) A skill the player has: the dialog offers only skills he lacks
+                // (Java mixed/prayers/IntensiveTrainingHandler.createDialog :32-37,
+                // `!Arrays.asList(player.getSkills()).contains(skill)`), so no client sends it
+                // and no list offers it; `legal()`'s trials (the debug oracle tries every skill)
+                // reach it and are refused here, before any die.
                 return Flow::Unported;
             }
             // (m37 r18 step 5) The learned skill is one of the position's temporaries
@@ -875,6 +877,60 @@ mod tests {
         // Mighty Blow learnt has its default value.
         assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_SKILL, SkillId::MightyBlow as i16, 0), &mut Fx::new()), Flow::Next);
         assert_eq!(c.pos.players[0].mighty_blow, 1);
+    }
+
+    /// (m38) A SELECT_SKILL at Intensive Training naming a skill the drawn player has: the Java
+    /// dialog never offers it (mixed/prayers/IntensiveTrainingHandler.createDialog :32-37), the
+    /// step refuses it (class d, no debug assert: `legal()` and the oracle try every skill, and
+    /// the m38 debug sets panicked on the old assert), and neither list holds it. Every other
+    /// skill is answered without a panic, in debug and in release.
+    #[test]
+    fn intensive_training_refuses_a_skill_the_player_has() {
+        let mut c = pregame(1);
+        set_trainable(&mut c, 0, 20);
+        let mut e = entry(roll::INTENSIVE_TRAINING, true);
+        assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        let s = (e.p[PLAYER] - 1) as usize;
+        let mut p = c.pos.players[s];
+        let mut ks = *p.skills();
+        ks.insert(SkillId::Block);
+        p.set_skills(ks);
+        c.pos.players[s] = p;
+        for k in SkillId::ALL {
+            let mut c2 = Ctx { pos: c.pos, dice: c.dice.clone(), path: c.path };
+            let mut e2 = e;
+            let flow = command(&mut c2, &mut e2, &Action::new(act::SELECT_SKILL, k as i16, 0), &mut Fx::new());
+            if k == SkillId::Block {
+                assert_eq!(flow, Flow::Unported);
+            } else {
+                assert!(matches!(flow, Flow::Next | Flow::Unported), "{k:?} {flow:?}");
+            }
+        }
+        let block = Action::new(act::SELECT_SKILL, SkillId::Block as i16, 0);
+        let m = crate::machine::Machine::at_decision(crate::stack::Stack::new(), e);
+        let lists = std::thread::scope(|sc| {
+            std::thread::Builder::new()
+                .stack_size(64 << 20)
+                .spawn_scoped(sc, || {
+                    let mut out = std::vec::Vec::new();
+                    for oracle in [false, true] {
+                        let mut buf = std::boxed::Box::new(crate::legal::LegalBuf::new());
+                        let mut sc = std::boxed::Box::new(crate::legal::Scratch::new());
+                        sc.oracle = oracle;
+                        assert_eq!(crate::legal::legal(&m, &c, &mut buf, &mut sc), crate::legal::Status::Listed);
+                        let l: std::vec::Vec<Action> = buf.as_slice().iter().map(|&x| crate::legal::decode(x, &buf)).collect();
+                        out.push(l);
+                    }
+                    out
+                })
+                .unwrap()
+                .join()
+                .unwrap()
+        });
+        for l in &lists {
+            assert!(!l.contains(&block), "{l:?}");
+            assert!(l.iter().any(|a| a.kind == act::SELECT_SKILL), "{l:?}");
+        }
     }
 
     /// m37 round 10: with the player's categories known and a count maker, the Intensive

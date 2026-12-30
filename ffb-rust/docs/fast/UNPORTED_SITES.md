@@ -27,10 +27,10 @@ end and hold it to the same verdict.
 
 | phase | a | b | c | d | unclassified | total |
 |---|---|---|---|---|---|---|
-| post-die | 315 | 0 | 89 | 8 | 0 | 412 |
+| post-die | 314 | 0 | 89 | 9 | 0 | 412 |
 | decision | 79 | 1 | 7 | 242 | 0 | 329 |
 | other | 4 | 0 | 0 | 0 | 0 | 4 |
-| all | 398 | 1 | 96 | 250 | 0 | 745 |
+| all | 397 | 1 | 96 | 251 | 0 | 745 |
 
 | kind | count |
 |---|---|
@@ -346,7 +346,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/apothecary.rs | 23 | 2 | 0 | 25 | 11 | 14 | 0 | 8 | 0 | 4 | 13 | 0 |
 | src/steps/end_turn.rs | 15 | 0 | 4 | 19 | 9 | 10 | 0 | 10 | 0 | 3 | 6 | 0 |
 | src/steps/jump.rs | 18 | 0 | 0 | 18 | 11 | 7 | 0 | 12 | 0 | 1 | 5 | 0 |
-| src/steps/prayer.rs | 16 | 2 | 0 | 18 | 13 | 5 | 0 | 11 | 0 | 0 | 7 | 0 |
+| src/steps/prayer.rs | 16 | 2 | 0 | 18 | 13 | 5 | 0 | 10 | 0 | 0 | 8 | 0 |
 | src/steps/pushback.rs | 16 | 2 | 0 | 18 | 5 | 13 | 0 | 11 | 0 | 1 | 6 | 0 |
 | src/steps/catch_scatter_throw_in.rs | 15 | 1 | 0 | 16 | 7 | 9 | 0 | 7 | 0 | 3 | 6 | 0 |
 | src/steps/move_dodge.rs | 14 | 0 | 0 | 14 | 5 | 9 | 0 | 8 | 0 | 0 | 6 | 0 |
@@ -1056,15 +1056,15 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/prayer.rs | command | 241 | flow | decision | own | d | `if a.b != want { return Flow::Unported;` |  |
 | src/steps/prayer.rs | command | 248 | flow | decision | own | d | `} else { return Flow::Unported;` |  |
 | src/steps/prayer.rs | command | 252 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
-| src/steps/prayer.rs | second_run | 276 | flow | post-die | own | a | `if !learn(&mut want, skill) { debug_assert!(false, "Intensive Training: a skill the player has"); return Flow::Unported;` | m37 r14, debug assert: the dialog offers only skills the player does not have (eligible_skills) and the agents answer from its list; a Leap next to Very Long Legs is held (Raise::jump, Raise::with_learned). Before: m37 round 11 (Leap next to Very Long Legs is learned now: Players::skill_before ranks the trained skill of Raise::temps last, as the engine lists temporary skills; the only fielded way there is a mercenary hired with Very Long Legs, the Slann rows and the frog have Leap, and Intensive Training comes once a team): left, that Leap for a player whose temporaries are not known (the order cannot be read), a second Loner, and a SELECT_SKILL command naming a skill the player has (d: the lists offer what he can learn) |
-| src/steps/prayer.rs | second_run | 288 | flow | post-die | own | a | `if !players.add_temp(player as Slot, (skill as u16 + 1) << temp::TRAINED_SHIFT) \|\| players[player as usize] != want { debug_assert!(false, "Intensive Training: a skill the position cannot hold"); return Flow::Unported;` |  |
-| src/steps/prayer.rs | second_run | 294 | flow | post-die | own | a | `} else if e.p[ROLL] == roll::INTENSIVE_TRAINING && player >= 0 { debug_assert!(false, "an Intensive Training player off his team"); return Flow::Unported;` |  |
-| src/steps/prayer.rs | second_run | 301 | flow | post-die | own | d | `if !enhance_all(pos, &[player as Slot], e.p[ROLL]) { return Flow::Unported;` | reached only by a PRAYER_CHOICE command naming a player the dialog does not offer (one with Mighty Blow for Knuckle Dusters); the lists offer the dialog's eligible players; proof: the oracle (--legal-oracle counts every engine command the lists do not offer, 0 on skill_dir) |
-| src/steps/prayer.rs | second_run | 304 | flow | post-die | own | d | `} else if player >= 0 { return Flow::Unported;` | reached only by a PRAYER_CHOICE command naming a slot off the team's players; the lists offer the dialog's eligible players; proof: the oracle (--legal-oracle counts every engine command the lists do not offer, 0 on skill_dir) |
-| src/steps/prayer.rs | flag_prayer | 474 | flow | post-die | own | a | `if td.rocks == i8::MAX { return Flow::Unported;` | a capacity of the fast state: the rock count is an i8 |
-| src/steps/prayer.rs | flag_prayer | 483 | flow | post-die | own | a | `roll::STILETTO..=roll::BLESSED_STATUE_OF_NUFFLE \| roll::INTENSIVE_TRAINING => { debug_assert!(false, "a player prayer that start does not handle"); return Flow::Unported;` |  |
-| src/steps/prayer.rs | set_param | 501 | recv | post-die | helper | a | `Err(_) => Recv::Unknown,` |  |
-| src/steps/prayer.rs | set_param | 506 | recv | post-die | own | a | `ParamKey::TeamId => { debug_assert!(false, "a TEAM_ID parameter"); Recv::Unknown` |  |
+| src/steps/prayer.rs | second_run | 278 | flow | post-die | own | d | `if !learn(&mut want, skill) { return Flow::Unported;` | m38: reached only by a SELECT_SKILL at Intensive Training naming a skill the player has; the Java dialog offers only skills he lacks (mixed/prayers/IntensiveTrainingHandler.createDialog :32-37), the lists offer none of them (legal()'s trial is refused here, a decision site before any die); was a class-a debug_assert (m37 r14), which legal()'s trials reached in the debug sets (cert m38 t_dbg_zap2, t_dbg_lashmate). Before: m37 r14, a Leap next to Very Long Legs is held (Raise::jump, Raise::with_learned). Before: m37 round 11 (Leap next to Very Long Legs is learned now: Players::skill_before ranks the trained skill of Raise::temps last, as the engine lists temporary skills; the only fielded way there is a mercenary hired with Very Long Legs, the Slann rows and the frog have Leap, and Intensive Training comes once a team): left, that Leap for a player whose temporaries are not known (the order cannot be read), a second Loner, and a SELECT_SKILL command naming a skill the player has (d: the lists offer what he can learn) |
+| src/steps/prayer.rs | second_run | 290 | flow | post-die | own | a | `if !players.add_temp(player as Slot, (skill as u16 + 1) << temp::TRAINED_SHIFT) \|\| players[player as usize] != want { debug_assert!(false, "Intensive Training: a skill the position cannot hold"); return Flow::Unported;` |  |
+| src/steps/prayer.rs | second_run | 296 | flow | post-die | own | a | `} else if e.p[ROLL] == roll::INTENSIVE_TRAINING && player >= 0 { debug_assert!(false, "an Intensive Training player off his team"); return Flow::Unported;` |  |
+| src/steps/prayer.rs | second_run | 303 | flow | post-die | own | d | `if !enhance_all(pos, &[player as Slot], e.p[ROLL]) { return Flow::Unported;` | reached only by a PRAYER_CHOICE command naming a player the dialog does not offer (one with Mighty Blow for Knuckle Dusters); the lists offer the dialog's eligible players; proof: the oracle (--legal-oracle counts every engine command the lists do not offer, 0 on skill_dir) |
+| src/steps/prayer.rs | second_run | 306 | flow | post-die | own | d | `} else if player >= 0 { return Flow::Unported;` | reached only by a PRAYER_CHOICE command naming a slot off the team's players; the lists offer the dialog's eligible players; proof: the oracle (--legal-oracle counts every engine command the lists do not offer, 0 on skill_dir) |
+| src/steps/prayer.rs | flag_prayer | 476 | flow | post-die | own | a | `if td.rocks == i8::MAX { return Flow::Unported;` | a capacity of the fast state: the rock count is an i8 |
+| src/steps/prayer.rs | flag_prayer | 485 | flow | post-die | own | a | `roll::STILETTO..=roll::BLESSED_STATUE_OF_NUFFLE \| roll::INTENSIVE_TRAINING => { debug_assert!(false, "a player prayer that start does not handle"); return Flow::Unported;` |  |
+| src/steps/prayer.rs | set_param | 503 | recv | post-die | helper | a | `Err(_) => Recv::Unknown,` |  |
+| src/steps/prayer.rs | set_param | 508 | recv | post-die | own | a | `ParamKey::TeamId => { debug_assert!(false, "a TEAM_ID parameter"); Recv::Unknown` |  |
 | src/steps/prayers.rs | start | 45 | flow | post-die | own | a | `if e.p[UNHELD] != 0 { return Flow::Unported;` | a capacity of the fast state: a team value that is no whole thousand or beyond i16 thousands, or a prayer count beyond i16 |
 | src/steps/pro.rs | start | 64 | flow | post-die | helper | a | `let Some(state) = pos.board.state(slot) else { debug_assert!(false, "a Pro step for a player without a state"); return Flow::Unported;` |  |
 | src/steps/pro.rs | start | 74 | flow | post-die | own | a | `if src != source::TEAM { debug_assert!(false, "a Pro re-roll from another source"); return Flow::Unported;` |  |
