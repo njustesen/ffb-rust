@@ -485,6 +485,17 @@ fn board(h: &mut H, pos: &Position) {
     h.w(word);
 }
 
+/// Every slot reading his own table player (form `s` at slot `s`).
+const OWN_FORMS: [u16; crate::board::SLOTS] = {
+    let mut f = [0u16; crate::board::SLOTS];
+    let mut s = 0;
+    while s < crate::board::SLOTS {
+        f[s] = s as u16;
+        s += 1;
+    }
+    f
+};
+
 #[inline(always)]
 fn players(h: &mut H, pos: &Position) {
     let p = &pos.players;
@@ -501,13 +512,15 @@ fn players(h: &mut H, pos: &Position) {
     // games appended in). (Step 7) The slots that read another form than their own table
     // player's (a slot reads form `s` exactly when its key is `s`) as a mask word, then only
     // their keys, two to a word; the zap entries only when one is held.
-    let mut mask = 0u64;
-    for (s, f) in form.iter().enumerate() {
-        mask |= ((*f as usize != s) as u64) << s;
-    }
-    if mask == 0 && zq[0] == crate::board::NO_SLOT {
+    // (Step 8) The one-word case by a compare with the identity forms (a block compare, cheaper
+    // than building the mask a slot at a time); the mask only when a slot differs.
+    if zq[0] == crate::board::NO_SLOT && *form == OWN_FORMS {
         h.w(0xF0_F0);
     } else {
+        let mut mask = 0u64;
+        for (s, f) in form.iter().enumerate() {
+            mask |= ((*f as usize != s) as u64) << s;
+        }
         h.w(mask ^ 0x5A5A_0000_0000_0001);
         let mut m = mask;
         while m != 0 {

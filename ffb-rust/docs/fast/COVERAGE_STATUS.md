@@ -160,6 +160,59 @@ Wide self-play, c5 (10,200 games each): release guided, release biased, debug bi
 over, 43 "empty list CatchScatterThrowIn" (dark_elf punts to the crowd), 12 "empty list
 Referee"; SELFPLAY-CERT ok, 0 panics.
 
+## 12-30 m37 r18: the player table is fixed for the game (lane T, the strict split)
+
+Everything a game changes about its players is now the position's (`players::Players`). The
+table a game starts with stays its table to the end; no step makes a new one, and there are no
+table versions.
+
+- What moved into the position:
+  - steps 3 / 3b: the raise cells, and each slot's form behind one checked setter;
+  - step 4: the grants (a tracked holder's, Wisdom);
+  - step 5: the prayers' enhancements and Intensive Training's skill (temporaries); their forms
+    are appended to the table's form store in the pre-game (`append_forms`, no lock on the
+    read path, a copy made before an append valid for ever);
+  - step 7: a hire, a rookie and a double hire's removal. Each is a virtual base of the store,
+    one per origin (team, candidate, a mercenary's extra skill: `players::origin`). The raise
+    slots, the zap entries and each slot's metadata (categories, trainable, hire kind and name)
+    are read by origin. `REMAKE` is gone.
+- Hash (`state_hash.rs`): the raise slots in the first word; one word when every slot reads his
+  own table player and no zap is held; else a mask word, the changed slots' keys and the zap
+  entries. Equality reads the same keys. Costs: SEARCH_API.md "Sizes and costs".
+- Codec: a virtual base is an escape byte and its origin, so every older cache entry reconverts.
+- The legal-list format and the action codes did not change.
+- Found on the way: `apothecary::raise_player` read the table's raise slot, wrong once a hire
+  moved it (6 Apothecary OUTs in forced2 on the first step-7 gate; fixed before the commit).
+- The purchase input of a standalone start (lane S, `buy_inducements::buy`) goes through the
+  same path as the purchase command (`hire_players`, `Players::hire`).
+
+End-of-split gate on `D:/ffb_fast/m37t_s8b.exe` (fast-core-legal with fast-core-start through
+83ebf10d1 and the step-8 hash compare; the machine shared, 2-4 threads):
+
+| job | games | differences | oracle equal / checks | notes |
+|---|---|---|---|---|
+| skill_dir, forced2, forced3 (`--no-cache`) | 862 / 760 / 460 | 0 | | 0 OUTs |
+| lane T sets (bnc, bnc2, feed, options, fo, lashout, lashany, lashmate, zapwisdom, zap2, mercvi, mercvll; cache_m37t) | 7,720 | 0 | | 0 OUTs, all hits |
+| bncrush, live46031 (oracle) | 320 / 1 | 0 | 208,117 / 208,117; 746 / 746 | early wrong 0 |
+| oracle skill_dir, forced2, zapwisdom, lashout | 862 / 760 / 640 / 600 | 0 | all equal (2,069,967 checks) | early wrong 0 |
+| eng_k1, eng_f1, legal / dialog skill_dir, dialog_k1 | 200 / 720 / 862 / 862 / 400 | 0 | | |
+| end_skill_dir, end_forced2, end_star (`--cert`, oracle, ledger, cache_m37t) | 862 / 760 / 6,560 | 0 | 655,160; 532,762; 4,982,105, all equal | unsupported 0, overflow 0 outside the purchase input; forced2 107 MVP lists truncated (lane S's stated limit); star 1 agent miss, the known Ball & Chain path (seed 5955) |
+| verify-fastpath | 18,885 | 0 mismatches | | |
+
+- The end jobs were meant to reconvert cache_m37's recordings (keys 433d3c, 1c9e00, 673c14
+  copied into cache_m37t). The merged build's engine-side keys are new (1462159a, 02150c52), so
+  every game was played live by both engines and recorded into cache_m37t: a stronger check
+  than a reconversion.
+- Debug (`m37t_s7_dbg.exe`): forced2 760, mercvi 960, zap2 320, lashmate 600, eng_f1 720,
+  bncrush 320 (oracle 208,117 equal), all 0 differences; selfplay_f1 719 over, 1 "empty list
+  Referee" (as every run since r3). Debug on the merged build (`m37t_s8b_dbg.exe`): forced2 760,
+  mercvi 960, 0 differences; selfplay_f1 719 over and 1 "empty list CatchScatterThrowIn"
+  (black_orc v dark_elf seed 61530 after 119 decisions, the same in release). The Referee
+  stop is gone; this stop came with the merge of fast-core-start (lane S's files), not with the
+  split, and is handed to lane S.
+- Unit suites on the merged code: ffb-fast 1,628 + source_checks + unported_sites, ffb-fast-start
+  13, ffb-fast-bridge 123: all pass. UNPORTED_SITES: up to date, 745 sites.
+
 ## 12-29 After m37: four biased self-play stops, and a new certification job
 
 Lane T found these by playing fast self-play with `FFB_COVERAGE_BIAS=1`. Lane S reproduced all
