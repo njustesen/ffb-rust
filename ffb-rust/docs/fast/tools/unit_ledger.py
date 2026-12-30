@@ -37,6 +37,9 @@ ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
 OUT = os.path.join(ROOT, "docs", "fast", "UNIT_LEDGER.md")
 CRATES = ["ffb-fast", "ffb-fast-start", "ffb-fast-io"]
 
+sys.path.insert(0, HERE)
+from unported_sites import NOT_REACHED  # noqa: E402  (live bb2025 kinds no generator pushes)
+
 
 def read(p):
     with open(os.path.join(ROOT, p), encoding="utf-8") as f:
@@ -348,6 +351,7 @@ def build():
     sections = []
     gaps = []
     weak = []
+    not_reached = []
     summary = []
 
     # steps
@@ -380,7 +384,10 @@ def build():
         fs = focused(ts, "StepId")
         state = "ported" if mod else ("in StepId, not wired" if known else "no StepId")
         rows.append((sid, v, state, len(ts), len(fs), cite(fs or ts), jclass))
-        if ts and mod:
+        if mod is None and v in NOT_REACHED:
+            rows[-1] = (sid, v, "not reached in bb2025 (unported_sites.py NOT_REACHED)", len(ts), len(fs), cite(fs or ts), jclass)
+            not_reached.append(sid)
+        elif ts and mod:
             n_cov += 1
             if not fs:
                 weak.append(("step", sid, cite(ts)))
@@ -388,7 +395,7 @@ def build():
             gaps.append(("step", sid, "%s; named only by %s" % (state, cite(ts))))
         else:
             gaps.append(("step", sid, state))
-    summary.append(("BB2025 engine steps", len(rows), n_cov))
+    summary.append(("BB2025 engine steps (not reached in bb2025: %d)" % len(not_reached), len(rows) - len(not_reached), n_cov))
     lines = ["| STEP_ID | fast | tests | not table tests | examples | Java class |", "|---|---|---|---|---|---|"]
     for sid, v, state, n, nf, c, j in rows:
         lines.append("| `%s` | %s | %d | %d | %s | `%s` |" % (sid, state, n, nf, c, j))
@@ -526,7 +533,9 @@ def build():
                "script's header: a row is covered when a test names it (`StepId::`, `SkillId::`, "
                "the constant or id) or, for a step, sits in the step's own module. A step the fast "
                "core does not wire (`steps::def` is `None`) counts as without a test whatever names "
-               "it. A covered row says a test touches it, not that every branch is tested." % (len(tests), ", ".join("`%s`" % c for c in CRATES)))
+               "it, unless `unported_sites.py` lists it in `NOT_REACHED` (a class no bb2025 "
+               "generator pushes: the four Kick Team-Mate classes); those rows are left out of the "
+               "step total. A covered row says a test touches it, not that every branch is tested." % (len(tests), ", ".join("`%s`" % c for c in CRATES)))
     out.append("")
     out.append("## Summary")
     out.append("")

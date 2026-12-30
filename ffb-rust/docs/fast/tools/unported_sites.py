@@ -779,6 +779,24 @@ def render(fns, sites, per_step, clean, early):
     w("Unported step kinds a ported kind's start closure can push (each would halt the machine with")
     w("`Halt::Unported(kind)`): " + (", ".join(unp) if unp else "none") + ".")
     w("")
+    problems, nr, n_live = live_step_problems(ported)
+    w("### Live bb2025 step kinds (the existing engine's dispatch table)")
+    w("")
+    w(f"`crates/ffb-engine/src/step/java_step_dispatch.tsv` lists {n_live} bb2025 step classes. Each is")
+    w("wired in the fast core or named in `NOT_REACHED` (this script) with the reason no bb2025")
+    w("generator pushes it; `--check` fails on any other. Wired: "
+      f"{n_live - len(nr) - len(problems)}; not reached: {len(nr)}; problems: {len(problems)}.")
+    w("")
+    if nr:
+        w("| STEP_ID | fast kind | Java class | why no bb2025 game reaches it |")
+        w("|---|---|---|---|")
+        for sid, v, jc, why in nr:
+            w(f"| `{sid}` | {v} | `{jc}` | {why} |")
+        w("")
+    for p in problems:
+        w(f"- PROBLEM: {p}")
+    if problems:
+        w("")
     w("| step kind | sites in its start closure | functions | pushes kinds outside the early-stop set |")
     w("|---|---|---|---|")
     for sid in sorted(per_step, key=lambda k: (-len(per_step[k][0]), k)):
@@ -855,6 +873,79 @@ def render(fns, sites, per_step, clean, early):
 
 
 TABLE_RS = os.path.join(SRC, "legal", "early_stop.rs")
+
+# ── Live bb2025 step kinds the fast core does not wire ──────────────────────────────────────
+#
+# (m37, 12-30) The sites above are what the fast core's own code can reach; a step kind it never
+# wires and never pushes is invisible to them. The existing engine's dispatch table
+# (crates/ffb-engine/src/step/java_step_dispatch.tsv, edition bb2025) lists every step class Java
+# can construct under bb2025. Each must be wired (`steps::def`) or named here with the reason no
+# bb2025 generator pushes it; `--check` fails otherwise, and fails on a row here that is wired.
+
+DISPATCH_TSV = os.path.join(ROOT, "crates", "ffb-engine", "src", "step", "java_step_dispatch.tsv")
+
+_KTM = ("only the bb2016 generator pushes the KTM sequence (Java generator/bb2016/KickTeamMate.java; "
+        "Rust step/generator/bb2016/kick_team_mate.rs, from the bb2016 StepEndSelecting / StepInitMoving / "
+        "StepEndMoving); bb2025 dispatches the KICK_TEAM_MATE action through the ThrowTeamMate sequence "
+        "with is_kicked (step/bb2025/shared/step_end_selecting.rs, ThrowTeamMate::build_sequence), and so "
+        "does the fast core (steps/end_selecting.rs, a_dispatched_kick_team_mate_pushes_the_kicked_sequence). "
+        "The class is listed under bb2025 because its @RulesCollection is COMMON")
+NOT_REACHED = {
+    "InitKickTeamMate": _KTM,
+    "KickTeamMate": _KTM,
+    "KickTeamMateDoubleRolled": _KTM,
+    "EndKickTeamMate": _KTM,
+}
+
+
+def fast_step_variants():
+    with open(os.path.join(SRC, "enums.rs"), encoding="utf-8") as fh:
+        text = fh.read()
+    body = re.search(r"pub enum StepId\s*\{(.*?)\n\}", text, re.S).group(1)
+    body = "\n".join(line.split("//", 1)[0] for line in body.split("\n"))
+    return set(re.findall(r"^\s*([A-Z]\w*)\s*,", body, re.M))
+
+
+def live_bb2025_steps():
+    """(STEP_ID, fast variant or None, Java class) of every bb2025 row of the dispatch table. The
+    variant is the Java class name without `Step` when the fast enum has it (MULTI_BLOCK_FORK is
+    StepMultipleBlockFork), else the camel-cased id."""
+    variants = fast_step_variants()
+    out = []
+    with open(DISPATCH_TSV, encoding="utf-8") as fh:
+        for line in fh:
+            parts = line.rstrip("\n").split("\t")
+            if line.startswith("#") or len(parts) < 4 or parts[2] != "bb2025":
+                continue
+            v = os.path.splitext(os.path.basename(parts[3]))[0]
+            v = v[4:] if v.startswith("Step") else v
+            if v not in variants:
+                v = "".join(w.capitalize() for w in parts[0].lower().split("_"))
+            out.append((parts[0], v if v in variants else None, parts[3]))
+    return out
+
+
+def live_step_problems(ported):
+    """(problems, not_reached rows): a live bb2025 kind with no fast variant, a live kind neither
+    wired nor in NOT_REACHED, a NOT_REACHED kind that is wired or is not a live kind."""
+    rows = live_bb2025_steps()
+    problems, nr = [], []
+    live = set()
+    for sid, v, jc in rows:
+        if v is None:
+            problems.append(f"{sid} ({jc}): no fast StepId variant")
+            continue
+        live.add(v)
+        if v in ported:
+            if v in NOT_REACHED:
+                problems.append(f"{v}: in NOT_REACHED but wired; drop the row")
+        elif v in NOT_REACHED:
+            nr.append((sid, v, jc, NOT_REACHED[v]))
+        else:
+            problems.append(f"{sid} ({jc}): a live bb2025 step kind the fast core does not wire")
+    for v in sorted(set(NOT_REACHED) - live):
+        problems.append(f"{v}: in NOT_REACHED but not a bb2025 row of the dispatch table")
+    return problems, nr, len(rows)
 
 
 def blocking_post_die(sites):
@@ -1033,6 +1124,13 @@ def main(argv):
                 old = ""
             if old != want:
                 stale.append(os.path.relpath(path, ROOT))
+        problems, nr, n_live = live_step_problems(ported)
+        if problems:
+            print("live bb2025 step kinds:", len(problems), "problems")
+            for p in problems:
+                print("  " + p)
+            return 1
+        print(f"live bb2025 step kinds: {n_live}, {len(nr)} not reached (NOT_REACHED), the rest wired")
         if stale:
             print("stale:", ", ".join(stale), "- run python -I docs/fast/tools/unported_sites.py")
             return 1

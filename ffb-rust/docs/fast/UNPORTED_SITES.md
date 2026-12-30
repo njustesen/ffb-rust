@@ -66,6 +66,19 @@ Early-stop set: AllYouCanEat, AlwaysHungry, AnimalSavagery, Animosity, Apothecar
 Unported step kinds a ported kind's start closure can push (each would halt the machine with
 `Halt::Unported(kind)`): none.
 
+### Live bb2025 step kinds (the existing engine's dispatch table)
+
+`crates/ffb-engine/src/step/java_step_dispatch.tsv` lists 178 bb2025 step classes. Each is
+wired in the fast core or named in `NOT_REACHED` (this script) with the reason no bb2025
+generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; problems: 0.
+
+| STEP_ID | fast kind | Java class | why no bb2025 game reaches it |
+|---|---|---|---|
+| `END_KICK_TEAM_MATE` | EndKickTeamMate | `action/ktm/StepEndKickTeamMate.java` | only the bb2016 generator pushes the KTM sequence (Java generator/bb2016/KickTeamMate.java; Rust step/generator/bb2016/kick_team_mate.rs, from the bb2016 StepEndSelecting / StepInitMoving / StepEndMoving); bb2025 dispatches the KICK_TEAM_MATE action through the ThrowTeamMate sequence with is_kicked (step/bb2025/shared/step_end_selecting.rs, ThrowTeamMate::build_sequence), and so does the fast core (steps/end_selecting.rs, a_dispatched_kick_team_mate_pushes_the_kicked_sequence). The class is listed under bb2025 because its @RulesCollection is COMMON |
+| `INIT_KICK_TEAM_MATE` | InitKickTeamMate | `action/ktm/StepInitKickTeamMate.java` | only the bb2016 generator pushes the KTM sequence (Java generator/bb2016/KickTeamMate.java; Rust step/generator/bb2016/kick_team_mate.rs, from the bb2016 StepEndSelecting / StepInitMoving / StepEndMoving); bb2025 dispatches the KICK_TEAM_MATE action through the ThrowTeamMate sequence with is_kicked (step/bb2025/shared/step_end_selecting.rs, ThrowTeamMate::build_sequence), and so does the fast core (steps/end_selecting.rs, a_dispatched_kick_team_mate_pushes_the_kicked_sequence). The class is listed under bb2025 because its @RulesCollection is COMMON |
+| `KICK_TEAM_MATE` | KickTeamMate | `action/ktm/StepKickTeamMate.java` | only the bb2016 generator pushes the KTM sequence (Java generator/bb2016/KickTeamMate.java; Rust step/generator/bb2016/kick_team_mate.rs, from the bb2016 StepEndSelecting / StepInitMoving / StepEndMoving); bb2025 dispatches the KICK_TEAM_MATE action through the ThrowTeamMate sequence with is_kicked (step/bb2025/shared/step_end_selecting.rs, ThrowTeamMate::build_sequence), and so does the fast core (steps/end_selecting.rs, a_dispatched_kick_team_mate_pushes_the_kicked_sequence). The class is listed under bb2025 because its @RulesCollection is COMMON |
+| `KICK_TM_DOUBLE_ROLLED` | KickTeamMateDoubleRolled | `action/ktm/StepKickTeamMateDoubleRolled.java` | only the bb2016 generator pushes the KTM sequence (Java generator/bb2016/KickTeamMate.java; Rust step/generator/bb2016/kick_team_mate.rs, from the bb2016 StepEndSelecting / StepInitMoving / StepEndMoving); bb2025 dispatches the KICK_TEAM_MATE action through the ThrowTeamMate sequence with is_kicked (step/bb2025/shared/step_end_selecting.rs, ThrowTeamMate::build_sequence), and so does the fast core (steps/end_selecting.rs, a_dispatched_kick_team_mate_pushes_the_kicked_sequence). The class is listed under bb2025 because its @RulesCollection is COMMON |
+
 | step kind | sites in its start closure | functions | pushes kinds outside the early-stop set |
 |---|---|---|---|
 | AllYouCanEat | 0 | 162 |  |
