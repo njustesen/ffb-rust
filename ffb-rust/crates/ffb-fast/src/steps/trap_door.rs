@@ -221,12 +221,6 @@ fn entered(e: &Entry, s: Slot) -> bool {
     (e.p[ENTERED + s as usize / 16] as u16) >> (s as usize % 16) & 1 == 1
 }
 
-/// Whether the step has to read the entering players: the trap doors are on the field, its
-/// player is not resolved, and a player stands on a trap door.
-pub fn reads_entering(pos: &Position, e: &Entry) -> bool {
-    pos.g.trap_doors && e.p[PLAYER] & PLAYER_MASK == 0 && TRAP_DOOR_SQUARES.iter().any(|c| pos.board.player_at(*c) != NO_SLOT)
-}
-
 /// The step's player: the resolved one, else the entering player on a trap door
 /// (`NO_SLOT`: none). Two on the two doors of whom neither was published last: the one of the
 /// later door entry ([`later_door`], m37 r16). `Err`: two that nothing orders.
@@ -498,14 +492,12 @@ mod tests {
         // A player on a trap door who did not enter it in this sequence.
         place(&mut c, AWAY, DOOR);
         let mut e = entering(&[P1]);
-        assert!(reads_entering(&c.pos, &e));
         assert_eq!(run(&mut c, &mut e), (Flow::Next, vec![]));
         assert_eq!(e.p[PLAYER] & PLAYER_MASK, 0);
         // Without trap doors on the field nobody stands on one.
         let mut c = game(&[]);
         c.pos.g.trap_doors = false;
         place(&mut c, P1, DOOR);
-        assert!(!reads_entering(&c.pos, &entering(&[P1])));
         assert_eq!(run(&mut c, &mut entering(&[P1])).0, Flow::Next);
         assert_eq!(c.dice.1, 0);
     }
@@ -522,7 +514,6 @@ mod tests {
         let mut e = entering(&[AWAY, P1]);
         assert_eq!(run(&mut c, &mut e), (Flow::Next, vec![]));
         assert_eq!(e.p[PLAYER] & PLAYER_MASK, AWAY as i16 + 1);
-        assert!(!reads_entering(&c.pos, &e));
         // Both trap doors taken.
         let mut c = game(&[3]);
         place(&mut c, AWAY, DOOR);

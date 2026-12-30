@@ -518,6 +518,9 @@ impl Raise {
     /// `self` with the temporaries `code` added to the slot's player (a prayer's enhancement):
     /// recorded when his temporaries were known and the code holds them, else they stay not
     /// known (the code 0; [`Raise::changed`] clears the `zap_plain` bit of a changed player).
+    /// (m38) The test table's (`Players::add_temp` under `cfg(test)`); the production table
+    /// keeps temporaries in its forms (`give_temps`).
+    #[cfg(test)]
     pub fn with_temp(&self, slot: Slot, code: u16) -> Raise {
         let mut r = *self;
         let s = slot as usize;
@@ -536,7 +539,9 @@ impl Raise {
 
     /// (m37 r14) `self` with the skill `k` learned by the slot's player `p` (his data before):
     /// a free jump skill goes after the ones he lists (`Player::all_skill_ids`: a temporary
-    /// skill last). The code is kept only where it differs from the rule's order.
+    /// skill last). The code is kept only where it differs from the rule's order. (m38) The test
+    /// table's, as [`Raise::with_temp`].
+    #[cfg(test)]
     pub fn with_learned(&self, slot: Slot, p: &PlayerData, k: crate::enums::SkillId) -> Raise {
         let mut r = *self;
         let s = slot as usize;
@@ -564,26 +569,6 @@ impl Raise {
                 r.zap_plain &= !(1u64 << s);
             }
             s += 1;
-        }
-        r
-    }
-
-    /// (m37 round 10) `self` for a table remade from one in which the teams of `cell` raised
-    /// their candidate: the table the raised player is now part of holds nothing more to raise
-    /// for those teams, as `convert::raise_of` makes the raise of a game whose team raised
-    /// (`Scalars::raised`: no candidates, not held).
-    pub fn raised_away(&self, cell: [u8; 2]) -> Raise {
-        let mut r = *self;
-        let mut t = 0;
-        while t < 2 {
-            if cell[t] != 0 {
-                r.held[t] = false;
-                r.n[t] = 0;
-                r.missing[t] = false;
-                r.slot[t] = NO_SLOT;
-                r.cands[t] = [PlayerData::EMPTY; RAISE_CANDIDATES];
-            }
-            t += 1;
         }
         r
     }
@@ -869,11 +854,6 @@ static APPEND: std::sync::OnceLock<Append> = std::sync::OnceLock::new();
 /// Sets the form store of [`Players::add_temp`] (the first call wins).
 pub fn set_append(f: Append) {
     let _ = APPEND.set(f);
-}
-
-/// Whether a form store is set.
-pub fn append_set() -> bool {
-    APPEND.get().is_some()
 }
 
 /// The most forms one player's temporaries add (his own and his frog's, the tracked grant, four

@@ -500,12 +500,6 @@ impl<A: Copy> Machine<A> {
         Ok(())
     }
 
-    /// The number of continuation entries on top of the stack (for the bridge, which leaves
-    /// them out of its comparisons).
-    pub fn conts_on_top(&self) -> usize {
-        self.stack.entries().iter().rev().take_while(|t| t.flags & F_CONT != 0).count()
-    }
-
     fn apply_command<R: Steps<Action = A>, const TAIL: bool>(&mut self, ctx: &mut R::Ctx, a: A, fx: &mut Fx) -> Halt {
         let Some(mut e) = self.current.take() else { return Halt::Empty };
         fx.reset();

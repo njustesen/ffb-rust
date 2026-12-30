@@ -250,12 +250,6 @@ const fn build() -> [StepSet; K::COUNT] {
 
 static BY_KEY: [StepSet; K::COUNT] = build();
 
-/// The step kinds that take `key`.
-#[inline]
-pub fn takers(key: K) -> &'static StepSet {
-    &BY_KEY[key as usize]
-}
-
 /// Whether a step of this kind can act on `key`.
 #[inline]
 pub fn takes(step: StepId, key: K) -> bool {

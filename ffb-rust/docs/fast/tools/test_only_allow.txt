@@ -1,0 +1,68 @@
+# Allow-list of test_only_fns.py: pub fns of crates/ffb-fast with no production caller in
+# crates/ that stay. One key per line; `#` starts a comment (the reason).
+
+# The search API (docs/fast/SEARCH_API.md): for search code outside crates/.
+game::Game::at_decision
+game::Game::into_parts
+game::Game::apply_with
+game::Game::dice
+game::Game::parts_mut
+game::Game::with_dice
+game::Game::half
+game::Game::turns
+game::Game::turn
+game::Game::home_playing
+game::Game::turn_mode
+game::Game::is_over
+legal::Game::apply_code
+legal::Game::apply_code_own
+legal::odds::block_dice
+legal::odds::pass_minimum
+legal::odds::catch_minimum
+legal::odds::foul_armour_target
+legal::odds::p_skill_roll
+legal::odds::p_2d6_at_least
+legal::prompt::skill_name
+legal::prompt::Game::decider
+
+# Downstream crates' tests (ffb-fast-bridge codec tests, ffb-fast-start game_start tests), which
+# compile ffb-fast without cfg(test).
+players::Players::to_table
+
+# block_class.rs as a whole has no production caller ("nothing here is called by a step";
+# LEGAL_ACTIONS_DESIGN.md §8: "a cross-check only. Not part of legal"). Kept pending the
+# coordinator's decision on the module (m38 lane T report).
+block_class::FaceClasses::stumble_as
+block_class::FaceClasses::classes
+block_class::FaceClasses::outcomes
+block_class::Outcome::roll
+block_class::Outcome::dice
+block_class::Outcome::shows
+block_class::Choices::class
+block_class::Choices::die_index
+block_class::Choices::action
+block_class::Choices::of_class
+block_class::Outcomes::dice
+block_class::Outcomes::total
+block_class::Outcomes::outcome
+block_class::Outcomes::ways
+block_class::Outcomes::index_of
+block_class::BlockNode::outcome
+block_class::BlockNode::outcomes
+block_class::BlockNode::home_chooses
+block_class::set_roll
+
+# Untriaged (m38): found by the module-qualified scanner after the m37 list of 22; to triage.
+enums::StepId::from_u8
+game::Status::decision
+machine::Fx::published
+players::trainable_count
+players::Raise::changed
+players::Players::trainable
+state::TurnData::has_acted
+steps::block_roll::defender_chooses  # dead (set_half sets PH_DEFENDER_DIE); used by a legal/prompt.rs test (the other lane's)
+steps::end_selecting::dispatch_word
+steps::init_passing::slot_of
+steps::drop_held
+steps::pile_driver::fresh
+steps::punt_steps::end_punt::catcher

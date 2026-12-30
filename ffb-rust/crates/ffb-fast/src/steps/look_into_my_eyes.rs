@@ -128,18 +128,6 @@ pub mod look_into_my_eyes {
     /// The roll: 2 or more (`roll > 1`).
     const MINIMUM_ROLL: i32 = 2;
 
-    /// Whether a waiting step loaded from JSON waits in the information dialog rather than for
-    /// the answer to its re-roll offer. The offer is made only before the skill is marked used,
-    /// with the re-rolled action and a source recorded; every leave into the dialog marks the
-    /// skill used (or finds the player without it, before any offer).
-    pub fn waiting_in_dialog(pos: &Position, e: &Entry) -> bool {
-        let acting = pos.acting.slot;
-        let used = acting != NO_SLOT
-            && (pos.used[acting as usize].has(SkillId::LookIntoMyEyes) || pos.acting.used_skills.has(SkillId::LookIntoMyEyes));
-        let offered = reroll::action_of(e.p[RR], 0) == LOOK_INTO_MY_EYES && reroll::source_of(e.p[RR], 0) != reroll::source::NONE;
-        !offered || used
-    }
-
     /// `start` (`execute_step`), on copies: nothing changes when it is unported.
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let (mut pos, mut entry) = (ctx.pos, *e);
@@ -503,7 +491,6 @@ pub mod look_into_my_eyes {
                 let mut e = entry();
                 assert_eq!(start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
                 assert_eq!((e.phase, reroll::action_of(e.p[RR], 0)), (0, LOOK_INTO_MY_EYES));
-                assert!(!waiting_in_dialog(&c.pos, &e));
                 assert!(!used(&c));
                 let kind = if accept { act::USE_RE_ROLL } else { act::DECLINE_RE_ROLL };
                 let mut fx = Box::new(Fx::new());
@@ -515,7 +502,6 @@ pub mod look_into_my_eyes {
                 } else {
                     assert_eq!((flow, c.pos.turn[0].rerolls, c.dice.1), (Flow::Continue, 1, 1));
                     assert_eq!(e.phase & PH_ACK, PH_ACK);
-                    assert!(waiting_in_dialog(&c.pos, &e));
                 }
             }
         }
@@ -533,7 +519,6 @@ pub mod look_into_my_eyes {
             assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut fx), Flow::Continue);
             assert_eq!((e.phase & PH_ACK, c.pos.g.ball, c.dice.1), (PH_ACK, Coord::new(11, 7), 2));
             assert_eq!(reroll::source_of(e.p[RR], 0), reroll::source::TEAM);
-            assert!(waiting_in_dialog(&c.pos, &e));
             assert!(pushed(&fx).is_empty());
         }
     }
