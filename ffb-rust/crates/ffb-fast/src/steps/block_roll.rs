@@ -543,99 +543,8 @@ pub fn defender_chooses(pos: &Position, e: &Entry) -> Option<bool> {
     Some(e.p[NR_OF_DICE] < 0 && wait_half(pos, e)? == Half::Die)
 }
 
-/// Whether the block dialog shown with no re-roll source held lists the attacker a re-roll
-/// (EXPLICIT_TEAM_RE_ROLL_SOURCES, the newest revision): an actual re-roll property
-/// (`find_team_re_roll_properties`: the team re-roll, the Team Mascot; `reroll::team_offer`) or
-/// an entry of `actionToSource`: the single block die chain (would be knocked down, during a
-/// blitz, once per period, Working in Tandem with a partner marking the defender), an unused
-/// skill registering SINGLE_DIE (Thinking Man's Troll, Halfling Luck), MULTI_BLOCK_DICE
-/// (Savage Blow) or SINGLE_DIE_PER_ACTIVATION (Pro), Brawler on a Both Down outside a blitz,
-/// Hatred on a Skull against a hated keyword. A skill is unused when it is in neither the
-/// player's used set nor the activation's. `None`: not decided (a turn mode in which the re-roll
-/// team decides; a hated keyword not held).
-pub fn attacker_re_rolls(pos: &Position, e: &Entry) -> Option<bool> {
-    let slot = pos.acting.slot;
-    if slot == NO_SLOT || slot as usize >= SLOTS {
-        return Some(false);
-    }
-    let p = &pos.players[slot as usize];
-    let unused = |s: SkillId| p.has_skill(s) && !pos.used[slot as usize].has(s) && !pos.acting.used_skills.has(s);
-    let unused_with = |pr: crate::props::Prop| {
-        if !p.has_prop(pr) {
-            return false;
-        }
-        let mut i = 0;
-        while i < SkillId::COUNT {
-            let s = SkillId::ALL[i];
-            i += 1;
-            if unused(s) && crate::props::skill_props(s).has(pr) {
-                return true;
-            }
-        }
-        false
-    };
-    let blitzing = crate::steps::pushback::is_blitzing(pos.acting.action);
-    let n = (e.p[NR_OF_DICE].unsigned_abs() as usize).min(5);
-    let (mut skull, mut both_down) = (false, false);
-    let mut i = 0;
-    while i < n {
-        match result_for_roll(packed_die(e.p[BLOCK_ROLL], i)) {
-            result::SKULL => skull = true,
-            result::BOTH_DOWN => both_down = true,
-            _ => {}
-        }
-        i += 1;
-    }
-    // `blockWouldKnockDownAttacker` with the defender choosing: any die that knocks him down.
-    let safe = p.has_prop(prop::PREVENT_FALL_ON_BOTH_DOWN)
-        || p.has_prop(prop::CAN_TAKE_DOWN_PLAYERS_WITH_HIM_ON_BOTH_DOWN)
-        || (blitzing && p.has_prop(prop::CAN_CONVERT_BOTH_DOWN_TO_PUSH));
-    let knocked_down = skull || (both_down && !safe);
-    let d = pos.g.defender;
-    let tandem = p.tandem == crate::state::tandem::BLOCK
-        && d != NO_SLOT
-        && (d as usize) < SLOTS
-        && crate::injury::partner_marks_defender_with(pos, d, SkillId::WorkingInTandem);
-    let single = (knocked_down && unused_with(prop::CAN_REROLL_SINGLE_BLOCK_DIE_WHEN_WOULD_BE_KNOCKED_DOWN))
-        || (blitzing && unused_with(prop::CAN_REROLL_SINGLE_BLOCK_DIE_DURING_BLITZ))
-        || unused_with(prop::CAN_REROLL_SINGLE_BLOCK_DIE_ONCE_PER_PERIOD)
-        || (tandem && unused_with(prop::CAN_REROLL_SINGLE_BLOCK_DIE_WHEN_PARTNER_IS_MARKING));
-    let sources = unused(SkillId::ThinkingMansTroll)
-        || unused(SkillId::HalflingLuck)
-        || unused(SkillId::SavageBlow)
-        || unused(SkillId::Pro);
-    if single || sources {
-        return Some(true);
-    }
-    // `find_team_re_roll_properties` lists the team re-roll / mascot to a player of the re-roll
-    // team only (`team_offer_any`: none for one of the other team).
-    match reroll::team_offer_any(pos, slot) {
-        reroll::Offer::Asked => return Some(true),
-        reroll::Offer::None => {}
-        // (Not produced since m37.)
-        reroll::Offer::Unknown => debug_assert!(false, "team_offer_any: Unknown"),
-    }
-    // `evaluateBrawlerAvailability`: the skill with `canRerollSingleBothDown`, outside a blitz,
-    // with the option or unused, a Both Down among the dice, and Brawler unused (its source).
-    if p.has_prop(prop::CAN_REROLL_SINGLE_BOTH_DOWN) {
-        let brawler = reroll::only_skill_with(pos, slot, prop::CAN_REROLL_SINGLE_BOTH_DOWN).flatten();
-        let allowed = !blitzing && (pos.g.options & opt::ALLOW_BRAWLER_ON_BOTH_BLOCKS != 0 || brawler.is_some_and(unused));
-        if allowed && both_down && unused(SkillId::Brawler) {
-            return Some(true);
-        }
-    }
-    // `evaluateHatredAvailability`: a Skull against a defender with a hated keyword, Hatred
-    // unused (its source).
-    if p.has_prop(prop::CAN_REROLL_SINGLE_SKULL) && skull && unused(SkillId::Hatred) && d != NO_SLOT && (d as usize) < SLOTS {
-        if p.hatred_of(&pos.players[d as usize])? {
-            return Some(true);
-        }
-    }
-    Some(false)
-}
-
-/// (12-30) Whether the block dialog offers the Hatred re-roll (`evaluateHatredAvailability`, the
-/// arm of [`attacker_re_rolls`]): no source held, the acting player's `canRerollSingleSkull`
+/// (12-30) Whether the block dialog offers the Hatred re-roll (`evaluateHatredAvailability`, in
+/// `StepBlockRoll`'s `actionToSource`): no source held, the acting player's `canRerollSingleSkull`
 /// skill unused, a Skull among the dice, a defender with a hated keyword. `None`: a hated
 /// keyword not held (not decided). The client sends CLIENT_USE_HATRED only for that offer
 /// (`DialogBlockRollPropertiesHandler.dialogClosed`, the HATRED source, :99-100).
@@ -1503,6 +1412,100 @@ mod tests {
             let mut e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 1).with(BLOCK_ROLL, pack_dice(&[1]));
             assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SINGLE_BLOCK_DIE, a, b), &mut Box::new(Fx::new())), Flow::Unported);
         }
+    }
+
+    /// The live path's answer for an attacker with the one skill `id` (used up or not),
+    /// declaring `action`, on the dice `dice` after a fresh roll, no team re-roll in the bank:
+    /// whether the skill half has options ([`skill_half`]) and the prompt the step's wait shows
+    /// ([`wait_half`]). `defender`: a negative count, the defender choosing.
+    fn single_die_offer_by(id: SkillId, used: bool, action: PlayerAction, dice: &[i32], defender: bool) -> (bool, Half) {
+        let mut c = game();
+        c.pos.acting.action = Some(action);
+        skill(&mut c, ATT, id);
+        if used {
+            c.pos.acting.used_skills.insert(id);
+        }
+        let n = dice.len() as i16;
+        let e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, if defender { -n } else { n }).with(BLOCK_ROLL, pack_dice(dice));
+        (skill_half(&c.pos, &e).unwrap(), wait_half(&c.pos, &e).unwrap())
+    }
+
+    /// [`single_die_offer_by`] with the attacker choosing; `true` when the skill half is offered
+    /// (both answers agree).
+    fn single_die_offer(id: SkillId, used: bool, action: PlayerAction, dice: &[i32]) -> bool {
+        let (skill, half) = single_die_offer_by(id, used, action, dice, false);
+        assert_eq!(half == Half::Skill, skill, "{id:?} {dice:?}");
+        skill
+    }
+
+    /// (m37 ledger) Lord of Chaos (Lord Borak; once a game, `canRerollSingleBlockDieOncePerPeriod`,
+    /// source LORD_OF_CHAOS): offered on any block die (a push, a skull, a blitz too) while
+    /// unused; used, nothing (no team re-roll).
+    // Java: ffb-common/src/main/java/com/fumbbl/ffb/skill/bb2025/special/LordOfChaos.java
+    #[test]
+    fn lord_of_chaos_re_rolls_a_block_die_once() {
+        for (action, dice) in [(PlayerAction::Block, &[3][..]), (PlayerAction::Block, &[1]), (PlayerAction::Blitz, &[6, 3])] {
+            assert!(single_die_offer(SkillId::LordOfChaos, false, action, dice), "{action:?} {dice:?}");
+            assert!(!single_die_offer(SkillId::LordOfChaos, true, action, dice), "{action:?} {dice:?}");
+        }
+        assert_eq!(skill_of_source(src::LORD_OF_CHAOS), Some(SkillId::LordOfChaos));
+    }
+
+    /// (m37 ledger) Unstoppable Momentum (H'thark; `canRerollSingleBlockDieDuringBlitz`, source
+    /// UNSTOPPABLE_MOMENTUM): offered on the dice of a blitz only, whatever they show; never on a
+    /// plain block; used this activation, nothing.
+    // Java: ffb-common/src/main/java/com/fumbbl/ffb/skill/mixed/special/UnstoppableMomentum.java
+    #[test]
+    fn unstoppable_momentum_re_rolls_a_block_die_during_a_blitz() {
+        for dice in [&[3][..], &[1], &[6, 5]] {
+            assert!(single_die_offer(SkillId::UnstoppableMomentum, false, PlayerAction::Blitz, dice), "{dice:?}");
+            assert!(!single_die_offer(SkillId::UnstoppableMomentum, false, PlayerAction::Block, dice), "{dice:?}");
+            assert!(!single_die_offer(SkillId::UnstoppableMomentum, true, PlayerAction::Blitz, dice), "{dice:?}");
+        }
+        assert_eq!(skill_of_source(src::UNSTOPPABLE_MOMENTUM), Some(SkillId::UnstoppableMomentum));
+    }
+
+    /// (m37 ledger) Woodland Fury (Willow; once a game,
+    /// `canRerollSingleBlockDieWhenWouldBeKnockedDown`, source WOODLAND_FURY): the single-die
+    /// source is offered (the skill half, at the step's wait) when `blockWouldKnockDownAttacker`
+    /// holds: a Skull or a Both Down without Block knocks the attacker down; with the attacker
+    /// choosing all the dice must, with the defender choosing any one. Not on a push or a POW
+    /// alone; used, never.
+    // Java: ffb-common/src/main/java/com/fumbbl/ffb/skill/bb2025/special/WoodlandFury.java
+    // Java: ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/block/StepBlockRoll.java:305
+    // Java: ffb-common/src/main/java/com/fumbbl/ffb/util/UtilPlayer.java:713 (blockWouldKnockDownAttacker)
+    #[test]
+    fn woodland_fury_re_rolls_a_block_die_that_would_knock_her_down() {
+        let wf = SkillId::WoodlandFury;
+        let block = PlayerAction::Block;
+        // (dice, attacker choosing, defender choosing)
+        for (dice, own, against) in [
+            (&[1][..], true, true),
+            (&[2], true, true),
+            (&[1, 2], true, true),
+            (&[3], false, false),
+            (&[6], false, false),
+            (&[1, 6], false, true),
+            (&[2, 4], false, true),
+            (&[5, 6, 3], false, false),
+        ] {
+            for (defender, offered) in [(false, own), (true, against)] {
+                let want = (offered, if offered { Half::Skill } else { Half::Die });
+                assert_eq!(single_die_offer_by(wf, false, block, dice, defender), want, "{dice:?} defender {defender}");
+                assert_eq!(single_die_offer_by(wf, true, block, dice, defender), (false, Half::Die), "{dice:?} defender {defender}");
+            }
+        }
+        // Block makes a Both Down safe: only the Skull knocks her down.
+        let mut c = game();
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(wf);
+        skills.insert(SkillId::Block);
+        c.pos.players[ATT as usize].set_skills(skills);
+        let e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 1).with(BLOCK_ROLL, pack_dice(&[2]));
+        assert_eq!(skill_half(&c.pos, &e), Some(false));
+        let e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 1).with(BLOCK_ROLL, pack_dice(&[1]));
+        assert_eq!(skill_half(&c.pos, &e), Some(true));
+        assert_eq!(skill_of_source(src::WOODLAND_FURY), Some(wf));
     }
 
     /// engine: step_block_roll.rs::savage_blow_rerolls_selected_dice_positions,
