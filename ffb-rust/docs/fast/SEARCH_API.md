@@ -287,7 +287,9 @@ lineman at its start; the machine shared, so read the numbers as relative):
 - Interleaved A/B (`fast-bench --speed` and `--selfplay --kinds 2`, lineman v lineman, medians
   of 5 rounds): self-play hash 415 ns before the split (s1), 426 ns after step 5, 431 ns after
   step 8; copy+apply 298.7 ns before, 309.7 ns after (+3.7 %).
-- Sizes after the split: `Position` 3,696 bytes, `Players` 216.
+- Sizes after the split: `Position` 3,696 bytes, `Players` 216. (m38) Tested on the build a
+  search uses (`ffb-fast-start/tests/position_size.rs`: the real `size_of`, the ten fields
+  summing to 3,690 plus 6 bytes of alignment, `Game` 7,200).
 
 ## Legal actions on a `Game` (branch fast-core-legal)
 
@@ -771,7 +773,18 @@ the centre line) when the away team kicks (`steps/kickoff.rs`). Per kind
 - `ffb-fast-bridge` `codec.rs` writes a `Position` and the player tables, but it is
   `pub(crate)`, has no `Machine` or dice, and its layout belongs to one build (it is part of
   the differential cache's key).
-- In one process, `Game` is a plain value: `Clone` / `copy_from` copy its parts (7,904 bytes).
+- (m38) Format version. Every position and table buffer begins with `codec::FORMAT`: the
+  magic `FFC` and the version byte `codec::FORMAT_VERSION` (now 1). Decoding a buffer without
+  this build's header (an m37 recording's position had none, or another version byte) returns
+  `CodecError::Version` before any field is read: a saved state of another format is an
+  error, never a wrong read (`codec::tests::another_format_version_is_the_version_error`).
+  Bump rule: raise `FORMAT_VERSION` by one on any layout change of `Position`, `Players` (its
+  position-owned part), `Table` / `Raise` / `PlayerData`, or the form keys (`base_desc`,
+  `put_desc`, the meaning of a form number). The version is hashed into `cache::conv_key`,
+  so a differential recording (which stores codec bytes) of another version is reconverted
+  from its engine side.
+- In one process, `Game` is a plain value: `Clone` / `copy_from` copy its parts (7,200 bytes,
+  m38 measured and tested).
   `Position` points to the match's `&'static` player table.
 - (m37 r18) A caller cannot build a `Position`'s players from bytes. `Players` has private
   fields. It is made only by `Players::shared`, where every slot reads its own table player,

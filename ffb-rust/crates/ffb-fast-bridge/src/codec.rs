@@ -23,6 +23,20 @@
 //! The players' reference of a position is not written: the table is kept apart
 //! ([`table_bytes`]), and the board's tie-break order comes from the slot map
 //! (`SlotMap::id_rank`, as `position_of` takes it).
+//!
+//! (m38) The format version. Both [`position_bytes`] and [`table_bytes`] begin with the four
+//! bytes of [`FORMAT`]: the magic `FFC` and the version byte [`FORMAT_VERSION`]. A buffer that
+//! does not begin with them (written by an earlier codec, an m37 recording's position had no
+//! header at all, or by a later one) is refused as [`CodecError::Version`] before a field is
+//! read, so a saved state of another format is an error, never a wrong read.
+//!
+//! Bump rule: raise [`FORMAT_VERSION`] by one on ANY change of what these bytes hold or of
+//! their order: a field added, removed, retyped or moved in `Position`, `Players` (its
+//! position-owned part: raise cells and slots, base forms, zap entries, grants, temporaries),
+//! `Table` / `Raise` / `PlayerData`, or the form keys (`Players::base_desc`, `put_desc`,
+//! `DESC_ESC`, the meaning of a form number). The version is also hashed into
+//! `cache::conv_key`, so a recording made with another version is reconverted, not misread.
+//! (The conversion key covers this file's text as well; the version is what a reader checks.)
 
 use ffb_fast::board::{Board, Slot, NO_SLOT, SLOTS};
 use ffb_fast::enums::{GameStatus, LeaderState, PlayerAction, TurnMode, Weather};
@@ -34,6 +48,56 @@ use ffb_fast::state::{
     Acting, MoveSq, MoveSquares, OvEntry, Overlay, PassBlockSave, PlayerData, Position, Pregame, Scalars, SkillSet, TargetSel,
     TurnData, UsedSet,
 };
+
+/// The codec's format version (see the module doc for the bump rule).
+pub(crate) const FORMAT_VERSION: u8 = 1;
+
+/// The header every position and table buffer begins with: the magic and [`FORMAT_VERSION`].
+pub(crate) const FORMAT: [u8; 4] = [b'F', b'F', b'C', FORMAT_VERSION];
+
+/// Why bytes did not decode.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum CodecError {
+    /// The buffer does not begin with this build's [`FORMAT`]: written by another codec
+    /// version (`found`: the version byte after the magic), or by one without a header
+    /// (`found` `None`: no magic, an m37 recording or a cut buffer).
+    Version { found: Option<u8> },
+    /// The header matched, the fields did not (cut short, a value out of range, bytes after).
+    Bad(String),
+}
+
+impl std::fmt::Display for CodecError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CodecError::Version { found: Some(v) } => {
+                write!(f, "codec format version {v}, this build reads {FORMAT_VERSION}")
+            }
+            CodecError::Version { found: None } => write!(f, "no codec format header (an older or foreign buffer)"),
+            CodecError::Bad(s) => f.write_str(s),
+        }
+    }
+}
+
+impl From<String> for CodecError {
+    fn from(s: String) -> CodecError {
+        CodecError::Bad(s)
+    }
+}
+
+impl From<CodecError> for String {
+    fn from(e: CodecError) -> String {
+        e.to_string()
+    }
+}
+
+/// The header check: the rest of the buffer after [`FORMAT`], or the version error.
+fn after_header(b: &[u8]) -> Result<&[u8], CodecError> {
+    match b.get(..FORMAT.len()) {
+        Some(h) if h == FORMAT => Ok(&b[FORMAT.len()..]),
+        Some(h) if h[..3] == FORMAT[..3] => Err(CodecError::Version { found: Some(h[3]) }),
+        _ => Err(CodecError::Version { found: None }),
+    }
+}
 
 /// Bytes being read.
 pub(crate) struct In<'a> {
@@ -540,6 +604,7 @@ fn get_board(i: &mut In<'_>, rank: &[u8; SLOTS]) -> Result<Board, String> {
 pub(crate) fn position_bytes(p: &Position) -> Vec<u8> {
     let Position { target, folded_blitz_target, g, acting, turn, board, players: _, used, move_squares, pass_block } = p;
     let mut o = Vec::with_capacity(4096);
+    o.extend_from_slice(&FORMAT);
     target.put(&mut o);
     folded_blitz_target.put(&mut o);
     g.put(&mut o);
@@ -619,8 +684,14 @@ fn grant_of_bytes([slot, skill]: [u8; 2]) -> Result<Option<ffb_fast::players::Gr
 }
 
 /// A position from [`position_bytes`], with `table` as its players and `rank` (the slot map's
-/// `id_rank`) as its board's tie-break order.
-pub(crate) fn position_of_bytes(b: &[u8], rank: &[u8; SLOTS], table: &'static TableX) -> Result<Position, String> {
+/// `id_rank`) as its board's tie-break order. A buffer of another format version is
+/// [`CodecError::Version`], checked before any field is read.
+pub(crate) fn position_of_bytes(b: &[u8], rank: &[u8; SLOTS], table: &'static TableX) -> Result<Position, CodecError> {
+    Ok(position_fields(after_header(b)?, rank, table)?)
+}
+
+/// [`position_of_bytes`] after the header.
+fn position_fields(b: &[u8], rank: &[u8; SLOTS], table: &'static TableX) -> Result<Position, String> {
     let mut i = In::new(b);
     let mut p = Position {
         target: Code::get(&mut i)?,
@@ -664,6 +735,7 @@ pub(crate) fn position_of_bytes(b: &[u8], rank: &[u8; SLOTS], table: &'static Ta
 /// frog form): the position's forms are the position's bytes ([`position_bytes`]).
 pub(crate) fn table_bytes(p: &Players) -> Vec<u8> {
     let mut o = Vec::with_capacity(9216);
+    o.extend_from_slice(&FORMAT);
     let t: Table = *p.base_table();
     t.put(&mut o);
     p.raise().put(&mut o);
@@ -672,14 +744,15 @@ pub(crate) fn table_bytes(p: &Players) -> Vec<u8> {
     o
 }
 
-/// A players' table and its raise candidates from [`table_bytes`].
-pub(crate) fn table_of_bytes(b: &[u8]) -> Result<(Table, Raise), String> {
-    let mut i = In::new(b);
+/// A players' table and its raise candidates from [`table_bytes`] ([`CodecError::Version`] for
+/// another format version).
+pub(crate) fn table_of_bytes(b: &[u8]) -> Result<(Table, Raise), CodecError> {
+    let mut i = In::new(after_header(b)?);
     let t = Table::get(&mut i)?;
     let r = Raise::get(&mut i)?;
     i.end()?;
     if !r.valid() {
-        return Err("raise candidates out of range".into());
+        return Err(CodecError::Bad("raise candidates out of range".into()));
     }
     Ok((t, r))
 }
@@ -1221,6 +1294,45 @@ mod tests {
         let back = position_of_bytes(&qb, &rank, home).unwrap();
         assert_eq!(back.players.canon(), q.players.canon());
         assert_eq!(back.players[5], q.players[5]);
+    }
+
+    /// (m38) A buffer of another format is the version error, never a read: an m37-shaped
+    /// position (the same fields, no header: what an m37 recording held), a position and a
+    /// table of another version byte, and a buffer cut inside the header. A buffer cut after
+    /// the header is a field error.
+    #[test]
+    fn another_format_version_is_the_version_error() {
+        let rank: [u8; SLOTS] = std::array::from_fn(|i| i as u8);
+        let err = |x: &[u8]| position_of_bytes(x, &rank, &ffb_fast::players::BLANK).err();
+        let b = position_bytes(&Position::blank());
+        assert_eq!(b[..4], FORMAT);
+        assert_eq!(err(&b), None);
+        // m37 shape: the fields alone. Its first byte is the target's tag, never the magic.
+        let m37 = &b[FORMAT.len()..];
+        assert_eq!(err(m37), Some(CodecError::Version { found: None }));
+        // Another version byte, same fields.
+        for v in [0, FORMAT_VERSION + 1, 0xFF] {
+            let mut x = b.clone();
+            x[3] = v;
+            assert_eq!(err(&x), Some(CodecError::Version { found: Some(v) }));
+        }
+        // Truncated: inside the header, then after it.
+        for n in 0..FORMAT.len() {
+            assert_eq!(err(&b[..n]), Some(CodecError::Version { found: None }));
+        }
+        assert!(matches!(err(&b[..FORMAT.len()]), Some(CodecError::Bad(_))));
+        assert!(matches!(err(&b[..b.len() / 2]), Some(CodecError::Bad(_))));
+        // The table, the same way.
+        let tb = table_bytes(&Position::blank().players);
+        assert_eq!(tb[..4], FORMAT);
+        assert!(table_of_bytes(&tb).is_ok());
+        assert_eq!(table_of_bytes(&tb[FORMAT.len()..]).unwrap_err(), CodecError::Version { found: None });
+        let mut x = tb.clone();
+        x[3] = FORMAT_VERSION + 1;
+        assert_eq!(table_of_bytes(&x).unwrap_err(), CodecError::Version { found: Some(FORMAT_VERSION + 1) });
+        assert!(matches!(table_of_bytes(&tb[..tb.len() - 1]), Err(CodecError::Bad(_))));
+        // The message names the versions.
+        assert!(String::from(CodecError::Version { found: Some(0) }).contains(&format!("reads {FORMAT_VERSION}")));
     }
 
     /// (m37 r18) The sizes of the release layout (ffb_fast built without its test cfg): the

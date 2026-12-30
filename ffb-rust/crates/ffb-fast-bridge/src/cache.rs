@@ -110,6 +110,9 @@ pub fn conv_key() -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     h.update(env!("FFB_CACHE_CONV_KEY").as_bytes());
+    // (m38) The recordings embed codec bytes (positions and tables): the codec's format
+    // version is in the key, so a recording of another version is reconverted.
+    h.update(format!("\ncodec format {}", crate::codec::FORMAT_VERSION).as_bytes());
     h.update(format!("\ntrap doors {:?}", ffb_fast::steps::trap_door::TRAP_DOOR_SQUARES).as_bytes());
     h.update(format!("\nnamed {} {}", named::NONE, named::NO_SOURCE).as_bytes());
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
@@ -940,7 +943,7 @@ impl EngineSide for Recorder<'_> {
                 let bytes = position_bytes(p);
                 // The bytes must give the position back.
                 let back =
-                    shared_table_of_bytes(&table_bytes(&p.players)).and_then(|t| position_of_bytes(&bytes, &map.id_rank(), t));
+                    shared_table_of_bytes(&table_bytes(&p.players)).and_then(|t| position_of_bytes(&bytes, &map.id_rank(), t).map_err(String::from));
                 match back {
                     Ok(b) if comes_back(p, &b, &bytes, map) => {}
                     _ => {
@@ -1848,7 +1851,9 @@ mod tests {
             // gives the table and its raise; the grants are the position's bytes) and the
             // both-grants test reads the grant bytes (the codec is in the conversion key: no
             // recording change).
-            (&b"FFBDIFF4"[..], "b729c6179c88ef77"),
+            // m38: `conv_key` hashes the codec's FORMAT_VERSION and the self-check maps the
+            // codec's typed error (the conversion key changes; the engine's side does not).
+            (&b"FFBDIFF4"[..], "c4f55235f0100e7a"),
             "cache.rs changed: bump MAGIC if a recording's content can change, then update the pair"
         );
     }

@@ -12,7 +12,9 @@ most 16 players a team), no stars, no inducements.
 - lane S's local commit `1908053dc` (on the local `fast-core-start`, not on origin when this
   was written).
 
-What could not be checked in code is marked **unverified**.
+What could not be checked in code is marked **unverified**. (m38 close-out: the four items
+first marked so, the sizes, the codec, the prayers and the prevent-properties, are now checked
+or tested; none is left.)
 
 Each item says what changed, **In scope** (can it happen in the scope above) and **Do** (what
 the caller must do). Most important first.
@@ -44,8 +46,18 @@ the caller must do). Most important first.
      - Pass, PassMove, Hail Mary Pass and Shot to Nothing on preventRegularPassAction;
      - HandOver and HandOverMove on preventRegularHandOverAction;
      - Secure the Ball on preventSecureTheBallAction;
-     - which skills carry these (My Ball, No Hands, Unsteady, Ball & Chain, No Ball) is read
-       from `ffb-model`'s skill property table, not checked against Java here.
+     - which bb2025 skills carry them, checked against the Java skill classes
+       (`ffb-common/src/main/java/com/fumbbl/ffb/skill/`; `ffb-model` `skill_id.rs` agrees):
+       - preventRegularPassAction: Ball & Chain (`bb2025/BallAndChain.java:28`), No Ball
+         (`bb2025/NoBall.java:26`), My Ball (`mixed/MyBall.java:21`, BB2020 and BB2025);
+       - preventRegularHandOverAction: Ball & Chain (`:27`), No Ball (`:27`), My Ball (`:20`);
+       - preventSecureTheBallAction: Ball & Chain (`:23`), No Ball (`:28`), Unsteady
+         (`bb2025/Unsteady.java:18`).
+       - Correction to the m38 draft: No Hands is not one of them in bb2025. It carries the pass
+         and hand-over properties only in bb2016 and bb2020 (`bb2016/NoHands.java:26-27`,
+         `bb2020/NoHands.java:26-27`); Java has no bb2025 No Hands class (bb2025 has No Ball).
+         My Ball does not carry preventSecureTheBallAction. No other skill class registers any
+         of the three (the bb2016 card in `inducement/bb2016/Cards.java` is out of edition).
      - Also: Fumblerooskie is offered only when its canDropBall skill is not cancelled (My Ball
        cancels it).
      - In scope: no; the Human roster has none of these skills.
@@ -63,9 +75,13 @@ the caller must do). Most important first.
      raise, zap, grant, a prayer's temporaries, Intensive Training, hire, rookie, removal.
    - `Players::identity` (the table's address) stays the same from start to end of a game.
    - `Players` is 216 bytes and its fields are private. Only the steps change it.
-   - The sizes come from SEARCH_API.md's measurement. No test asserts 3,696; `state.rs` still
-     asserts the 3,496 bytes the position takes without `Players`, plus 16 (**unverified** that
-     no other field moved).
+   - Tested (m38, `ffb-fast-start/tests/position_size.rs`, on the build a search links, debug
+     and release): `size_of::<Position>()` 3,696, `Players` 216, `Board` 1,680, `UsedSet` 16,
+     `Game` 7,200, and the layout: the ten fields sum to 3,690 (target 48,
+     folded_blitz_target 1, g 312, acting 56, turn 72, board 1,680, players 216, used 1,024,
+     move_squares 97, pass_block 184) plus 6 bytes of alignment. Any change fails the test.
+     The old `state.rs` arithmetic (3,496) is replaced by the tested position-without-players
+     figure, 3,480 (SEARCH_API.md's `Game` 7,904 was stale and is corrected to 7,200).
    - Copy + apply measured +3.7 %; the hash is unchanged in the plain case (SEARCH_API.md).
    - In scope: yes, every game.
    - Do:
@@ -77,8 +93,18 @@ the caller must do). Most important first.
 4. **The codec's byte format changed: positions saved by m37 do not load.**
    - The codec writes each slot's base form, its temporaries and the raise slots. A hired player
      or rookie is an escape byte plus his origin (`codec::put_desc`).
-   - There is no version byte. An old buffer either gives an error or reads wrong
-     (**unverified** which of the two).
+   - (m38) The format is versioned: every position and table buffer begins with `FFC` and the
+     version byte `codec::FORMAT_VERSION` (1). A buffer without this build's header, an m37
+     buffer (which had none) or another version, decodes to `CodecError::Version`, checked
+     before any field: never a wrong read. Test
+     `codec::tests::another_format_version_is_the_version_error` (an m37-shaped buffer, other
+     version bytes, buffers cut inside and after the header, the table the same way). Bump
+     rule (codec doc comment and SEARCH_API.md): raise the version on any layout change of
+     `Position`, `Players`, the table, or the form keys.
+   - Stored files: the differential cache's recordings embed codec bytes (the positions and
+     their tables). Their conversion key (`cache::conv_key`) already covered `codec.rs`'s text
+     and now hashes `FORMAT_VERSION` too, so a recording of another version is reconverted from
+     its engine side, never decoded. No other stored file holds codec bytes.
    - The codec is crate-private (`ffb-fast-bridge` `position_of_bytes`, for the differential
      cache). The search API never had a public byte form.
    - In scope: yes, if anything was saved with m37.
@@ -104,9 +130,19 @@ the caller must do). Most important first.
    - One form costs 1,144 bytes; a new prayer combination adds at most 16 forms (about 18 KB).
    - Cap: 65,535 forms per table. Past it, the prayer step returns `Status::Unported`.
    - In scope: practically no. Forms are only appended by prayers, Intensive Training, hires
-     and rookies. A mirror of one fixed roster with no inducements has equal team values, so no
-     prayers in the pre-game (**unverified** for every option set). Stand-alone self-play shows
-     `FORM-STORES tables=0` after 3,000 games.
+     and rookies. Stand-alone self-play shows `FORM-STORES tables=0` after 3,000 games.
+   - The prayer rule, verified (Java `server/step/bb2025/start/StepPrayers.java:75-111`, engine
+     `step/bb2025/start/step_prayers.rs:49-116`, fast core `steps/prayers.rs:48-62`): a team
+     prays its bought prayers plus, for the lower team value only and only when
+     `inducementPrayersAvailableForUnderdog` is on, `|tvAway - tvHome| /
+     inducementPrayersCost` more (capped at 16 less those bought). The team values are
+     `Team.getTeamValue()` plus the inducement gold each team spent
+     (`StepBuyInducements.java:665-667`, published at `:606-609`). With no inducements bought
+     (gold spent 0, prayers bought 0) and both teams of equal team value, the count is 0 for
+     both under every option set, and no PRAYER step is pushed (`:106`). So: no prayers in
+     scope, provided both sides are the same team (or teams of equal team value). Two
+     different Human teams of unequal value are not in this guarantee: they get underdog
+     prayers.
    - Do: nothing in scope. A long process that plays many rosters must watch memory.
 
 7. **The purchase is a start input.**
@@ -146,5 +182,5 @@ the caller must do). Most important first.
     - Do: keep these as SEARCH_API.md describes.
 
 Not changed for a search: the dice, `apply`, the state hash's plain case, `decider()`, and the
-early stop (on by default). Lane T's m38 work only removed test-only functions and added
-tools; nothing a search calls.
+early stop (on by default). Lane T's m38 work removed test-only functions, added tools, the
+size test and the codec's format version (crate-private); nothing a search calls.
