@@ -1847,6 +1847,15 @@ pub mod apothecary_multiple {
     /// comes next ([`regen_question`]).
     fn regeneration<D: Dice>(ctx: &mut Ctx<D>, e: &mut W) -> bool {
         let home = team_home(&ctx.pos, e);
+        // The team's results reported before their regeneration (skip CAS), `already_reported`
+        // reset.
+        if D::RECORDS {
+            for i in 0..MAX {
+                if let Some(r) = result(e, i).filter(|r| is_home_slot(r.defender) == home) {
+                    ctx.dice.report(crate::report::Rep::Injury { injury: r, pre_regen: true, reset: true, skip: 0 });
+                }
+            }
+        }
         let mut keep = [(Injury::FALL, 0i16); MAX];
         let mut groups = [[(Injury::FALL, 0i16); MAX]; 2];
         let mut pre_of = [[false; MAX]; 2];
@@ -2156,6 +2165,15 @@ pub mod apothecary_multiple {
         }
         if regen_question(&ctx.pos, e).is_some() {
             return Flow::Continue;
+        }
+        // The results that went on reported after their regeneration (the cas part; the
+        // recorder keeps `already_reported`, so a later run of this step adds none).
+        if D::RECORDS {
+            for i in 0..n {
+                if let Some(r) = result(e, i).filter(|_| status_of(e, i) != status::REGENERATED) {
+                    ctx.dice.report(crate::report::Rep::Injury { injury: r, pre_regen: false, reset: false, skip: 0 });
+                }
+            }
         }
         // (m37 r12) The Bretonnian Pastries (BRETONNIAN_PASTRIES, step_apothecary_multiple.rs
         // :470-528): the groups leave out the players the pastries put in the reserves; a

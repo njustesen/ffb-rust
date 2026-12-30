@@ -68,6 +68,80 @@ pub mod pickup_mod {
     pub const SECURE: u64 = 1 << 63;
 }
 
+/// The injury type of a [`Rep::InjuryRolls`] (`InjuryType.getName()`, the report's
+/// `injuryType`; the bridge names them).
+pub mod ity {
+    pub const BLOCK: u8 = 1;
+    pub const DROP_GFI: u8 = 2;
+    pub const DROP_DODGE: u8 = 3;
+    pub const DROP_DODGE_FOR_SPP: u8 = 4;
+    pub const DROP_LEAP: u8 = 5;
+    pub const FOUL: u8 = 6;
+    pub const FOUL_WITH_CHAINSAW: u8 = 7;
+    pub const FOUL_FOR_SPP: u8 = 8;
+    pub const CROWD_PUSH: u8 = 9;
+    pub const CROWD_PUSH_FOR_SPP: u8 = 10;
+    pub const TTM_LANDING: u8 = 11;
+    pub const TTM_HIT_PLAYER: u8 = 12;
+    pub const KEG_HIT: u8 = 13;
+}
+
+/// The armour and injury modifier codes of a [`Rep::InjuryRolls`] (the names the engine's
+/// injury context lists; the bridge names them). A list holds up to four codes in the order the
+/// engine added them ([`mods_add`]).
+pub mod imod {
+    pub const CHAINSAW: u8 = 1;
+    pub const CLAWS: u8 = 2;
+    pub const MIGHTY_BLOW: u8 = 3;
+    pub const IRON_HARD_SKIN: u8 = 4;
+    pub const STUNTY: u8 = 5;
+    pub const THICK_SKULL: u8 = 6;
+    pub const ARM_BAR: u8 = 7;
+    pub const CRUSHING_BLOW: u8 = 8;
+    pub const RAM: u8 = 9;
+    pub const SLAYER: u8 = 10;
+    /// "DwarfenScourge": the armour modifier of Dwarfen Scourge, the injury modifier of both.
+    pub const DWARFEN_SCOURGE: u8 = 11;
+    pub const DWARVEN_SCOURGE: u8 = 12;
+    pub const BRUTAL_BLOCK: u8 = 13;
+}
+
+/// `list` with `code` appended (the engine's modifier set: a code already listed is not added
+/// again); at most four codes, the first in the low byte.
+pub const fn mods_add(list: u32, code: u8) -> u32 {
+    let mut i = 0;
+    while i < 4 {
+        let c = (list >> (8 * i)) as u8;
+        if c == code {
+            return list;
+        }
+        if c == 0 {
+            return list | (code as u32) << (8 * i);
+        }
+        i += 1;
+    }
+    list
+}
+
+/// The casualty modifier bits of a [`Rep::InjuryRolls`] (`CasualtyModifierFactory`): Decay,
+/// and the niggling injuries' count above it.
+pub mod cmod {
+    pub const DECAY: u8 = 1;
+    pub const NIGGLING_SHIFT: u32 = 1;
+    /// A zapped player: BADLY HURT whatever the dice, no modifier added.
+    pub const ZAPPED: u8 = 0x80;
+}
+
+/// The stats of a defender whose serious injury could reduce them (bb2025 `can_be_reduced`, the
+/// bits of a [`Rep::InjuryRolls`]): MA, ST, AG, PA, AV.
+pub mod reducible {
+    pub const MA: u8 = 1;
+    pub const ST: u8 = 2;
+    pub const AG: u8 = 4;
+    pub const PA: u8 = 8;
+    pub const AV: u8 = 16;
+}
+
 /// `PlayerAction::action_type` (`ffb-model/src/enums/player.rs`): the action's type number, 0
 /// for the actions without one.
 pub const fn action_type(a: PlayerAction) -> u8 {
@@ -134,4 +208,37 @@ pub enum Rep {
     BlockChoiceDice { dice: i16 },
     /// `ReportBlockChoice`: the step's report word and result, the defender.
     BlockChoice { nr: i8, dice_index: i8, result: i8, defender: Slot, suppress: bool, show_name: bool, id: i8 },
+    /// One injury context as `handle_injury` made it (`InjuryContext`), an item the recorder
+    /// keeps (its carry, `injuryContexts`) and joins to each [`Rep::Injury`] of it: the
+    /// defender and the apothecary mode (the result's key), the fast core's kind of the result
+    /// (checked against the report's), the type ([`ity`]), `alt` (0: the context; 1 / 2: the
+    /// modified context of an ARMOUR / INJURY modification, `modified_injury_context`, which
+    /// follows its context), the armour dice (`d1 << 4 | d2`, 0 = not rolled) and modifiers
+    /// ([`imod`] list), the injury dice and modifiers, the casualty dice (`cas_d16` 0 = not
+    /// rolled) and modifiers ([`cmod`]), the defender's reducible stats ([`reducible`]).
+    InjuryRolls {
+        defender: Slot,
+        mode: crate::enums::ApothecaryMode,
+        kind: u8,
+        ty: u8,
+        alt: u8,
+        armour: u8,
+        armour_mods: u32,
+        injury: u8,
+        injury_mods: u32,
+        cas_d16: i8,
+        cas_d6: i8,
+        cas_mods: u8,
+        reducible: u8,
+    },
+    /// `ReportInjury`: an `InjuryResult::report` of the engine (bb2025 `StateMechanic::
+    /// report_injury`), on the result as the step holds it. `pre_regen`: the result is before
+    /// its regeneration; `reset`: `set_already_reported(false)` follows. The recorder decides
+    /// (its carry holds `alreadyReported` and the modified context) whether a report is made and
+    /// with which `skipInjuryParts` (`skip`: the step writes 0, the recorder the part + 1), and
+    /// puts the context's [`Rep::InjuryRolls`] right before it.
+    Injury { injury: crate::injury::Injury, pre_regen: bool, reset: bool, skip: u8 },
+    /// No report: for the recorder's carry. `swap_to_alternate_context` of the result of this
+    /// defender and mode (`use`), or its modified context dropped (`!use`).
+    InjuryAlternate { defender: Slot, mode: crate::enums::ApothecaryMode, used: bool },
 }

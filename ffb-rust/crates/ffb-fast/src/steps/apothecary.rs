@@ -418,6 +418,9 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // The pre-regeneration block, for the kinds that can use the apothecary (all but the eaten
     // player and the Saboteur, `can_use_apo` false: no Regeneration roll).
     if e.p[STATE] & ST_PASSED == 0 {
+        // The injury reported before its regeneration (skip CAS), `already_reported` reset so
+        // the report after it is made too.
+        report_injury(ctx, injury, true, true);
         if injury.is_casualty()
             && injury.kind != kind::EAT_PLAYER
             && injury.kind != kind::SABOTEUR
@@ -469,6 +472,14 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         e.p[STATE] |= ST_PASSED;
     }
     let held = e.p[STATE] & ST_STATUS;
+    // `showReport`: the report of DO_REQUEST (with an apothecary or plague doctor left; without,
+    // the request counts as declined and is not reported) and of NO_APOTHECARY.
+    if D::RECORDS && held == status::FRESH && e.phase & PH_HIDE_REPORT == 0 {
+        let t = &ctx.pos.turn[!home as usize];
+        if !injury.request || t.apothecaries + t.plague_doctors > 0 {
+            report_injury(ctx, injury, false, false);
+        }
+    }
     if held == status::FRESH && injury.request {
         let t = &ctx.pos.turn[!home as usize];
         if t.apothecaries + t.plague_doctors <= 0 {
@@ -608,6 +619,13 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     e.p[RESULT + 1] = 0;
     e.p[STATE] = 0;
     Flow::Next
+}
+
+/// `InjuryResult::report` (`report::Rep::Injury`): the recorder decides the report.
+fn report_injury<D: Dice>(ctx: &mut Ctx<D>, injury: Injury, pre_regen: bool, reset: bool) {
+    if D::RECORDS {
+        ctx.dice.report(crate::report::Rep::Injury { injury, pre_regen, reset, skip: 0 });
+    }
 }
 
 /// `regeneration_inducement_type`: of the team's inducements with usage REGENERATION and a use

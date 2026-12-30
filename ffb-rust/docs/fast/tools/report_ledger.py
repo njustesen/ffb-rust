@@ -130,6 +130,14 @@ def ledger_text():
         "|---|---|---|---|",
     ]
     out += rows
+    m = re.search(r"pub const PORTED_INJURY: &\[&str\] = &\[(.*?)\];", open(BRIDGE, encoding="utf-8").read(), re.S)
+    injury_types = re.findall(r'"([^"]+)"', m.group(1)) if m else []
+    out += [
+        "",
+        "`injury` is compared for the injury types of `reports::PORTED_INJURY`: "
+        + ", ".join(injury_types or ["none"])
+        + ". The engine's injury reports of the other types are counted as `injury:<type>`.",
+    ]
     gaps_code, gap_rows = state_gaps()
     out += [
         "",

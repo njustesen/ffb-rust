@@ -54,6 +54,7 @@ use crate::injury::kind::{self, context_label};
 use crate::injury::{drop_player, itype, modified_index, unused_modification, DropCtx, Injury};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::moves::update_move_squares;
+use crate::report::Rep;
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
 use crate::state::ap;
@@ -141,6 +142,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             let doubles = (e.p[ALT_HIGH] >> DOUBLES_SHIFT) as i32 & 15;
             fx.publish(ParamKey::FoulDoubles, if e.phase & PH_PRO_OK != 0 { doubles & 3 } else { doubles >> 2 });
         }
+        if D::RECORDS {
+            // `swap_to_alternate_context`, or (Pro failed) the modified context dropped.
+            let used = e.phase & PH_PRO_OK != 0;
+            ctx.dice.report(Rep::InjuryAlternate { defender: c.injury.defender, mode: c.injury.mode, used });
+        }
         if e.phase & PH_PRO_OK != 0 {
             if e.p[PLAYER] <= 0 || e.p[SKILL] <= 0 {
                 return Flow::Unported;
@@ -196,6 +202,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 e.p[PLAYER] = asked as i16 + 1;
                 e.p[SKILL] = skill as i16 + 1;
                 e.phase |= PH_ASKED;
+                // The original result reported before the question (`InjuryResult::report`).
+                if D::RECORDS {
+                    ctx.dice.report(Rep::Injury { injury: c.injury, pre_regen: true, reset: false, skip: 0 });
+                }
                 return Flow::Continue;
             }
         }
@@ -234,6 +244,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if a.a != 0 {
         if asked as usize >= ctx.pos.used.len() {
             return Flow::Unported;
+        }
+        if D::RECORDS {
+            ctx.dice.report(Rep::InjuryAlternate { defender: c.injury.defender, mode: c.injury.mode, used: true });
         }
         ctx.pos.used[asked as usize].insert(skill);
         c.end_turn = modified_injury_ends_turn(&c, &alt);

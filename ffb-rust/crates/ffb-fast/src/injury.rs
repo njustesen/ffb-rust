@@ -1326,8 +1326,23 @@ pub fn casualty_roll<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<u32> {
 
 /// [`casualty_roll`], total.
 fn casualty<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> u32 {
+    casualty_full(ctx, defender).0
+}
+
+/// The casualty dice of an injury context and its casualty modifiers (`report::cmod`; none for a
+/// zapped player, whose modifiers are not added): report data ([`Rep::InjuryRolls`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct CasRoll {
+    pub d16: i8,
+    pub d6: i8,
+    pub mods: u8,
+}
+
+/// [`casualty`] with its dice.
+pub(crate) fn casualty_full<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> (u32, CasRoll) {
     let d16 = ctx.dice.die(16, RollKind::Casualty);
-    let _lasting = ctx.dice.d6(RollKind::Casualty);
+    let lasting = ctx.dice.d6(RollKind::Casualty);
+    let mut roll = CasRoll { d16: d16 as i8, d6: lasting as i8, mods: 0 };
     // bb2025 RollMechanic :145-147: a ZappedPlayer is BADLY HURT, the dice rolled, no modifier.
     // (m37 r13) The engine asks the zap list (`Game::is_zapped_player`: an entry of his id), not
     // the player's zapped flag: a frog zapped again keeps his second entry after the first
@@ -1339,15 +1354,118 @@ fn casualty<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> u32 {
         ctx.pos.players.has_zap_entry(defender)
     };
     if listed {
-        return BADLY_HURT;
+        roll.mods = crate::report::cmod::ZAPPED;
+        return (BADLY_HURT, roll);
     }
-    let total = d16 + casualty_modifier(&ctx.pos.players[defender as usize]);
-    if total >= 15 {
+    let p = &ctx.pos.players[defender as usize];
+    if D::RECORDS {
+        roll.mods = p.has_skill(SkillId::Decay) as u8 * crate::report::cmod::DECAY
+            | (p.niggling.clamp(0, 15) as u8) << crate::report::cmod::NIGGLING_SHIFT;
+    }
+    let total = d16 + casualty_modifier(p);
+    let base = if total >= 15 {
         RIP
     } else if total >= 9 {
         SERIOUS_INJURY
     } else {
         BADLY_HURT
+    };
+    (base, roll)
+}
+
+/// [`injury_roll`] with its report data: the injury, the dice, the casualty dice
+/// ([`CasRoll::default`] when none were rolled).
+pub(crate) fn injury_roll_full<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, modifier: i32) -> (u32, (i32, i32), CasRoll) {
+    let d1 = ctx.dice.d6(RollKind::Injury);
+    let d2 = ctx.dice.d6(RollKind::Injury);
+    let (base, cas) = injury_or_casualty_full(ctx, defender, d1 + d2 + modifier);
+    (base, (d1, d2), cas)
+}
+
+/// The report data of an injury context (`report::Rep::InjuryRolls`), when the dice record.
+#[derive(Clone, Copy)]
+pub(crate) struct Rolls {
+    pub kind: u8,
+    pub ty: u8,
+    pub alt: u8,
+    pub armour: Option<(i32, i32)>,
+    pub armour_mods: u32,
+    pub injury: Option<(i32, i32)>,
+    pub injury_mods: u32,
+    pub cas: CasRoll,
+}
+
+/// Records the injury context `r` of `defender` and `mode` (`report::Rep::InjuryRolls`).
+pub(crate) fn report_rolls<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, mode: ApothecaryMode, r: Rolls) {
+    // (Type 0: a context whose type the reports do not name yet.)
+    if !D::RECORDS || r.ty == 0 {
+        return;
+    }
+    let dice = |d: Option<(i32, i32)>| d.map_or(0, |(a, b)| (a as u8) << 4 | b as u8);
+    let reducible = reducible_stats(&ctx.pos.players[defender as usize]);
+    ctx.dice.report(crate::report::Rep::InjuryRolls {
+        defender,
+        mode,
+        kind: r.kind,
+        ty: r.ty,
+        alt: r.alt,
+        armour: dice(r.armour),
+        armour_mods: r.armour_mods,
+        injury: dice(r.injury),
+        injury_mods: r.injury_mods,
+        cas_d16: r.cas.d16,
+        cas_d6: r.cas.d6,
+        cas_mods: r.cas.mods,
+        reducible,
+    });
+}
+
+/// bb2025 `can_be_reduced` of each stat of the player (`report::reducible`): above 0 and not at
+/// the edition's floor (MA 1, ST 1, AG 6, PA 6, AV 3).
+fn reducible_stats(p: &PlayerData) -> u8 {
+    use crate::report::reducible as r;
+    let ok = |v: i8, floor: i8| v > 0 && v != floor;
+    (ok(p.stats[0], 1) as u8 * r::MA)
+        | (ok(p.base_strength, 1) as u8 * r::ST)
+        | (ok(p.base_agility, 6) as u8 * r::AG)
+        | (ok(p.stats[3], 6) as u8 * r::PA)
+        | (ok(p.stats[4], 3) as u8 * r::AV)
+}
+
+/// `standard_armour_roll`'s armour modifiers (`report::imod`): Iron Hard Skin's marker for a
+/// defender who ignores the armour modifiers of skills (`has_unused_skill_with_property`), else
+/// his own chainsaw.
+pub(crate) fn standard_armour_mods(pos: &Position, defender: Slot) -> u32 {
+    let p = &pos.players[defender as usize];
+    if p.has_unused_prop(&pos.used[defender as usize], prop::IGNORES_ARMOUR_MODIFIERS_FROM_SKILLS) {
+        crate::report::mods_add(0, crate::report::imod::IRON_HARD_SKIN)
+    } else if p.has_prop(prop::BLOCKS_LIKE_CHAINSAW) {
+        crate::report::mods_add(0, crate::report::imod::CHAINSAW)
+    } else {
+        0
+    }
+}
+
+/// The injury modifiers every injury roll of `InjuryModifierFactory::find_injury_modifiers`
+/// without an attacker lists (`report::imod`): the defender's Stunty (the bb2025 table has no
+/// niggling injury modifier, `get_niggling_injury_modifier` finds none); then Thick Skull when it
+/// changed the total (`interpret_and_set_injury`).
+pub(crate) fn defender_injury_mods(p: &PlayerData, total: i32) -> u32 {
+    let mut m = 0;
+    if p.has_skill(SkillId::Stunty) {
+        m = crate::report::mods_add(m, crate::report::imod::STUNTY);
+    }
+    thick_skull_mod(m, p, total)
+}
+
+/// Thick Skull appended when it changed `total` (`interpret_and_set_injury`: a 8, a Stunty
+/// player's 7; Stunty as the defender's skill).
+pub(crate) fn thick_skull_mod(m: u32, p: &PlayerData, total: i32) -> u32 {
+    let stunty = p.has_skill(SkillId::Stunty);
+    if p.has_skill(SkillId::ThickSkull) && ((total == 7 && stunty) || (total == 8 && !stunty)) {
+        crate::report::mods_add(m, crate::report::imod::THICK_SKULL)
+    } else {
+        m
     }
 }
 
@@ -1408,6 +1526,8 @@ fn fall_with_arm_bar<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, mode: Apothecary
     let (ball_and_chain, convert_stun) = ball_and_chain_props(&ctx.pos.players[defender as usize])?;
     let fallen = Injury { defender, mode, kind, ..Injury::FALL };
     let adds = arm_bar as i32;
+    let mut armour_dice = None;
+    let mut armour_mods = 0;
     let (broken, injury_modifier) = if ball_and_chain {
         (true, adds)
     } else {
@@ -1423,21 +1543,51 @@ fn fall_with_arm_bar<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, mode: Apothecary
         let av = ctx.pos.av(defender) as i32;
         let d1 = ctx.dice.d6(RollKind::Armour);
         let d2 = ctx.dice.d6(RollKind::Armour);
+        if D::RECORDS {
+            armour_dice = Some((d1, d2));
+            armour_mods = standard_armour_mods(&ctx.pos, defender);
+        }
         let sum = d1 + d2 + chainsaw;
         if sum >= av {
             (true, adds)
         } else {
+            // `InjuryTypeDropJump::armour_roll`: the Arm Bar goes on the armour roll that held.
+            if D::RECORDS && arm_bar {
+                armour_mods = crate::report::mods_add(armour_mods, crate::report::imod::ARM_BAR);
+            }
             (sum + adds >= av, 0)
         }
     };
+    let ty = match kind {
+        kind::GFI => crate::report::ity::DROP_GFI,
+        kind::DODGE => crate::report::ity::DROP_DODGE,
+        kind::DROP_JUMP => crate::report::ity::DROP_LEAP,
+        kind::TTM_HIT_PLAYER => crate::report::ity::TTM_HIT_PLAYER,
+        kind::TTM_LANDING => crate::report::ity::TTM_LANDING,
+        kind::KEG_HIT => crate::report::ity::KEG_HIT,
+        _ => 0,
+    };
+    let rolls = |injury, injury_mods, cas| Rolls { kind, ty, alt: 0, armour: armour_dice, armour_mods, injury, injury_mods, cas };
     if !broken {
+        report_rolls(ctx, defender, mode, rolls(None, 0, CasRoll::default()));
         return Some(fallen);
     }
     // (A Ball & Chain defender's armour was not rolled: no Dwarfen Grit.)
     if !ball_and_chain && grit_blocks(&ctx.pos, defender) {
         return None;
     }
-    let base = injury_roll(ctx, defender, injury_modifier)?;
+    let (base, dice, cas) = injury_roll_full(ctx, defender, injury_modifier);
+    if D::RECORDS {
+        let p = &ctx.pos.players[defender as usize];
+        // `standard_injury_roll`: the factory's Stunty, then the Arm Bar not spent on the armour,
+        // then Thick Skull from the interpretation.
+        let mut mods = if p.has_skill(SkillId::Stunty) { crate::report::mods_add(0, crate::report::imod::STUNTY) } else { 0 };
+        if injury_modifier != 0 {
+            mods = crate::report::mods_add(mods, crate::report::imod::ARM_BAR);
+        }
+        let mods = thick_skull_mod(mods, p, dice.0 + dice.1 + injury_modifier);
+        report_rolls(ctx, defender, mode, rolls(Some(dice), mods, cas));
+    }
     evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..fallen }, convert_stun, ball_and_chain)
 }
 
@@ -1993,7 +2143,21 @@ pub fn handle_block_modified<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender
         }
     }
     let fallen = Injury { defender, mode, attacker, kind: kind::BLOCK, ..Injury::FALL };
+    // The report data (recording only): the armour roll's dice and modifiers.
+    let f = BlockFacts { av, opponents, chainsaw: chainsaw != 0, claws, mighty_blow: mighty_blow.unwrap_or(0), ignores, no_stack, mb_stacks };
+    let (armour_dice, armour_mods) = if D::RECORDS && !ball_and_chain { (Some((d1, d2)), block_armour_list(&f, (d1, d2))) } else { (None, 0) };
+    let rolls = |injury, injury_mods, cas| Rolls {
+        kind: kind::BLOCK,
+        ty: crate::report::ity::BLOCK,
+        alt: 0,
+        armour: armour_dice,
+        armour_mods,
+        injury,
+        injury_mods,
+        cas,
+    };
     if !broken {
+        report_rolls(ctx, defender, mode, rolls(None, 0, CasRoll::default()));
         return Some((fallen, None));
     }
     // (A Ball & Chain defender's armour was not rolled: no Dwarfen Grit.)
@@ -2003,7 +2167,11 @@ pub fn handle_block_modified<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender
     let d1 = ctx.dice.d6(RollKind::Injury);
     let d2 = ctx.dice.d6(RollKind::Injury);
     let total = d1 + d2 + injury_modifier;
-    let base = injury_or_casualty(ctx, defender, total);
+    let (base, cas) = injury_or_casualty_full(ctx, defender, total);
+    let mut own = rolls(Some((d1, d2)), 0, cas);
+    if D::RECORDS {
+        own.injury_mods = block_injury_list(&ctx.pos.players[defender as usize], &f, armour_mods, total);
+    }
     let injury = Injury { base, armor_broken: true, ..fallen };
     // (A modification here is a Ball & Chain defender's: the others went to
     // `block_with_modification`.) Its `modify_injury`, the alternate result with it, as
@@ -2011,10 +2179,15 @@ pub fn handle_block_modified<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender
     // (`unused_modification` with `itype::BLOCK`; Dwarfen Grit is filtered out), and
     // [`block_injury_alternate`] gives the others none.
     let mut modified = None;
+    let mut alt_rolls = None;
     if let Some(m) = modification {
         debug_assert!(MODIFICATIONS.iter().any(|(s, t)| *s == m && t & itype::BLOCK != 0));
         let tz = acting_has_tacklezones(&ctx.pos);
-        modified = block_injury_alternate(ctx, m, injury, total, injury_modifier, opponents, tz);
+        (modified, alt_rolls) = block_injury_alternate(ctx, m, injury, (d1, d2), total, injury_modifier, opponents, tz, &own);
+    }
+    report_rolls(ctx, defender, mode, own);
+    if let Some(r) = alt_rolls {
+        report_rolls(ctx, defender, mode, r);
     }
     let injury = evaluate_converting(&ctx.pos, injury, convert_stun, ball_and_chain);
     let modified = modified.map(|alt| evaluate_converting(&ctx.pos, Injury { request: false, ..alt }, convert_stun, ball_and_chain));
@@ -2091,10 +2264,22 @@ pub struct BlockFacts {
 /// what the context holds) the factory's Claws and Mighty Blow, as the engine adds them to
 /// `mods` (a set) and clears it. The armour broke.
 pub fn block_armour(f: &BlockFacts, dice: (i32, i32), mods: &mut BlockArmour) -> bool {
+    block_armour_listed(f, dice, mods, &mut 0)
+}
+
+/// [`block_armour`], keeping `list`, the context's armour modifiers as the report names them
+/// (`report::imod`, in the order the engine adds them; report data): the chainsaw; Claws, then
+/// Mighty Blow, or (`clawDoesNotStack`) cleared, Mighty Blow and the chainsaw, Claws alone again
+/// when that held; the chainsaw, then (`handleChainsawAndMb`) cleared, the chainsaw, Mighty Blow
+/// when that held; Iron Hard Skin's marker (the factory's for a defender who ignores the armour
+/// modifiers of skills).
+pub fn block_armour_listed(f: &BlockFacts, dice: (i32, i32), mods: &mut BlockArmour, list: &mut u32) -> bool {
+    use crate::report::{imod, mods_add};
     let av = f.av;
     let mut broken = mods.breaks_capped(dice, av);
     if f.chainsaw && !f.mb_stacks {
         mods.chainsaw = true;
+        *list = mods_add(*list, imod::CHAINSAW);
         return mods.breaks_capped(dice, av);
     }
     if broken || !f.opponents {
@@ -2103,35 +2288,77 @@ pub fn block_armour(f: &BlockFacts, dice: (i32, i32), mods: &mut BlockArmour) ->
     let mb = if f.ignores { 0 } else { f.mighty_blow };
     if f.claws {
         mods.claws = true;
+        *list = mods_add(*list, imod::CLAWS);
         broken = mods.breaks_capped(dice, av);
         if !broken {
             if f.no_stack {
                 *mods = BlockArmour { mighty_blow: mb, chainsaw: f.chainsaw, ..BlockArmour::NONE };
+                *list = 0;
+                if mb != 0 {
+                    *list = mods_add(*list, imod::MIGHTY_BLOW);
+                }
+                if f.chainsaw {
+                    *list = mods_add(*list, imod::CHAINSAW);
+                }
                 broken = mods.breaks_capped(dice, av);
                 if !broken && !f.chainsaw {
                     *mods = BlockArmour { claws: true, ..BlockArmour::NONE };
+                    *list = mods_add(0, imod::CLAWS);
                 }
             } else if mb != 0 {
                 mods.mighty_blow = mb;
+                *list = mods_add(*list, imod::MIGHTY_BLOW);
             }
             broken = mods.breaks_capped(dice, av);
         }
     } else {
         if f.chainsaw {
             mods.chainsaw = true;
+            *list = mods_add(*list, imod::CHAINSAW);
         }
         if f.chainsaw && mb != 0 {
             // `handleChainsawAndMb`: cleared, the chainsaw alone, Mighty Blow when that held.
             *mods = BlockArmour { chainsaw: true, ..BlockArmour::NONE };
+            *list = mods_add(0, imod::CHAINSAW);
             if !mods.breaks_capped(dice, av) {
                 mods.mighty_blow = mb;
+                *list = mods_add(*list, imod::MIGHTY_BLOW);
             }
         } else if mb != 0 {
             mods.mighty_blow = mb;
+            *list = mods_add(*list, imod::MIGHTY_BLOW);
+        } else if f.ignores {
+            *list = mods_add(*list, imod::IRON_HARD_SKIN);
         }
         broken = mods.breaks_capped(dice, av);
     }
     broken
+}
+
+/// Report data: the armour modifier list of a block's armour roll with fresh `dice` on a
+/// context without modifiers ([`block_armour_listed`]).
+fn block_armour_list(f: &BlockFacts, dice: (i32, i32)) -> u32 {
+    let mut list = 0;
+    let mut mods = BlockArmour::NONE;
+    block_armour_listed(f, dice, &mut mods, &mut list);
+    list
+}
+
+/// Report data: the injury modifier list of `InjuryTypeBlock::injury_roll` (`armour` the armour
+/// modifier list, `total` the injury total): the defender's Stunty (no niggling injury modifier
+/// in bb2025), the attacker's Mighty Blow (opponents, not on the armour), Thick Skull when it
+/// changed the total.
+fn block_injury_list(p: &PlayerData, f: &BlockFacts, armour: u32, total: i32) -> u32 {
+    use crate::report::{imod, mods_add};
+    let mut m = 0;
+    if p.has_skill(SkillId::Stunty) {
+        m = mods_add(m, imod::STUNTY);
+    }
+    let mb_on_armour = (0..4).any(|i| (armour >> (8 * i)) as u8 == imod::MIGHTY_BLOW);
+    if f.opponents && f.mighty_blow != 0 && !mb_on_armour {
+        m = mods_add(m, imod::MIGHTY_BLOW);
+    }
+    thick_skull_mod(m, p, total)
 }
 
 /// `InjuryTypeBlock::injury_roll`'s modifiers: the attacker's Mighty Blow (an opponent) unless
@@ -2172,9 +2399,14 @@ fn injury_with_casualty<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, total: i32) -
 
 /// [`injury_with_casualty`], total.
 fn injury_or_casualty<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, total: i32) -> u32 {
+    injury_or_casualty_full(ctx, defender, total).0
+}
+
+/// [`injury_or_casualty`] with the casualty dice ([`CasRoll::default`] when none were rolled).
+fn injury_or_casualty_full<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, total: i32) -> (u32, CasRoll) {
     match injury_of_total(&ctx.pos.players[defender as usize], total) {
-        Some(s) => s,
-        None => casualty(ctx, defender),
+        Some(s) => (s, CasRoll::default()),
+        None => casualty_full(ctx, defender),
     }
 }
 
@@ -2227,7 +2459,10 @@ pub fn block_with_modification<D: Dice>(
     let av = f.av;
     let dice = (ctx.dice.d6(RollKind::Armour), ctx.dice.d6(RollKind::Armour));
     let mut mods = BlockArmour::NONE;
-    let broken = block_armour(&f, dice, &mut mods);
+    // Report data: the armour modifier lists of the context and of the alternate.
+    let mut list = 0;
+    let mut alt_list = 0;
+    let broken = block_armour_listed(&f, dice, &mut mods, &mut list);
     let tz = acting_has_tacklezones(&ctx.pos);
     // `modify_armour`: the alternate's dice and armour modifiers.
     let mut alternate: Option<((i32, i32), BlockArmour)> = None;
@@ -2265,12 +2500,14 @@ pub fn block_with_modification<D: Dice>(
                     prepared.skill = value;
                     if prepared.breaks(dice, av) {
                         alternate = Some((dice, BlockArmour { skill: value, ..BlockArmour::NONE }));
+                        alt_list = crate::report::mods_add(0, skill_armour_code(m));
                     }
                 }
             }
             SkillId::KrumpAndSmash if f.opponents && !broken => {
                 let new = (ctx.dice.d6(RollKind::Armour), ctx.dice.d6(RollKind::Armour));
                 alternate = Some((new, mods));
+                alt_list = list;
             }
             _ => {}
         }
@@ -2279,31 +2516,59 @@ pub fn block_with_modification<D: Dice>(
         return None;
     }
     let fallen = Injury { defender, mode, attacker, kind: kind::BLOCK, ..Injury::FALL };
+    let rolls = |alt, armour, armour_mods, injury, injury_mods, cas| Rolls {
+        kind: kind::BLOCK,
+        ty: crate::report::ity::BLOCK,
+        alt,
+        armour: Some(armour),
+        armour_mods,
+        injury,
+        injury_mods,
+        cas,
+    };
     let mut modified = None;
+    let mut alt_rolls = None;
     if let Some((alt_dice, mut alt_mods)) = alternate {
-        let alt_broken = block_armour(&f, alt_dice, &mut alt_mods);
+        let alt_broken = block_armour_listed(&f, alt_dice, &mut alt_mods, &mut alt_list);
         modified = Some(if alt_broken {
             let i1 = ctx.dice.d6(RollKind::Injury);
             let i2 = ctx.dice.d6(RollKind::Injury);
-            let base = injury_or_casualty(ctx, defender, i1 + i2 + block_injury_modifier(&f, alt_mods));
+            let total = i1 + i2 + block_injury_modifier(&f, alt_mods);
+            let (base, cas) = injury_or_casualty_full(ctx, defender, total);
+            if D::RECORDS {
+                let mods = block_injury_list(&ctx.pos.players[defender as usize], &f, alt_list, total);
+                alt_rolls = Some(rolls(1, alt_dice, alt_list, Some((i1, i2)), mods, cas));
+            }
             Injury { base, armor_broken: true, ..fallen }
         } else {
+            alt_rolls = Some(rolls(1, alt_dice, alt_list, None, 0, CasRoll::default()));
             fallen
         });
     }
     let mut injury = fallen;
+    let mut own = rolls(0, dice, list, None, 0, CasRoll::default());
     if broken {
         let modifier = block_injury_modifier(&f, mods);
         let d1 = ctx.dice.d6(RollKind::Injury);
         let d2 = ctx.dice.d6(RollKind::Injury);
         let total = d1 + d2 + modifier;
-        let base = injury_or_casualty(ctx, defender, total);
+        let (base, cas) = injury_or_casualty_full(ctx, defender, total);
+        if D::RECORDS {
+            let mods = block_injury_list(&ctx.pos.players[defender as usize], &f, list, total);
+            own = rolls(0, dice, list, Some((d1, d2)), mods, cas);
+        }
         injury = Injury { base, armor_broken: true, ..fallen };
         // `modify_injury` (no armour modification of these fires on a broken armour, so the
         // context is a new one: the original's dice and modifiers).
         if modified.is_none() {
-            modified = block_injury_alternate(ctx, m, injury, total, modifier, f.opponents, tz);
+            let (alt, rolls2) = block_injury_alternate(ctx, m, injury, (d1, d2), total, modifier, f.opponents, tz, &own);
+            modified = alt;
+            alt_rolls = rolls2;
         }
+    }
+    report_rolls(ctx, defender, mode, own);
+    if let Some(r) = alt_rolls {
+        report_rolls(ctx, defender, mode, r);
     }
     let injury = evaluate_converting(&ctx.pos, injury, convert_stun, false);
     let modified = modified.map(|alt| evaluate_converting(&ctx.pos, Injury { request: false, ..alt }, convert_stun, false));
@@ -2317,17 +2582,26 @@ pub fn block_with_modification<D: Dice>(
 /// Mauling (not a casualty, or a team-mate with the acting player's tacklezones: the injury
 /// dice re-rolled, **D6, D6**, then the casualty dice). The alternate result, `None` when there
 /// is none (every case decided since m37: the keywords are held, see [`is_big_guy`]).
+///
+/// With the report data of the alternate (when the dice record): the
+/// context's (`own`, its injury `dice`) copied, the injury modification's (`alt` 2): the skill's
+/// injury modifier added and the injury interpreted again (Thick Skull when it changed the
+/// total), or the injury dice re-rolled (Savage Mauling); its own casualty dice.
+#[allow(clippy::too_many_arguments)]
 fn block_injury_alternate<D: Dice>(
     ctx: &mut Ctx<D>,
     m: SkillId,
     injury: Injury,
+    dice: (i32, i32),
     total: i32,
     modifier: i32,
     opponents: bool,
     tz: bool,
-) -> Option<Injury> {
+    own: &Rolls,
+) -> (Option<Injury>, Option<Rolls>) {
     let defender = injury.defender;
     let casualty = injury.is_casualty();
+    let copy = |injury, injury_mods, cas| Rolls { alt: 2, injury, injury_mods, cas, ..*own };
     match m {
         SkillId::Ram | SkillId::DwarfenScourge | SkillId::DwarvenScourge | SkillId::Slayer | SkillId::BrutalBlock
             if opponents && !casualty && tz =>
@@ -2337,20 +2611,49 @@ fn block_injury_alternate<D: Dice>(
                 let value = if m == SkillId::BrutalBlock { 1 } else { skill_modifier(&ctx.pos, m, defender).unwrap_or(1) };
                 let again = injury_of_total(&ctx.pos.players[defender as usize], total + value);
                 if again != Some(injury.base) {
-                    let alt_base = injury_or_casualty(ctx, defender, total + value);
-                    return Some(Injury { base: alt_base, ..injury });
+                    let (alt_base, cas) = injury_or_casualty_full(ctx, defender, total + value);
+                    let mut rolls = None;
+                    if D::RECORDS {
+                        let code = match m {
+                            SkillId::Ram => crate::report::imod::RAM,
+                            SkillId::Slayer => crate::report::imod::SLAYER,
+                            SkillId::BrutalBlock => crate::report::imod::BRUTAL_BLOCK,
+                            _ => crate::report::imod::DWARFEN_SCOURGE,
+                        };
+                        let mods = crate::report::mods_add(own.injury_mods, code);
+                        let mods = thick_skull_mod(mods, &ctx.pos.players[defender as usize], total + value);
+                        rolls = Some(copy(Some(dice), mods, cas));
+                    }
+                    return (Some(Injury { base: alt_base, ..injury }), rolls);
                 }
             }
         }
         SkillId::SavageMauling if !casualty || (!opponents && tz) => {
             let n1 = ctx.dice.d6(RollKind::Injury);
             let n2 = ctx.dice.d6(RollKind::Injury);
-            let alt_base = injury_or_casualty(ctx, defender, n1 + n2 + modifier);
-            return Some(Injury { base: alt_base, ..injury });
+            let (alt_base, cas) = injury_or_casualty_full(ctx, defender, n1 + n2 + modifier);
+            let mut rolls = None;
+            if D::RECORDS {
+                let mods = thick_skull_mod(own.injury_mods, &ctx.pos.players[defender as usize], n1 + n2 + modifier);
+                rolls = Some(copy(Some((n1, n2)), mods, cas));
+            }
+            return (Some(Injury { base: alt_base, ..injury }), rolls);
         }
         _ => {}
     }
-    None
+    (None, None)
+}
+
+/// The armour modifier code of an armour modification's skill (`skill_armour_modifiers`).
+fn skill_armour_code(m: SkillId) -> u8 {
+    use crate::report::imod;
+    match m {
+        SkillId::CrushingBlow => imod::CRUSHING_BLOW,
+        SkillId::Ram => imod::RAM,
+        SkillId::Slayer => imod::SLAYER,
+        SkillId::DwarfenScourge => imod::DWARFEN_SCOURGE,
+        _ => imod::DWARVEN_SCOURGE,
+    }
 }
 
 /// `evaluate_injury_context` with the defender's own properties: `convertStunToKO` makes a
@@ -3002,14 +3305,48 @@ pub fn handle_savagery<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot
         false
     };
     let fallen = Injury { defender, mode: ApothecaryMode::AnimalSavagery, attacker, kind: kind::BLOCK, ..Injury::FALL };
+    // The report data: the armour modifiers as `InjuryTypeBlock::armour_roll` lists them in this
+    // mode (the factory's Claws and Mighty Blow whatever the teams; Iron Hard Skin's marker is
+    // not among those kept), the injury modifiers without the attacker's.
+    let armour_mods = if D::RECORDS && !ball_and_chain {
+        let f = BlockFacts {
+            av,
+            opponents: true,
+            chainsaw: chainsaw != 0,
+            claws,
+            mighty_blow: mighty_blow.unwrap_or(0),
+            ignores: false,
+            no_stack,
+            mb_stacks,
+        };
+        block_armour_list(&f, (d1, d2))
+    } else {
+        0
+    };
+    let armour = if ball_and_chain { None } else { Some((d1, d2)) };
+    let rolls = |injury, injury_mods, cas| Rolls {
+        kind: kind::BLOCK,
+        ty: crate::report::ity::BLOCK,
+        alt: 0,
+        armour,
+        armour_mods,
+        injury,
+        injury_mods,
+        cas,
+    };
     if !broken {
+        report_rolls(ctx, defender, ApothecaryMode::AnimalSavagery, rolls(None, 0, CasRoll::default()));
         return Some(fallen);
     }
     // (A Ball & Chain defender's armour was not rolled: no Dwarfen Grit.)
     if !ball_and_chain && grit_blocks(&ctx.pos, defender) {
         return None;
     }
-    let base = injury_roll(ctx, defender, 0)?;
+    let (base, dice, cas) = injury_roll_full(ctx, defender, 0);
+    if D::RECORDS {
+        let mods = defender_injury_mods(&ctx.pos.players[defender as usize], dice.0 + dice.1);
+        report_rolls(ctx, defender, ApothecaryMode::AnimalSavagery, rolls(Some(dice), mods, cas));
+    }
     evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..fallen }, convert_stun, ball_and_chain)
 }
 

@@ -24,7 +24,8 @@ use std::sync::Mutex;
 
 /// The report kinds (engine `ReportId` names) the fast core makes at every site the engine
 /// does: the kinds compared. `docs/fast/tools/report_ledger.py` reads this list.
-pub const PORTED: &[&str] = &["goForItRoll", "pickUpRoll", "dodgeRoll", "playerAction", "turnEnd", "block", "blockRoll", "blockReRoll", "blockChoice"];
+/// `injury` is compared for the types of [`PORTED_INJURY`].
+pub const PORTED: &[&str] = &["goForItRoll", "pickUpRoll", "dodgeRoll", "playerAction", "turnEnd", "block", "blockRoll", "blockReRoll", "blockChoice", "injury"];
 
 /// Dice that record: `D` with every report record kept in order, and the carry.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +46,95 @@ pub struct RecCarry {
     pub choice_dice: std::collections::VecDeque<i16>,
     /// `koBonusSplit`: per team, the Bugman's XXXXXX in its knock-out recovery bonus.
     pub bugmans: [i8; 2],
+    /// `injuryContexts`: the injury contexts not reported to the end, one per defender and
+    /// apothecary mode (the result's key).
+    pub injuries: Vec<InjuryCarry>,
+}
+
+/// One injury context of the carry (`injuryContexts`): its dice and modifiers
+/// ([`Rep::InjuryRolls`]), the modified context it holds, which of the two it is, and the
+/// result's `alreadyReported`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InjuryCarry {
+    /// The context's record (`alt` 0; after `swap_to_alternate_context` the alternate's).
+    pub ctx: Rep,
+    /// `modified_injury_context`: the alternate's record (`alt` 1 ARMOUR, 2 INJURY).
+    pub alt: Option<Rep>,
+    /// `injury_context.modification`: 0 NONE, 1 ARMOUR, 2 INJURY (the context is the modified
+    /// one).
+    pub modification: u8,
+    /// `InjuryResult::already_reported`.
+    pub reported: bool,
+}
+
+impl InjuryCarry {
+    fn key(r: &Rep) -> Option<(ffb_fast::board::Slot, ffb_fast::enums::ApothecaryMode)> {
+        match *r {
+            Rep::InjuryRolls { defender, mode, .. } => Some((defender, mode)),
+            _ => None,
+        }
+    }
+}
+
+/// The `SkipInjuryParts` codes of [`Rep::Injury`] (the part + 1; 0: not decided).
+pub mod skip {
+    pub const NONE: u8 = 1;
+    pub const ARMOUR: u8 = 2;
+    pub const ARMOUR_AND_CAS: u8 = 3;
+    pub const ARMOUR_AND_INJURY: u8 = 4;
+    pub const EVERYTHING_BUT_CAS: u8 = 5;
+    pub const INJURY: u8 = 6;
+    pub const CAS: u8 = 7;
+}
+
+impl RecCarry {
+    /// `StateMechanic::report_injury` (bb2025, the newest revision) of the result `injury`: the
+    /// records it adds (the context's item and the report with its skip), none when the result
+    /// was reported already; `alreadyReported` kept, reset after when `reset`. A result whose
+    /// context the carry does not hold (an injury type not ported) gives the report alone, its
+    /// skip 0.
+    fn report_injury(&mut self, injury: ffb_fast::injury::Injury, pre_regen: bool, reset: bool, out: &mut Vec<Rep>) {
+        let found = self.injuries.iter_mut().find(|c| {
+            matches!(c.ctx, Rep::InjuryRolls { defender, mode, kind, .. }
+                if defender == injury.defender && mode == injury.mode && kind == injury.kind)
+        });
+        let Some(c) = found else {
+            out.push(Rep::Injury { injury, pre_regen, reset, skip: 0 });
+            return;
+        };
+        // DECLINED_MODIFICATION_REPORTED_ONCE: the declined modification only before
+        // regeneration.
+        let declined_handled = pre_regen;
+        let mut s = if pre_regen { skip::CAS } else { skip::EVERYTHING_BUT_CAS };
+        let alt_modification = match c.alt {
+            Some(Rep::InjuryRolls { alt, .. }) => alt,
+            _ => 0,
+        };
+        if c.modification != 0 {
+            if c.modification == 2 {
+                s = if pre_regen { skip::ARMOUR_AND_CAS } else { skip::EVERYTHING_BUT_CAS };
+            }
+        } else if alt_modification != 0 && declined_handled {
+            if c.reported {
+                s = if alt_modification == 1 {
+                    if pre_regen { skip::ARMOUR_AND_CAS } else { skip::ARMOUR }
+                } else {
+                    skip::ARMOUR_AND_INJURY
+                };
+                c.reported = false;
+            } else {
+                s = if alt_modification == 1 { skip::INJURY } else { skip::CAS };
+            }
+        }
+        if !c.reported {
+            out.push(c.ctx);
+            out.push(Rep::Injury { injury, pre_regen, reset, skip: s });
+            c.reported = true;
+        }
+        if reset {
+            c.reported = false;
+        }
+    }
 }
 
 impl<D: Dice> Rec<D> {
@@ -96,6 +186,35 @@ impl<D: Dice + Clone> Dice for Rec<D> {
             Rep::TurnEndKo { slot, recovered, roll, bonus, .. } => {
                 let bugmans = self.carry.bugmans[!ffb_fast::board::is_home_slot(slot) as usize];
                 self.recs.push(Rep::TurnEndKo { slot, recovered, roll, bonus, bugmans });
+            }
+            Rep::InjuryRolls { alt, .. } => {
+                let key = InjuryCarry::key(&r);
+                let found = self.carry.injuries.iter_mut().find(|c| InjuryCarry::key(&c.ctx) == key);
+                match (alt, found) {
+                    // A new context: it replaces the one of its key.
+                    (0, Some(c)) => *c = InjuryCarry { ctx: r, alt: None, modification: 0, reported: false },
+                    (0, None) => self.carry.injuries.push(InjuryCarry { ctx: r, alt: None, modification: 0, reported: false }),
+                    (_, Some(c)) => c.alt = Some(r),
+                    // (An alternate follows its context.)
+                    (_, None) => {}
+                }
+            }
+            Rep::InjuryAlternate { defender, mode, used } => {
+                let key = Some((defender, mode));
+                if let Some(c) = self.carry.injuries.iter_mut().find(|c| InjuryCarry::key(&c.ctx) == key) {
+                    if let Some(alt) = c.alt.take() {
+                        if used {
+                            if let Rep::InjuryRolls { alt: m, .. } = alt {
+                                c.modification = m;
+                            }
+                            c.ctx = alt;
+                            c.reported = false;
+                        }
+                    }
+                }
+            }
+            Rep::Injury { injury, pre_regen, reset, .. } => {
+                self.carry.report_injury(injury, pre_regen, reset, &mut self.recs);
             }
             _ => self.recs.push(r),
         }
@@ -251,7 +370,149 @@ pub fn kind(r: &Rep) -> &'static str {
         Rep::BlockChoiceDice { .. } => "blockChoice",
         Rep::BlockChoice { .. } => "blockChoice",
         Rep::KoBonusBugmans { .. } => "turnEnd",
+        Rep::InjuryRolls { .. } => "injury",
+        Rep::Injury { .. } => "injury",
+        Rep::InjuryAlternate { .. } => "injury",
     }
+}
+
+/// The engine's `injuryType` names of `report::ity`.
+const INJURY_TYPES: &[(u8, &str)] = {
+    use ffb_fast::report::ity as t;
+    &[
+        (t::BLOCK, "block"),
+        (t::DROP_GFI, "dropGfi"),
+        (t::DROP_DODGE, "dropDodge"),
+        (t::DROP_DODGE_FOR_SPP, "dropDodgeForSpp"),
+        (t::DROP_LEAP, "dropLeap"),
+        (t::FOUL, "foul"),
+        (t::FOUL_WITH_CHAINSAW, "foulWithChainsaw"),
+        (t::FOUL_FOR_SPP, "foulForSpp"),
+        (t::CROWD_PUSH, "crowdpush"),
+        (t::CROWD_PUSH_FOR_SPP, "crowdpushForSpp"),
+        (t::TTM_LANDING, "ttmLanding"),
+        (t::TTM_HIT_PLAYER, "ttmHitPlayer"),
+        (t::KEG_HIT, "kegHit"),
+    ]
+};
+
+/// The injury types whose reports the fast core makes at every site the engine does: the
+/// `injury` reports compared (the others are counted as `injury:<type>`).
+pub const PORTED_INJURY: &[&str] = &["block", "dropGfi", "dropDodge", "dropLeap"];
+
+/// The names of an injury modifier list (`report::imod`, in order).
+fn injury_mod_names(list: u32) -> Result<Vec<String>, String> {
+    use ffb_fast::report::imod as m;
+    let mut out = Vec::new();
+    for i in 0..4 {
+        let c = (list >> (8 * i)) as u8;
+        if c == 0 {
+            break;
+        }
+        let name = match c {
+            m::CHAINSAW => "Chainsaw",
+            m::CLAWS => "Claws",
+            m::MIGHTY_BLOW => "Mighty Blow",
+            m::IRON_HARD_SKIN => "Iron Hard Skin",
+            m::STUNTY => "Stunty",
+            m::THICK_SKULL => "Thick Skull",
+            m::ARM_BAR => "Arm Bar",
+            m::CRUSHING_BLOW => "Crushing Blow",
+            m::RAM => "Ram",
+            m::SLAYER => "Slayer",
+            m::DWARFEN_SCOURGE => "DwarfenScourge",
+            m::DWARVEN_SCOURGE => "DwarvenScourge",
+            m::BRUTAL_BLOCK => "Brutal Block",
+            n => return Err(format!("injury: modifier code {n} without a name")),
+        };
+        out.push(name.to_string());
+    }
+    Ok(out)
+}
+
+/// The engine's `ReportInjury` of an injury context's record `ctx` and the report record `r`.
+fn injury_report(ctx: &Rep, r: &Rep, map: &SlotMap) -> Result<ffb_model::report::mixed::report_injury::ReportInjury, String> {
+    use ffb_fast::report::{cmod, reducible};
+    use ffb_model::enums::{PlayerState, SeriousInjuryKind};
+    use ffb_model::model::injury_attribute::InjuryAttribute;
+    let Rep::InjuryRolls { ty, armour, armour_mods, injury: inj, injury_mods, cas_d16, cas_d6, cas_mods, reducible: red, .. } = *ctx else {
+        return Err("injury: no context".into());
+    };
+    let Rep::Injury { injury, skip: s, .. } = *r else { return Err("injury: no report".into()) };
+    let name = INJURY_TYPES.iter().find(|(t, _)| *t == ty).map(|(_, n)| *n).ok_or_else(|| format!("injury: type {ty}"))?;
+    let dice = |w: u8| if w == 0 { Vec::new() } else { vec![(w >> 4) as i32, (w & 15) as i32] };
+    let skip = match s {
+        skip::NONE => ffb_model::report::skip_injury_parts::SkipInjuryParts::None,
+        skip::ARMOUR => ffb_model::report::skip_injury_parts::SkipInjuryParts::Armour,
+        skip::ARMOUR_AND_CAS => ffb_model::report::skip_injury_parts::SkipInjuryParts::ArmourAndCas,
+        skip::ARMOUR_AND_INJURY => ffb_model::report::skip_injury_parts::SkipInjuryParts::ArmourAndInjury,
+        skip::EVERYTHING_BUT_CAS => ffb_model::report::skip_injury_parts::SkipInjuryParts::EverythingButCas,
+        skip::INJURY => ffb_model::report::skip_injury_parts::SkipInjuryParts::Injury,
+        skip::CAS => ffb_model::report::skip_injury_parts::SkipInjuryParts::Cas,
+        n => return Err(format!("injury: skip {n}")),
+    };
+    // The casualty roll: its modifiers (none for a zapped player), the serious injury of a
+    // SERIOUS_INJURY total (bb2025 `interpret_serious_injury_roll`).
+    let mut cas_names = Vec::new();
+    let (mut serious, mut original) = (None, None);
+    if cas_d16 != 0 && cas_mods & cmod::ZAPPED == 0 {
+        let niggling = (cas_mods >> cmod::NIGGLING_SHIFT) & 15;
+        if cas_mods & cmod::DECAY != 0 {
+            cas_names.push("Decay".to_string());
+        }
+        if niggling > 0 {
+            cas_names.push(if niggling == 1 { "1 Niggling Injury".to_string() } else { format!("{niggling} Niggling Injuries") });
+        }
+        let total = cas_d16 as i32 + (cas_mods & cmod::DECAY) as i32 + niggling as i32;
+        if (9..15).contains(&total) {
+            let kind = if ffb_mechanics::mechanics::requires_si_table_bb2020(total) {
+                let mut rolled = ffb_mechanics::mechanics::serious_injury_bb2025(cas_d6 as i32).ok_or("injury: serious injury die")?;
+                if rolled == SeriousInjuryKind::DislocatedShoulderSt {
+                    rolled = SeriousInjuryKind::BrokenShoulderSt;
+                }
+                let bit = match rolled.injury_attribute() {
+                    Some(InjuryAttribute::MA) => reducible::MA,
+                    Some(InjuryAttribute::ST) => reducible::ST,
+                    Some(InjuryAttribute::AG) => reducible::AG,
+                    Some(InjuryAttribute::PA) => reducible::PA,
+                    Some(InjuryAttribute::AV) => reducible::AV,
+                    _ => 0,
+                };
+                if red & bit != 0 {
+                    rolled
+                } else {
+                    original = Some(rolled);
+                    SeriousInjuryKind::SeriouslyHurt
+                }
+            } else {
+                match ffb_mechanics::mechanics::si_sub_type_bb2025(total) {
+                    Some(ffb_mechanics::mechanics::SiSubType::SeriousInjury) => SeriousInjuryKind::SeriousInjuryNi,
+                    _ => SeriousInjuryKind::SeriouslyHurt,
+                }
+            };
+            serious = Some(kind);
+        }
+    }
+    let si_name = |k: SeriousInjuryKind| ffb_engine::mechanic::state_mechanic::serious_injury_display_name(k, ffb_model::enums::Rules::Bb2025);
+    Ok(ffb_model::report::mixed::report_injury::ReportInjury::new(
+        player_id(map, injury.attacker),
+        player_id(map, injury.defender),
+        name.to_string(),
+        injury.armor_broken,
+        injury_mod_names(armour_mods)?,
+        dice(armour),
+        injury_mod_names(injury_mods)?,
+        dice(inj),
+        if cas_d16 != 0 { vec![cas_d16 as i32, cas_d6 as i32] } else { Vec::new() },
+        serious.map(si_name),
+        Vec::new(),
+        None,
+        original.map(si_name),
+        (injury.base != 0).then(|| PlayerState::new(injury.base)),
+        None,
+        cas_names,
+        skip.to_string(),
+    ))
 }
 
 /// The dice of a `steps::pack_dice` word.
@@ -268,6 +529,7 @@ pub fn engine_json(recs: &[Rep], map: &SlotMap) -> Result<Vec<EngineReport>, Str
     let mut kos: Vec<KnockoutRecovery> = Vec::new();
     let mut heats: Vec<HeatExhaustion> = Vec::new();
     let mut choice_dice: std::collections::VecDeque<i16> = std::collections::VecDeque::new();
+    let mut injury_ctx: Option<Rep> = None;
     for r in recs {
         let report: Box<dyn IReport> = match *r {
             Rep::Block { defender } => {
@@ -294,7 +556,21 @@ pub fn engine_json(recs: &[Rep], map: &SlotMap) -> Result<Vec<EngineReport>, Str
                 continue;
             }
             // (RecCarry only: the recorder keeps none in its records.)
-            Rep::KoBonusBugmans { .. } => continue,
+            Rep::KoBonusBugmans { .. } | Rep::InjuryAlternate { .. } => continue,
+            Rep::InjuryRolls { .. } => {
+                injury_ctx = Some(*r);
+                continue;
+            }
+            Rep::Injury { skip: 0, .. } => {
+                // A result whose context the recorder does not hold: an injury type not ported.
+                out.push(("injury:?".to_string(), None));
+                continue;
+            }
+            Rep::Injury { .. } => {
+                // Its context's item: the recorder puts it right before the report.
+                let ctx = injury_ctx.take().ok_or("injury: no context item")?;
+                Box::new(injury_report(&ctx, r, map)?)
+            }
             Rep::BlockChoice { nr, dice_index, result, defender, suppress, show_name, id } => {
                 // Its dice item: the recorder carries it to the choice (`blockChoiceDice`).
                 let dice = choice_dice.pop_front().ok_or("blockChoice: no dice item")?;
@@ -442,19 +718,31 @@ pub(crate) fn note_copy_difference(seed: u64, d: usize, what: &str) {
 /// needs that `Position` does not keep from the apply that knows it to the apply that reports
 /// it, carried by the recorder ([`RecCarry`]). Save/resume and the replacement's model view must
 /// keep it.
-pub const STATE_GAPS: &[&str] = &["koBonusSplit", "blockChoiceDice"];
+pub const STATE_GAPS: &[&str] = &["koBonusSplit", "blockChoiceDice", "injuryContexts"];
+
+/// The kind a report is compared or counted under: its id; an `injury` report of a type not in
+/// [`PORTED_INJURY`] `injury:<type>` (a kind still to do).
+fn sub_kind(r: &EngineReport) -> String {
+    if r.0 == "injury" {
+        let ty = r.1.as_ref().and_then(|v| v["injuryType"].as_str()).unwrap_or("?");
+        if !PORTED_INJURY.contains(&ty) {
+            return format!("injury:{ty}");
+        }
+    }
+    r.0.clone()
+}
 
 /// Compares the fast records of one apply with the engine's reports of it. `Err`: the first
 /// difference (also tallied).
 pub(crate) fn compare(seed: u64, d: usize, recs: &[Rep], engine: &[EngineReport], map: &SlotMap) -> Result<(), String> {
     let fast = engine_json(recs, map);
-    let is_ported = |k: &str| PORTED.contains(&k);
-    let engine_p: Vec<&EngineReport> = engine.iter().filter(|(k, _)| is_ported(k)).collect();
+    let is_ported = |r: &EngineReport| PORTED.contains(&sub_kind(r).as_str());
+    let engine_p: Vec<&EngineReport> = engine.iter().filter(|r| is_ported(r)).collect();
     let mut verdict = Ok(());
     with_tally(|t| {
         t.decisions += 1;
-        for (k, _) in engine.iter().filter(|(k, _)| !is_ported(k)) {
-            *t.todo.entry(k.clone()).or_default() += 1;
+        for r in engine.iter().filter(|r| !is_ported(r)) {
+            *t.todo.entry(sub_kind(r)).or_default() += 1;
         }
         let fast = match fast {
             Ok(f) => f,
@@ -464,10 +752,10 @@ pub(crate) fn compare(seed: u64, d: usize, recs: &[Rep], engine: &[EngineReport]
                 return;
             }
         };
-        for (k, _) in fast.iter().filter(|(k, _)| !is_ported(k)) {
-            *t.partial.entry(k.clone()).or_default() += 1;
+        for r in fast.iter().filter(|r| !is_ported(r)) {
+            *t.partial.entry(sub_kind(r)).or_default() += 1;
         }
-        let fast_p: Vec<&EngineReport> = fast.iter().filter(|(k, _)| is_ported(k)).collect();
+        let fast_p: Vec<&EngineReport> = fast.iter().filter(|r| is_ported(r)).collect();
         let n = engine_p.len().max(fast_p.len());
         for i in 0..n {
             match (engine_p.get(i), fast_p.get(i)) {
@@ -490,6 +778,9 @@ pub(crate) fn compare(seed: u64, d: usize, recs: &[Rep], engine: &[EngineReport]
         t.equal += 1;
     });
     if let Err(e) = &verdict {
+        if std::env::var_os("FFB_FAST_REPORT_RECS").is_some() {
+            eprintln!("REPORTRECS seed {seed} decision {d}: {recs:?}");
+        }
         with_tally(|t| {
             if t.examples.len() < EXAMPLES {
                 t.examples.push(format!("seed {seed} decision {d}: {e}"));
@@ -714,6 +1005,123 @@ mod tests {
         let out = engine_json(&later.recs, &map()).unwrap();
         let ko = &out[1].1.as_ref().unwrap()["knockoutRecoveryArray"][0];
         assert_eq!((ko["bloodweiserBabes"].as_i64(), ko["bugmansXXXXXXModifier"].as_i64()), (Some(1), Some(1)));
+    }
+
+    fn block_rolls(alt: u8) -> Rep {
+        use ffb_fast::report::{cmod, imod, ity, mods_add, reducible};
+        Rep::InjuryRolls {
+            defender: 40,
+            mode: ffb_fast::enums::ApothecaryMode::Defender,
+            kind: ffb_fast::injury::kind::BLOCK,
+            ty: ity::BLOCK,
+            alt,
+            armour: 5 << 4 | 4,
+            armour_mods: mods_add(0, imod::MIGHTY_BLOW),
+            injury: 6 << 4 | 5,
+            injury_mods: mods_add(mods_add(0, imod::STUNTY), imod::THICK_SKULL),
+            cas_d16: 13,
+            cas_d6: 3,
+            cas_mods: cmod::DECAY,
+            reducible: reducible::ST | reducible::AG,
+        }
+    }
+
+    fn block_injury() -> ffb_fast::injury::Injury {
+        ffb_fast::injury::Injury {
+            defender: 40,
+            mode: ffb_fast::enums::ApothecaryMode::Defender,
+            base: ffb_fast::pstate::SERIOUS_INJURY,
+            armor_broken: true,
+            attacker: 0,
+            request: true,
+            kind: ffb_fast::injury::kind::BLOCK,
+        }
+    }
+
+    /// An injury record with its context item rebuilds as the engine's `ReportInjury`: the
+    /// named modifiers in order, the dice, the casualty modifiers, the serious injury (a 13
+    /// plus Decay on the table: a smashed knee the player's MA cannot take, so seriously hurt
+    /// with the rolled one kept as the old), the skip.
+    #[test]
+    fn an_injury_record_is_the_engines_report() {
+        use ffb_model::enums::PlayerState;
+        use ffb_model::report::mixed::report_injury::ReportInjury;
+        let r = Rep::Injury { injury: block_injury(), pre_regen: true, reset: true, skip: skip::CAS };
+        let out = engine_json(&[block_rolls(0), r], &map()).unwrap();
+        let engine = ReportInjury::new(
+            Some("home_01".into()),
+            Some("away_01".into()),
+            "block".into(),
+            true,
+            vec!["Mighty Blow".into()],
+            vec![5, 4],
+            vec!["Stunty".into(), "Thick Skull".into()],
+            vec![6, 5],
+            vec![13, 3],
+            Some("Seriously Hurt (MNG)".into()),
+            vec![],
+            None,
+            Some("Smashed Knee (-MA)".into()),
+            Some(PlayerState::new(ffb_model::enums::PS_SERIOUS_INJURY)),
+            None,
+            vec!["Decay".into()],
+            "CAS".into(),
+        );
+        assert_eq!(out, vec![json(&engine)]);
+        // A report without its context item does not rebuild; one the recorder could not join
+        // (skip 0) is the unported kind.
+        assert!(engine_json(&[r], &map()).is_err());
+        let unjoined = Rep::Injury { injury: block_injury(), pre_regen: true, reset: true, skip: 0 };
+        assert_eq!(engine_json(&[unjoined], &map()).unwrap()[0].0, "injury:?");
+    }
+
+    /// The carry: an injury context rolled in one apply reaches its reports in later ones; the
+    /// report before regeneration skips CAS and resets `alreadyReported`, the one after skips
+    /// everything but CAS; a reported result is not reported again. A declined armour
+    /// modification: the question reports the original (skip INJURY), the apothecary's report
+    /// before regeneration again (ARMOUR_AND_CAS); a used one reports the alternate.
+    #[test]
+    fn the_carry_joins_injury_rolls_to_later_reports() {
+        let mut first = Rec::new(SeededDice::new(1));
+        first.report(block_rolls(0));
+        assert!(first.recs.is_empty());
+        let mut later = Rec::with_carry(SeededDice::new(2), first.carry.clone());
+        let injury = block_injury();
+        later.report(Rep::Injury { injury, pre_regen: true, reset: true, skip: 0 });
+        later.report(Rep::Injury { injury, pre_regen: false, reset: false, skip: 0 });
+        later.report(Rep::Injury { injury, pre_regen: false, reset: false, skip: 0 });
+        let skips: Vec<u8> = later.recs.iter().filter_map(|r| if let Rep::Injury { skip, .. } = r { Some(*skip) } else { None }).collect();
+        assert_eq!(skips, [skip::CAS, skip::EVERYTHING_BUT_CAS]);
+        assert_eq!(later.recs.len(), 4, "each report after its context item");
+        assert_eq!(engine_json(&later.recs, &map()).unwrap().len(), 2);
+
+        // The declined alternate.
+        let mut asked = Rec::new(SeededDice::new(3));
+        asked.report(block_rolls(0));
+        asked.report(block_rolls(1));
+        asked.report(Rep::Injury { injury, pre_regen: true, reset: false, skip: 0 });
+        let mut apo = Rec::with_carry(SeededDice::new(4), asked.carry.clone());
+        apo.report(Rep::Injury { injury, pre_regen: true, reset: true, skip: 0 });
+        let skip_of = |recs: &[Rep]| recs.iter().filter_map(|r| if let Rep::Injury { skip, .. } = r { Some(*skip) } else { None }).collect::<Vec<u8>>();
+        assert_eq!(skip_of(&asked.recs), [skip::INJURY]);
+        assert_eq!(skip_of(&apo.recs), [skip::ARMOUR_AND_CAS]);
+
+        // The used alternate: its record is the context now, reported again.
+        let mut used = Rec::with_carry(SeededDice::new(5), asked.carry.clone());
+        used.report(Rep::InjuryAlternate { defender: 40, mode: ffb_fast::enums::ApothecaryMode::Defender, used: true });
+        used.report(Rep::Injury { injury, pre_regen: true, reset: true, skip: 0 });
+        assert_eq!(used.recs[0], block_rolls(1));
+        assert_eq!(skip_of(&used.recs), [skip::CAS]);
+    }
+
+    /// An engine injury report of a type not ported is counted under `injury:<type>`.
+    #[test]
+    fn unported_injury_types_are_counted_apart() {
+        let foul = ("injury".to_string(), Some(serde_json::json!({"injuryType": "foul"})));
+        let block = ("injury".to_string(), Some(serde_json::json!({"injuryType": "block"})));
+        assert_eq!(sub_kind(&foul), "injury:foul");
+        assert_eq!(sub_kind(&block), "injury");
+        assert!(compare(1, 0, &[], &[foul], &map()).is_ok());
     }
 
     /// The carry is the recorder's alone: the fast core's dice trait gives nothing back from a
