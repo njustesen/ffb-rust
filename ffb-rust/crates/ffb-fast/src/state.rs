@@ -1774,6 +1774,23 @@ mod tests {
         assert!(s.is_empty());
     }
 
+    /// (m37 ledger) bb2025 Insignificant: a draft-list rule only (no more players with it than
+    /// without), with no property, modifier or behaviour in Java; the game server never reads
+    /// it. A player who has it has no property more than one who does not, and it is no skill a
+    /// player marks used.
+    // Java: ffb-common/src/main/java/com/fumbbl/ffb/skill/bb2025/Insignificant.java
+    #[test]
+    fn insignificant_changes_nothing_in_a_game() {
+        assert_eq!(*crate::props::skill_props(SkillId::Insignificant), PropSet::EMPTY);
+        let plain = PlayerData::new([6, 3, 3, 4, 8], SkillSet::EMPTY, PropSet::EMPTY);
+        let mut skills = SkillSet::EMPTY;
+        skills.insert(SkillId::Insignificant);
+        let insignificant = PlayerData::new([6, 3, 3, 4, 8], skills, PropSet::EMPTY);
+        assert!(insignificant.has_skill(SkillId::Insignificant));
+        assert_eq!(insignificant.props, plain.props);
+        assert!(SkillSet(crate::props::SKILLS_USAGE_REGULAR).has(SkillId::Insignificant));
+    }
+
     /// F15 round 3: every skill whose usage type is not `REGULAR` has a used-set bit; a used set
     /// holds what a skill set holds, skill for skill, and refuses a skill without a bit.
     #[test]
