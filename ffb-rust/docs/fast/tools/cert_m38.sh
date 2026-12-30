@@ -96,7 +96,7 @@ report() {
 
 # run NAME ARGS...: the word THREADS in ARGS becomes the thread count of the moment.
 run() {
-  name="$1"; shift
+  name="$1"; shift; why=""
   if [ -e "$O/$name.done" ]; then echo "SKIP $name (done)"; return; fi
   if [ -e "$O/$name.fail" ]; then echo "SKIP $name (failed before; delete $O/$name.fail to re-run)"; return; fi
   g=$(free_gb)
@@ -112,7 +112,45 @@ run() {
   code=$?
   echo "END $name $(date +%H:%M:%S) exit=$code seconds=$(( $(date +%s) - start ))"
   report "$name"
-  if [ $code -eq 0 ]; then echo done > "$O/$name.done"; else echo "exit $code" > "$O/$name.fail"; fi
+  if [ $code -eq 0 ]; then
+    why=$(verdict "$name")
+    if [ -n "$why" ]; then code=99; echo "VERDICT $name: $why"; fi
+  fi
+  if [ $code -eq 0 ]; then echo done > "$O/$name.done"; else echo "exit $code ${why:-}" > "$O/$name.fail"; fi
+}
+
+# (m38) verdict NAME: empty when the set's output is clean, else why not. Exit 0 is not enough
+# (the m38 debug sets panicked and exited 0): any difference or panic, any FAIL line, any OUT,
+# and any STOP outside the stated ones fails the set. The stated STOPs (CERTIFICATION.md
+# section 4): the engine random agent's skill loops in lane T's sets (t_*, no skill echo), and
+# fo's no-prompt endings (t_fo). `bash cert_m38.sh E D T rescan` applies it to every .done set.
+verdict() {
+  name="$1"; s="$O/$name/summary.txt"; why=""
+  if grep -q -E '^FAIL' "$O/$name.log" 2>/dev/null; then why="$why FAIL-line-in-log"; fi
+  if [ -f "$s" ]; then
+    if grep -q -E '^FASTDIFF .*(differences=[1-9]|panics=[1-9])' "$s"; then why="$why differences-or-panics"; fi
+    if grep -q -E '^FAIL' "$s"; then why="$why FAIL-line"; fi
+    if grep -q -E '^OUTS total=[1-9]' "$s"; then why="$why outs"; fi
+    allowed='^$'
+    case $name in
+      t_fo) allowed='no progress: 1000 decisions on one state, prompt SkillUse .* action UseSkill Block|the engine has no prompt and the game is not finished' ;;
+      t_*) allowed='no progress: 1000 decisions on one state, prompt SkillUse .* action UseSkill Block' ;;
+    esac
+    if grep -E '^STOP ' "$s" | grep -q -v -E "$allowed"; then why="$why stop-outside-stated"; fi
+  fi
+  for f in "$O/$name/selfplay.txt"; do
+    if [ -f "$f" ] && ! grep -q '^SELFPLAY-CERT ok' "$f" "$O/$name.log"; then why="$why selfplay-cert-not-ok"; fi
+  done
+  echo "$why"
+}
+
+rescan() {
+  for d in "$O"/*.done; do
+    [ -e "$d" ] || continue
+    n=$(basename "$d" .done)
+    why=$(verdict "$n")
+    if [ -n "$why" ]; then echo "FLIP $n:$why"; mv "$d" "$O/$n.fail"; else echo "CLEAN $n"; fi
+  done
 }
 
 # diff NAME EXE ARGS...: a --diff run with --threads and --out added.
@@ -194,6 +232,7 @@ set_line() {
       python -I "$TOOLS/cert_table.py" "${targs[@]}" > "$O/cert_table.md"
       cat "$O/cert_table.md"
       ;;
+    rescan) rescan ;;
     *) echo "unknown set $s" ;;
   esac
 }

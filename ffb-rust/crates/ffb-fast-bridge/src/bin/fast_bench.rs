@@ -474,6 +474,13 @@ fn diff_run(
             cert_fail = true;
         }
     }
+    // (m38) A certification run fails on any difference or panic (the m38 debug sets panicked
+    // on a debug assert and still exited 0).
+    if ffb_fast_bridge::legal_probe::cert() && (!total.differences.is_empty() || total.panics > 0) {
+        writeln!(text, "FAIL a certification run with differences={} panics={}", total.differences.len(), total.panics).unwrap();
+        std::fs::write(format!("{out_dir}/summary.txt"), &text).expect("write summary.txt");
+        cert_fail = true;
+    }
     if ledger_mode {
         std::fs::write(format!("{out_dir}/ledger.tsv"), total.cov.tsv()).expect("write ledger.tsv");
         println!("fast-bench --diff: wrote {out_dir}/ledger.tsv ({} rows)", total.cov.rows.len());
@@ -485,7 +492,7 @@ fn diff_run(
     println!("fast-bench --diff: wrote {games_path} and {out_dir}/summary.txt");
     if cert_fail {
         // A non-zero exit (the fast crates name no process API: ground rule 2).
-        panic!("FAIL: a certification run (summary.txt: LEGAL-UNLISTED, LEGAL-TRUNCATED, LEGAL-FAULT or the engine self-play)");
+        panic!("FAIL: a certification run (summary.txt: differences, panics, LEGAL-UNLISTED, LEGAL-TRUNCATED, LEGAL-FAULT or the engine self-play)");
     }
 }
 
