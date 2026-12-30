@@ -1894,4 +1894,39 @@ mod tests {
         c.pos.g.team_players = [11, 10];
         crate::entry::assert_impossible(Flow::Unported, || dead(&mut c).1);
     }
+
+    /// (m37 ledger) Plague Ridden (`allowsRaisingLineman`): an attacker with the skill who kills
+    /// a player in a block raises him onto his own team (`canRaiseInfectedPlayers`: nobody raised
+    /// yet, the attacker's property, the dead player no Big Guy), with no Masters of Undeath and
+    /// whatever the dead player's strength; without the skill, or from a foul (bb2025
+    /// PLAGUE_RIDDEN_BLOCK_ONLY), nobody is raised. engine: injury_mechanic.rs
+    /// `can_raise_infected_players_in`.
+    // Java: ffb-common/src/main/java/com/fumbbl/ffb/skill/mixed/PlagueRidden.java
+    // Java: ffb-common/src/main/java/com/fumbbl/ffb/mechanics/bb2025/InjuryMechanic.java
+    #[test]
+    fn plague_ridden_raises_the_player_it_kills_in_a_block() {
+        let plague = |skill: bool, action: PlayerAction| {
+            let mut c = raising(1, false);
+            c.pos.g.masters_of_undeath = [false, false];
+            c.pos.players[P as usize].stats[stat::ST] = 5;
+            c.pos.acting.action = Some(action);
+            if skill {
+                let mut s = crate::state::SkillSet::EMPTY;
+                s.insert(crate::enums::SkillId::PlagueRidden);
+                c.pos.players[A as usize].set_skills(s);
+            }
+            c
+        };
+        let mut c = plague(true, PlayerAction::Block);
+        assert!(c.pos.players[A as usize].has_prop(prop::ALLOWS_RAISING_LINEMAN));
+        assert_eq!(dead(&mut c).1, Flow::Next);
+        assert_eq!((c.pos.g.raised, c.pos.g.team_players), ([false, true], [11, 12]));
+        assert_eq!(c.pos.board.state(RAISED), Some(PState(RESERVE)));
+        assert_eq!(c.dice.main_calls(), 0);
+        for (skill, action) in [(false, PlayerAction::Block), (true, PlayerAction::Foul)] {
+            let mut c = plague(skill, action);
+            assert_eq!(dead(&mut c).1, Flow::Next);
+            assert!(nobody_raised(&c), "skill {skill} action {action:?}");
+        }
+    }
 }

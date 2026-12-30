@@ -6045,4 +6045,57 @@ mod tests {
         put_into_box(&mut c.pos, 6);
         assert_eq!(c.pos.board.coord(6), Coord::new(3, 3));
     }
+
+    /// (m37 ledger) Put the Boot In (`canAlwaysAssistFouls`; bb2025 `SkillMechanic
+    /// .canAlwaysAssistFoul` is the property): `UtilPlayer.findOffensiveFoulAssists` counts a
+    /// team-mate of the fouler next to the fouled player even when an opponent marks him, unless
+    /// one of the opponents marking him has a skill that cancels the property; without the skill a
+    /// marked team-mate does not assist.
+    // Java: ffb-common/src/main/java/com/fumbbl/ffb/skill/bb2025/PutTheBootIn.java
+    // Java: ffb-common/src/main/java/com/fumbbl/ffb/util/UtilPlayer.java (findOffensiveFoulAssists)
+    #[test]
+    fn put_the_boot_in_assists_a_foul_while_marked() {
+        use crate::pstate::STANDING;
+        const A: Slot = 40;
+        // The fouled player P (home) lies at (5,5); the fouler A (away) stands at (6,5); his
+        // team-mate 41 stands at (4,5), marked by the home player 5 at (3,5).
+        let game = |boot: bool| {
+            let mut c = ctx(&[], 9);
+            c.pos.board.set_state(P, PState(PRONE));
+            c.pos.board.set_coord(A, Coord::new(6, 5));
+            c.pos.board.set_state(A, PState(MOVING | BIT_ACTIVE));
+            c.pos.acting.slot = A;
+            c.pos.board.set_coord(41, Coord::new(4, 5));
+            c.pos.board.set_state(41, PState(STANDING));
+            c.pos.board.set_coord(5, Coord::new(3, 5));
+            c.pos.board.set_state(5, PState(STANDING));
+            if boot {
+                let mut s = SkillSet::EMPTY;
+                s.insert(SkillId::PutTheBootIn);
+                c.pos.players[41].set_skills(s);
+            }
+            c
+        };
+        let c = game(false);
+        assert_eq!(foul_assists(&c.pos, A, P), (0, 0));
+        let c = game(true);
+        assert!(c.pos.players[41].has_prop(prop::CAN_ALWAYS_ASSIST_FOULS));
+        assert_eq!(foul_assists(&c.pos, A, P), (1, 0));
+        assert_eq!(net_foul_assists(&c.pos, A, P), 1);
+        // Unmarked, he assists with or without it.
+        for boot in [false, true] {
+            let mut c = game(boot);
+            c.pos.board.set_state(5, PState(PRONE));
+            assert_eq!(foul_assists(&c.pos, A, P), (1, 0), "boot {boot}");
+        }
+        // A marking opponent whose skill cancels the property.
+        let cancel = SkillId::ALL.iter().copied().find(|s| crate::props::skill_props(*s).has(prop::CANCELS_CAN_ALWAYS_ASSIST_FOULS));
+        if let Some(cancel) = cancel {
+            let mut c = game(true);
+            let mut s = SkillSet::EMPTY;
+            s.insert(cancel);
+            c.pos.players[5].set_skills(s);
+            assert_eq!(foul_assists(&c.pos, A, P), (0, 0), "{cancel:?}");
+        }
+    }
 }

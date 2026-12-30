@@ -1069,6 +1069,29 @@ mod tests {
         assert_eq!(e.p[PARALLEL] & (JOSEF_HOME | JOSEF_AWAY), JOSEF_HOME);
     }
 
+    /// (m37 ledger) The skill Bugman's XXXXXX (`canReRollOnesOnKORecovery`): Java's
+    /// `StepBuyInducements` grants a team with such a player the first inducement type with
+    /// REROLL_ONES_ON_KOS, and from DWARFEN_WISDOM on (upstream 0909 `InducementCollection`, the
+    /// fast core's revision) no type has that usage, so the leave grants nothing for him: no KO
+    /// recovery bonus, no inducement, for either team. engine: step_buy_inducements.rs
+    /// `grant_special_rule_inducements` (the DWARFEN_WISDOM branch).
+    // Java: ffb-common/src/main/java/com/fumbbl/ffb/skill/mixed/special/BugmansXXXXXX.java
+    // Java: ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/start/StepBuyInducements.java
+    #[test]
+    fn a_bugmans_xxxxxx_player_grants_no_inducement_at_the_leave() {
+        let mut c = ctx();
+        let mut skills = crate::state::SkillSet::EMPTY;
+        skills.insert(crate::enums::SkillId::BugmansXXXXXX);
+        c.pos.players[3].set_skills(skills);
+        c.pos.players[crate::board::TEAM_SLOTS + 3].set_skills(skills);
+        assert!(c.pos.players[3].has_prop(crate::props::prop::CAN_RE_ROLL_ONES_ON_K_O_RECOVERY));
+        let mut e = waiting(HOME, Some(300), Some(0));
+        assert_eq!(command(&mut c, &mut e, &nothing(), &mut Box::new(Fx::new())), Flow::Next);
+        assert_eq!(e.p[PHASE], DONE);
+        let blank = Position::blank();
+        assert_eq!((c.pos.turn[0], c.pos.turn[1]), (blank.turn[0], blank.turn[1]));
+    }
+
     /// A bought Bribery and Corruption ("briberyAndCorruption", REROLL_ARGUE, priced at
     /// `inducementDummy`) is its uses (`convert::turn_data`'s first REROLL_ARGUE inducement);
     /// `grant_special_rule_inducements` at the leave replaces it with one use

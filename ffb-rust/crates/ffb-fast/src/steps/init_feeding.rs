@@ -595,6 +595,53 @@ mod tests {
         }
     }
 
+    /// (m37 ledger) Tasty Morsel (Karina; once a game, `canBiteOpponents`): a blood-lusting
+    /// player with it is offered an adjacent weak opponent; biting him marks Tasty Morsel used,
+    /// after which no opponent is offered (the turn ends unfed). Without it no opponent is a
+    /// victim. engine: step_init_feeding.rs `biting_an_opponent_marks_tasty_morsel_on_the_acting_player`.
+    // Java: ffb-common/src/main/java/com/fumbbl/ffb/skill/mixed/special/TastyMorsel.java
+    #[test]
+    fn tasty_morsel_bites_an_opponent_once() {
+        use crate::enums::SkillId;
+        let biter = |skill: bool, used: bool| {
+            let mut c = hungry(MOVING);
+            c.pos.g.home_playing = true;
+            if skill {
+                let mut skills = crate::state::SkillSet::EMPTY;
+                skills.insert(SkillId::TastyMorsel);
+                c.pos.players[VAMP as usize].set_skills(skills);
+            }
+            if used {
+                c.pos.used[VAMP as usize].insert(SkillId::TastyMorsel);
+            }
+            c.pos.players[40] = PlayerData::new([6, 3, 3, 4, 8], crate::state::SkillSet::EMPTY, crate::props::PropSet::EMPTY);
+            c.pos.board.set_coord(40, Coord::new(6, 6));
+            c.pos.board.set_state(40, PState(crate::pstate::STANDING | BIT_ACTIVE));
+            c
+        };
+        let mut fx = Box::new(Fx::new());
+        let mut c = biter(true, false);
+        assert!(has_unused_skill_with(&c.pos, VAMP, prop::CAN_BITE_OPPONENTS));
+        let mut e = step(true, false, false);
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_PLAYER, 40, 0), &mut fx), Flow::Next);
+        assert_eq!(c.pos.g.defender, 40);
+        assert!(c.pos.used[VAMP as usize].has(SkillId::TastyMorsel));
+        assert!(c.pos.acting.flag(ap::HAS_FED));
+        // Used already, or not held: no victim, the turn ends unfed.
+        for (skill, used) in [(true, true), (false, false)] {
+            let mut c = biter(skill, used);
+            let mut e = step(true, false, false);
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next, "{skill} {used}");
+            assert_eq!(e.p[END_TURN], 1);
+            // Naming the opponent anyway changes nothing.
+            let mut c = biter(skill, used);
+            let mut e = step(true, false, false);
+            assert_eq!(command(&mut c, &mut e, &Action::new(act::SELECT_PLAYER, 40, 0), &mut fx), Flow::Continue);
+            assert_eq!(c.pos.g.defender, NO_SLOT);
+        }
+    }
+
     /// `set_parameter_feeding_allowed`, `set_parameter_end_turn`.
     #[test]
     fn the_four_parameters_are_stored() {

@@ -2938,4 +2938,47 @@ mod tests {
         set_turn_mode(&mut pos, TurnMode::Setup);
         assert_eq!((pos.g.turn_mode, pos.g.turn_mode_null, pos.g.last_turn_mode), (TurnMode::Setup, false, Some(TurnMode::Regular)));
     }
+
+    /// (m37 ledger) Keen Player (`canJoinTeamIfLessThanEleven`): `prepareForSetup` makes the
+    /// team's keen RESERVE players SETUP_PREVENTED when it has eleven or more RESERVE players
+    /// without the property; with ten they stay RESERVE. A player out of the reserve counts for
+    /// nothing, and the other team is not touched.
+    // Java: ffb-common/src/main/java/com/fumbbl/ffb/skill/mixed/special/KeenPlayer.java
+    // Java: ffb-server/src/main/java/com/fumbbl/ffb/server/util/UtilServerGame.java (prepareForSetup)
+    #[test]
+    fn keen_players_sit_out_when_eleven_others_are_in_reserve() {
+        use crate::pstate::{RESERVE, SETUP_PREVENTED};
+        let mut keen = crate::state::SkillSet::EMPTY;
+        keen.insert(SkillId::KeenPlayer);
+        let rig = |others: usize| {
+            let mut pos = Position::blank();
+            for s in 0..others {
+                pos.board.set_state(s as Slot, PState(RESERVE));
+            }
+            // A knocked-out player (no RESERVE) and the keen player in slot 20.
+            pos.board.set_state(19, PState(KNOCKED_OUT));
+            pos.board.set_state(20, PState(RESERVE));
+            pos.players[20].set_skills(keen);
+            // The away team's keen player with eleven others.
+            for s in TEAM_SLOTS..TEAM_SLOTS + 11 {
+                pos.board.set_state(s as Slot, PState(RESERVE));
+            }
+            pos.board.set_state((TEAM_SLOTS + 20) as Slot, PState(RESERVE));
+            pos.players[TEAM_SLOTS + 20].set_skills(keen);
+            pos
+        };
+        let mut pos = rig(11);
+        assert!(pos.players[20].has_prop(prop::CAN_JOIN_TEAM_IF_LESS_THAN_ELEVEN));
+        assert!(pos.players[20].has_prop(prop::GETS_SENT_OFF_AT_END_OF_DRIVE));
+        prepare_for_setup(&mut pos, true);
+        assert_eq!(pos.board.state(20).map(|s| s.base()), Some(SETUP_PREVENTED));
+        assert_eq!(pos.board.state(0).map(|s| s.base()), Some(RESERVE));
+        assert_eq!(pos.board.state((TEAM_SLOTS + 20) as Slot).map(|s| s.base()), Some(RESERVE));
+        // Ten others (the knocked-out one does not count): he may play.
+        let mut pos = rig(10);
+        prepare_for_setup(&mut pos, true);
+        assert_eq!(pos.board.state(20).map(|s| s.base()), Some(RESERVE));
+        prepare_for_setup(&mut pos, false);
+        assert_eq!(pos.board.state((TEAM_SLOTS + 20) as Slot).map(|s| s.base()), Some(SETUP_PREVENTED));
+    }
 }

@@ -421,6 +421,48 @@ mod tests {
         assert_eq!(command(&mut c, &mut step(), &a, &mut fx), Flow::Unported);
     }
 
+    /// (m37 ledger) Slashing Nails (Roxanna; once a half, `canGainClawsForBlitz`): used at the
+    /// blitz target selection it goes into the target selection and grants its temporary
+    /// enhancement, Claws (`setEnhancements(... Claws)`), until the grant is taken away at the
+    /// end of the activation; declined, nothing is kept or granted. engine:
+    /// step_select_blitz_target.rs `add_skill_enhancement`.
+    // Java: ffb-common/src/main/java/com/fumbbl/ffb/skill/bb2025/special/SlashingNails.java
+    #[test]
+    fn slashing_nails_grants_claws_for_the_blitz() {
+        use crate::state::{PlayerData, SkillSet};
+        let nails = || {
+            let mut c = game();
+            let mut skills = SkillSet::EMPTY;
+            skills.insert(SkillId::SlashingNails);
+            c.pos.players[ATT as usize] = PlayerData::new([7, 3, 4, 4, 8], skills, crate::props::PropSet::EMPTY);
+            c.pos.players = c.pos.players.with_own_grants();
+            assert!(c.pos.players[ATT as usize].has_prop(prop::CAN_GAIN_CLAWS_FOR_BLITZ));
+            assert!(!c.pos.players[ATT as usize].has_skill(SkillId::Claw));
+            c
+        };
+        let mut fx = Box::new(Fx::new());
+        // Declined.
+        let mut c = nails();
+        let mut e = step();
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 0, SkillId::SlashingNails as i16), &mut fx), Flow::Continue);
+        assert_eq!(select(&mut c, &mut e, DEF), Flow::Next);
+        assert!(!c.pos.target.unwrap().used_skills.has(SkillId::SlashingNails));
+        assert_eq!(c.pos.players.grant(), None);
+        assert!(!c.pos.players[ATT as usize].has_skill(SkillId::Claw));
+        // Used.
+        let mut c = nails();
+        let mut e = step();
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, SkillId::SlashingNails as i16), &mut fx), Flow::Continue);
+        assert_eq!(used_skill(&e), Some(SkillId::SlashingNails));
+        assert_eq!(select(&mut c, &mut e, DEF), Flow::Next);
+        assert!(c.pos.target.unwrap().used_skills.has(SkillId::SlashingNails));
+        assert_eq!(c.pos.players.grant(), Some(crate::players::Grant { slot: ATT, skill: SkillId::SlashingNails }));
+        assert!(c.pos.players[ATT as usize].has_skill(SkillId::Claw));
+        assert!(c.pos.players[ATT as usize].has_skill(SkillId::SlashingNails));
+        assert!(c.pos.players.ungrant());
+        assert!(!c.pos.players[ATT as usize].has_skill(SkillId::Claw));
+    }
+
     /// `selecting_a_team_mate_waits`: nothing changes.
     #[test]
     fn a_team_mate_is_no_target() {
