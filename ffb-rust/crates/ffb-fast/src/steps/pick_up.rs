@@ -131,6 +131,27 @@ pub fn modifier_sum(pos: &Position, slot: u8) -> i32 {
     sum
 }
 
+/// (F17.1) The modifiers of [`modifier_sum`] as `report::pickup_mod` bits, with the Big Hand
+/// marker (the report's list).
+pub fn modifier_bits(pos: &Position, slot: u8) -> u64 {
+    use crate::report::pickup_mod;
+    let p = &pos.players[slot as usize];
+    let mut bits = 0;
+    if pos.g.weather == Weather::PouringRain && !p.has_prop(prop::IGNORE_WEATHER_WHEN_PICKING_UP) {
+        bits |= pickup_mod::RAIN;
+    }
+    if !p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_PICKING_UP) {
+        bits |= ((find_tacklezones(pos, slot) as u64) << pickup_mod::TZ_SHIFT) & pickup_mod::TZ_MASK;
+    }
+    if p.has_skill(SkillId::ExtraArms) {
+        bits |= pickup_mod::EXTRA_ARMS;
+    }
+    if p.has_skill(SkillId::BigHand) {
+        bits |= pickup_mod::BIG_HAND;
+    }
+    bits
+}
+
 /// `pickup_modifier_selection_service::minimum_roll`: `agility` is 2 for Secure the Ball, else
 /// the player's base agility.
 pub fn minimum_roll(agility: i32, modifier_sum: i32) -> i32 {
@@ -199,10 +220,25 @@ fn pick_up<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secu
         // `minimum_roll`: 2 for Secure the Ball, else `Player.agility` (without modifiers).
         let agility = if secure { 2 } else { p.base_agility as i32 };
         let minimum = minimum_roll(agility, modifier_sum(pos, slot));
-        if e.p[STATE] & ROLL_MASK == 0 {
+        let do_roll = e.p[STATE] & ROLL_MASK == 0;
+        if do_roll {
             e.p[STATE] |= ctx.dice.d6(RollKind::PickUp) as i16 & ROLL_MASK;
         }
-        if skill_roll_successful((e.p[STATE] & ROLL_MASK) as i32, minimum) {
+        let ok = skill_roll_successful((e.p[STATE] & ROLL_MASK) as i32, minimum);
+        // `ReportPickupRoll` (bb2025 `pick_up_1121`: only for a die rolled here).
+        if D::RECORDS && do_roll {
+            let mods = modifier_bits(&ctx.pos, slot) | if secure { crate::report::pickup_mod::SECURE } else { 0 };
+            ctx.dice.report(crate::report::Rep::Roll {
+                id: crate::report::RollId::PickUp,
+                slot,
+                ok,
+                roll: (e.p[STATE] & ROLL_MASK) as i8,
+                minimum: minimum as i8,
+                re_rolled: e.p[STATE] & USED != 0,
+                mods,
+            });
+        }
+        if ok {
             ctx.pos.g.ball_moving = false;
             if secure {
                 fx.publish(ParamKey::EndPlayerAction, 1);

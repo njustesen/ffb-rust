@@ -143,6 +143,18 @@ fn rush<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if slot == NO_SLOT {
         // The modifiers of no player; the failure is not held.
         if reroll::skill_roll_successful(e.p[ROLL] as i32, 2) && !pos.acting.flag(ap::JUMPING) {
+            if D::RECORDS {
+                let re_rolled = reroll::action_of(e.p[RR], 0) == action::RUSH && reroll::source_of(e.p[RR], 0) != source::NONE;
+                ctx.dice.report(crate::report::Rep::Roll {
+                    id: crate::report::RollId::GoForIt,
+                    slot,
+                    ok: true,
+                    roll: e.p[ROLL] as i8,
+                    minimum: 2,
+                    re_rolled,
+                    mods: 0,
+                });
+            }
             return Flow::Next;
         }
         return Flow::Unported;
@@ -156,7 +168,22 @@ fn rush<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         reroll::mark_skill_used(pos, slot, skill);
     }
     let ignored = ignoring.is_some() && using == 2;
-    if ignored || reroll::skill_roll_successful(e.p[ROLL] as i32, minimum) {
+    let ok = ignored || reroll::skill_roll_successful(e.p[ROLL] as i32, minimum);
+    // `ReportGoForItRoll`, while the skill's answer is not held.
+    if D::RECORDS && using == 0 {
+        let re_rolled = reroll::action_of(e.p[RR], 0) == action::RUSH && reroll::source_of(e.p[RR], 0) != source::NONE;
+        let mods = crate::moves::gfi_modifier_bits(pos);
+        ctx.dice.report(crate::report::Rep::Roll {
+            id: crate::report::RollId::GoForIt,
+            slot,
+            ok,
+            roll: e.p[ROLL] as i8,
+            minimum: minimum as i8,
+            re_rolled,
+            mods,
+        });
+    }
+    if ok {
         let ma = pos.ma(slot) as i16;
         if pos.acting.flag(ap::JUMPING) && e.p[SECOND_GO_FOR_IT] == 0 && pos.acting.current_move > ma + 1 {
             e.p[SECOND_GO_FOR_IT] = 1;

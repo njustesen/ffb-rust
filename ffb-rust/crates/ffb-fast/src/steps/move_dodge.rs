@@ -222,6 +222,41 @@ pub fn modifier_sum(pos: &Position, from: Coord, to: Coord) -> i32 {
     sum
 }
 
+/// (F17.1) The modifiers of [`modifier_sum`] as `report::dodge_mod` bits (the report's list):
+/// the tackle zones counted, the Prehensile Tails on or next to `from` counted (the engine names
+/// the modifier by their number; it is 1 for any).
+pub fn modifier_bits(pos: &Position, from: Coord, to: Coord) -> u64 {
+    use crate::report::dodge_mod;
+    let slot = pos.acting.slot;
+    let opp_home = !is_home_slot(slot);
+    let marks = |c: Coord, p, want: bool| {
+        if !c.is_on_pitch() {
+            return false;
+        }
+        let s = pos.board.player_at(c);
+        s != NO_SLOT
+            && is_home_slot(s) == opp_home
+            && pos.board.state(s).is_some_and(|st| st.has_tacklezones())
+            && pos.players[s as usize].has_prop(p) == want
+    };
+    let mut bits = 0;
+    if !pos.players[slot as usize].has_prop(prop::IGNORE_TACKLEZONES_WHEN_DODGING) {
+        let tz = to.neighbours().iter().filter(|c| marks(**c, prop::HAS_NO_TACKLEZONE_FOR_DODGING, false)).count() as u64;
+        bits |= (tz << dodge_mod::TZ_SHIFT) & dodge_mod::TZ_MASK;
+    }
+    let harder = prop::MAKES_DODGING_HARDER;
+    let pt = marks(from, harder, true) as u64 + from.neighbours().iter().filter(|c| marks(**c, harder, true)).count() as u64;
+    bits |= (pt << dodge_mod::PT_SHIFT) & dodge_mod::PT_MASK;
+    let p = &pos.players[slot as usize];
+    if p.has_skill(SkillId::TwoHeads) {
+        bits |= dodge_mod::TWO_HEADS;
+    }
+    if p.has_skill(SkillId::Titchy) {
+        bits |= dodge_mod::TITCHY;
+    }
+    bits
+}
+
 /// `find_options(..)` is not empty: one of the acting player's unused skills with an optional
 /// dodge modifier (Break Tackle: -3 with ST 5 or more, -2 with ST 4, else -1), or his unused
 /// skill that ignores every dodge modifier (Diving Tackle's too), would turn `roll` into a
@@ -530,6 +565,22 @@ fn dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, do_roll: bool) -
     // The Diving Tackle modifier of the evaluation that is rescued: the declared one, or (a
     // success) the one an eligible tackler could still declare.
     let mut dt = if using_dt { 2 } else { 0 };
+    // `ReportDodgeRoll` (bb2025 `dodge_1121`: only for a die rolled here).
+    if D::RECORDS && do_roll {
+        let minimum = (base + dt).max(2);
+        let w = e.p[RE_ROLL_USED];
+        let re_rolled = reroll::action_of(w, RR_SHIFT) == action::DODGE && reroll::source_of(w, RR_SHIFT) != source::NONE;
+        let mods = modifier_bits(pos, from, to) | if using_dt { crate::report::dodge_mod::DIVING_TACKLE } else { 0 };
+        ctx.dice.report(crate::report::Rep::Roll {
+            id: crate::report::RollId::Dodge,
+            slot,
+            ok: reroll::skill_roll_successful(roll, minimum),
+            roll: roll as i8,
+            minimum: minimum as i8,
+            re_rolled,
+            mods,
+        });
+    }
     let due_to_diving_tackle = reroll::skill_roll_successful(roll, (base + dt).max(2));
     if due_to_diving_tackle {
         // `diving_tackle_look_ahead`

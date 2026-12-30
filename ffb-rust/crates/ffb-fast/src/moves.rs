@@ -441,6 +441,23 @@ pub fn minimum_roll_gfi(pos: &Position) -> u8 {
     2 + total
 }
 
+/// (F17.1) The modifiers of [`minimum_roll_gfi`] as `report::gfi_mod` bits (the report's list).
+pub fn gfi_modifier_bits(pos: &Position) -> u64 {
+    use crate::report::gfi_mod;
+    let slot = pos.acting.slot;
+    let mut bits = 0;
+    if pos.g.weather == Weather::Blizzard {
+        bits |= gfi_mod::BLIZZARD;
+    }
+    if pos.g.moles[is_home_slot(slot) as usize] {
+        bits |= gfi_mod::MOLES;
+    }
+    if pos.players[slot as usize].has_skill(SkillId::Drunkard) {
+        bits |= gfi_mod::DRUNKARD;
+    }
+    bits
+}
+
 /// What `add_move_square(game, false, coordinate)` computes that does not depend on the
 /// square: whether the step is a dodge (the acting player stands in a tackle zone and does
 /// not ignore it), and the minimum rush roll (0 = no rush). Nothing they read changes while
