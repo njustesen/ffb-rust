@@ -132,16 +132,23 @@ As built (12-30):
   (`Live`, `Counting`, `Recorder`: the live report list; `Replay`: the recording's interval).
 - A report that holds a list is made of item records and the record that closes it
   (`Rep::TurnEndKo`, `Rep::TurnEndHeat`, then `Rep::TurnEnd`); the bridge folds them.
-- No projection. Data a report needs that `Position` lacks is a **state gap**
-  (`reports::STATE_GAPS`, `docs/fast/state_gaps.tsv`, listed in `REPORT_LEDGER.md`). A report
-  that differs from the engine's by a gap alone is counted as `REPORTGAP`, not as equal. The
-  first gap is `koBonusSplit`: the position holds a team's knock-out recovery bonus as one sum
-  (Bloodweiser Babes plus Bugman's XXXXXX), and `turnEnd` names the two apart. The second is
-  `blockChoiceDice`: the BlockChoice entry does not hold the block dice (they are published to
-  it), so a multiple block's choice that runs in a later apply than the publishing one has no
-  dice in its record (7 of 13,226 choices on skill_dir). The gaps decide
-  whether the model view needs state beyond `Position`. Nothing is added to `Position` without
-  a decision that states the size and hash effect.
+- No projection. Data a report needs that `Position` does not keep from the apply that knows
+  it to the apply that reports it is **carried in the recorder** (decision 12-30: `Position`,
+  the stack entry and the hash do not grow). `reports::RecCarry` is owned by the recording dice
+  (`Rec<D>`), outside `Position`, not hashed, cloned with the recording game. A step writes it
+  through `Dice::report` (a no-op that returns nothing on the default dice) and never reads it;
+  the recorder joins it to the record that needs it. The test `no_step_can_read_the_carry`
+  checks that the dice trait gives nothing back and that no fast-core source names it. In the
+  comparison the runner keeps the carry from one copy to the next; the direct way equals the
+  copy way, carry included. The list (`reports::STATE_GAPS`, `docs/fast/state_gaps.tsv`,
+  rendered in `REPORT_LEDGER.md`) now means "carried in the recorder": save/resume of a
+  recording game and the replacement's model view must keep it.
+  - `koBonusSplit`: the position holds a team's knock-out recovery bonus as one sum; the
+    Bugman's XXXXXX part is carried from where it is set (a purchase, the Josef Bugman grant)
+    and split into each recovery.
+  - `blockChoiceDice`: the BlockChoice entry does not hold the block dice; they are carried
+    from the publishing apply to the choice (a multiple block's choice can run in a later
+    apply).
 - **How the replacement records.** The copy is for the comparison only. The replacement plays
   each apply once, on recording dice (`Game<Rec<D>>`: the step machine path, the fast paths
   off), and takes the records after the apply. There is no second play. The search and the

@@ -26,16 +26,35 @@ use std::sync::Mutex;
 /// does: the kinds compared. `docs/fast/tools/report_ledger.py` reads this list.
 pub const PORTED: &[&str] = &["goForItRoll", "pickUpRoll", "dodgeRoll", "playerAction", "turnEnd", "block", "blockRoll", "blockReRoll", "blockChoice"];
 
-/// Dice that record: `D` with every report record kept in order.
+/// Dice that record: `D` with every report record kept in order, and the carry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rec<D> {
     pub d: D,
     pub recs: Vec<Rep>,
+    pub carry: RecCarry,
+}
+
+/// The recorder's carry: data reports need that the position does not keep from the apply
+/// that knows it to the apply that reports it (`docs/fast/state_gaps.tsv`). Outside
+/// `Position`, not hashed; it goes with the recording game (cloned, put back with the dice),
+/// and save/resume of a recording game must keep it. Steps write it through `Dice::report`
+/// and never read it: the trait has no method that gives it back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecCarry {
+    /// `blockChoiceDice`: the dice of the block choices still to run, first first.
+    pub choice_dice: std::collections::VecDeque<i16>,
+    /// `koBonusSplit`: per team, the Bugman's XXXXXX in its knock-out recovery bonus.
+    pub bugmans: [i8; 2],
 }
 
 impl<D: Dice> Rec<D> {
     pub fn new(d: D) -> Rec<D> {
-        Rec { d, recs: Vec::new() }
+        Rec { d, recs: Vec::new(), carry: RecCarry::default() }
+    }
+
+    /// Recording dice that go on from `carry` (the comparison's copy, one apply after another).
+    pub fn with_carry(d: D, carry: RecCarry) -> Rec<D> {
+        Rec { d, recs: Vec::new(), carry }
     }
 }
 
@@ -57,10 +76,29 @@ impl<D: Dice + Clone> Dice for Rec<D> {
     /// The records go back with the dice (a step that puts its dice back takes its reports
     /// back too).
     fn snapshot(&self) -> Option<Self> {
-        self.d.snapshot().map(|d| Rec { d, recs: self.recs.clone() })
+        self.d.snapshot().map(|d| Rec { d, recs: self.recs.clone(), carry: self.carry.clone() })
     }
+    /// The carried records go into the carry, and come out joined to the record that needs
+    /// them.
     fn report(&mut self, r: Rep) {
-        self.recs.push(r);
+        match r {
+            Rep::BlockChoiceDice { dice } => self.carry.choice_dice.push_back(dice),
+            Rep::BlockChoice { .. } => {
+                if let Some(dice) = self.carry.choice_dice.pop_front() {
+                    self.recs.push(Rep::BlockChoiceDice { dice });
+                }
+                self.recs.push(r);
+            }
+            Rep::KoBonusBugmans { team, n } => {
+                let b = &mut self.carry.bugmans[team as usize & 1];
+                *b = b.saturating_add(n);
+            }
+            Rep::TurnEndKo { slot, recovered, roll, bonus, .. } => {
+                let bugmans = self.carry.bugmans[!ffb_fast::board::is_home_slot(slot) as usize];
+                self.recs.push(Rep::TurnEndKo { slot, recovered, roll, bonus, bugmans });
+            }
+            _ => self.recs.push(r),
+        }
     }
 }
 
@@ -99,11 +137,12 @@ impl ReportSide for Live<'_> {
 /// The rule set on recording dice.
 pub(crate) type RecRules = Bb25<Rec<SeededDice>>;
 
-/// `f` with `a` applied on recording dice (the fast game itself is not changed): the halt, the
-/// machine and context after it.
-pub(crate) fn play(f: &Fast, a: Action, fx: &mut Fx) -> (Halt, Machine<Action>, Ctx<Rec<SeededDice>>) {
+/// `f` with `a` applied on recording dice that go on from `carry` (the fast game itself is not
+/// changed): the halt, the machine and context after it (its dice hold the new carry, which the
+/// runner keeps for the next apply).
+pub(crate) fn play(f: &Fast, a: Action, fx: &mut Fx, carry: &RecCarry) -> (Halt, Machine<Action>, Ctx<Rec<SeededDice>>) {
     let mut m = f.m;
-    let mut ctx = Ctx { pos: f.ctx.pos, dice: Rec::new(f.ctx.dice), path: f.ctx.path };
+    let mut ctx = Ctx { pos: f.ctx.pos, dice: Rec::with_carry(f.ctx.dice, carry.clone()), path: f.ctx.path };
     let h = m.apply::<RecRules>(&mut ctx, a, fx);
     (h, m, ctx)
 }
@@ -211,6 +250,7 @@ pub fn kind(r: &Rep) -> &'static str {
         Rep::BlockReRoll { .. } => "blockReRoll",
         Rep::BlockChoiceDice { .. } => "blockChoice",
         Rep::BlockChoice { .. } => "blockChoice",
+        Rep::KoBonusBugmans { .. } => "turnEnd",
     }
 }
 
@@ -253,10 +293,12 @@ pub fn engine_json(recs: &[Rep], map: &SlotMap) -> Result<Vec<EngineReport>, Str
                 choice_dice.push_back(dice);
                 continue;
             }
+            // (RecCarry only: the recorder keeps none in its records.)
+            Rep::KoBonusBugmans { .. } => continue,
             Rep::BlockChoice { nr, dice_index, result, defender, suppress, show_name, id } => {
-                // Without its dice item (the choice of a multiple block that runs in a later
-                // apply) the report has no dice: the `blockChoiceDice` state gap.
-                let dice = choice_dice.pop_front().map(|d| unpack_dice(d, nr.unsigned_abs() as i8)).unwrap_or_default();
+                // Its dice item: the recorder carries it to the choice (`blockChoiceDice`).
+                let dice = choice_dice.pop_front().ok_or("blockChoice: no dice item")?;
+                let dice = unpack_dice(dice, nr.unsigned_abs() as i8);
                 let name = ffb_fast::steps::block_roll::RESULT_NAMES.get((result as i32 + 1) as usize).ok_or("blockChoice: result")?;
                 Box::new(ffb_model::report::report_block_choice::ReportBlockChoice::new(
                     nr as i32,
@@ -269,14 +311,13 @@ pub fn engine_json(recs: &[Rep], map: &SlotMap) -> Result<Vec<EngineReport>, Str
                     id as i32,
                 ))
             }
-            Rep::TurnEndKo { slot, recovered, roll, bonus } => {
+            Rep::TurnEndKo { slot, recovered, roll, bonus, bugmans } => {
                 let id = player_id(map, slot).ok_or("turnEnd: a knock-out recovery of no player")?;
                 // The position holds the team's bonus as one sum (Bloodweiser Babes and Bugman's
-                // XXXXXX, `convert::turn_data`): it is written as the Babes, the Bugman's
-                // modifier (the newest revision writes it) as 0: the `koBonusSplit` state gap
-                // ([`STATE_GAPS`]).
-                let mut ko = KnockoutRecovery::with_roll(id, recovered, roll as i32, bonus as i32);
-                ko.bugmans_xxxxxx_modifier = Some(0);
+                // XXXXXX, `convert::turn_data`); the recorder carries the Bugman's part
+                // (`koBonusSplit`). The newest revision writes the modifier, 0 included.
+                let mut ko = KnockoutRecovery::with_roll(id, recovered, roll as i32, (bonus - bugmans) as i32);
+                ko.bugmans_xxxxxx_modifier = Some(bugmans as i32);
                 kos.push(ko);
                 continue;
             }
@@ -375,10 +416,6 @@ struct Tally {
     copy_differs: u64,
     /// Decisions whose records did not rebuild as the engine's reports.
     rebuild_failures: u64,
-    /// Decisions whose ported reports differed only by state gaps ([`STATE_GAPS`]).
-    gapped: u64,
-    /// Per state gap: the reports that differed by it alone.
-    gaps: BTreeMap<&'static str, u64>,
     examples: Vec<String>,
 }
 
@@ -401,52 +438,11 @@ pub(crate) fn note_copy_difference(seed: u64, d: usize, what: &str) {
     });
 }
 
-/// The state gaps: data a report needs that `Position` does not hold (`docs/fast/REPORT_LEDGER.md`,
-/// "State gaps"). A report that differs from the engine's only by a gap is not equal: it is
-/// counted under the gap (`REPORTGAP`), apart from the differences.
+/// The carried data (`docs/fast/state_gaps.tsv`, rendered in `REPORT_LEDGER.md`): data a report
+/// needs that `Position` does not keep from the apply that knows it to the apply that reports
+/// it, carried by the recorder ([`RecCarry`]). Save/resume and the replacement's model view must
+/// keep it.
 pub const STATE_GAPS: &[&str] = &["koBonusSplit", "blockChoiceDice"];
-
-/// The state gap a differing report pair comes down to, if any.
-fn state_gap(e: &EngineReport, f: &EngineReport) -> Option<&'static str> {
-    if e.0 == "turnEnd" && fold_ko_bonus(e) == fold_ko_bonus(f) {
-        return Some("koBonusSplit");
-    }
-    // `blockChoiceDice`: the fast report has no dice (BlockChoice does not hold them; the
-    // multiple block published them in an earlier apply); all else equal.
-    if e.0 == "blockChoice" && f.0 == "blockChoice" {
-        let fast_empty = f.1.as_ref().and_then(|v| v.get("blockRoll")).and_then(|d| d.as_array()).is_some_and(|d| d.is_empty());
-        let strip = |r: &EngineReport| {
-            let mut v = r.1.clone();
-            if let Some(o) = v.as_mut().and_then(|v| v.as_object_mut()) {
-                o.remove("blockRoll");
-            }
-            v
-        };
-        if fast_empty && strip(e) == strip(f) {
-            return Some("blockChoiceDice");
-        }
-    }
-    None
-}
-
-/// `koBonusSplit`: `turnEnd`'s knock-out recoveries carry the team's Bloodweiser Babes and
-/// Bugman's XXXXXX values apart, the position only their sum (the recovery roll reads the sum;
-/// the fast record writes it as the Babes). The report with the two folded into one.
-fn fold_ko_bonus(r: &EngineReport) -> EngineReport {
-    let (k, v) = r;
-    let mut v = v.clone();
-    if let Some(arr) = v.as_mut().and_then(|v| v.get_mut("knockoutRecoveryArray")).and_then(|a| a.as_array_mut()) {
-        for ko in arr {
-            let m = ko.get("bugmansXXXXXXModifier").and_then(|x| x.as_i64());
-            let b = ko.get("bloodweiserBabes").and_then(|x| x.as_i64());
-            if let (Some(m), Some(b), Some(o)) = (m, b, ko.as_object_mut()) {
-                o.insert("bloodweiserBabes".into(), Value::from(b + m));
-                o.insert("bugmansXXXXXXModifier".into(), Value::from(0));
-            }
-        }
-    }
-    (k.clone(), v)
-}
 
 /// Compares the fast records of one apply with the engine's reports of it. `Err`: the first
 /// difference (also tallied).
@@ -473,15 +469,10 @@ pub(crate) fn compare(seed: u64, d: usize, recs: &[Rep], engine: &[EngineReport]
         }
         let fast_p: Vec<&EngineReport> = fast.iter().filter(|(k, _)| is_ported(k)).collect();
         let n = engine_p.len().max(fast_p.len());
-        let mut gapped = false;
         for i in 0..n {
             match (engine_p.get(i), fast_p.get(i)) {
                 (Some(e), Some(f)) if e == f => {
                     t.ported.entry(e.0.clone()).or_default()[0] += 1;
-                }
-                (Some(e), Some(f)) if state_gap(e, f).is_some() => {
-                    *t.gaps.entry(state_gap(e, f).unwrap_or_default()).or_default() += 1;
-                    gapped = true;
                 }
                 (e, f) => {
                     let k = e.or(f).map(|x| x.0.clone()).unwrap_or_default();
@@ -496,11 +487,7 @@ pub(crate) fn compare(seed: u64, d: usize, recs: &[Rep], engine: &[EngineReport]
                 }
             }
         }
-        if gapped {
-            t.gapped += 1;
-        } else {
-            t.equal += 1;
-        }
+        t.equal += 1;
     });
     if let Err(e) = &verdict {
         with_tally(|t| {
@@ -524,10 +511,9 @@ pub fn report() -> String {
     let mut s = String::new();
     writeln!(
         s,
-        "REPORTS decisions={} equal={} gapped={} differences={} rebuild_failures={} copy_differs={} ported_kinds={} todo_kinds={}",
+        "REPORTS decisions={} equal={} differences={} rebuild_failures={} copy_differs={} ported_kinds={} todo_kinds={}",
         t.decisions,
         t.equal,
-        t.gapped,
         differences,
         t.rebuild_failures,
         t.copy_differs,
@@ -538,9 +524,6 @@ pub fn report() -> String {
     for k in PORTED {
         let v = t.ported.get(*k).copied().unwrap_or_default();
         writeln!(s, "REPORTKIND {k} equal={} differences={}", v[0], v[1]).unwrap();
-    }
-    for g in STATE_GAPS {
-        writeln!(s, "REPORTGAP {g} reports={}", t.gaps.get(g).copied().unwrap_or_default()).unwrap();
     }
     for (k, n) in &t.partial {
         writeln!(s, "REPORTPARTIAL {k} records={n}").unwrap();
@@ -601,7 +584,7 @@ mod tests {
     #[test]
     fn turn_end_items_join_the_report() {
         let recs = [
-            Rep::TurnEndKo { slot: 40, recovered: true, roll: 5, bonus: 0 },
+            Rep::TurnEndKo { slot: 40, recovered: true, roll: 5, bonus: 0, bugmans: 0 },
             Rep::TurnEnd { scorer: NO_SLOT, fainting: 0, unzapped: 0 },
         ];
         let out = engine_json(&recs, &map()).unwrap();
@@ -651,6 +634,7 @@ mod tests {
                 let Ok((mut g, _)) = ffb_fast_start::start_game(home, away, options, seed) else { continue };
                 let d0 = g.ctx().dice;
                 let mut direct = g.with_dice(Rec::new(d0));
+                let mut copy_carry = RecCarry::default();
                 let mut rng = Rng(seed ^ 0x7e9a_11c3);
                 for _ in 0..4_000 {
                     let step = match g.status() {
@@ -670,8 +654,11 @@ mod tests {
                     let dice = SeededDice::new(rng.next());
                     *g.dice_mut() = dice;
                     direct.dice_mut().d = dice;
-                    let mut copy = g.with_dice(Rec::new(dice));
+                    // The comparison's way: a copy on recording dice that go on from the carry
+                    // the last copy left.
+                    let mut copy = g.with_dice(Rec::with_carry(dice, copy_carry.clone()));
                     copy.apply(action, &mut b.fx);
+                    copy_carry = copy.dice_mut().carry.clone();
                     g.apply(action, &mut b.fx);
                     direct.apply(action, &mut b.fx);
                     let got = std::mem::take(&mut direct.dice_mut().recs);
@@ -679,6 +666,7 @@ mod tests {
                     assert!(ffb_fast::fastpath::same_position(g.pos(), direct.pos()), "seed {seed} decision {decisions}: the position differs");
                     assert!(ffb_fast::fastpath::same_machine(g.machine(), direct.machine()), "seed {seed} decision {decisions}: the machine differs");
                     assert_eq!(*g.dice_mut(), direct.dice_mut().d, "seed {seed} decision {decisions}: the dice differ");
+                    assert_eq!(copy_carry, direct.dice_mut().carry, "seed {seed} decision {decisions}: the carry differs");
                     decisions += 1;
                     records += got.len() as u64;
                 }
@@ -688,8 +676,8 @@ mod tests {
         assert!(decisions > 1_000 && records > 300, "decisions {decisions} records {records}");
     }
 
-    /// The block records: the choosing team, the dice, and the choice's dice item joined to it
-    /// (without the item, no dice: the `blockChoiceDice` gap).
+    /// The block records: the choosing team, the dice, and the choice's dice item joined to it;
+    /// a choice without its item does not rebuild.
     #[test]
     fn block_records_are_the_engines_reports() {
         use ffb_fast::steps::pack_dice;
@@ -699,20 +687,54 @@ mod tests {
         assert_eq!(out[0].1.as_ref().unwrap()["blockRoll"], serde_json::json!([6, 2]));
         let choice = Rep::BlockChoice { nr: -2, dice_index: 1, result: 4, defender: 40, suppress: false, show_name: false, id: 0 };
         let with = engine_json(&[Rep::BlockChoiceDice { dice }, choice], &map()).unwrap();
-        let without = engine_json(&[choice], &map()).unwrap();
         assert_eq!(with[0].1.as_ref().unwrap()["blockRoll"], serde_json::json!([6, 2]));
         assert_eq!(with[0].1.as_ref().unwrap()["blockResult"], "POW");
-        assert_eq!(state_gap(&with[0], &without[0]), Some("blockChoiceDice"));
+        assert!(engine_json(&[choice], &map()).is_err());
     }
 
-    /// A knock-out recovery whose Bugman's value the position folds into the Babes is the
-    /// `koBonusSplit` gap; any other field apart is a difference.
+    /// The carry: a choice's dice published in one apply reach the choice in a later one (the
+    /// copy way: a new recorder from the carry), first first; the Bugman's XXXXXX a team gained
+    /// split its knock-out recoveries.
     #[test]
-    fn the_ko_bonus_split_is_a_state_gap() {
-        let ko = |b: i64, m: i64, roll: i64| {
-            ("turnEnd".to_string(), Some(serde_json::json!({"knockoutRecoveryArray": [{"bloodweiserBabes": b, "bugmansXXXXXXModifier": m, "playerId": "x", "roll": roll}]})))
-        };
-        assert_eq!(state_gap(&ko(1, 1, 4), &ko(2, 0, 4)), Some("koBonusSplit"));
-        assert_eq!(state_gap(&ko(1, 1, 4), &ko(2, 0, 5)), None);
+    fn the_carry_joins_what_a_later_apply_reports() {
+        use ffb_fast::steps::pack_dice;
+        let (a, b) = (pack_dice(&[6, 2]), pack_dice(&[3, 1]));
+        let mut first = Rec::new(SeededDice::new(1));
+        first.report(Rep::BlockChoiceDice { dice: a });
+        first.report(Rep::BlockChoiceDice { dice: b });
+        first.report(Rep::KoBonusBugmans { team: 1, n: 1 });
+        assert!(first.recs.is_empty());
+        let choice = Rep::BlockChoice { nr: 2, dice_index: 0, result: 4, defender: 40, suppress: false, show_name: false, id: 0 };
+        let mut later = Rec::with_carry(SeededDice::new(2), first.carry.clone());
+        later.report(choice);
+        later.report(Rep::TurnEndKo { slot: 40, recovered: true, roll: 3, bonus: 2, bugmans: 0 });
+        later.report(Rep::TurnEnd { scorer: ffb_fast::board::NO_SLOT, fainting: 0, unzapped: 0 });
+        assert_eq!(later.recs[0], Rep::BlockChoiceDice { dice: a });
+        assert_eq!(later.carry.choice_dice, [b]);
+        let out = engine_json(&later.recs, &map()).unwrap();
+        let ko = &out[1].1.as_ref().unwrap()["knockoutRecoveryArray"][0];
+        assert_eq!((ko["bloodweiserBabes"].as_i64(), ko["bugmansXXXXXXModifier"].as_i64()), (Some(1), Some(1)));
+    }
+
+    /// The carry is the recorder's alone: the fast core's dice trait gives nothing back from a
+    /// report (`report` returns nothing, no method names the carry), and no fast-core source
+    /// names it, so no step's behaviour can depend on it.
+    #[test]
+    fn no_step_can_read_the_carry() {
+        let src = concat!(env!("CARGO_MANIFEST_DIR"), "/../ffb-fast/src");
+        let dice = std::fs::read_to_string(format!("{src}/dice.rs")).expect("dice.rs");
+        assert!(dice.contains("fn report(&mut self, _r: crate::report::Rep) {}"), "Dice::report must stay a no-op that returns nothing");
+        let mut stack = vec![std::path::PathBuf::from(src)];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).expect("dir") {
+                let p = e.expect("entry").path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let text = std::fs::read_to_string(&p).expect("source");
+                    assert!(!text.contains("RecCarry") && !text.contains(".carry"), "{} names the recorder's carry", p.display());
+                }
+            }
+        }
     }
 }

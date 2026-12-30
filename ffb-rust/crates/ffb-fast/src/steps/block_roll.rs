@@ -437,7 +437,11 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Option<(i16
     // (F17.1) `showBlockRollDialog`'s `ReportBlockRoll`: the team that chooses (the defender's
     // when the dialog names it, `block_roll_report_team`) and the dice.
     if D::RECORDS {
-        let defender_picks = e.phase & PH_DEFENDER_DIE != 0;
+        // The dialog's re-roll options (`dialog_has_re_roll_option`, no source held) count the
+        // acting player's Team Mascot, which no prompt of the engine offers: with it the report
+        // names the attacker's team though the defender picks the die.
+        let mascot = source(e.p[STATE]) == src::NONE && reroll::mascot_available(&ctx.pos, ctx.pos.acting.slot);
+        let defender_picks = e.phase & PH_DEFENDER_DIE != 0 && !mascot;
         let home_chooses = ctx.pos.g.home_playing != defender_picks;
         let n = (e.p[NR_OF_DICE].unsigned_abs() as i8).min(5);
         ctx.dice.report(Rep::BlockRoll { home_chooses, dice: e.p[BLOCK_ROLL], n });

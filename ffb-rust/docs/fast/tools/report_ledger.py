@@ -133,15 +133,16 @@ def ledger_text():
     gaps_code, gap_rows = state_gaps()
     out += [
         "",
-        "## State gaps",
+        "## State gaps: carried in the recorder",
         "",
-        "Data a report needs that `Position` does not hold (`docs/fast/state_gaps.tsv`, kept by hand;",
-        "`reports::STATE_GAPS` names them). A report that differs from the engine's by a gap alone is",
-        "counted under it (`REPORTGAP`), not as equal. They decide whether the model view needs state",
-        "beyond `Position`; no state is added to `Position` for them without a decision.",
+        "Data a report needs that `Position` does not keep from the apply that knows it to the apply",
+        "that reports it (`docs/fast/state_gaps.tsv`, kept by hand; `reports::STATE_GAPS` names them).",
+        "The recorder carries it (`reports::RecCarry`: outside `Position`, not hashed, written by the",
+        "steps through `Dice::report` only and never read by them). Save/resume of a recording game",
+        "and the replacement's model view must keep it. Nothing is added to `Position` for it.",
         "",
-        "| gap | kinds | what the report needs | what Position holds | where the data is | effect if added |",
-        "|---|---|---|---|---|---|",
+        "| gap | kinds | what the report needs | what Position holds | how the recorder carries it |",
+        "|---|---|---|---|---|",
     ]
     out += ["| " + " | ".join(r) + " |" for r in gap_rows]
     problems = [f"PORTED kind {k} is not an engine kind" for k in ported if k not in names]

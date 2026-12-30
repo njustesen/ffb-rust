@@ -1542,7 +1542,7 @@ fn recover_knockouts_and_fainting<D: Dice>(ctx: &mut Ctx<D>) -> i32 {
             let roll = ctx.dice.d6(RollKind::Other);
             if D::RECORDS {
                 let recovered = roll > 1 && roll + bonus > 3;
-                ctx.dice.report(crate::report::Rep::TurnEndKo { slot, recovered, roll: roll as i8, bonus: bonus as i8 });
+                ctx.dice.report(crate::report::Rep::TurnEndKo { slot, recovered, roll: roll as i8, bonus: bonus as i8, bugmans: 0 });
             }
             if roll > 1 && roll + bonus > 3 {
                 ctx.pos.board.set_state(slot, state.change_base(RESERVE));

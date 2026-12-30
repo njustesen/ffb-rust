@@ -3864,6 +3864,9 @@ pub(crate) fn diff_game_core<S: EngineSide + ReportSide>(
     // natively played apply recorded.
     let reports_on = crate::reports::on();
     let mut rec_fx = if reports_on { Some(Box::new(Fx::new())) } else { None };
+    // The recorder's carry from one recorded apply to the next (`reports::RecCarry`); a new fast
+    // game starts a new one.
+    let mut rec_carry = crate::reports::RecCarry::default();
     let standalone = first.is_some();
     if standalone {
         ledger.entered += 1;
@@ -3899,6 +3902,7 @@ pub(crate) fn diff_game_core<S: EngineSide + ReportSide>(
         if rebuild(s) {
             fast = None;
             map = None;
+            rec_carry = crate::reports::RecCarry::default();
         }
         if still.stuck(s)? {
             stop(ledger, format!("no progress: {NO_PROGRESS} decisions on one state, prompt {} action {last_action}", s.prompt_name()?));
@@ -3963,6 +3967,7 @@ pub(crate) fn diff_game_core<S: EngineSide + ReportSide>(
                 Ok(f) => {
                     ledger.entered += 1;
                     fast = Some(f);
+                    rec_carry = crate::reports::RecCarry::default();
                 }
                 Err(why) => {
                     // `FFB_FAST_OUT_DETAIL`: where the refused FallDown step lies and what it holds.
@@ -4036,9 +4041,10 @@ pub(crate) fn diff_game_core<S: EngineSide + ReportSide>(
             }
             let halt = match mapped {
                 Some(a) => {
-                    let copy = rec_fx.as_deref_mut().map(|rfx| crate::reports::play(f, a, rfx));
+                    let copy = rec_fx.as_deref_mut().map(|rfx| crate::reports::play(f, a, rfx, &rec_carry));
                     let h = f.m.apply::<Rules>(&mut f.ctx, a, &mut fx);
                     if let Some((ch, cm, cctx)) = copy {
+                        rec_carry = cctx.dice.carry.clone();
                         if matches!(h, Halt::Decision | Halt::Empty | Halt::Finished) {
                             match crate::reports::copy_differs(f, ch, &cm, &cctx, h) {
                                 None => recorded = Some(cctx.dice.recs),

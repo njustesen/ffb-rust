@@ -15,7 +15,7 @@ sites), and its status:
 |---|---|---|---|
 | playerAction | 4961956 | select.rs | ported |
 | injury | 1093545 | - | not yet |
-| turnEnd | 827603 | steps/end_turn.rs | ported |
+| turnEnd | 827603 | steps/buy_inducements.rs, steps/end_turn.rs | ported |
 | goForItRoll | 533480 | steps/go_for_it.rs | ported |
 | confusionRoll | 410233 | - | not yet |
 | blockRoll | 405769 | steps/block_roll.rs | ported |
@@ -140,14 +140,15 @@ sites), and its status:
 | oldPro | 3 | - | not yet |
 | showStarReRoll | 1 | - | not yet |
 
-## State gaps
+## State gaps: carried in the recorder
 
-Data a report needs that `Position` does not hold (`docs/fast/state_gaps.tsv`, kept by hand;
-`reports::STATE_GAPS` names them). A report that differs from the engine's by a gap alone is
-counted under it (`REPORTGAP`), not as equal. They decide whether the model view needs state
-beyond `Position`; no state is added to `Position` for them without a decision.
+Data a report needs that `Position` does not keep from the apply that knows it to the apply
+that reports it (`docs/fast/state_gaps.tsv`, kept by hand; `reports::STATE_GAPS` names them).
+The recorder carries it (`reports::RecCarry`: outside `Position`, not hashed, written by the
+steps through `Dice::report` only and never read by them). Save/resume of a recording game
+and the replacement's model view must keep it. Nothing is added to `Position` for it.
 
-| gap | kinds | what the report needs | what Position holds | where the data is | effect if added |
-|---|---|---|---|---|---|
-| koBonusSplit | turnEnd | per knock-out recovery the team's Bloodweiser Babes and Bugman's XXXXXX values apart (bloodweiserBabes, bugmansXXXXXXModifier) | one sum per team (ko_recovery_bonus, convert::turn_data) | the team's inducement counts (Game turn data / inducement set), fixed for the game after the pregame | not added; the model view could keep it beside Position (fixed per game), no hash change |
-| blockChoiceDice | blockChoice | the block dice of the choice (blockRoll) | not in the BlockChoice entry (its six payload words are taken); BlockRoll and the multiple block publish them, and the fast record takes them from that apply | the published BlockRoll parameter, delivered to BlockChoice and not held | one more payload word in the BlockChoice entry: the stack entry grows or a word is shared; the state hash changes |
+| gap | kinds | what the report needs | what Position holds | how the recorder carries it |
+|---|---|---|---|---|
+| koBonusSplit | turnEnd | per knock-out recovery the team's Bloodweiser Babes and Bugman's XXXXXX values apart (bloodweiserBabes, bugmansXXXXXXModifier) | one sum per team (ko_recovery_bonus, convert::turn_data) | KoBonusBugmans records where the bonus grows (a bought Bugman's XXXXXX, the Josef Bugman grant at the leave of Buy Inducements) add to RecCarry::bugmans; the recorder writes the split into each TurnEndKo |
+| blockChoiceDice | blockChoice | the block dice of the choice (blockRoll) | not in the BlockChoice entry (its six payload words are taken); BlockRoll and the multiple block publish them | the BlockChoiceDice item goes into RecCarry::choice_dice (first first) and comes out right before its BlockChoice, in the same apply or a later one |

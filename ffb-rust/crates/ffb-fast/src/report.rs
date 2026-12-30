@@ -12,6 +12,11 @@
 //! A report whose engine form holds a list is made of item records followed by the record
 //! that closes it (the bridge folds them): [`Rep::TurnEndKo`] items, then [`Rep::TurnEnd`].
 //!
+//! Data a report needs that the position does not keep from one apply to a later one is
+//! carried by the recorder (its "carry", outside `Position`, not hashed): a step only writes
+//! to it, through `Dice::report` (which returns nothing), and the recorder joins it to the
+//! record that needs it. No step can read it (`docs/fast/state_gaps.tsv`, the carried data).
+//!
 //! Each variant names the engine report (its `ReportId` name) and the engine file that adds it.
 
 use crate::board::Slot;
@@ -100,8 +105,14 @@ pub enum Rep {
     /// roll, whether it is the re-roll, the modifiers as bits of the roll's table.
     Roll { id: RollId, slot: Slot, ok: bool, roll: i8, minimum: i8, re_rolled: bool, mods: u64 },
     /// An item of [`Rep::TurnEnd`]'s `knockoutRecoveryArray` (`KnockoutRecovery::with_roll`):
-    /// the player, whether he recovered, the roll, the team's knock-out recovery bonus.
-    TurnEndKo { slot: Slot, recovered: bool, roll: i8, bonus: i8 },
+    /// the player, whether he recovered, the roll, the team's knock-out recovery bonus (the
+    /// sum the position holds). `bugmans`: the part of it that is Bugman's XXXXXX, which the
+    /// position does not hold apart; the step writes 0 and the recorder fills it from its carry
+    /// ([`Rep::KoBonusBugmans`]).
+    TurnEndKo { slot: Slot, recovered: bool, roll: i8, bonus: i8, bugmans: i8 },
+    /// No report: for the recorder's carry. The team (0 home, 1 away) gained `n` Bugman's
+    /// XXXXXX in its knock-out recovery bonus (bought, or with Josef Bugman).
+    KoBonusBugmans { team: u8, n: i8 },
     /// An item of [`Rep::TurnEnd`]'s `heatExhaustionArray` (`HeatExhaustion::new(player, 0)`).
     TurnEndHeat { slot: Slot },
     /// `ReportTurnEnd` (`turnEnd`), closing its items: bb2025 `StepEndTurn::
@@ -118,7 +129,8 @@ pub enum Rep {
     /// (`block_roll::src`).
     BlockReRoll { slot: Slot, dice: i16, n: i8, source: i8 },
     /// The dice of the next `BlockChoice` (BlockRoll publishes them; BlockChoice does not hold
-    /// them): an item record, joined to that report.
+    /// them): an item record, joined to that report. The recorder carries it to the choice,
+    /// which may run in a later apply, and puts it right before it.
     BlockChoiceDice { dice: i16 },
     /// `ReportBlockChoice`: the step's report word and result, the defender.
     BlockChoice { nr: i8, dice_index: i8, result: i8, defender: Slot, suppress: bool, show_name: bool, id: i8 },

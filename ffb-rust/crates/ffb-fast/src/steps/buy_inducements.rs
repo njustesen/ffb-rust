@@ -156,7 +156,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if bits & INIT_NO_INDUCEMENTS != 0 {
         next.p[PHASE] = DONE;
         *e = next;
-        return leave_step(&mut ctx.pos, e, fx);
+        return leave_step(&mut ctx.pos, &mut ctx.dice, e, fx);
     }
     let free_cash = pos.g.pregame.free_cash;
     let even = bits & INIT_EVEN_CTV != 0 || free_cash > 0;
@@ -179,7 +179,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         next.p[GOLD_AWAY] = 0;
         next.phase |= PH_GOLD_HOME | PH_GOLD_AWAY;
         *e = next;
-        return leave_step(&mut ctx.pos, e, fx);
+        return leave_step(&mut ctx.pos, &mut ctx.dice, e, fx);
     };
     let allow_spending = bits & INIT_OVERDOG_SPENDING != 0 || same_tv;
     // `show_dialog(overdog, free_cash, true, allow_spending)`: `get_available_gold` with the
@@ -194,7 +194,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     *e = next;
     if e.p[PHASE] == DONE {
-        return leave_step(&mut ctx.pos, e, fx);
+        return leave_step(&mut ctx.pos, &mut ctx.dice, e, fx);
     }
     // The dialog of the team whose phase it is.
     Flow::Continue
@@ -238,10 +238,17 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if next.p[PHASE] == DONE && !leave_holds(&pos, &next) {
         return Flow::Unported;
     }
+    if D::RECORDS && a.kind == act::BUY_INDUCEMENTS {
+        // (F17.1) The recorder's carry: the Bugman's XXXXXX in the team's KO recovery bonus.
+        let n = purchase_counts(a).map_or(0, |c| c[ity::BUGMANS_XXXXXX].max(0));
+        if n > 0 {
+            ctx.dice.report(crate::report::Rep::KoBonusBugmans { team: (e.p[PHASE] != HOME) as u8, n: n as i8 });
+        }
+    }
     *e = next;
     ctx.pos = pos;
     if e.p[PHASE] == DONE {
-        return leave_step(&mut ctx.pos, e, fx);
+        return leave_step(&mut ctx.pos, &mut ctx.dice, e, fx);
     }
     // The other team's dialog.
     Flow::Continue
@@ -742,7 +749,7 @@ pub fn available_gold(pos: &Position, home: bool, unlimited: bool, other_used: i
 }
 
 /// `leave_step`.
-fn leave_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
+fn leave_step<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, fx: &mut Fx) -> Flow {
     let new_tv_home = pos.g.pregame.team_value[0] + e.p[USED_HOME] as i32 * 1000;
     let new_tv_away = pos.g.pregame.team_value[1] + e.p[USED_AWAY] as i32 * 1000;
     // The opening kick-off (`opening_kickoff_sequence_for`, `apply_ask_for_kick_after_roll`,
@@ -764,6 +771,9 @@ fn leave_step(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
         if e.p[PARALLEL] & josef != 0 {
             pos.turn[t].ko_recovery_bonus += 1;
+            if D::RECORDS {
+                dice.report(crate::report::Rep::KoBonusBugmans { team: t as u8, n: 1 });
+            }
             pos.turn[t].inducements |= ind::RESETUP;
         }
     }

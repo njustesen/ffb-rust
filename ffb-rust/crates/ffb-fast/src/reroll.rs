@@ -582,6 +582,16 @@ pub fn team_offer(pos: &Position, slot: Slot) -> Offer {
     }
 }
 
+/// bb2025 `RollMechanic::is_mascot_available` for `slot`: the re-roll team's Team Mascot with a
+/// use left and the team re-roll terms with an amount of 1 (for a player of the re-roll team).
+pub fn mascot_available(pos: &Position, slot: Slot) -> bool {
+    if slot == NO_SLOT || (!pos.is_active_team(slot) && !on_re_roll_team(pos, slot)) {
+        return false;
+    }
+    let turn = &pos.turn[re_roll_turn_at(pos)];
+    turn.inducements & ind::MASCOT != 0 && team_re_roll_open(pos, slot, turn, 1)
+}
+
 /// `UtilServerReRoll::is_team_re_roll_available` for `slot` (the team re-rolls, no mascot).
 /// Always `Some` since m37 (the `Option` is kept for the callers; their `None` arms are
 /// removable).
