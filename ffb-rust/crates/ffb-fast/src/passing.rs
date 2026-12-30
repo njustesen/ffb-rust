@@ -301,4 +301,100 @@ mod tests {
         assert_eq!(ttm_distance(Coord::NONE, from), None);
         assert_eq!(ttm_distance(from, Coord::new(25, 7)), None);
     }
+
+    /// A position with the home thrower in slot 1 on (10, 7), PA `pa`, holding `skill`; nice
+    /// weather, nobody else on the pitch.
+    fn thrower(pa: i8, skill: Option<SkillId>) -> Position {
+        use crate::pstate::{PState, STANDING};
+        let mut pos = Position::blank();
+        pos.g.weather = Weather::Nice;
+        pos.board.set_coord(1, Coord::new(10, 7));
+        pos.board.set_state(1, PState(STANDING));
+        pos.players[1].stats[stat::PA] = pa;
+        if let Some(s) = skill {
+            let mut set = crate::state::SkillSet::EMPTY;
+            set.insert(s);
+            pos.players[1].set_skills(set);
+        }
+        pos
+    }
+
+    /// (m37 ledger) Accurate: a -1 pass modifier ("+1 to the test") on a QUICK_PASS or a
+    /// SHORT_PASS that is no team-mate throw (`appliesToContext`: the short distances and
+    /// `!context.isTtm()`); a long pass, a long bomb, a pass to a partner and a thrown team-mate
+    /// take nothing.
+    // Java: ffb-common/src/main/java/com/fumbbl/ffb/skill/mixed/Accurate.java
+    #[test]
+    fn accurate_helps_a_quick_or_a_short_pass_only() {
+        let plain = thrower(4, None);
+        let acc = thrower(4, Some(SkillId::Accurate));
+        for d in [QUICK_PASS, SHORT_PASS, LONG_PASS, LONG_BOMB, PASS_TO_PARTNER] {
+            assert_eq!(pass_modifiers(&plain, 1, d), 0);
+            let want = if d == QUICK_PASS || d == SHORT_PASS { -1 } else { 0 };
+            assert_eq!(pass_modifiers(&acc, 1, d), want, "distance {d}");
+        }
+        // A short pass by a PA 4 thrower needs 4 + 1 - 1 = 4 with Accurate, 5 without; a 4 is
+        // accurate with it, inaccurate without.
+        assert_eq!(pass_minimum_roll(4, SHORT_PASS, pass_modifiers(&acc, 1, SHORT_PASS)), 4);
+        assert_eq!(pass_minimum_roll(4, SHORT_PASS, pass_modifiers(&plain, 1, SHORT_PASS)), 5);
+        assert_eq!(evaluate_pass(4, false, 4, SHORT_PASS, pass_modifiers(&acc, 1, SHORT_PASS)), PassOutcome::Accurate);
+        assert_eq!(evaluate_pass(4, false, 4, SHORT_PASS, pass_modifiers(&plain, 1, SHORT_PASS)), PassOutcome::Inaccurate);
+        // A team-mate throw: no Accurate.
+        assert_eq!(ttm_modifiers(&acc, 1), 0);
+    }
+
+    /// (m37 ledger) Strong Arm: a -1 pass modifier on a team-mate throw only
+    /// (`appliesToContext`: `context.isTtm()`); a ball pass of any distance takes nothing.
+    // Java: ffb-common/src/main/java/com/fumbbl/ffb/skill/mixed/StrongArm.java
+    #[test]
+    fn strong_arm_helps_a_team_mate_throw_only() {
+        let plain = thrower(4, None);
+        let arm = thrower(4, Some(SkillId::StrongArm));
+        assert_eq!((ttm_modifiers(&plain, 1), ttm_modifiers(&arm, 1)), (0, -1));
+        for d in [QUICK_PASS, SHORT_PASS, LONG_PASS, LONG_BOMB] {
+            assert_eq!(pass_modifiers(&arm, 1, d), 0, "distance {d}");
+        }
+        // PA 4, a 3: complete with Strong Arm (3 + 1 >= 4), inaccurate without.
+        assert_eq!(evaluate_ttm(true, &arm, 1, 3, ttm_modifiers(&arm, 1)), TtmResult::Complete);
+        assert_eq!(evaluate_ttm(true, &plain, 1, 3, ttm_modifiers(&plain, 1)), TtmResult::Inaccurate);
+    }
+
+    /// (m37 ledger) Disturbing Presence (`inflictsDisturbingPresence`):
+    /// `UtilDisturbingPresence.findOpposingDisturbingPresences` counts the OPPOSING players with
+    /// it on the pitch within three squares, standing, prone or stunned; an own player, one four
+    /// squares away and one off the pitch do not count. Each is +1 on a pass and on a team-mate
+    /// throw.
+    // Java: ffb-common/src/main/java/com/fumbbl/ffb/skill/common/DisturbingPresence.java
+    // Java: ffb-common/src/main/java/com/fumbbl/ffb/util/UtilDisturbingPresence.java
+    #[test]
+    fn disturbing_presence_counts_opponents_within_three_squares() {
+        use crate::pstate::{PState, PRONE, STANDING, STUNNED};
+        let mut pos = thrower(4, None);
+        let mut dp = crate::state::SkillSet::EMPTY;
+        dp.insert(SkillId::DisturbingPresence);
+        // (slot, square, state): away 40 three squares off standing, 41 three off prone, 42
+        // two off stunned, 43 four off, 44 in the box; home 2 one square off.
+        let none = Coord::NONE;
+        for (s, at, st) in [
+            (40, Coord::new(13, 7), STANDING),
+            (41, Coord::new(10, 10), PRONE),
+            (42, Coord::new(8, 5), STUNNED),
+            (43, Coord::new(14, 7), STANDING),
+            (44, none, STANDING),
+            (2, Coord::new(12, 9), STANDING),
+        ] {
+            pos.players[s as usize].set_skills(dp);
+            if at.is_some() {
+                pos.board.set_coord(s, at);
+                pos.board.set_state(s, PState(st));
+            }
+        }
+        assert_eq!(disturbing_presences(&pos, 1), 3);
+        assert_eq!(pass_modifiers(&pos, 1, SHORT_PASS), 3);
+        assert_eq!(ttm_modifiers(&pos, 1), 3);
+        // An away player is disturbed by the home one: slot 43 is two squares from slot 2.
+        assert_eq!(disturbing_presences(&pos, 43), 1);
+        // A player without a square is disturbed by nobody.
+        assert_eq!(disturbing_presences(&pos, 44), 0);
+    }
 }

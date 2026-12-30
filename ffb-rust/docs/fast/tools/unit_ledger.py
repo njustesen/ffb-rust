@@ -24,7 +24,8 @@ Matching (a test covers a row when):
            lower-case name equals the normalised skill name);
   star     the test body names the star's own special-rule skill variant, or its id / name;
   others   the test body holds one of the row's tokens (listed in the tables below).
-Doc comments and comments are not part of a body.
+A body with `use SkillId::*;` (or `use ..::SkillId::{.., V, ..}`) names a variant by its bare
+name too (the same for StepId). Doc comments and comments are not part of a body.
 """
 
 import json
@@ -312,7 +313,16 @@ def test_has(t, tok):
 
 def body_has(body, tok):
     if re.fullmatch(r"[A-Za-z0-9_:]+", tok):
-        return re.search(r"(?<![A-Za-z0-9_])" + re.escape(tok) + r"(?![A-Za-z0-9_])", body) is not None
+        if re.search(r"(?<![A-Za-z0-9_])" + re.escape(tok) + r"(?![A-Za-z0-9_])", body):
+            return True
+        # `use SkillId::*;` (or `use SkillId::{.., V, ..}`) in the body: the bare variant counts.
+        m = re.fullmatch(r"(SkillId|StepId)::([A-Za-z0-9_]+)", tok)
+        if m:
+            enum, v = m.groups()
+            glob = r"\buse\s+(?:[a-z_]+::)*" + enum + r"::(?:\*|\{[^}]*(?<![A-Za-z0-9_])" + v + r"(?![A-Za-z0-9_]))"
+            if re.search(glob, body):
+                return re.search(r"(?<![A-Za-z0-9_:])" + v + r"(?![A-Za-z0-9_])", body) is not None
+        return False
     return tok in body
 
 

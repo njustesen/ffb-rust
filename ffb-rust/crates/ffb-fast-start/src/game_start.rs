@@ -1629,6 +1629,65 @@ mod tests {
         assert_ne!(team::skill_by_name("SideStep"), team::skill_by_name("Sidestep"));
         assert!(team::skill_by_name("side step").is_some());
     }
+
+    /// The proto of `stats` (the position's stats) with the one advancement `skill`, named as
+    /// a team file names it.
+    fn advanced(stats: [i8; 5], name: &str, skill: ffb_fast::enums::SkillId) -> Proto {
+        let s = team::skill_by_name(name).unwrap();
+        assert_eq!(s, skill as u8, "{name}");
+        let base = Proto { stats, base_agility: stats[2], base_strength: stats[1], can_pass: stats[3] != 0, ..data25::LINEMAN };
+        let p = with_advancements(&base, &[(s, None)]).unwrap();
+        assert!(SkillSet(p.skills).has(skill));
+        p
+    }
+
+    /// (m37 ledger) +MA: `player.setMovement(min(min(9, position MA + 2), MA + 1))`; the other
+    /// stats stay. engine: movement_increase.rs `name_is_plus_ma`.
+    // Java: ffb-server/src/main/java/com/fumbbl/ffb/server/skillbehaviour/mixed/MovementIncreaseBehaviour.java
+    #[test]
+    fn movement_increase_adds_one_ma_up_to_nine() {
+        use ffb_fast::enums::SkillId;
+        assert_eq!(advanced([6, 3, 3, 4, 8], "+MA", SkillId::MovementIncrease).stats, [7, 3, 3, 4, 8]);
+        assert_eq!(advanced([8, 3, 3, 4, 8], "+MA", SkillId::MovementIncrease).stats, [9, 3, 3, 4, 8]);
+        assert_eq!(advanced([9, 3, 3, 4, 8], "+MA", SkillId::MovementIncrease).stats, [9, 3, 3, 4, 8]);
+    }
+
+    /// (m37 ledger) bb2025 +ST: `player.setStrength(min(min(8, position ST + 2), ST + 1))`;
+    /// the base strength follows. engine: bb2025/strength_increase.rs `name_is_plus_st`.
+    // Java: ffb-server/src/main/java/com/fumbbl/ffb/server/skillbehaviour/bb2025/StrengthIncreaseBehaviour.java
+    #[test]
+    fn strength_increase_adds_one_st_up_to_eight() {
+        use ffb_fast::enums::SkillId;
+        let p = advanced([6, 3, 3, 4, 8], "+ST", SkillId::StrengthIncrease);
+        assert_eq!((p.stats, p.base_strength), ([6, 4, 3, 4, 8], 4));
+        assert_eq!(advanced([5, 7, 3, 4, 8], "+ST", SkillId::StrengthIncrease).stats, [5, 8, 3, 4, 8]);
+        assert_eq!(advanced([5, 8, 3, 4, 8], "+ST", SkillId::StrengthIncrease).stats, [5, 8, 3, 4, 8]);
+    }
+
+    /// (m37 ledger) bb2020 / bb2025 +AV: `player.setArmour(min(min(11, position AV + 2),
+    /// AV + 1))`. engine: mixed/armour_increase.rs `name_is_plus_av`.
+    // Java: ffb-server/src/main/java/com/fumbbl/ffb/server/skillbehaviour/mixed/ArmourIncreaseBehaviour.java
+    #[test]
+    fn armour_increase_adds_one_av_up_to_eleven() {
+        use ffb_fast::enums::SkillId;
+        assert_eq!(advanced([6, 3, 3, 4, 8], "+AV", SkillId::ArmourIncrease).stats, [6, 3, 3, 4, 9]);
+        assert_eq!(advanced([6, 3, 3, 4, 10], "+AV", SkillId::ArmourIncrease).stats, [6, 3, 3, 4, 11]);
+        assert_eq!(advanced([6, 3, 3, 4, 11], "+AV", SkillId::ArmourIncrease).stats, [6, 3, 3, 4, 11]);
+    }
+
+    /// (m37 ledger) bb2025 +PA: no passing (PA 0) becomes 6, else `max(max(1, position PA - 2),
+    /// PA - 1)` (lower is better); a player without passing can then pass. engine:
+    /// bb2025/passing_increase.rs `name_is_plus_pa`.
+    // Java: ffb-server/src/main/java/com/fumbbl/ffb/server/skillbehaviour/bb2025/PassingIncreaseBehaviour.java
+    #[test]
+    fn passing_increase_lowers_pa_by_one_down_to_one() {
+        use ffb_fast::enums::SkillId;
+        assert_eq!(advanced([6, 3, 3, 4, 8], "+PA", SkillId::PassingIncrease).stats, [6, 3, 3, 3, 8]);
+        assert_eq!(advanced([6, 3, 3, 2, 8], "+PA", SkillId::PassingIncrease).stats, [6, 3, 3, 1, 8]);
+        assert_eq!(advanced([6, 3, 3, 1, 8], "+PA", SkillId::PassingIncrease).stats, [6, 3, 3, 1, 8]);
+        let p = advanced([6, 3, 3, 0, 8], "+PA", SkillId::PassingIncrease);
+        assert_eq!((p.stats[3], p.can_pass), (6, true));
+    }
 }
 
 /// The slot of a player id of the match.

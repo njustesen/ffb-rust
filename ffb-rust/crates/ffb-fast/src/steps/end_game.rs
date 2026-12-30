@@ -611,6 +611,33 @@ mod tests {
         assert_eq!(c.dice.1, 0);
     }
 
+    /// (m37 ledger) bb2025 `StepWinnings::executeStep`: the winnings are the score, +1 unless
+    /// stalled, and half the attendance each (all of it to the other team on an illegal
+    /// concession), times 10,000: computed, never rolled, and kept in the game result, which the
+    /// fast core does not hold. engine: step_winnings.rs `normal_game_splits_attendance_evenly`,
+    /// `stalled_team_loses_score_bonus`. The step rolls no die, changes no held state, takes no
+    /// parameter (`AbstractStep.setParameter`: ADMIN_MODE is not read) and goes on.
+    // Java: ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/end/StepWinnings.java
+    #[test]
+    fn winnings_are_computed_not_rolled() {
+        for score in [[0, 0], [2, 1], [1, 3]] {
+            let mut c = ctx(6);
+            c.pos.g.half = 2;
+            c.pos.g.score = score;
+            let (g, turn) = (c.pos.g, c.pos.turn);
+            let mut e = Entry::new(StepId::Winnings);
+            for key in [ParamKey::AdminMode, ParamKey::GotoLabelOnEnd] {
+                assert_eq!(winnings::set_param(&mut e, &Param { key, v: 1 }), Recv::Pass);
+            }
+            let mut fx = Fx::new();
+            assert_eq!(winnings::start(&mut c, &mut e, &mut fx), Flow::Next);
+            assert_eq!(c.dice.1, 0);
+            assert_eq!((c.pos.g, c.pos.turn), (g, turn));
+            assert_eq!(e.p, Entry::new(StepId::Winnings).p);
+            assert!(fx.published(0).is_none());
+        }
+    }
+
     /// `StepDedicatedFans::execute_step`: a winner rolls a d6 a team, a draw nothing.
     #[test]
     fn dedicated_fans_roll_only_with_a_winner() {
