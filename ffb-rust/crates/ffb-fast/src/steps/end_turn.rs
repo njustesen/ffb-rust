@@ -1265,9 +1265,17 @@ fn finish<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, s: &mut State, 
     }
     // The weather stays (WEATHER_MAGE_STAYS); BB2025 prayers all last until the end of the
     // game; cards are not held.
+    // (F17.1) `ReportTurnEnd`, at every turn end, after its items.
+    let (mut fainting, mut unzapped) = (0, 0);
     if drive_end {
-        unzap_players(&mut ctx.pos);
-        recover_knockouts_and_fainting(ctx);
+        unzapped = unzap_players(&mut ctx.pos);
+        fainting = recover_knockouts_and_fainting(ctx);
+    }
+    if D::RECORDS {
+        let scorer = if touchdown { s.scorer } else { NO_SLOT };
+        ctx.dice.report(crate::report::Rep::TurnEnd { scorer, fainting: fainting as i8, unzapped: unzapped as u8 });
+    }
+    if drive_end {
         let pos = &mut ctx.pos;
         // The Dodgy Snack lasts to the end of the drive.
         if pos.g.overlay.any() {
@@ -1422,7 +1430,8 @@ fn unzap_is_held_in(players: &crate::players::Players, zapped: [u32; 2]) -> bool
 /// `getFaintingCount`'s unzap (bb2025 :592-599) at a drive end: every zapped player gets his
 /// original player back (`Game::unzap_player`). Nothing it does reads or rolls dice, so it runs
 /// before the knock-out recovery.
-pub fn unzap_players(pos: &mut Position) {
+/// The number of players given back.
+pub fn unzap_players(pos: &mut Position) -> u32 {
     // (m37 r13) The zapped flag is the restored original's (`Game::restore_original` puts the
     // list entry's player back, whose `zapped` is his own): a player's first entry is his own
     // player (not zapped), a frog zapped again took a second entry with the frog as its
@@ -1439,6 +1448,7 @@ pub fn unzap_players(pos: &mut Position) {
             }
         }
     }
+    restored.count_ones()
 }
 
 /// (m37 r13) Whether the player is a frog (`special_effect::zapped`: the frog's skills, ST 1,
@@ -1515,11 +1525,12 @@ fn first_free_box_row_walk(pos: &Position, x: i8) -> i8 {
 /// player (home team first) a d6, recovering on more than 1 and, with the team's bonus, more
 /// than 3: RESERVE and boxed; EXHAUSTED and SETUP_PREVENTED players RESERVE; in sweltering
 /// heat a d3, and per team that many random players on the pitch EXHAUSTED and boxed; then
-/// `UtilBox::put_all_players_into_box`.
-fn recover_knockouts_and_fainting<D: Dice>(ctx: &mut Ctx<D>) {
+/// `UtilBox::put_all_players_into_box`. The fainting count (0 without sweltering heat).
+fn recover_knockouts_and_fainting<D: Dice>(ctx: &mut Ctx<D>) -> i32 {
     use crate::dice::RollKind;
     use crate::pstate::{EXHAUSTED, KNOCKED_OUT, SETUP_PREVENTED};
     let sweltering = ctx.pos.g.weather == crate::enums::Weather::SwelteringHeat;
+    let mut fainting_count = 0;
     let mut s = 0;
     while s < SLOTS {
         let slot = s as Slot;
@@ -1529,6 +1540,10 @@ fn recover_knockouts_and_fainting<D: Dice>(ctx: &mut Ctx<D>) {
         if base == KNOCKED_OUT {
             let bonus = ctx.pos.turn[!is_home_slot(slot) as usize].ko_recovery_bonus as i32;
             let roll = ctx.dice.d6(RollKind::Other);
+            if D::RECORDS {
+                let recovered = roll > 1 && roll + bonus > 3;
+                ctx.dice.report(crate::report::Rep::TurnEndKo { slot, recovered, roll: roll as i8, bonus: bonus as i8 });
+            }
             if roll > 1 && roll + bonus > 3 {
                 ctx.pos.board.set_state(slot, state.change_base(RESERVE));
                 put_player_into_box(&mut ctx.pos, slot);
@@ -1540,6 +1555,7 @@ fn recover_knockouts_and_fainting<D: Dice>(ctx: &mut Ctx<D>) {
     }
     if sweltering {
         let fainting = ctx.dice.d3(RollKind::Other);
+        fainting_count = fainting;
         for home in [true, false] {
             // The team's players on the pitch, in team order; a pick leaves the list.
             let mut on_pitch = [NO_SLOT; crate::board::TEAM_SLOTS];
@@ -1561,6 +1577,9 @@ fn recover_knockouts_and_fainting<D: Dice>(ctx: &mut Ctx<D>) {
                     ctx.pos.board.set_state(slot, cur.change_base(EXHAUSTED));
                 }
                 put_player_into_box(&mut ctx.pos, slot);
+                if D::RECORDS {
+                    ctx.dice.report(crate::report::Rep::TurnEndHeat { slot });
+                }
                 i += 1;
             }
         }
@@ -1579,6 +1598,7 @@ fn recover_knockouts_and_fainting<D: Dice>(ctx: &mut Ctx<D>) {
             }
         }
     }
+    fainting_count
 }
 
 /// `StepEndTurn::remove_rerolls_lasting_for_drive`.
