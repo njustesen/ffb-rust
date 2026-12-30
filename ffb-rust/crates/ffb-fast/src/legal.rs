@@ -2417,8 +2417,18 @@ impl<D: Dice + Clone> Lister<'_, D> {
                     // halfling, ogre mirrors; 338 games) met such a declaration accepted (the
                     // put_alike assertion), so the verdict is not always "refused"; until the
                     // changing branch is named, each is tried (one trial a thrower).
+                    // (12-30) The accepted ones were throwers not standing (star self-play: an
+                    // active thrower left PICKED_UP, 66 of 66): `declare_targetless` clears
+                    // STANDING_UP for a team-mate throw (init_selecting.rs :1092-1094), which a
+                    // standing thrower does not have, so his declaration ends as it began. A
+                    // standing thrower's is read as refused without the trial (debug builds and the
+                    // oracle try it: `put_alike`); the others are tried.
                     PlayerAction::ThrowTeamMate | PlayerAction::KickTeamMate if !(pass_state || pos.g.stalling) => {
-                        self.try_kind(act::ACTIVATE, slot as i16, a as i16);
+                        if standing {
+                            self.put_alike(Action::new(act::ACTIVATE, slot as i16, a as i16), Trial::Refused);
+                        } else {
+                            self.try_kind(act::ACTIVATE, slot as i16, a as i16);
+                        }
                         false
                     }
                     // A bomb by a player without Bombardier (the agents never declare one; the
@@ -4926,17 +4936,40 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
         }
         // A prayer's player choice (the mode in `b`; nobody or a player) and the skill choice of
         // Intensive Training.
+        // (12-30) Direct, by `prayer::command` (prayer.rs :227-307): a PRAYER_CHOICE of another
+        // mode than the roll's dialog is unported (left out, `skip`); a SELECT_SKILL of a roll
+        // other than Intensive Training runs `second_run` with the skill set, which reads no
+        // skill then (NEXT_STEP), so the skills share one trial (`try_alike`). Intensive
+        // Training's skills (`learn`) and the dialog's players are tried. Debug builds and the
+        // oracle try every code.
         StepId::Prayer => {
+            use crate::steps::prayer::{mode, roll, ROLL};
+            let r = e.p[ROLL];
+            let want = match r {
+                roll::IRON_MAN => Some(mode::IRON_MAN),
+                roll::KNUCKLE_DUSTERS => Some(mode::KNUCKLE_DUSTERS),
+                roll::BLESSED_STATUE_OF_NUFFLE => Some(mode::BLESSED_STATUE_OF_NUFFLE),
+                _ => None,
+            };
             for b in 0..3 {
-                l.try_kind(act::PRAYER_CHOICE, crate::steps::NO_PLAYER, b);
-                for slot in 0..SLOTS as i16 {
-                    if ctx.pos.board.state(slot as u8).is_some() {
-                        l.try_kind(act::PRAYER_CHOICE, slot, b);
+                let own = !direct || want == Some(b);
+                for slot in core::iter::once(crate::steps::NO_PLAYER).chain((0..SLOTS as i16).filter(|&s| ctx.pos.board.state(s as u8).is_some())) {
+                    let a = Action::new(act::PRAYER_CHOICE, slot, b);
+                    if own {
+                        l.try_(a);
+                    } else {
+                        l.skip(a);
                     }
                 }
             }
+            let mut alike = None;
             for s in 0..SkillId::COUNT as i16 {
-                l.try_kind(act::SELECT_SKILL, s, 0);
+                let a = Action::new(act::SELECT_SKILL, s, 0);
+                if direct && r != roll::INTENSIVE_TRAINING {
+                    l.try_alike(a, &mut alike);
+                } else {
+                    l.try_(a);
+                }
             }
         }
         // The purchases (being unified on fast-core; an iterator in the design, L10).
@@ -7244,6 +7277,34 @@ mod tests {
         let (m, ctx) = at(StepId::InitMoving, pos);
         assert!(!checked(&m, &ctx, true).contains(&drop));
         assert!(!oracle_list(&m, &ctx).contains(&drop));
+    }
+
+    /// (12-30) The Iron Man prayer's dialog: the direct list (the dialog's mode only, the
+    /// skills read alike) equals the oracle's, every code tried: the player choices of its mode
+    /// (nobody and each player), none of another mode, and the skill answers the second run
+    /// takes whatever the skill (prayer.rs `second_run`).
+    #[test]
+    fn the_iron_man_prayer_lists_its_dialog() {
+        big_stack(|| {
+            use crate::pstate::{PState, RESERVE};
+            use crate::steps::prayer::{entry, mode, roll, FIRST_RUN};
+            let mut pos = Position::blank();
+            pos.g.home_playing = true;
+            pos.g.team_players = [2, 0];
+            for slot in 0..2u8 {
+                pos.board.set_state(slot, PState(RESERVE));
+                pos.players[slot as usize] = crate::state::PlayerData::new([6, 3, 3, 4, 8], SkillSet([0; 4]), crate::props::PropSet::EMPTY);
+            }
+            let mut e = entry(roll::IRON_MAN, true);
+            e.p[FIRST_RUN] = 0;
+            let m = Machine::at_decision(Stack::new(), e);
+            let ctx = Ctx { pos, dice: SeededDice::new(7), path: crate::geom::Path::EMPTY };
+            let list = checked(&m, &ctx, false);
+            let choice = |a: &Action| a.kind == act::PRAYER_CHOICE;
+            assert!(list.iter().filter(|a| choice(a)).all(|a| a.b == mode::IRON_MAN), "{list:?}");
+            assert_eq!(list.iter().filter(|a| choice(a)).count(), 3, "{list:?}");
+            assert_eq!(list.iter().filter(|a| a.kind == act::SELECT_SKILL).count(), SkillId::COUNT);
+        });
     }
 
     /// (12-30) My Ball cancels canDropBall: the client offers Fumblerooskie on
