@@ -3436,6 +3436,16 @@ pub fn legal<D: Dice + Clone>(m: &Machine<Action>, ctx: &Ctx<D>, buf: &mut Legal
             } else {
                 l.try_kind(act::USE_BRAWLER, 0, 0);
             }
+            // (12-30) CLIENT_USE_HATRED, which `block_roll::command` takes like USE_BRAWLER (the
+            // source "Hatred"): never listed before, a gap the per-kind reach showed (no set
+            // played kind 83; the dwarf roster holds Hatred). A player without the skill: the
+            // same entry rule as Brawler's.
+            let no_hatred = quiet_use && !ctx.pos.players[acting as usize].has_skill(SkillId::Hatred);
+            if no_hatred {
+                l.put_alike(Action::new(act::USE_HATRED, 0, 0), after_use(src::HATRED, None));
+            } else {
+                l.try_kind(act::USE_HATRED, 0, 0);
+            }
             // An accept naming its source is unported at StepBlockRoll (`steps::command`): only
             // the bare accept is tried (the oracle tries each).
             if direct {
@@ -5827,6 +5837,42 @@ mod tests {
         for a in multi {
             assert_eq!(trial(&m, &ctx, a, &mut s), Trial::Accepted, "{a:?}");
         }
+    }
+
+    /// (12-30) CLIENT_USE_HATRED at StepBlockRoll: listed (it was never), and accepted for a
+    /// Hatred holder (the step takes it like USE_BRAWLER); the list equals the trial oracle's.
+    #[test]
+    fn a_block_roll_lists_the_hatred_re_roll() {
+        // (A debug build's trials of the whole BlockRoll list need more than the test thread's
+        // stack.)
+        std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn(|| {
+                hatred_case(false);
+                hatred_case(true);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    fn hatred_case(hatred: bool) {
+        use crate::steps::block_roll::{BLOCK_ROLL, NR_OF_DICE};
+        let mut pos = two_players();
+        pos.acting.slot = 0;
+        pos.acting.action = Some(PlayerAction::Block);
+        pos.g.defender = 32;
+        pos.board.set_coord(32, Coord::new(11, 7));
+        let mut skills = SkillSet([0; 4]);
+        if hatred {
+            skills.insert(SkillId::Hatred);
+        }
+        pos.players[0].set_skills(skills);
+        let e = Entry::new(StepId::BlockRoll).with(NR_OF_DICE, 2).with(BLOCK_ROLL, crate::steps::pack_dice(&[1, 3]));
+        let m = Machine::at_decision(Stack::new(), e);
+        let ctx = Ctx { pos, dice: SeededDice::new(7), path: crate::geom::Path::EMPTY };
+        let list = checked(&m, &ctx, false);
+        assert!(list.contains(&Action::new(act::USE_HATRED, 0, 0)), "hatred {hatred}: {list:?}");
     }
 
     /// StepRightStuff's team re-roll offer for a failed landing: the thrown player, whom
