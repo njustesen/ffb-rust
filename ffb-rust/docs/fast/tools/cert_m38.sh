@@ -63,7 +63,7 @@ ALL_SETS=(
   inducement_same inducement options2 bias forced3 forced forced2 skill_dir options
   scenes wisdom_forced setup bc1 rg1
   t_bnc t_bnc2 t_feed t_options t_fo t_lashout t_lashany t_lashmate t_zapwisdom t_zap2 t_mercvi t_mercvll
-  t_bncrush t_live46031 t_skill_dir_m36 t_forced2_m36
+  t_bncrush t_live46031 t_skill_dir_m36 t_forced2_m36 f17_stall
   t_legal_skill_dir t_dialog_skill_dir t_dialog_k1 t_eng_k1 t_eng_f1
   fastpath_lineman fastpath_nurgle
   selfplay t_selfplay_f1
@@ -77,7 +77,7 @@ TABLE_SETS=(
   full star options skill_dir forced2 forced bias forced3 options2 inducement inducement_same
   scenes wisdom_forced setup bc1 rg1
   t_bnc t_bnc2 t_feed t_options t_fo t_lashout t_lashany t_lashmate t_zapwisdom t_zap2 t_mercvi t_mercvll
-  t_bncrush t_live46031 t_skill_dir_m36 t_forced2_m36 t_legal_skill_dir t_dialog_skill_dir t_dialog_k1
+  t_bncrush t_live46031 t_skill_dir_m36 t_forced2_m36 f17_stall t_legal_skill_dir t_dialog_skill_dir t_dialog_k1
   t_eng_k1 t_eng_f1 selfplay t_selfplay_f1
   debug_scenes debug_wisdom_forced t_dbg_zap2 t_dbg_lashmate t_dbg_mercvi t_dbg_forced2 t_dbg_bncrush
   t_dbg_eng_f1 t_dbg_selfplay_f1 debug_selfplay
@@ -195,6 +195,8 @@ set_line() {
     # --- lane T: constructed scenes (live: a constructed scene has no recording), the 46031 line,
     #     the m36 files under the oracle ---
     t_bncrush) diff_set $s "$E" --no-cache $ORA $BIAS --agent both --matchups "$MT/m37t_bncrush.txt" ;;
+    # (12-31) The stalling family (the m38 Steady Footing rock defect, seed 9904092).
+    f17_stall) diff_set $s "$E" --no-cache $ORA $BIAS $CASH --agent both --matchups "$MT/f17_stall.txt" ;;
     t_live46031) diff_set $s "$E" --no-cache $ORA $BIAS $CASH --agent random --matchups $ML/matchups/m37t_c17_46031.txt ;;
     t_skill_dir_m36) diff_set $s "$E" --ledger --cache "$C" $ORA --agent both --matchups $MR/skill_dir.txt ;;
     t_forced2_m36) diff_set $s "$E" --ledger --cache "$C" $ORA $BIAS $CASH --agent both --matchups $MR/forced2.txt ;;

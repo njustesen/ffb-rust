@@ -42,6 +42,8 @@ mod limits_tests;
 mod moves_tests;
 #[cfg(test)]
 mod select_tests;
+#[cfg(test)]
+mod stalling_tests;
 
 #[cfg(test)]
 mod dice_tests;

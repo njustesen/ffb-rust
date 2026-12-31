@@ -121,6 +121,18 @@
 //!   mascot roll (`ReportMascotUsed`) is reached without the coverage bias too (the agents buy
 //!   the mascot only under the bias with gold to spend, `COVERAGE_INDUCEMENTS`, and name it
 //!   only under the bias, `bias_re_roll_source`). A new name, so [`VERSION`] stays.
+//! - `stall` (12-31): the stalling rule on purpose. At the activation prompt, when the agent
+//!   activates a player or ends the turn and a player of the acting team holds the ball, the
+//!   turn number (of the acting team) picks: 5k ends the turn with the carrier not activated
+//!   (CHECK_FORGO: StepForgoneStalling), 5k+1 activates him to move, 5k+2 to pass (PASS_MOVE),
+//!   5k+3 to hand off (HAND_OVER_MOVE), each the first of them offered, else to move; 5k+4 keeps
+//!   the agent's choice. At the carrier's move prompt, while he holds the ball and the stalling
+//!   flag is up (`StepInitSelecting::check_for_staller` found him unmarked with an open path),
+//!   he steps to the first square offered outside the end zones (an action ended before the
+//!   first step is a deselection, and the carrier is offered again) and the action ends (except
+//!   in 5k+4), so StepStallingPlayer throws its rock (turns 1 to 6), at a Steady Footing staller
+//!   too (asked in his own activation). A new name, so
+//!   [`VERSION`] stays.
 //!
 //! This file is not part of the cache keys: the games it changes are named by their option,
 //! whose [`VERSION`] moves when a rewrite changes.
@@ -185,6 +197,8 @@ pub mod force {
     pub const LEAP_ARM_BAR: u64 = 1 << 31;
     /// (F17.1) `mascot`: the Team Mascot bought and used whenever a re-roll dialog lists it.
     pub const MASCOT: u64 = 1 << 32;
+    /// (12-31) `stall`: the ball carrier activated and stopped at once (see the module doc).
+    pub const STALL: u64 = 1 << 33;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -240,6 +254,7 @@ pub fn forces(spec: &GameSpec) -> u64 {
                 "puntcrowd" => force::PUNT_CROWD,
                 "leaparmbar" => force::LEAP_ARM_BAR,
                 "mascot" => force::MASCOT,
+                "stall" => force::STALL,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
             };
         }
@@ -273,6 +288,53 @@ fn mascot_answer(gs: &GameState) -> Option<EngineAction> {
     properties.contains(&Some(ReRollProperty::Mascot)).then(|| EngineAction::UseNamedReRoll { source: "Team Mascot".to_string() })
 }
 
+/// `stall`: the rewrite at the activation prompt and at the carrier's move prompt (see the
+/// module doc). `None`: the agent's action stands.
+fn stall(gs: &GameState, a: &EngineAction) -> Option<EngineAction> {
+    use ffb_model::enums::PlayerAction as PA;
+    let g = &gs.game;
+    let fm = &g.field_model;
+    // `UtilPlayer::has_ball`.
+    let carries = |id: &str| fm.ball_in_play && !fm.ball_moving && fm.ball_coordinate.is_some() && fm.ball_coordinate == fm.player_coordinate(id);
+    let turn = g.turn_data().turn_nr;
+    match gs.current_prompt()? {
+        AgentPrompt::ActivatePlayer { eligible_players } if matches!(a, EngineAction::ActivatePlayer { .. } | EngineAction::EndTurn) => {
+            // Not the player whose action is open (a carrier after Secure the Ball is offered
+            // again; naming him again changes nothing, and the rewrite would loop).
+            let (id, offered) = eligible_players.iter().find(|(id, _)| {
+                carries(id) && g.acting_player.player_id.as_deref() != Some(id.as_str()) && fm.player_state(id).is_some_and(|s| s.is_active() && !s.is_rooted())
+            })?;
+            let wanted = match turn % 5 {
+                0 => return Some(EngineAction::EndTurn),
+                1 => PlayerActionChoice::Move,
+                2 if offered.contains(&PA::Pass) || offered.contains(&PA::PassMove) => PlayerActionChoice::PassMove,
+                3 if offered.contains(&PA::HandOver) || offered.contains(&PA::HandOverMove) => PlayerActionChoice::HandOffMove,
+                4 => return None,
+                _ => PlayerActionChoice::Move,
+            };
+            if matches!(wanted, PlayerActionChoice::Move) && !offered.contains(&PA::Move) {
+                return None;
+            }
+            Some(EngineAction::ActivatePlayer { player_id: id.clone(), player_action: wanted, block_defender_id: None })
+        }
+        AgentPrompt::Move { player_id, squares }
+            if turn % 5 != 4 && g.acting_player.player_id.as_deref() == Some(player_id.as_str()) && carries(player_id) =>
+        {
+            // An action ended before the first step is a deselection: the player is offered
+            // again (the activation rewrite would pick him forever) and nothing is checked. So
+            // one step first, to a square outside the end zones, then (stalling flag up) the end
+            // of the action; without the flag the agent goes on.
+            if !g.acting_player.has_moved {
+                let at = fm.player_coordinate(player_id)?;
+                let step = squares.iter().find(|c| c.x != 0 && c.x != 25 && (c.x - at.x).abs() <= 1 && (c.y - at.y).abs() <= 1)?;
+                return Some(EngineAction::Move { path: vec![*step] });
+            }
+            (g.stalling && !matches!(a, EngineAction::EndPlayerAction)).then_some(EngineAction::EndPlayerAction)
+        }
+        _ => None,
+    }
+}
+
 /// The agent's action `a` at the game's current prompt, with the forced actions `f` applied.
 pub fn apply(f: u64, gs: &GameState, a: EngineAction) -> EngineAction {
     if f == 0 {
@@ -282,6 +344,13 @@ pub fn apply(f: u64, gs: &GameState, a: EngineAction) -> EngineAction {
     if f & force::SKILL_ECHO != 0 {
         if let Some(echo) = skill_echo(gs, &a) {
             return apply(f & !force::SKILL_ECHO, gs, echo);
+        }
+    }
+    // (12-31) The ball carrier activated and stopped at once, or left standing at the turn's
+    // end (see the module doc).
+    if f & force::STALL != 0 {
+        if let Some(forced) = stall(gs, &a) {
+            return forced;
         }
     }
     // (12-29) The ball carrier punts, into the crowd (see the module doc).

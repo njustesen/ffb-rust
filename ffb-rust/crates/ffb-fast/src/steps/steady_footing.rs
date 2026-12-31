@@ -158,12 +158,16 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // else has no skill and falls.
     let skilled = p.has_prop(prop::CAN_AVOID_FALLING_DOWN) && p.has_skill(SkillId::SteadyFooting);
     if !skip(e) && skilled {
-        // `is_during_activation`; in a bomb turn only the original bombardier's. The stalling
-        // rock (the injury result with commands) is no part of the activation.
+        // `is_during_activation`; in a bomb turn only the original bombardier's. The engine's
+        // other way out, `injury_result().is_some() && !deferred_commands.is_empty()` (the
+        // stalling rock as it was up to 0909: an injury result with a deferred DropPlayerCommand),
+        // holds for no context the fast core makes: the rock is `from_drop_player` from
+        // DWARFEN_GRIT on (`stalling_player::handle_staller`), and the contexts with commands wrap
+        // a DropPlayerContext, whose `injury_result()` is None. So a Steady Footing staller in his
+        // own activation is asked (seed 9904092; head Java and cert13 0764211c5 bypass the step,
+        // see `the_stalling_rock_is_asked_in_the_own_activation`).
         let mode = pos.g.turn_mode;
-        let rock = matches!(c, Sfc::Drop(d) if d.injury.kind == crate::injury::kind::THROW_A_ROCK);
-        let own_activation = !rock
-            && pos.acting.slot == slot
+        let own_activation = pos.acting.slot == slot
             && !matches!(mode, TurnMode::PassBlock | TurnMode::DumpOffPassBlock | TurnMode::KickoffReturn)
             && (!crate::injury::is_bomb_turn(mode) || pos.g.original_bombardier == slot);
         // No state on the pitch counts as HIT_ON_GROUND.
@@ -759,26 +763,88 @@ mod tests {
         }
     }
 
-    /// `the_stalling_rock_bypasses_steady_footing_from_the_switch_on`: the stalling rock on the
-    /// acting player is no part of his activation; he is dropped at once, no question. Another
-    /// drop of the acting player is asked.
-    #[test]
-    fn the_stalling_rock_bypasses_steady_footing() {
+    /// The stalling rock's context as `stalling_player::handle_staller` publishes it (DWARFEN_GRIT
+    /// on): `from_drop_player(DropPlayerContext(rock injury, false, true, null, staller,
+    /// HIT_PLAYER, false))`.
+    fn rock_ctx(defender: Slot) -> DropCtx {
         use crate::injury::kind;
-        for rock in [true, false] {
-            let (mut c, _) = steady(&[]);
-            let mode = if rock { ApothecaryMode::HitPlayer } else { ApothecaryMode::Defender };
-            let base = drop_ctx(mode);
-            let injury = Injury { defender: 3, kind: if rock { kind::THROW_A_ROCK } else { base.injury.kind }, ..base.injury };
-            let d = DropCtx { injury, end_turn: false, requires_armour_break: false, already_dropped: false, end_turn_without_knockdown: false, ..base };
+        let base = drop_ctx(ApothecaryMode::HitPlayer);
+        DropCtx {
+            injury: Injury { defender, attacker: NO_SLOT, kind: kind::THROW_A_ROCK, ..base.injury },
+            end_turn: false,
+            eligible_for_safe_pair_of_hands: true,
+            requires_armour_break: false,
+            already_dropped: false,
+            end_turn_without_knockdown: false,
+        }
+    }
+
+    /// step_steady_footing.rs `execute_step` (this branch's engine, before cert13 0764211c5):
+    /// `outside_activation` bypasses the step only for an injury result WITH deferred commands,
+    /// which the rock is not from DWARFEN_GRIT on (a `from_drop_player` context). So the stalling
+    /// rock on the acting player in his own activation (StepStallingPlayer at the end of his
+    /// action) is asked like any other drop: seed 9904092 decision 120, dwarf_sk v nurgle_sk. The
+    /// answer decides as for every context: declined, the drop goes on; used, a six keeps him up
+    /// and takes the end of the action back. (Head Java and cert13's engine publish the rock as
+    /// DROP_PLAYER_CONTEXT and drop STEADY_FOOTING from EndPlayerAction / EndTurn: no question.)
+    #[test]
+    fn the_stalling_rock_is_asked_in_the_own_activation() {
+        let d = rock_ctx(3);
+        let rock_step = || {
             let mut e = Entry::new(StepId::SteadyFooting);
+            give(&mut e, ParamKey::ApothecaryMode, ApothecaryMode::HitPlayer as i32);
+            assert_eq!(give(&mut e, ParamKey::SteadyFootingContext, Sfc::Drop(d).pack()), Recv::Consumed);
+            e
+        };
+        // Asked, no die.
+        let (mut c, _) = steady(&[]);
+        let mut e = rock_step();
+        let before = e;
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Continue);
+        assert_eq!((e, c.dice.1), (before, 0));
+        assert!(published(&fx).is_empty());
+        // Declined: the drop-player context of the rock goes on, no die.
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 0, 0), &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::DropPlayerContext, d.pack())]);
+        assert_eq!(c.dice.1, 0);
+        // Used, a six: he stays up, END_TURN and END_PLAYER_ACTION are taken back.
+        let (mut c, _) = steady(&[6]);
+        let mut e = rock_step();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, 0), &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::EndTurn, 0), (ParamKey::EndPlayerAction, 0)]);
+        assert_eq!(c.pos.board.state(3), Some(PState(MOVING | crate::pstate::BIT_ACTIVE)));
+        // Used, a five: the drop.
+        let (mut c, _) = steady(&[5]);
+        let mut e = rock_step();
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(command(&mut c, &mut e, &Action::new(act::USE_SKILL, 1, 0), &mut fx), Flow::Next);
+        assert_eq!(published(&fx), vec![(ParamKey::DropPlayerContext, d.pack())]);
+    }
+
+    /// `is_during_activation` decides for the rock as for any drop: a staller who is not the
+    /// acting player (StepForgoneStalling at the end of the turn finds the first active carrier,
+    /// who need not be the last player activated), a staller without Steady Footing, and the
+    /// rock in a kick-off return or a pass block: the drop at once, no question, no die.
+    #[test]
+    fn the_stalling_rock_is_not_asked_outside_the_own_activation() {
+        for case in 0..4 {
+            let (mut c, _) = steady(&[]);
+            match case {
+                0 => c.pos.acting.slot = 4,
+                1 => c.pos.players[3].set_skills(crate::state::SkillSet::EMPTY),
+                2 => c.pos.g.turn_mode = TurnMode::KickoffReturn,
+                _ => c.pos.g.turn_mode = TurnMode::PassBlock,
+            }
+            let d = rock_ctx(3);
+            let mut e = Entry::new(StepId::SteadyFooting);
+            give(&mut e, ParamKey::ApothecaryMode, ApothecaryMode::HitPlayer as i32);
             give(&mut e, ParamKey::SteadyFootingContext, Sfc::Drop(d).pack());
             let mut fx = Box::new(Fx::new());
-            let flow = start(&mut c, &mut e, &mut fx);
-            assert_eq!(flow == Flow::Continue, !rock);
-            if rock {
-                assert_eq!(published(&fx), vec![(ParamKey::DropPlayerContext, d.pack())]);
-            }
+            assert_eq!(start(&mut c, &mut e, &mut fx), Flow::Next, "case {case}");
+            assert_eq!(published(&fx), vec![(ParamKey::DropPlayerContext, d.pack())], "case {case}");
             assert_eq!(c.dice.1, 0);
         }
     }
