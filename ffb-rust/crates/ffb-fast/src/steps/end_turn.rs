@@ -1188,7 +1188,12 @@ fn use_secret_weapon_bribes<D: Dice>(ctx: &mut Ctx<D>, s: &mut State, home: bool
     if n > 0 && left as usize >= n {
         ctx.pos.turn[t].bribes_used += n as i8;
         for slot in named {
-            if ctx.dice.d6(RollKind::Other) > 1 {
+            let roll = ctx.dice.d6(RollKind::Other);
+            // `ReportBribesRoll(player, successful, roll)`.
+            if D::RECORDS {
+                ctx.dice.report(crate::report::Rep::BribesRoll { slot: *slot, ok: roll > 1, roll: roll as i8 });
+            }
+            if roll > 1 {
                 clear_weapon_flag(&mut ctx.pos, *slot);
             } else if ctx.pos.g.options & opt::ONLY_ONE_BRIBE_PER_SEND_OFF != 0 {
                 s.failed[t] |= 1 << (*slot as usize % TEAM_SLOTS);

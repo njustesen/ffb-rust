@@ -190,6 +190,17 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             if D::RECORDS && roll_dice {
                 ctx.dice.report(crate::report::Rep::SkillUse { slot: thrower, skill: SkillId::Reliable, used: true, use_: crate::report::su::FUMBLED_PLAYER_LANDS_SAFELY, null_skill: false });
             }
+        } else if D::RECORDS && roll_dice {
+            // `ReportRightStuffRoll(thrown, successful, roll, minimum, reRollUsed, modifiers)`;
+            // a kept die is not reported again (1121).
+            use crate::report::right_stuff_mod as m;
+            let tz = (find_tacklezones(pos, thrown) as u64).min(15);
+            let mods = tz << m::TZ_SHIFT
+                | if result == R_INACCURATE { m::SUBPAR } else { 0 }
+                | if result == R_FUMBLE { m::FUMBLED } else { 0 };
+            let roll = (e.p[STATE] & ROLL_MASK) as i8;
+            let re_rolled = e.p[STATE] & USED != 0;
+            ctx.dice.report(crate::report::Rep::Roll { id: crate::report::RollId::RightStuff, slot: thrown, ok: successful, roll, minimum: minimum as i8, re_rolled, mods });
         }
         if successful {
             fx.publish(ParamKey::ThrownPlayerCoordinate, Coord::NONE.pack() as i32);

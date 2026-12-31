@@ -165,6 +165,10 @@ pub mod init_bomb {
         if bomb_out {
             pos.g.bomb = crate::geom::Coord::NONE;
             pos.g.bomb_moving = false;
+            // `ReportBombOutOfBounds`.
+            if D::RECORDS {
+                ctx.dice.report(crate::report::Rep::BombOutOfBounds);
+            }
         }
         fx.publish(ParamKey::CatcherId, player_param(NO_SLOT));
         if catch_bomb {

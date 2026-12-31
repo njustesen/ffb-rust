@@ -1901,7 +1901,7 @@ fn plain_block<D: Dice>(m: &mut Machine<Action>, ctx: &mut Ctx<D>, a: &Action, w
     crate::init_selecting::declare_pass_state(pos, slot, PlayerAction::Block);
     let changed = crate::select::change_player_action(pos, &mut ctx.dice, slot, PlayerAction::Block, false);
     debug_assert!(changed.is_ok() && !pos.acting.flag(ap::STANDING_UP));
-    let judged = crate::select::check_for_staller(pos);
+    let judged = crate::select::check_for_staller_rec(pos, &mut ctx.dice);
     debug_assert!(judged.is_ok());
     // InitBlocking.
     pos.g.defender = defender;

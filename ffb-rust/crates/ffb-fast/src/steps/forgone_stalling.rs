@@ -41,7 +41,14 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 Ok(false) => Flow::Next,
                 // `handle_staller`: the roll against the turn number, the rock's
                 // drop-player context (head: DROP_PLAYER_CONTEXT, no Steady Footing).
-                Ok(true) => handle_staller(ctx, slot, fx),
+                Ok(true) => {
+                    // `ReportPlayerEvent(player, "is stalling")`, before `handleStaller`.
+                    if D::RECORDS {
+                        use crate::report::{player_event, Rep};
+                        ctx.dice.report(Rep::PlayerEvent { slot, code: player_event::IS_STALLING, skill: 0 });
+                    }
+                    handle_staller(ctx, slot, fx)
+                }
                 // (a) The refusals are Squig Rage (refused at entry) and the kick-off return
                 // (the turn mode is Regular here).
                 Err(_) => {

@@ -253,6 +253,12 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         }
         e.p[PHASE] = PLACE;
         // The ball on the chosen square, moving; the turn mode before the dialog.
+        // `ReportPlaceBallDirection(player, ball.direction_to(chosen))`.
+        if D::RECORDS {
+            let b = ctx.pos.g.ball;
+            let dir = if b.is_some() && b != c { crate::report::dir_code((c.x - b.x) as i32, (c.y - b.y) as i32) } else { 0 };
+            ctx.dice.report(crate::report::Rep::PlaceBallDirection { slot: (e.p[PLAYER] - 1) as crate::board::Slot, dir });
+        }
         let pos = &mut ctx.pos;
         pos.g.ball = c;
         pos.g.ball_moving = true;

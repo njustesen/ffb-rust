@@ -29,6 +29,7 @@ use crate::enums::{Label, ParamKey, SkillId};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::passing::TtmResult;
 use crate::props::{prop, skill_props};
+use crate::report::{Rep, SkillRollId};
 use crate::reroll::{self, action, source, Offer};
 use crate::rules::{act, Action, Ctx};
 use crate::stack::Entry;
@@ -117,6 +118,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
         if do_always_hungry {
             let roll = ctx.dice.d6(RollKind::Other);
+            // `ReportAlwaysHungryRoll(thrower, successful, roll, 2, reRolled, [])`.
+            if D::RECORDS {
+                ctx.dice.report(Rep::SkillRoll { id: SkillRollId::AlwaysHungry, slot: thrower, ok: roll >= 2, roll: roll as i8, minimum: 2, re_rolled: rerolling, other: NO_SLOT });
+            }
             if roll >= 2 {
                 return Flow::Next;
             }
@@ -145,6 +150,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
     }
     let roll = ctx.dice.d6(RollKind::Other);
+    // `ReportEscapeRoll(thrown, successful, roll, 2, false, [])`.
+    if D::RECORDS {
+        ctx.dice.report(Rep::SkillRoll { id: SkillRollId::Escape, slot: thrown, ok: roll >= 2, roll: roll as i8, minimum: 2, re_rolled: false, other: NO_SLOT });
+    }
     if roll >= 2 {
         fx.publish(ParamKey::PassResultParam, result_value(TtmResult::Fumble));
         return Flow::Goto(Label::from_u8(e.p[GOTO_ON_SUCCESS] as u8));

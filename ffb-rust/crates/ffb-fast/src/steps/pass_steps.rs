@@ -195,6 +195,13 @@ pub mod animosity {
             if acting != NO_SLOT {
                 reroll::mark_skill_used(pos, acting, SkillId::Animosity);
             }
+            // `ReportAnimosityRoll(acting, successful, roll, 2, reRolled, [])`: re-rolled is the
+            // recorded action with its source (a roll after the answer has the team's).
+            if D::RECORDS {
+                use crate::report::{Rep, SkillRollId};
+                let ok = roll == 6 || (roll != 1 && roll >= MINIMUM_ROLL);
+                ctx.dice.report(Rep::SkillRoll { id: SkillRollId::Animosity, slot: acting, ok, roll: roll as i8, minimum: MINIMUM_ROLL as i8, re_rolled, other: NO_SLOT });
+            }
             if roll == 6 || (roll != 1 && roll >= MINIMUM_ROLL) {
                 pos.acting.set_flag(ap::SUFFERING_ANIMOSITY, false);
             } else if !re_rolled {

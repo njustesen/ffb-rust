@@ -212,6 +212,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // `scatter_player` without the throw scatter: one square.
         let roll = ctx.dice.scatter_direction();
         let to = start.step(DIRECTIONS[(roll - 1) as usize], 1);
+        // `ReportScatterPlayer(start, end, directions, rolls, false)`.
+        if D::RECORDS {
+            let rolls = [roll as i8, 0, 0];
+            ctx.dice.report(crate::report::Rep::ScatterPlayer { start, end: to, rolls, dirs: rolls, n: 1, throw_scatter: 1 });
+        }
         if to.is_on_pitch() {
             (to, true)
         } else {
@@ -283,15 +288,28 @@ fn scatter_thrown_player<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, start: Coord)
     }
     let scatters = if bullseye_choice(e) == 2 { REDUCED_THROW_SCATTERS } else { THROW_SCATTERS };
     let mut in_bounds = true;
+    // `report_throw_scatter`: the rolls of this run, from the start it found (or the square of
+    // the roll it took as it was) to the square of its last roll.
+    let (mut rep_start, mut rep_end, mut rolls, mut n) = (from, Coord::NONE, [0i8; 3], 0usize);
     while in_bounds && e.p[SCATTER_COUNT] & COUNT_MASK < scatters {
         let decided = scatter_to(e).is_some();
         if !decided || e.p[SCATTER_COUNT] & RE_ROLLING != 0 {
             e.p[SCATTER_COUNT] &= !RE_ROLLING;
             let roll = ctx.dice.scatter_direction();
             set_scatter_to(e, from.step(DIRECTIONS[(roll - 1) as usize], 1));
+            if n < 3 {
+                rolls[n] = roll as i8;
+            }
+            n += 1;
+            rep_end = scatter_to(e);
+        } else {
+            rep_start = scatter_to(e);
         }
         let end = scatter_to(e);
         if !decided && bullseye.is_some_and(|s| unused_by_acting(&ctx.pos, s)) {
+            if D::RECORDS {
+                report_throw_scatter(&mut ctx.dice, rep_start, rep_end, rolls, n);
+            }
             if end.is_on_pitch() {
                 ctx.pos.move_squares.add(MoveSq { c: end, dodge: 0, gfi: 0 });
             }
@@ -305,7 +323,20 @@ fn scatter_thrown_player<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, start: Coord)
         set_scatter_to(e, Coord::NONE);
         e.p[SCATTER_COUNT] += 1;
     }
+    if D::RECORDS {
+        report_throw_scatter(&mut ctx.dice, rep_start, rep_end, rolls, n);
+    }
     Some((from, in_bounds))
+}
+
+/// `report_throw_scatter`: `ReportScatterPlayer(start, end, directions, rolls, true)` when the
+/// run rolled (the end the start without a roll's square).
+fn report_throw_scatter<D: Dice>(dice: &mut D, start: Coord, end: Coord, rolls: [i8; 3], n: usize) {
+    if n == 0 {
+        return;
+    }
+    let end = if end.is_none() { start } else { end };
+    dice.report(crate::report::Rep::ScatterPlayer { start, end, rolls, dirs: rolls, n: n.min(3) as u8, throw_scatter: 2 });
 }
 
 /// `handle_bullseye` (CLIENT_USE_SKILL): the reduction answer while it is undecided and no roll
@@ -400,6 +431,11 @@ fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, thrown: Slot, start: Coord) -
             last = start.step(dir, valid);
         }
         let in_bounds = end.is_on_pitch();
+        // `ReportSwoopPlayer(start, end, direction, distance, !inBounds)`.
+        if D::RECORDS {
+            let direction = ((e.p[FLAGS] & DIR_MASK) >> DIR_SHIFT) as i8;
+            ctx.dice.report(crate::report::Rep::SwoopPlayer { start, end, direction, distance, out: !in_bounds });
+        }
         e.p[COORDINATE] = last.pack();
         let pos = &mut ctx.pos;
         pos.move_squares.clear();
@@ -504,6 +540,10 @@ fn handle_landing<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, thrown:
         // in bb2025. Debug-asserted; a plain fall stands in.
         debug_assert!(injury.is_some(), "a team-mate hit on a player not fielded in bb2025");
         let injury = injury.unwrap_or(Injury { defender: hit, mode: ApothecaryMode::HitPlayer, ..Injury::FALL });
+        // `ReportPlayerEvent(playerLandedUpon, "was hit")`.
+        if D::RECORDS {
+            ctx.dice.report(crate::report::Rep::PlayerEvent { slot: hit, code: crate::report::player_event::WAS_HIT, skill: 0 });
+        }
         let pos = &ctx.pos;
         let turn_over = pos.g.options & opt::END_TURN_WHEN_HITTING_ANY_PLAYER_WITH_TTM != 0 || !vs_opponent;
         let context = DropCtx {

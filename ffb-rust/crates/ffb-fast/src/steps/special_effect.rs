@@ -73,8 +73,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let was_active = state.is_some_and(|s| s.is_active());
     let fireball = e.p[EFFECT] == special_effect_key::FIREBALL as i16 + 1;
     let zap = e.p[EFFECT] == special_effect_key::ZAP as i16 + 1;
+    let mut last_roll = 0;
     if e.p[FLAGS] & F_ROLL_FOR_EFFECT != 0 {
         let roll = ctx.dice.d6(RollKind::Other);
+        last_roll = roll;
         // `is_special_effect_successful`: the bomb and the fireball on 4 or more; the zap on a 6,
         // or above 1 and at least the player's strength.
         let success = if zap {
@@ -88,8 +90,16 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             return Flow::Unported;
         };
         if !success {
+            // `ReportSpecialEffectRoll(effect, player, roll, false)` (an effect is set: above).
+            if D::RECORDS {
+                ctx.dice.report(crate::report::Rep::SpecialEffectRoll { effect: e.p[EFFECT] as u8, slot, roll: roll as i8, ok: false });
+            }
             return Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8));
         }
+    }
+    // `ReportSpecialEffectRoll(effect, player, roll or 0, true)` for an effect.
+    if D::RECORDS && e.p[EFFECT] != 0 {
+        ctx.dice.report(crate::report::Rep::SpecialEffectRoll { effect: e.p[EFFECT] as u8, slot, roll: last_roll as i8, ok: true });
     }
     match e.p[EFFECT] {
         0 => return Flow::Next,

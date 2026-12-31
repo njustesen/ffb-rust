@@ -25,7 +25,7 @@ use std::sync::Mutex;
 /// The report kinds (engine `ReportId` names) the fast core makes at every site the engine
 /// does: the kinds compared. `docs/fast/tools/report_ledger.py` reads this list.
 /// `injury` is compared for the types of [`PORTED_INJURY`].
-pub const PORTED: &[&str] = &["goForItRoll", "pickUpRoll", "dodgeRoll", "playerAction", "turnEnd", "block", "blockRoll", "blockReRoll", "blockChoice", "injury", "passRoll", "catchRoll", "scatterBall", "handOver", "throwIn", "interceptionRoll", "confusionRoll", "selectBlitzTarget", "reRoll", "mascotUsed", "skillUse", "apothecaryRoll", "apothecaryChoice", "regenerationRoll", "pushback", "dauntlessRoll", "foulAppearanceRoll", "standUpRoll", "jumpUpRoll", "bloodLustRoll", "gettingEvenRoll", "tentaclesShadowingRoll", "animalSavagery", "foul", "referee", "argueTheCall", "briberyAndCorruptionReRoll", "secretWeaponBan", "kickoffResult", "kickoffScatter", "startHalf", "coinThrow", "receiveChoice", "weather", "cheeringFans", "extraReRoll", "brilliantCoachingReRoll", "blitzRoll", "quickSnapRoll", "solidDefenceRoll", "kickoffDodgySnack", "dodgySnackRoll", "kickoffTimeout", "kickoffPitchInvasion", "event"];
+pub const PORTED: &[&str] = &["goForItRoll", "pickUpRoll", "dodgeRoll", "playerAction", "turnEnd", "block", "blockRoll", "blockReRoll", "blockChoice", "injury", "passRoll", "catchRoll", "scatterBall", "handOver", "throwIn", "interceptionRoll", "confusionRoll", "selectBlitzTarget", "reRoll", "mascotUsed", "skillUse", "apothecaryRoll", "apothecaryChoice", "regenerationRoll", "pushback", "dauntlessRoll", "foulAppearanceRoll", "standUpRoll", "jumpUpRoll", "bloodLustRoll", "gettingEvenRoll", "tentaclesShadowingRoll", "animalSavagery", "foul", "referee", "argueTheCall", "briberyAndCorruptionReRoll", "secretWeaponBan", "kickoffResult", "kickoffScatter", "startHalf", "coinThrow", "receiveChoice", "weather", "cheeringFans", "extraReRoll", "brilliantCoachingReRoll", "blitzRoll", "quickSnapRoll", "solidDefenceRoll", "kickoffDodgySnack", "dodgySnackRoll", "kickoffTimeout", "kickoffPitchInvasion", "event", "scatterPlayer", "throwTeamMateRoll", "rightStuffRoll", "swoopPlayer", "swoopDirectionRoll", "alwaysHungryRoll", "escapeRoll", "kickTeamMateFumble", "bombOutOfBounds", "playerEvent", "pickMeUp", "projectileVomit", "steadyFootingRoll", "stallerDetected", "throwAtStallingPlayer", "swarmingPlayersRoll", "hitAndRun", "hypnoticGazeRoll", "animosityRoll", "chainsawRoll", "breatheFire", "spellEffectRoll", "fumblerooskie", "puntDirectionRoll", "puntDistanceRoll", "placedBallDirection", "bribesRoll"];
 
 /// Dice that record: `D` with every report record kept in order, and the carry.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -387,12 +387,28 @@ fn mod_names(id: RollId, bits: u64) -> Result<Vec<String>, String> {
             (ffb_fast::report::intercept_mod::VERY_LONG_LEGS, "Very Long Legs"),
             (ffb_fast::report::intercept_mod::NERVES_OF_STEEL, "Nerves of Steel"),
         ],
+        RollId::ThrowTeamMate => &[
+            (ffb_fast::report::ttm_mod::VERY_SUNNY, "Very Sunny"),
+            (ffb_fast::report::ttm_mod::STRONG_ARM, "Strong Arm"),
+        ],
+        RollId::RightStuff => &[
+            (ffb_fast::report::right_stuff_mod::SUBPAR, "Subpar Throw"),
+            (ffb_fast::report::right_stuff_mod::FUMBLED, "Fumbled Throw"),
+        ],
         // The word holds report fields, no modifiers.
         RollId::Dauntless | RollId::FoulAppearance => return Ok(Vec::new()),
     };
     // The modifiers named by a number: (mask, shift, singular, plural).
     let counted: &[(u64, u32, &str, &str)] = match id {
         RollId::GoForIt | RollId::Dauntless | RollId::FoulAppearance => &[],
+        RollId::ThrowTeamMate => {
+            use ffb_fast::report::ttm_mod as m;
+            &[(m::TZ_MASK, m::TZ_SHIFT, "Tacklezone", "Tacklezones"), (m::DP_MASK, m::DP_SHIFT, "Disturbing Presence", "Disturbing Presences")]
+        }
+        RollId::RightStuff => {
+            use ffb_fast::report::right_stuff_mod as m;
+            &[(m::TZ_MASK, m::TZ_SHIFT, "Tacklezone", "Tacklezones")]
+        }
         RollId::PickUp => {
             use ffb_fast::report::pickup_mod as m;
             &[(m::TZ_MASK, m::TZ_SHIFT, "Tacklezone", "Tacklezones")]
@@ -422,6 +438,9 @@ fn mod_names(id: RollId, bits: u64) -> Result<Vec<String>, String> {
     // The report's other fields, not modifiers.
     if id == RollId::Pass {
         left &= !ffb_fast::report::pass_mod::FIELDS;
+    }
+    if id == RollId::ThrowTeamMate {
+        left &= !ffb_fast::report::ttm_mod::FIELDS;
     }
     if id == RollId::Catch {
         left &= !ffb_fast::report::catch_mod::BOMB;
@@ -514,6 +533,35 @@ pub fn kind(r: &Rep) -> &'static str {
         Rep::KickoffTimeout { .. } => "kickoffTimeout",
         Rep::PitchInvasionPlayer { .. } | Rep::KickoffPitchInvasion { .. } => "kickoffPitchInvasion",
         Rep::Event { .. } => "event",
+        Rep::Roll { id: RollId::ThrowTeamMate, .. } => "throwTeamMateRoll",
+        Rep::Roll { id: RollId::RightStuff, .. } => "rightStuffRoll",
+        Rep::ScatterPlayer { .. } => "scatterPlayer",
+        Rep::SwoopPlayer { .. } => "swoopPlayer",
+        Rep::SwoopDirectionRoll { .. } => "swoopDirectionRoll",
+        Rep::KickTeamMateFumble => "kickTeamMateFumble",
+        Rep::PickMeUp { .. } => "pickMeUp",
+        Rep::HitAndRun { .. } => "hitAndRun",
+        Rep::BreatheFire { .. } => "breatheFire",
+        Rep::SpecialEffectRoll { .. } => "spellEffectRoll",
+        Rep::PuntDirection { .. } => "puntDirectionRoll",
+        Rep::PuntDistance { .. } => "puntDistanceRoll",
+        Rep::PlaceBallDirection { .. } => "placedBallDirection",
+        Rep::SteadyFootingRoll { .. } => "steadyFootingRoll",
+        Rep::StallerDetected { .. } => "stallerDetected",
+        Rep::ThrowAtStallingPlayer { .. } => "throwAtStallingPlayer",
+        Rep::SwarmingRoll { .. } => "swarmingPlayersRoll",
+        Rep::BribesRoll { .. } => "bribesRoll",
+        Rep::Fumblerooskie { .. } => "fumblerooskie",
+        Rep::BombOutOfBounds => "bombOutOfBounds",
+        Rep::SkillRoll { id, .. } => match id {
+            ffb_fast::report::SkillRollId::AlwaysHungry => "alwaysHungryRoll",
+            ffb_fast::report::SkillRollId::Escape => "escapeRoll",
+            ffb_fast::report::SkillRollId::ProjectileVomit => "projectileVomit",
+            ffb_fast::report::SkillRollId::HypnoticGaze => "hypnoticGazeRoll",
+            ffb_fast::report::SkillRollId::Animosity => "animosityRoll",
+            ffb_fast::report::SkillRollId::Chainsaw => "chainsawRoll",
+        },
+        Rep::PlayerEvent { .. } => "playerEvent",
     }
 }
 
@@ -848,6 +896,11 @@ fn pass_report(slot: ffb_fast::board::Slot, ok: bool, roll: i8, minimum: i8, re_
         report = report.with_stat_value(name.to_string(), stat);
     }
     Ok(report)
+}
+
+/// The engine's square of a fast one.
+fn field_coordinate(c: ffb_fast::geom::Coord) -> ffb_model::types::FieldCoordinate {
+    ffb_model::types::FieldCoordinate::new(c.x as i32, c.y as i32)
 }
 
 /// The dice of a `steps::pack_dice` word.
@@ -1307,6 +1360,179 @@ pub fn engine_json(recs: &[Rep], map: &SlotMap) -> Result<Vec<EngineReport>, Str
                     ids.len() as i32,
                     ids,
                 ))
+            }
+            Rep::Roll { id: RollId::ThrowTeamMate, slot, ok, roll, minimum, re_rolled, mods } => {
+                use ffb_fast::report::{pass_mod::result as r, ttm_mod as m};
+                let thrown = match (mods & m::THROWN_MASK) >> m::THROWN_SHIFT {
+                    0 => None,
+                    t => Some(map.id((t - 1) as ffb_fast::board::Slot).ok_or("throwTeamMateRoll: a thrown player without an id")?.to_string()),
+                };
+                let result = match (mods & m::RESULT_MASK) >> m::RESULT_SHIFT {
+                    r::ACCURATE => "ACCURATE",
+                    r::INACCURATE => "INACCURATE",
+                    r::FUMBLE => "FUMBLE",
+                    n => return Err(format!("throwTeamMateRoll: result {n}")),
+                };
+                Box::new(ffb_model::report::mixed::report_throw_team_mate_roll::ReportThrowTeamMateRoll::new(
+                    player_id(map, slot),
+                    ok,
+                    roll as i32,
+                    minimum as i32,
+                    re_rolled,
+                    mod_names(RollId::ThrowTeamMate, mods)?,
+                    Some(if mods & m::SHORT_PASS != 0 { "Short Pass" } else { "Quick Pass" }.to_string()),
+                    thrown,
+                    Some(result.to_string()),
+                    mods & m::KICKED != 0,
+                ))
+            }
+            Rep::Roll { id: RollId::RightStuff, slot, ok, roll, minimum, re_rolled, mods } => {
+                Box::new(ffb_model::report::report_right_stuff_roll::ReportRightStuffRoll::new(
+                    player_id(map, slot),
+                    ok,
+                    roll as i32,
+                    minimum as i32,
+                    re_rolled,
+                    mod_names(RollId::RightStuff, mods)?,
+                ))
+            }
+            Rep::ScatterPlayer { start, end, rolls, dirs, n, throw_scatter } => {
+                let n = (n as usize).min(3);
+                let rolls: Vec<i32> = rolls[..n].iter().map(|&r| r as i32).collect();
+                let directions = dirs[..n]
+                    .iter()
+                    .map(|&d| ffb_model::enums::Direction::for_roll(d as i32).ok_or_else(|| format!("scatterPlayer: direction {d}")))
+                    .collect::<Result<Vec<_>, String>>()?;
+                let scatter = match throw_scatter {
+                    0 => None,
+                    1 => Some(false),
+                    2 => Some(true),
+                    t => return Err(format!("scatterPlayer: throwScatter {t}")),
+                };
+                Box::new(ffb_model::report::report_scatter_player::ReportScatterPlayer::new(
+                    field_coordinate(start),
+                    field_coordinate(end),
+                    directions,
+                    rolls,
+                    scatter,
+                ))
+            }
+            Rep::SwoopPlayer { start, end, direction, distance, out } => {
+                let dir = ffb_model::enums::Direction::for_roll(direction as i32).ok_or_else(|| format!("swoopPlayer: direction {direction}"))?;
+                Box::new(ffb_model::report::bb2025::report_swoop_player::ReportSwoopPlayer::new(
+                    field_coordinate(start),
+                    field_coordinate(end),
+                    dir,
+                    distance as i32,
+                    out,
+                ))
+            }
+            Rep::SwoopDirectionRoll { slot, direction, roll, out } => {
+                let dir = ffb_model::enums::Direction::for_roll(direction as i32).ok_or_else(|| format!("swoopDirectionRoll: direction {direction}"))?;
+                let id = player_id(map, slot).ok_or("swoopDirectionRoll: no player")?;
+                Box::new(ffb_model::report::bb2025::report_swoop_direction::ReportSwoopDirection::new(Some(dir), roll as i32, id, out))
+            }
+            Rep::BreatheFire { slot, defender, roll, re_rolled, strong, result } => {
+                use ffb_model::model::BreatheFireResult as B;
+                let r = match result {
+                    1 => B::FAILURE,
+                    2 => B::NO_EFFECT,
+                    3 => B::PRONE,
+                    4 => B::KNOCK_DOWN,
+                    _ => return Err(format!("breatheFire: result {result}")),
+                };
+                Box::new(ffb_model::report::mixed::report_breathe_fire::ReportBreatheFire::new(
+                    player_id(map, slot),
+                    result == 4,
+                    roll as i32,
+                    if strong { 3 } else { 2 },
+                    re_rolled,
+                    player_id(map, defender),
+                    strong,
+                    format!("{r:?}"),
+                ))
+            }
+            Rep::SpecialEffectRoll { effect, slot, roll, ok } => {
+                let name = (effect as usize).checked_sub(1).and_then(|i| ffb_fast::seqs::special_effect_key::NAMES.get(i)).ok_or_else(|| format!("spellEffectRoll: effect {effect}"))?;
+                let effect = ffb_model::model::special_effect::SpecialEffect::for_name(name).ok_or_else(|| format!("spellEffectRoll: effect {name}"))?;
+                Box::new(ffb_model::report::report_special_effect_roll::ReportSpecialEffectRoll::new(effect, player_id(map, slot), roll as i32, ok))
+            }
+            Rep::PuntDirection { slot, direction, roll, out } => {
+                let dir = if direction == 0 {
+                    None
+                } else {
+                    Some(ffb_model::enums::Direction::for_roll(direction as i32).ok_or_else(|| format!("puntDirectionRoll: direction {direction}"))?)
+                };
+                let id = map.id(slot).unwrap_or("").to_string();
+                Box::new(ffb_model::report::bb2025::report_punt_direction::ReportPuntDirection::new(dir, roll as i32, id, out))
+            }
+            Rep::PlaceBallDirection { slot, dir } => {
+                let d = if dir == 0 { None } else { Some(ffb_model::enums::Direction::for_roll(dir as i32).ok_or_else(|| format!("placedBallDirection: direction {dir}"))?) };
+                Box::new(ffb_model::report::mixed::report_place_ball_direction::ReportPlaceBallDirection::new(player_id(map, slot), d))
+            }
+            Rep::PuntDistance { roll, out } => Box::new(ffb_model::report::bb2025::report_punt_distance::ReportPuntDistance::new(roll as i32, out)),
+            Rep::HitAndRun { slot, dir } => {
+                let dir =ffb_model::enums::Direction::for_roll(dir as i32).ok_or_else(|| format!("hitAndRun: direction {dir}"))?;
+                Box::new(ffb_model::report::mixed::report_hit_and_run::ReportHitAndRun::new(player_id(map, slot), Some(dir)))
+            }
+            Rep::PickMeUp { slot, roll, ok } => Box::new(ffb_model::report::mixed::report_pick_me_up::ReportPickMeUp::new(player_id(map, slot), roll as i32, ok)),
+            Rep::SteadyFootingRoll { slot, ok, roll, re_rolled } => Box::new(
+                ffb_model::report::bb2025::report_steady_footing_roll::ReportSteadyFootingRoll::new(player_id(map, slot), ok, roll as i32, 6, re_rolled),
+            ),
+            Rep::StallerDetected { slot } => Box::new(ffb_model::report::mixed::report_staller_detected::ReportStallerDetected::new(player_id(map, slot))),
+            Rep::ThrowAtStallingPlayer { slot, roll, ok } => Box::new(
+                ffb_model::report::mixed::report_throw_at_stalling_player::ReportThrowAtStallingPlayer::new(player_id(map, slot), roll as i32, ok),
+            ),
+            Rep::SwarmingRoll { team, roll } => {
+                Box::new(ffb_model::report::bb2025::report_swarming_roll::ReportSwarmingRoll::new(map.teams[team as usize & 1].clone(), roll as i32))
+            }
+            Rep::BribesRoll { slot, ok, roll } => {
+                let id = player_id(map, slot).ok_or("bribesRoll: no player")?;
+                Box::new(ffb_model::report::report_bribes_roll::ReportBribesRoll::new(id, ok, roll as i32))
+            }
+            Rep::Fumblerooskie { slot, used } => Box::new(ffb_model::report::mixed::report_fumblerooskie::ReportFumblerooskie::new(player_id(map, slot), used)),
+            Rep::KickTeamMateFumble => Box::new(ffb_model::report::mixed::report_kick_team_mate_fumble::ReportKickTeamMateFumble::new()),
+            Rep::BombOutOfBounds => Box::new(ffb_model::report::report_bomb_out_of_bounds::ReportBombOutOfBounds::new()),
+            Rep::SkillRoll { id, slot, ok, roll, minimum, re_rolled, other } => {
+                use ffb_fast::report::SkillRollId as S;
+                use ffb_model::report as r;
+                let (p, roll, minimum) = (player_id(map, slot), roll as i32, minimum as i32);
+                let defender = if other == ffb_fast::board::NO_SLOT { None } else { player_id(map, other) };
+                match id {
+                    S::AlwaysHungry => Box::new(r::report_always_hungry_roll::ReportAlwaysHungryRoll::new(p, ok, roll, minimum, re_rolled, vec![])),
+                    S::Escape => Box::new(r::report_escape_roll::ReportEscapeRoll::new(p, ok, roll, minimum, re_rolled, vec![])),
+                    S::ProjectileVomit => Box::new(r::mixed::report_projectile_vomit::ReportProjectileVomit::new(p, ok, roll, minimum, re_rolled, defender)),
+                    S::HypnoticGaze => Box::new(r::mixed::report_hypnotic_gaze_roll::ReportHypnoticGazeRoll::new(p, ok, roll, minimum, re_rolled, defender)),
+                    S::Animosity => Box::new(r::report_animosity_roll::ReportAnimosityRoll::new(p, ok, roll, minimum, re_rolled, vec![])),
+                    S::Chainsaw => Box::new(r::report_chainsaw_roll::ReportChainsawRoll::new(p, ok, roll, minimum, re_rolled, vec![], defender)),
+                }
+            }
+            Rep::PlayerEvent { slot, code, skill } => {
+                use ffb_fast::report::player_event as pe;
+                let text = pe::TEXTS.get(code as usize).filter(|_| code != 0).ok_or_else(|| format!("playerEvent: code {code}"))?;
+                let message = if code == pe::GAINS_SKILL || code == pe::TRAINED {
+                    if skill as usize >= ffb_fast::enums::SkillId::COUNT {
+                        return Err(format!("playerEvent: skill {skill}"));
+                    }
+                    let s = ffb_fast::enums::SkillId::from_u8(skill);
+                    let e = engine_skill(s).ok_or_else(|| format!("playerEvent: skill {s:?} without an engine skill"))?;
+                    if code == pe::GAINS_SKILL {
+                        // Wisdom: `"gains " + skill.display_name()`.
+                        format!("{text}{}", e.display_name())
+                    } else {
+                        // Intensive Training: `"gains " + SkillFactory::name_in(rules, skill)`,
+                        // else the skill's bb2025 name.
+                        let rules = ffb_model::enums::Rules::Bb2025;
+                        let name = ffb_model::factory::skill_factory::SkillFactory::name_in(rules, e).unwrap_or_else(|| e.category_and_name_for(rules).1);
+                        format!("{text}{name}")
+                    }
+                } else if code == pe::PRAYER {
+                    let p = (skill as usize).checked_sub(1).and_then(|i| ffb_model::inducement::bb2025::prayer::Prayer::VALUES.get(i)).ok_or_else(|| format!("playerEvent: prayer {skill}"))?;
+                    p.event_message().to_string()
+                } else {
+                    text.to_string()
+                };
+                Box::new(ffb_model::report::mixed::report_player_event::ReportPlayerEvent::new(player_id(map, slot), Some(message)))
             }
             Rep::Event { code } => {
                 let text = ffb_fast::report::event::TEXTS.get(code as usize).filter(|_| code != 0).ok_or_else(|| format!("event: code {code}"))?;
@@ -1780,6 +2006,37 @@ mod tests {
         assert_eq!(weather::for_roll(d1 as i32 + d2 as i32), c.pos.g.weather);
     }
 
+    /// The staller's rock records its roll right after the die (none after turn 6, roll 0), and
+    /// the step's "did not stall after all" event comes for a staller who got rid of the ball.
+    #[test]
+    fn the_stalling_steps_record_on_recording_dice() {
+        use ffb_fast::machine::Fx;
+        use ffb_fast::report::player_event;
+        use ffb_fast::rules::Ctx;
+        use ffb_fast::steps::stalling_player;
+        let ctx = |turn: u8| {
+            let mut c = Ctx { pos: ffb_fast::state::Position::blank(), dice: Rec::new(SeededDice::new(3)), path: ffb_fast::geom::Path::EMPTY };
+            c.pos.g.home_playing = true;
+            c.pos.turn[0].turn_nr = turn as _;
+            c
+        };
+        let mut c = ctx(7);
+        stalling_player::handle_staller(&mut c, 0, &mut Box::new(Fx::new()));
+        assert_eq!(c.dice.recs, vec![Rep::ThrowAtStallingPlayer { slot: 0, roll: 0, ok: false }]);
+        let mut c = ctx(1);
+        stalling_player::handle_staller(&mut c, 0, &mut Box::new(Fx::new()));
+        assert!(matches!(c.dice.recs[..], [Rep::ThrowAtStallingPlayer { slot: 0, ok: true, .. }]), "{:?}", c.dice.recs);
+        // A staller (the flag) without the ball: the event, no roll.
+        let mut c = ctx(1);
+        c.pos.g.options |= ffb_fast::state::opt::ENABLE_STALLING_CHECK;
+        c.pos.g.stalling = true;
+        c.pos.acting.slot = 0;
+        c.pos.board.set_coord(0, ffb_fast::geom::Coord::new(5, 5));
+        c.pos.board.set_state(0, ffb_fast::pstate::PState(ffb_fast::pstate::MOVING));
+        stalling_player::start(&mut c, &mut ffb_fast::stack::Entry::new(ffb_fast::enums::StepId::StallingPlayer), &mut Box::new(Fx::new()));
+        assert_eq!(c.dice.recs, vec![Rep::PlayerEvent { slot: 0, code: player_event::DID_NOT_STALL, skill: 0 }]);
+    }
+
     /// The coin throw names the coach, roster data: the placeholder is the `coachName` need, and
     /// a report that differs otherwise is a difference.
     #[test]
@@ -1800,7 +2057,7 @@ mod tests {
         let rec = Rep::Roll { id: RollId::GoForIt, slot: 0, ok: true, roll: 4, minimum: 2, re_rolled: false, mods: 0 };
         let same = json(&ReportGoForItRoll::new(Some("home_01".into()), true, 4, 2, false, vec![]));
         let other = json(&ReportGoForItRoll::new(Some("home_01".into()), true, 5, 2, false, vec![]));
-        let unported = ("bribesRoll".to_string(), None);
+        let unported = ("leapRoll".to_string(), None);
         assert!(compare(1, 0, &[rec], &[same.clone(), unported.clone()], &map()).is_ok());
         assert!(compare(1, 1, &[rec], &[other], &map()).is_err());
         assert!(compare(1, 2, &[], &[same], &map()).is_err());
@@ -2436,5 +2693,140 @@ mod tests {
         other.1.as_mut().unwrap()["heatRoll"] = serde_json::json!(3);
         assert_eq!(model_view_need(&other, &fast[0]), None);
         assert!(compare(1, 0, &recs, &[engine], &map()).is_ok());
+    }
+
+    /// The team-mate throw family's records are the engine's reports: the throw roll with its
+    /// counted modifiers and fields, the Right Stuff landing, the three scatter forms (bounce,
+    /// throw, Ball and Chain), the swoop, the Always Hungry and escape rolls, the kick fumble.
+    #[test]
+    fn the_ttm_records_are_the_engines_reports() {
+        use ffb_fast::geom::Coord;
+        use ffb_fast::report::{pass_mod, right_stuff_mod, ttm_mod, SkillRollId};
+        use ffb_model::enums::Direction;
+        use ffb_model::report::{bb2025, mixed};
+        let fc = |x, y| ffb_model::types::FieldCoordinate::new(x, y);
+        let ttm = 1 << ttm_mod::TZ_SHIFT | ttm_mod::STRONG_ARM | 41 << ttm_mod::THROWN_SHIFT | ttm_mod::SHORT_PASS | (pass_mod::result::INACCURATE as u64) << ttm_mod::RESULT_SHIFT;
+        let recs = [
+            Rep::Roll { id: RollId::ThrowTeamMate, slot: 0, ok: true, roll: 4, minimum: 3, re_rolled: false, mods: ttm },
+            Rep::Roll { id: RollId::RightStuff, slot: 40, ok: false, roll: 2, minimum: 4, re_rolled: true, mods: 2 << right_stuff_mod::TZ_SHIFT | right_stuff_mod::SUBPAR },
+            Rep::ScatterPlayer { start: Coord::new(5, 5), end: Coord::new(6, 6), rolls: [4, 0, 0], dirs: [4, 0, 0], n: 1, throw_scatter: 1 },
+            Rep::ScatterPlayer { start: Coord::new(5, 5), end: Coord::new(5, 8), rolls: [5, 5, 5], dirs: [5, 5, 5], n: 3, throw_scatter: 2 },
+            Rep::ScatterPlayer { start: Coord::new(5, 5), end: Coord::new(4, 5), rolls: [3, 0, 0], dirs: [7, 0, 0], n: 1, throw_scatter: 0 },
+            Rep::SwoopDirectionRoll { slot: 40, direction: 3, roll: 2, out: false },
+            Rep::SwoopPlayer { start: Coord::new(5, 5), end: Coord::new(8, 5), direction: 3, distance: 3, out: false },
+            Rep::SkillRoll { id: SkillRollId::AlwaysHungry, slot: 0, ok: false, roll: 1, minimum: 2, re_rolled: true, other: NO_SLOT },
+            Rep::SkillRoll { id: SkillRollId::Escape, slot: 40, ok: true, roll: 5, minimum: 2, re_rolled: false, other: NO_SLOT },
+            Rep::KickTeamMateFumble,
+        ];
+        let out = engine_json(&recs, &map()).unwrap();
+        assert_eq!(out.len(), recs.len());
+        let names: Vec<&str> = out.iter().map(|r| r.0.as_str()).collect();
+        assert_eq!(names, recs.iter().map(kind).collect::<Vec<_>>());
+        let t = out[0].1.as_ref().unwrap();
+        assert_eq!(t["thrownPlayerId"], "away_01");
+        assert_eq!(t["passingDistance"], "Short Pass");
+        let mut mods: Vec<String> = serde_json::from_value(t["rollModifiers"].clone()).unwrap();
+        mods.sort();
+        assert_eq!(mods, ["1 Tacklezone", "Strong Arm"]);
+        let r = out[1].1.as_ref().unwrap();
+        let mut mods: Vec<String> = serde_json::from_value(r["rollModifiers"].clone()).unwrap();
+        mods.sort();
+        assert_eq!(mods, ["2 Tacklezones", "Subpar Throw"]);
+        let bounce = ffb_model::report::report_scatter_player::ReportScatterPlayer::new(fc(5, 5), fc(6, 6), vec![Direction::Southeast], vec![4], Some(false));
+        assert_eq!(out[2], json(&bounce));
+        let chain = ffb_model::report::report_scatter_player::ReportScatterPlayer::new(fc(5, 5), fc(4, 5), vec![Direction::West], vec![3], None);
+        assert_eq!(out[4], json(&chain));
+        assert_eq!(out[5], json(&bb2025::report_swoop_direction::ReportSwoopDirection::new(Some(Direction::East), 2, "away_01".into(), false)));
+        assert_eq!(out[6], json(&bb2025::report_swoop_player::ReportSwoopPlayer::new(fc(5, 5), fc(8, 5), Direction::East, 3, false)));
+        assert_eq!(out[9], json(&mixed::report_kick_team_mate_fumble::ReportKickTeamMateFumble::new()));
+    }
+
+    /// The skill rolls, the player events and the other single records are the engine's reports.
+    #[test]
+    fn the_skill_and_event_records_are_the_engines_reports() {
+        use ffb_fast::report::{player_event as pe, SkillRollId};
+        use ffb_model::report as r;
+        let p = |s: &str| Some(s.to_string());
+        let recs = [
+            Rep::SkillRoll { id: SkillRollId::ProjectileVomit, slot: 0, ok: true, roll: 3, minimum: 2, re_rolled: false, other: 40 },
+            Rep::SkillRoll { id: SkillRollId::HypnoticGaze, slot: 0, ok: false, roll: 2, minimum: 3, re_rolled: true, other: 40 },
+            Rep::SkillRoll { id: SkillRollId::Animosity, slot: 40, ok: true, roll: 2, minimum: 2, re_rolled: false, other: NO_SLOT },
+            Rep::SkillRoll { id: SkillRollId::Chainsaw, slot: 0, ok: false, roll: 1, minimum: 2, re_rolled: false, other: NO_SLOT },
+            Rep::SteadyFootingRoll { slot: 40, ok: true, roll: 6, re_rolled: false },
+            Rep::PickMeUp { slot: 40, roll: 5, ok: true },
+            Rep::StallerDetected { slot: 0 },
+            Rep::ThrowAtStallingPlayer { slot: 0, roll: 0, ok: false },
+            Rep::SwarmingRoll { team: 1, roll: 2 },
+            Rep::HitAndRun { slot: 0, dir: 8 },
+            Rep::BreatheFire { slot: 0, defender: 40, roll: 3, re_rolled: false, strong: true, result: 2 },
+            Rep::SpecialEffectRoll { effect: 4, slot: 40, roll: 4, ok: true },
+            Rep::Fumblerooskie { slot: 0, used: true },
+            Rep::BombOutOfBounds,
+            Rep::PlayerEvent { slot: 0, code: pe::IS_STALLING, skill: 0 },
+            Rep::PlayerEvent { slot: 40, code: pe::GAINS_SKILL, skill: ffb_fast::enums::SkillId::BreakTackle as u8 },
+            Rep::PlayerEvent { slot: 40, code: pe::PRAYER, skill: 3 },
+        ];
+        let out = engine_json(&recs, &map()).unwrap();
+        let engine = vec![
+            json(&r::mixed::report_projectile_vomit::ReportProjectileVomit::new(p("home_01"), true, 3, 2, false, p("away_01"))),
+            json(&r::mixed::report_hypnotic_gaze_roll::ReportHypnoticGazeRoll::new(p("home_01"), false, 2, 3, true, p("away_01"))),
+            json(&r::report_animosity_roll::ReportAnimosityRoll::new(p("away_01"), true, 2, 2, false, vec![])),
+            json(&r::report_chainsaw_roll::ReportChainsawRoll::new(p("home_01"), false, 1, 2, false, vec![], None)),
+            json(&r::bb2025::report_steady_footing_roll::ReportSteadyFootingRoll::new(p("away_01"), true, 6, 6, false)),
+            json(&r::mixed::report_pick_me_up::ReportPickMeUp::new(p("away_01"), 5, true)),
+            json(&r::mixed::report_staller_detected::ReportStallerDetected::new(p("home_01"))),
+            json(&r::mixed::report_throw_at_stalling_player::ReportThrowAtStallingPlayer::new(p("home_01"), 0, false)),
+            json(&r::bb2025::report_swarming_roll::ReportSwarmingRoll::new("teamAway".into(), 2)),
+            json(&r::mixed::report_hit_and_run::ReportHitAndRun::new(p("home_01"), Some(ffb_model::enums::Direction::Northwest))),
+            json(&r::mixed::report_breathe_fire::ReportBreatheFire::new(p("home_01"), false, 3, 3, false, p("away_01"), true, "NO_EFFECT".into())),
+            json(&r::report_special_effect_roll::ReportSpecialEffectRoll::new(ffb_model::model::special_effect::SpecialEffect::BOMB, p("away_01"), 4, true)),
+            json(&r::mixed::report_fumblerooskie::ReportFumblerooskie::new(p("home_01"), true)),
+            json(&r::report_bomb_out_of_bounds::ReportBombOutOfBounds::new()),
+            json(&r::mixed::report_player_event::ReportPlayerEvent::new(p("home_01"), p("is stalling"))),
+            json(&r::mixed::report_player_event::ReportPlayerEvent::new(p("away_01"), p("gains Break Tackle"))),
+            json(&r::mixed::report_player_event::ReportPlayerEvent::new(p("away_01"), p(" gains Stab"))),
+        ];
+        assert_eq!(out, engine);
+        for (rec, (name, _)) in recs.iter().zip(&out) {
+            assert_eq!(kind(rec), name, "{rec:?}");
+            assert!(PORTED.contains(&kind(rec)), "{rec:?}");
+        }
+    }
+
+    /// The punt, the placed ball and the bribe records are the engine's reports.
+    #[test]
+    fn the_punt_place_and_bribe_records_are_the_engines_reports() {
+        use ffb_model::enums::Direction;
+        use ffb_model::report as r;
+        let recs = [
+            Rep::PuntDirection { slot: 0, direction: 0, roll: 0, out: true },
+            Rep::PuntDirection { slot: 0, direction: 3, roll: 4, out: false },
+            Rep::PuntDistance { roll: 5, out: true },
+            Rep::PlaceBallDirection { slot: 40, dir: 6 },
+            Rep::BribesRoll { slot: 40, ok: false, roll: 1 },
+        ];
+        let engine = vec![
+            json(&r::bb2025::report_punt_direction::ReportPuntDirection::new(None, 0, "home_01".into(), true)),
+            json(&r::bb2025::report_punt_direction::ReportPuntDirection::new(Some(Direction::East), 4, "home_01".into(), false)),
+            json(&r::bb2025::report_punt_distance::ReportPuntDistance::new(5, true)),
+            json(&r::mixed::report_place_ball_direction::ReportPlaceBallDirection::new(Some("away_01".into()), Some(Direction::Southwest))),
+            json(&r::report_bribes_roll::ReportBribesRoll::new("away_01".into(), false, 1)),
+        ];
+        let out = engine_json(&recs, &map()).unwrap();
+        assert_eq!(out, engine);
+        for (rec, (name, _)) in recs.iter().zip(&out) {
+            assert_eq!(kind(rec), name, "{rec:?}");
+            assert!(PORTED.contains(&kind(rec)), "{rec:?}");
+        }
+    }
+
+    /// `dir_code` is the engine's direction of a step (`Direction::from_coords`, North for none).
+    #[test]
+    fn dir_code_is_the_engines_direction() {
+        use ffb_model::enums::Direction;
+        for (dx, dy) in [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, 0)] {
+            let want = Direction::from_coords(5, 5, 5 + dx, 5 + dy).unwrap_or(Direction::North);
+            assert_eq!(Direction::for_roll(ffb_fast::report::dir_code(dx, dy) as i32), Some(want), "{dx},{dy}");
+        }
     }
 }

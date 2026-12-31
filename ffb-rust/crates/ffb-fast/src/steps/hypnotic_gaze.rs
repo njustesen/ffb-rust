@@ -67,13 +67,17 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         debug_assert!(false, "a gaze without an acting player");
         return Flow::Unported;
     }
+    let mut re_rolled = false;
     let gaze = match reroll::answered(&mut ctx.pos, &mut ctx.dice, e.p[RR], 0, action::HYPNOTIC_GAZE) {
         // (a): Unknown is never produced since m37 (`use_source_of` is total).
         r @ (Answered::Failed | Answered::Unknown) => {
             debug_assert!(r != Answered::Unknown, "an undecided re-roll");
             false
         }
-        Answered::ReRoll => true,
+        Answered::ReRoll => {
+            re_rolled = true;
+            true
+        }
         Answered::First => {
             let p = &ctx.pos.players[slot as usize];
             has_skill_with_prop(p, prop::INFLICTS_CONFUSION) && !has_skill_with_prop(p, prop::CANCELS_INFLICTS_CONFUSION)
@@ -85,6 +89,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             reroll::mark_skill_used(&mut ctx.pos, slot, SkillId::HypnoticGaze);
         }
         let roll = ctx.dice.d6(RollKind::Other);
+        // `ReportHypnoticGazeRoll(acting, successful, roll, 3, reRolled, defender)`, no
+        // modifiers in bb2025.
+        if D::RECORDS {
+            use crate::report::{Rep, SkillRollId};
+            let ok = reroll::skill_roll_successful(roll, MINIMUM_ROLL);
+            ctx.dice.report(Rep::SkillRoll { id: SkillRollId::HypnoticGaze, slot, ok, roll: roll as i8, minimum: MINIMUM_ROLL as i8, re_rolled, other: defender });
+        }
         if reroll::skill_roll_successful(roll, MINIMUM_ROLL) {
             if let Some(state) = ctx.pos.board.state(defender) {
                 if !state.is_confused() {

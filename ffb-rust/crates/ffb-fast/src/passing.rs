@@ -72,6 +72,26 @@ pub fn ttm_modifiers(pos: &Position, thrower: Slot) -> i32 {
     sum
 }
 
+/// The modifiers [`ttm_modifiers`] sums, as the report's bits (`report::ttm_mod`): for
+/// `ReportThrowTeamMateRoll` only.
+pub fn ttm_modifier_bits(pos: &Position, thrower: Slot) -> u64 {
+    use crate::report::ttm_mod as m;
+    let mut bits = 0;
+    if pos.g.weather == Weather::VerySunny {
+        bits |= m::VERY_SUNNY;
+    }
+    let at = pos.board.coord(thrower);
+    if at.is_some() {
+        let tz = adjacent_with_tacklezones(pos, !is_home_slot(thrower), at) as u64;
+        bits |= tz.min(15) << m::TZ_SHIFT;
+        bits |= (disturbing_presences(pos, thrower) as u64).min(15) << m::DP_SHIFT;
+    }
+    if thrower != NO_SLOT && pos.players[thrower as usize].has_skill(SkillId::StrongArm) {
+        bits |= m::STRONG_ARM;
+    }
+    bits
+}
+
 /// `find_opposing_disturbing_presences` as a modifier: the opposing players on the pitch with
 /// Disturbing Presence within three squares of `slot`; the count picks the modifier of that
 /// value (1 to 11), so a count above 11 adds nothing. 0 for a player without a square.

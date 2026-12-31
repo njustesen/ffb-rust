@@ -148,6 +148,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, _fx: &mut F
                 ctx.pos.board.set_state(slot, state.change_base(STANDING));
             }
         }
+        // `ReportPickMeUp(player, roll, success)`.
+        if D::RECORDS {
+            ctx.dice.report(crate::report::Rep::PickMeUp { slot, roll: roll as i8, ok: roll >= 5 });
+        }
     }
     if left == 0 {
         Flow::Next

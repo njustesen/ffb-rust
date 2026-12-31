@@ -287,7 +287,12 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, s: &mut State, fx: &mut Fx) -> 
                 }
                 Some(left) if left > 0 => {
                     ctx.pos.turn[team].bribes_used += 1;
-                    let successful = ctx.dice.d6(RollKind::Other) > 1;
+                    let roll = ctx.dice.d6(RollKind::Other);
+                    let successful = roll > 1;
+                    // `ReportBribesRoll(fouler, successful, roll)`.
+                    if D::RECORDS {
+                        ctx.dice.report(crate::report::Rep::BribesRoll { slot: fouler, ok: successful, roll: roll as i8 });
+                    }
                     s.bribe_successful = Some(successful);
                     let only_one = ctx.pos.g.options & opt::ONLY_ONE_BRIBE_PER_SEND_OFF != 0;
                     if !only_one && !successful && ask_for_bribes(&ctx.pos, s).is_err() {

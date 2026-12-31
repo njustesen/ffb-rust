@@ -73,6 +73,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let roll = ctx.dice.d6(RollKind::Scatter);
     let (dx, dy) = scatter_delta(from, to, roll);
     let new = Coord::new(from.x + dx, from.y + dy);
+    // `ReportScatterPlayer(from, to, [direction], [roll], null)`: the throw-in direction.
+    if D::RECORDS {
+        let dir = crate::report::dir_code(dx as i32, dy as i32);
+        ctx.dice.report(crate::report::Rep::ScatterPlayer { start: from, end: new, rolls: [roll as i8, 0, 0], dirs: [dir, 0, 0], n: 1, throw_scatter: 0 });
+    }
     e.p[COORDINATE_TO] = new.pack();
     let pos = &mut ctx.pos;
     pos.move_squares.add(MoveSq { c: new, dodge: 0, gfi: 0 });

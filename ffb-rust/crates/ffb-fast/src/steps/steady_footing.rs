@@ -209,6 +209,10 @@ fn roll<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: Slot) -> Op
         }
     }
     let die = ctx.dice.d6(RollKind::Other);
+    // `ReportSteadyFootingRoll(player, successful, roll, 6, reRolled)`.
+    if D::RECORDS {
+        ctx.dice.report(crate::report::Rep::SteadyFootingRoll { slot, ok: reroll::skill_roll_successful(die, 6), roll: die as i8, re_rolled: re_rolling });
+    }
     if reroll::skill_roll_successful(die, 6) {
         return Some(succeed(&mut ctx.pos, e, fx, slot));
     }

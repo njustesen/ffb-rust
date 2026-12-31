@@ -191,7 +191,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         // CLIENT_USE_FUMBLEROOSKIE: a moving action of a player who holds the ball drops it
         // (the ball moves, the mark is pending); then `execute_step` again.
         act::USE_SKILL if a.a != 0 && a.b == crate::enums::SkillId::Fumblerooskie as i16 => {
-            fumblerooskie(&mut ctx.pos);
+            fumblerooskie(&mut ctx.pos, &mut ctx.dice);
             execute_step(ctx, e, fx, None)
         }
         _ => Flow::Unported,
@@ -201,11 +201,15 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
 /// `UseSkill { Fumblerooskie, true }` (InitMoving and InitSelecting): with an action that
 /// `allows_fumblerooskie` (a moving one) and the ball held, the ball moves and the mark is
 /// pending; otherwise nothing changes.
-pub fn fumblerooskie(pos: &mut crate::state::Position) {
+pub fn fumblerooskie<D: Dice>(pos: &mut crate::state::Position, dice: &mut D) {
     let slot = pos.acting.slot;
     let allows = pos.acting.action.is_some_and(crate::moves::is_moving);
     if allows && slot != NO_SLOT && crate::select::has_ball(pos, slot) {
         pos.g.ball_moving = true;
+        // `ReportFumblerooskie(acting, true)`.
+        if D::RECORDS {
+            dice.report(crate::report::Rep::Fumblerooskie { slot, used: true });
+        }
         pos.acting.set_flag(ap::FUMBLEROOSKIE_PENDING, true);
     }
 }

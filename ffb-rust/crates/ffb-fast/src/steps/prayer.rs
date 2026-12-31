@@ -127,7 +127,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     }
     // The second run: the dialog's answer as the step holds it.
     if e.p[FIRST_RUN] == 0 {
-        return second_run(&mut ctx.pos, e);
+        return second_run(&mut ctx.pos, &mut ctx.dice, e);
     }
     let t = (e.p[TEAM] == 1) as usize;
     let blessing = ctx.pos.g.pregame.flags & pg::BLESSING_OF_NUFFLE != 0;
@@ -146,6 +146,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
                 debug_assert!(false, "a drawn prayer the fast core cannot apply");
                 return Flow::Unported;
             }
+            report_events(&mut ctx.dice, &picked[..k], e.p[ROLL]);
         }
         roll::BLESSED_STATUE_OF_NUFFLE if blessing => {
             let (picked, k) = draw(ctx, t, None, 1);
@@ -153,6 +154,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
                 debug_assert!(false, "a drawn prayer the fast core cannot apply");
                 return Flow::Unported;
             }
+            report_events(&mut ctx.dice, &picked[..k], e.p[ROLL]);
         }
         // `SelectPlayerPrayerHandler`: the dialog when a player is eligible, else wasted.
         roll::IRON_MAN | roll::KNUCKLE_DUSTERS | roll::BLESSED_STATUE_OF_NUFFLE => {
@@ -251,7 +253,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, _fx: &mut F
         act::SELECT_SKILL if (0..SkillId::COUNT as i16).contains(&a.a) => e.p[SKILL] = a.a + 1,
         _ => return Flow::Unported,
     }
-    let flow = second_run(&mut ctx.pos, e);
+    let flow = second_run(&mut ctx.pos, &mut ctx.dice, e);
     if flow == Flow::Unported {
         *e = before;
     }
@@ -261,7 +263,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, _fx: &mut F
 /// The second run of `execute_step`: `apply_skill_selection` with a chosen skill (Intensive
 /// Training adds it to the chosen player), else `apply_selection` (a dialog prayer's
 /// enhancement for the chosen player); nothing for no player or another handler. NEXT_STEP.
-fn second_run(pos: &mut Position, e: &mut Entry) -> Flow {
+fn second_run<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry) -> Flow {
     let player = e.p[PLAYER] - 1;
     let blessing = pos.g.pregame.flags & pg::BLESSING_OF_NUFFLE != 0;
     let held = |pos: &Position| (0..SLOTS as i16).contains(&player) && in_team(pos, player as Slot);
@@ -290,6 +292,10 @@ fn second_run(pos: &mut Position, e: &mut Entry) -> Flow {
                 return Flow::Unported;
             }
             pos.players = players;
+            // `ReportPlayerEvent(player, "gains " + skill name)`.
+            if D::RECORDS {
+                dice.report(crate::report::Rep::PlayerEvent { slot: player as Slot, code: crate::report::player_event::TRAINED, skill: skill as u8 });
+            }
         } else if e.p[ROLL] == roll::INTENSIVE_TRAINING && player >= 0 {
             // (a) The Intensive Training player is the step's own draw (no command sets it).
             debug_assert!(false, "an Intensive Training player off his team");
@@ -302,11 +308,22 @@ fn second_run(pos: &mut Position, e: &mut Entry) -> Flow {
             if !enhance_all(pos, &[player as Slot], e.p[ROLL]) {
                 return Flow::Unported;
             }
+            report_events(dice, &[player as Slot], e.p[ROLL]);
         } else if player >= 0 {
             return Flow::Unported;
         }
     }
     Flow::Next
+}
+
+/// `ReportPlayerEvent(player, prayer.eventMessage())` for each enhanced player, in order (the
+/// handlers add one per player after his enhancement; nothing else is reported between).
+fn report_events<D: Dice>(dice: &mut D, players: &[Slot], r: i16) {
+    if D::RECORDS {
+        for &slot in players {
+            dice.report(crate::report::Rep::PlayerEvent { slot, code: crate::report::player_event::PRAYER, skill: r as u8 });
+        }
+    }
 }
 
 /// The slot holds a player of his team.

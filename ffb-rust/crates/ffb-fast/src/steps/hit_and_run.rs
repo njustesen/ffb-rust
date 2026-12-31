@@ -169,6 +169,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         pos.g.ball = dest;
     }
     pos.board.set_coord(slot, dest);
+    // `ReportHitAndRun(acting, direction)`: the direction from the old square to the new.
+    if D::RECORDS {
+        let dir = if old.is_some() { crate::report::dir_code((dest.x - old.x) as i32, (dest.y - old.y) as i32) } else { 1 };
+        ctx.dice.report(crate::report::Rep::HitAndRun { slot, dir });
+    }
     mark_skill_used(&mut pos, slot, SkillId::HitAndRun);
     if !reset_state(&mut pos, &mut entry) {
         // (a) `update_move_squares` never errs.

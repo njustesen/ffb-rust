@@ -273,6 +273,22 @@ pub fn check_for_staller(pos: &mut Position) -> Result<(), Unported> {
     r
 }
 
+/// [`check_for_staller`] with its report: `ReportStallerDetected(acting)` when the check raises
+/// the flag, unless the activation is forgone (the acting player's `forgone`, or the action
+/// FORGO).
+#[inline]
+pub fn check_for_staller_rec<D: Dice>(pos: &mut Position, dice: &mut D) -> Result<(), Unported> {
+    let before = pos.g.stalling;
+    let r = check_for_staller(pos);
+    if D::RECORDS && r.is_ok() && !before && pos.g.stalling {
+        let slot = pos.acting.slot;
+        if !pos.acting.flag(ap::FORGONE) && pos.acting.action != Some(PlayerAction::Forgo) {
+            dice.report(crate::report::Rep::StallerDetected { slot });
+        }
+    }
+    r
+}
+
 fn staller_check(pos: &mut Position) -> Result<(), Unported> {
     let slot = pos.acting.slot;
     if slot != NO_SLOT && pos.players[slot as usize].has_prop(prop::CAN_CARRY_PARTNER) {

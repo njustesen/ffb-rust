@@ -184,6 +184,11 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, nobody: bool, bite
                 fx.publish(ParamKey::CatchScatterThrowInMode, SCATTER_BALL);
             }
             pos.board.set_state(slot, s.change_confused(true));
+            // `ReportPlayerEvent(acting, "failed to bite anyone causing a turnover")`.
+            if D::RECORDS {
+                use crate::report::{player_event, Rep};
+                ctx.dice.report(Rep::PlayerEvent { slot, code: player_event::FAILED_TO_BITE, skill: 0 });
+            }
         }
     }
     pos.acting.set_flag(ap::HAS_FED, true);

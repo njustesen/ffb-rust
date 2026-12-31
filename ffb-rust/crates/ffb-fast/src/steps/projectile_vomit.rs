@@ -111,6 +111,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         None => true,
         Some(re_rolled) => {
             let roll = ctx.dice.d6(RollKind::Other);
+            // `ReportProjectileVomit(acting, successful, roll, 2, reRolled, defender)`.
+            if D::RECORDS {
+                use crate::report::{Rep, SkillRollId};
+                ctx.dice.report(Rep::SkillRoll { id: SkillRollId::ProjectileVomit, slot, ok: roll >= MINIMUM_ROLL, roll: roll as i8, minimum: MINIMUM_ROLL as i8, re_rolled, other: defender });
+            }
             if roll >= MINIMUM_ROLL {
                 let Some(injury) = handle_vomit(ctx, slot, defender, ApothecaryMode::Defender) else {
                     // (m37 round 6, class c) `handle_vomit` refuses a vomiter with an injury

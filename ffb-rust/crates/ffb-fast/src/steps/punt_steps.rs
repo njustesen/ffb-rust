@@ -385,6 +385,10 @@ pub mod punt_direction {
             mark_skill_used(pos, slot, skill);
         }
         if e.p[STATE] & F_OUT_OF_BOUNDS != 0 {
+            // `ReportPuntDirection(null, 0, punter, true)`.
+            if D::RECORDS {
+                ctx.dice.report(crate::report::Rep::PuntDirection { slot, direction: 0, roll: 0, out: true });
+            }
             return throw_in(ctx, e, fx);
         }
         match re_roll_head(ctx, e.p[STATE], action::PUNT_DIRECTION, answered) {
@@ -419,6 +423,11 @@ pub mod punt_direction {
             pos.g.out_of_bounds = false;
         } else {
             pos.g.out_of_bounds = true;
+        }
+        // `ReportPuntDirection(direction, roll, punter, outOfBounds)`.
+        if D::RECORDS {
+            let (slot, out) = (pos.acting.slot, pos.g.out_of_bounds);
+            ctx.dice.report(crate::report::Rep::PuntDirection { slot, direction: dir as i8 + 1, roll: roll as i8, out });
         }
         match re_roll_tail(ctx, &mut e.p[STATE], action::PUNT_DIRECTION) {
             // (a) `re_roll_tail` always decides since m37.
@@ -548,6 +557,11 @@ pub mod punt_distance {
             }
             pos.g.out_of_bounds = true;
             pos.g.ball = last;
+        }
+        // `ReportPuntDistance(distance, outOfBounds)`.
+        if D::RECORDS {
+            let out = pos.g.out_of_bounds;
+            ctx.dice.report(crate::report::Rep::PuntDistance { roll: distance as i8, out });
         }
         match re_roll_tail(ctx, &mut e.p[STATE], action::PUNT_DISTANCE) {
             // (a) `re_roll_tail` always decides since m37.

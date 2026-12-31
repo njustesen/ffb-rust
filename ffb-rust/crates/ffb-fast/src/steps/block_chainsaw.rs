@@ -149,6 +149,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     if let Some(re_rolled) = re_rolled {
         let roll = ctx.dice.d6(RollKind::Other);
+        // `ReportChainsawRoll(acting, successful, roll, 2, reRolled, [], null)`.
+        if D::RECORDS {
+            use crate::report::{Rep, SkillRollId};
+            ctx.dice.report(Rep::SkillRoll { id: SkillRollId::Chainsaw, slot, ok: roll >= MINIMUM_ROLL, roll: roll as i8, minimum: MINIMUM_ROLL as i8, re_rolled, other: NO_SLOT });
+        }
         if roll >= MINIMUM_ROLL {
             if defender == NO_SLOT {
                 return Flow::Next;

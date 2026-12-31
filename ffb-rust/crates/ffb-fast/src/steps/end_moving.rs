@@ -312,6 +312,11 @@ fn execute_step<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         && !(pos.acting.flag(ap::SUFFERING_BLOOD_LUST) && bloodlust == Some(PlayerAction::Move));
     let carries = slot != NO_SLOT && has_ball(pos, slot);
     let secure_the_ball_failed = end_player_action(e) && tries_to_secure_ball && !carries;
+    // `ReportPlayerEvent(acting, "could not secure the ball, causing a turnover")`.
+    if D::RECORDS && secure_the_ball_failed {
+        use crate::report::{player_event, Rep};
+        ctx.dice.report(Rep::PlayerEvent { slot, code: player_event::SECURE_THE_BALL_FAILED, skill: 0 });
+    }
     if check_touchdown(pos) || secure_the_ball_failed {
         set_end_turn(e, true);
     }

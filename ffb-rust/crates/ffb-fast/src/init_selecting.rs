@@ -43,7 +43,7 @@ use crate::props::prop;
 use crate::pstate::{MOVING, PRONE};
 use crate::rules::{act, Action, Ctx};
 use crate::select::{
-    apply_moving_activation_updates, change_player_action, change_player_action_before_moving_updates, check_for_staller,
+    apply_moving_activation_updates, change_player_action, change_player_action_before_moving_updates, check_for_staller_rec,
 };
 use crate::stack::Entry;
 #[cfg(test)]
@@ -540,7 +540,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         // CLIENT_USE_FUMBLEROOSKIE: the ball of a moving player starts to move; the command is
         // not handled, the step keeps waiting for the path.
         act::USE_SKILL if a.a != 0 && a.b == crate::enums::SkillId::Fumblerooskie as i16 => {
-            crate::steps::init_moving::fumblerooskie(&mut ctx.pos);
+            crate::steps::init_moving::fumblerooskie(&mut ctx.pos, &mut ctx.dice);
             Flow::Continue
         }
         // CLIENT_USE_SKILL with `canIgnoreJumpModifiers` (Bounding Leap; no skill of the special
@@ -662,7 +662,7 @@ fn activate_block<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, fx: 
     if defender == NO_PLAYER {
         pos.acting.set_flag(ap::STANDING_UP, false);
     }
-    if apply_moving_activation_updates(pos, slot, PlayerAction::Block).is_err() || check_for_staller(pos).is_err() {
+    if apply_moving_activation_updates(pos, slot, PlayerAction::Block).is_err() || check_for_staller_rec(pos, dice).is_err() {
         return Flow::Unported;
     }
     let flow = execute_step(pos, e, fx, defender, false);
@@ -683,7 +683,7 @@ fn activate_special_block<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Ent
     crate::select::change_player_action_held(pos, dice, slot, declared, false);
     e.p[FORCE_GOTO] = 1;
     e.p[DISPATCH] = dispatch_word(PlayerAction::Block);
-    if apply_moving_activation_updates(pos, slot, declared).is_err() || check_for_staller(pos).is_err() {
+    if apply_moving_activation_updates(pos, slot, declared).is_err() || check_for_staller_rec(pos, dice).is_err() {
         return Flow::Unported;
     }
     let flow = execute_step(pos, e, fx, defender, false);
@@ -739,7 +739,7 @@ fn activate<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, fx: &mut F
     if declared == PlayerAction::MultipleBlock {
         pos.g.original_bombardier = NO_SLOT;
         crate::select::change_player_action_held(pos, dice, slot, PlayerAction::MultipleBlock, false);
-        if check_for_staller(pos).is_err() {
+        if check_for_staller_rec(pos, dice).is_err() {
             return Flow::Unported;
         }
         return execute_step(pos, e, fx, NO_PLAYER, false);
@@ -762,7 +762,7 @@ fn activate<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, fx: &mut F
         crate::select::change_player_action_held(pos, dice, slot, PlayerAction::Move, false);
         e.p[DISPATCH] = dispatch_word(declared);
         e.p[FORCE_GOTO] = 1;
-        if check_for_staller(pos).is_err() {
+        if check_for_staller_rec(pos, dice).is_err() {
             return Flow::Unported;
         }
         return execute_step(pos, e, fx, NO_PLAYER, false);
@@ -773,7 +773,7 @@ fn activate<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, fx: &mut F
         crate::select::change_player_action_held(pos, dice, slot, PlayerAction::PassMove, false);
         e.p[DISPATCH] = dispatch_word(declared);
         e.p[FORCE_GOTO] = 1;
-        if check_for_staller(pos).is_err() {
+        if check_for_staller_rec(pos, dice).is_err() {
             return Flow::Unported;
         }
         return execute_step(pos, e, fx, NO_PLAYER, false);
@@ -830,7 +830,7 @@ fn activate<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, fx: &mut F
         }
         declare_pass_state(pos, slot, PlayerAction::Gaze);
         crate::select::change_player_action_held(pos, dice, slot, PlayerAction::GazeMove, false);
-        if check_for_staller(pos).is_err() {
+        if check_for_staller_rec(pos, dice).is_err() {
             return Flow::Unported;
         }
         pos.g.stalling = false;
@@ -962,7 +962,7 @@ fn activate_skill_move<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry,
             e.p[FORCE_GOTO] = 0;
             e.p[DISPATCH] = NO_ACTION;
             if avoid_dodging(pos, dice, slot).is_err()
-                || check_for_staller(pos).is_err()
+                || check_for_staller_rec(pos, dice).is_err()
                 || apply_moving_activation_updates(pos, slot, PlayerAction::Move).is_err()
             {
                 return Flow::Unported;
@@ -1067,7 +1067,7 @@ fn declare_foul<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, slot: 
     e.p[FORCE_GOTO] = 0;
     e.p[DISPATCH] = dispatch_word(PlayerAction::Foul);
     apply_moving_activation_updates(pos, slot, PlayerAction::Foul)?;
-    check_for_staller(pos)
+    check_for_staller_rec(pos, dice)
 }
 
 /// A GAZE declared with its victim: the engine replays the client's two commands, the
@@ -1080,7 +1080,7 @@ fn declare_gaze<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, slot: 
     e.p[FORCE_GOTO] = 0;
     e.p[DISPATCH] = dispatch_word(PlayerAction::Gaze);
     apply_moving_activation_updates(pos, slot, PlayerAction::Gaze)?;
-    check_for_staller(pos)
+    check_for_staller_rec(pos, dice)
 }
 
 /// The declarations `act::ACTIVATE` carries besides MOVE and BLITZ: PASS, HAND_OVER,
@@ -1111,7 +1111,7 @@ fn declare_targetless<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, 
         pos.acting.set_flag(ap::STANDING_UP, false);
     }
     apply_moving_activation_updates(pos, slot, declared)?;
-    check_for_staller(pos)
+    check_for_staller_rec(pos, dice)
 }
 
 /// A BLITZ declared without a target selection: the action is BLITZ_MOVE, BLITZ_SELECT is
@@ -1125,7 +1125,7 @@ fn declare_blitz<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, slot:
     e.p[DISPATCH] = dispatch_word(PlayerAction::BlitzSelect);
     e.p[FORCE_GOTO] = 1;
     apply_moving_activation_updates(pos, slot, PlayerAction::BlitzMove)?;
-    check_for_staller(pos)
+    check_for_staller_rec(pos, dice)
 }
 
 /// A plain MOVE declaration parks: no dispatch, the stalling check, the stand-up movement and
@@ -1143,7 +1143,7 @@ fn declared_move<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, slot:
     change_player_action_before_moving_updates(pos, dice, slot, PlayerAction::Move, jumping)?;
     e.p[FORCE_GOTO] = 0;
     e.p[DISPATCH] = NO_ACTION;
-    check_for_staller(pos)?;
+    check_for_staller_rec(pos, dice)?;
     apply_moving_activation_updates(pos, slot, PlayerAction::Move)
 }
 

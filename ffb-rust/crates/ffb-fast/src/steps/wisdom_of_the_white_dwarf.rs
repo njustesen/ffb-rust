@@ -172,6 +172,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         return Flow::Unported;
     }
     pos.players = players;
+    // `ReportPlayerEvent(target, "gains " + the skill's display name)`.
+    if D::RECORDS {
+        use crate::report::{player_event, Rep};
+        ctx.dice.report(Rep::PlayerEvent { slot: target, code: player_event::GAINS_SKILL, skill: skill as u8 });
+    }
+    let pos = &mut ctx.pos;
     if granting {
         pos.used[acting as usize].insert(SkillId::WisdomOfTheWhiteDwarf);
         pos.acting.wisdom_target = target;

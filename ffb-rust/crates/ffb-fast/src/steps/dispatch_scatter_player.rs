@@ -94,6 +94,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let result = (e.p[FLAGS] & RESULT_MASK) >> RESULT_SHIFT;
     let kicked = e.p[FLAGS] & F_KICKED != 0;
     if result == R_FUMBLE && kicked {
+        // `ReportKickTeamMateFumble`.
+        if D::RECORDS {
+            ctx.dice.report(crate::report::Rep::KickTeamMateFumble);
+        }
         return Flow::Next;
     }
     let thrower = pos.acting.slot;

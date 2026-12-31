@@ -162,6 +162,26 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let can_pass = pos.players[thrower as usize].can_pass;
     let result = evaluate_ttm(can_pass, pos, thrower, roll, modifier_sum);
     set_result(e, result_value(result));
+    // `ReportThrowTeamMateRoll(thrower, successful, roll, minimum, reRolled, modifiers, distance,
+    // thrown, result, kick)`: the minimum is `2 + modifier_sum`.
+    if D::RECORDS {
+        use crate::report::{pass_mod::result as r, ttm_mod as m};
+        let code = match result {
+            TtmResult::Complete => r::ACCURATE,
+            TtmResult::Inaccurate => r::INACCURATE,
+            TtmResult::Fumble => r::FUMBLE,
+        };
+        let thrown = e.p[THROWN] as u64 & 0xff;
+        let mods = crate::passing::ttm_modifier_bits(pos, thrower)
+            | thrown << m::THROWN_SHIFT
+            | if distance == 1 { m::SHORT_PASS } else { 0 }
+            | code << m::RESULT_SHIFT
+            | if kicked { m::KICKED } else { 0 };
+        let ok = result != TtmResult::Fumble;
+        let rec = crate::report::Rep::Roll { id: crate::report::RollId::ThrowTeamMate, slot: pos.g.thrower, ok, roll: roll as i8, minimum: (2 + modifier_sum) as i8, re_rolled: !first, mods };
+        ctx.dice.report(rec);
+    }
+    let pos = &mut ctx.pos;
     if result != TtmResult::Complete && first && can_pass {
         // `get_unused_reroll_source_ignoring` (BALLISTA_RE_ROLL_OFFERED): the thrower's unused
         // The Ballista is the re-roll skill of the offer; the recorded source stays the team

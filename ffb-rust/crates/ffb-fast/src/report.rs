@@ -45,6 +45,41 @@ pub enum RollId {
     /// `ReportFoulAppearanceRoll`, `foulAppearanceRoll`: the word holds the target of the
     /// multiple block's roll ([`dauntless_mod::TARGET_SHIFT`], slot + 1, 0 none), no modifiers.
     FoulAppearance,
+    /// `ReportThrowTeamMateRoll`, `throwTeamMateRoll`: the player is the thrower; the report's
+    /// other fields ride in the modifier word ([`ttm_mod`]).
+    ThrowTeamMate,
+    /// `ReportRightStuffRoll`, `rightStuffRoll`: the player is the thrown one ([`right_stuff_mod`]).
+    RightStuff,
+}
+
+/// The modifier bits of a [`Rep::Roll`] of [`RollId::ThrowTeamMate`] (`PassModifierFactory` with
+/// the team-mate throw flag, BB2025: Very Sunny, the tackle zones and Disturbing Presences
+/// counted, Strong Arm), and above them the report's other fields: the thrown player (slot + 1),
+/// the passing distance (0 Quick Pass, 1 Short Pass), the result ([`pass_mod::result`]), the kick.
+pub mod ttm_mod {
+    pub const VERY_SUNNY: u64 = 1 << 0;
+    pub const STRONG_ARM: u64 = 1 << 1;
+    pub const TZ_SHIFT: u32 = 8;
+    pub const TZ_MASK: u64 = 0xf << TZ_SHIFT;
+    pub const DP_SHIFT: u32 = 12;
+    pub const DP_MASK: u64 = 0xf << DP_SHIFT;
+    /// The bits that are not modifiers.
+    pub const FIELDS: u64 = !0 << 32;
+    pub const THROWN_SHIFT: u32 = 32;
+    pub const THROWN_MASK: u64 = 0xff << THROWN_SHIFT;
+    pub const SHORT_PASS: u64 = 1 << 40;
+    pub const RESULT_SHIFT: u32 = 41;
+    pub const RESULT_MASK: u64 = 0x7 << RESULT_SHIFT;
+    pub const KICKED: u64 = 1 << 44;
+}
+
+/// The modifier bits of a [`Rep::Roll`] of [`RollId::RightStuff`] (bb2025
+/// `RightStuffModifierCollection`): "Subpar Throw", "Fumbled Throw", the tackle zones counted.
+pub mod right_stuff_mod {
+    pub const SUBPAR: u64 = 1 << 0;
+    pub const FUMBLED: u64 = 1 << 1;
+    pub const TZ_SHIFT: u32 = 8;
+    pub const TZ_MASK: u64 = 0xf << TZ_SHIFT;
 }
 
 /// The report fields a [`Rep::Roll`] of [`RollId::Dauntless`] / [`RollId::FoulAppearance`]
@@ -611,6 +646,126 @@ pub enum Rep {
     KickoffPitchInvasion { roll_home: i8, roll_away: i8 },
     /// `ReportEvent(message)`: the message by [`event`] code.
     Event { code: u8 },
+    /// `ReportScatterPlayer(start, end, directions, rolls, throwScatter)`: bb2025
+    /// `StepInitScatterPlayer` (`scatter_player`, `report_throw_scatter`: D8 rolls, each its own
+    /// direction) and `StepMoveBallAndChain` (a D6 throw-in direction). The rolls, their
+    /// directions (as `Direction::for_roll` numbers, 1 to 8) and their number; `throw_scatter` 0
+    /// null, 1 false, 2 true.
+    ScatterPlayer { start: crate::geom::Coord, end: crate::geom::Coord, rolls: [i8; 3], dirs: [i8; 3], n: u8, throw_scatter: u8 },
+    /// bb2025 `ReportSwoopPlayer(start, end, direction, distance, outOfBounds)`: the direction as
+    /// its roll number (`Direction::for_roll`, 1 to 8).
+    SwoopPlayer { start: crate::geom::Coord, end: crate::geom::Coord, direction: i8, distance: i8, out: bool },
+    /// bb2025 `ReportSwoopDirection(direction, roll, player, outOfBounds)` (`SwoopBehaviour`): the
+    /// direction as its roll number (1 to 8), the D6.
+    SwoopDirectionRoll { slot: Slot, direction: i8, roll: i8, out: bool },
+    /// bb2025 `ReportSteadyFootingRoll(player, successful, roll, 6, reRolled)`.
+    SteadyFootingRoll { slot: Slot, ok: bool, roll: i8, re_rolled: bool },
+    /// `ReportStallerDetected(player)`: bb2025 `StepInitSelecting`.
+    StallerDetected { slot: Slot },
+    /// `ReportThrowAtStallingPlayer(player, roll, successful)`: bb2025 `stalling_extension`.
+    ThrowAtStallingPlayer { slot: Slot, roll: i8, ok: bool },
+    /// bb2025 `ReportSwarmingRoll(team, roll)`: the team (0 home, 1 away), the amount rolled.
+    SwarmingRoll { team: u8, roll: i8 },
+    /// `ReportBribesRoll(player, successful, roll)`: bb2025 `StepBribes`, `StepEndTurn`.
+    BribesRoll { slot: Slot, ok: bool, roll: i8 },
+    /// `ReportFumblerooskie(player, used)`.
+    Fumblerooskie { slot: Slot, used: bool },
+    /// bb2025 `ReportBreatheFire`: `result` the breathe-fire status (1 FAILURE, 2 NO_EFFECT,
+    /// 3 PRONE, 4 KNOCK_DOWN), success = KNOCK_DOWN, minimum 3 against a strong opponent else 2.
+    BreatheFire { slot: Slot, defender: Slot, roll: i8, re_rolled: bool, strong: bool, result: u8 },
+    /// `ReportSpecialEffectRoll(effect, player, roll, successful)`: `effect` the index in
+    /// `seqs::special_effect_key::NAMES` + 1; roll 0 when nothing is rolled.
+    SpecialEffectRoll { effect: u8, slot: Slot, roll: i8, ok: bool },
+    /// bb2025 `ReportPuntDirection(direction, roll, punter, outOfBounds)`: `direction` the roll
+    /// number of the direction (`Dir` + 1), 0 for none (a punt that starts out of bounds).
+    PuntDirection { slot: Slot, direction: i8, roll: i8, out: bool },
+    /// bb2025 `ReportPuntDistance(distance, outOfBounds)`.
+    PuntDistance { roll: i8, out: bool },
+    /// `ReportPlaceBallDirection(player, direction)`: `dir` the direction roll number from the
+    /// ball's square to the chosen one, 0 for none.
+    PlaceBallDirection { slot: Slot, dir: i8 },
+    /// `ReportHitAndRun(player, direction)`: `dir` the direction roll number ([`dir_code`]).
+    HitAndRun { slot: Slot, dir: i8 },
+    /// `ReportPickMeUp(player, roll, success)`: `StepPickMeUp`, one per chosen player.
+    PickMeUp { slot: Slot, roll: i8, ok: bool },
+    /// `ReportKickTeamMateFumble`: bb2025 `StepDispatchScatterPlayer`, a fumbled kick.
+    KickTeamMateFumble,
+    /// `ReportBombOutOfBounds`: bb2025 `StepInitBomb`, a bomb that lands off the pitch.
+    BombOutOfBounds,
+    /// A `ReportSkillRoll` without modifiers (`id` names which): the player, success, the roll,
+    /// the minimum roll, whether it is the re-roll, and `other` (the defender of the reports that
+    /// have one, `NO_SLOT` for none).
+    SkillRoll { id: SkillRollId, slot: Slot, ok: bool, roll: i8, minimum: i8, re_rolled: bool, other: Slot },
+    /// `ReportPlayerEvent(player, message)`: the message by [`player_event`] code; `skill` (a
+    /// `SkillId` as its number, else 0) for the "gains <skill>" messages.
+    PlayerEvent { slot: Slot, code: u8, skill: u8 },
+}
+
+/// The direction roll number (`Direction::for_roll`: 1 North, clockwise to 8 Northwest) of a
+/// step by the signs of (dx, dy); no step reads North (the engine's `from_coords` fallback).
+pub fn dir_code(dx: i32, dy: i32) -> i8 {
+    match (dx.signum(), dy.signum()) {
+        (1, -1) => 2,
+        (1, 0) => 3,
+        (1, 1) => 4,
+        (0, 1) => 5,
+        (-1, 1) => 6,
+        (-1, 0) => 7,
+        (-1, -1) => 8,
+        _ => 1,
+    }
+}
+
+/// Which report a [`Rep::SkillRoll`] is (the engine report class and its `ReportId`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum SkillRollId {
+    /// `ReportAlwaysHungryRoll`, `alwaysHungryRoll`.
+    AlwaysHungry,
+    /// `ReportEscapeRoll`, `escapeRoll`.
+    Escape,
+    /// `ReportProjectileVomit`, `projectileVomit` (with the defender).
+    ProjectileVomit,
+    /// `ReportHypnoticGazeRoll`, `hypnoticGazeRoll` (with the defender).
+    HypnoticGaze,
+    /// `ReportAnimosityRoll`, `animosityRoll`.
+    Animosity,
+    /// `ReportChainsawRoll`, `chainsawRoll` (with the defender).
+    Chainsaw,
+}
+
+/// The messages of a [`Rep::PlayerEvent`] (the engine's literal texts; the bridge writes them).
+pub mod player_event {
+    /// bb2025 `StepInitScatterPlayer::handle_landing`, `StepPlaceCarriedPlayer`.
+    pub const WAS_HIT: u8 = 1;
+    /// bb2025 `StepEndMoving`.
+    pub const SECURE_THE_BALL_FAILED: u8 = 2;
+    /// bb2025 `StepInitFeeding`.
+    pub const FAILED_TO_BITE: u8 = 3;
+    /// bb2025 `StepForgoneStalling`.
+    pub const IS_STALLING: u8 = 4;
+    /// bb2025 `StepStallingPlayer`.
+    pub const DID_NOT_STALL: u8 = 5;
+    /// "gains <skill>" (`SkillId::display_name`): bb2025 `StepWisdomOfTheWhiteDwarf`.
+    pub const GAINS_SKILL: u8 = 6;
+    /// The prayer's `eventMessage()` (`skill` is the bb2025 prayer roll, 1 to 16): the random
+    /// selection and the select-player prayer handlers.
+    pub const PRAYER: u8 = 7;
+    /// "gains <skill>" (`SkillFactory::name_in(Bb2025)`): Intensive Training.
+    pub const TRAINED: u8 = 8;
+    /// The texts by code (index 0 unused, the skill's and the prayer's messages are built by the
+    /// bridge).
+    pub const TEXTS: [&str; 9] = [
+        "",
+        "was hit",
+        "could not secure the ball, causing a turnover",
+        "failed to bite anyone causing a turnover",
+        "is stalling",
+        "did not stall after all",
+        "gains ",
+        "",
+        "gains ",
+    ];
 }
 
 /// The messages of a [`Rep::Event`] (the engine's literal texts; the bridge writes them).

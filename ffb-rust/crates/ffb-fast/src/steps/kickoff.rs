@@ -545,6 +545,10 @@ pub mod swarming {
         }
         set_turn_mode(pos, TurnMode::Swarming);
         e.p[ROLL] = ctx.dice.d3(RollKind::Kickoff) as i16;
+        // `ReportSwarmingRoll(team, rolledAmount)`.
+        if D::RECORDS {
+            ctx.dice.report(crate::report::Rep::SwarmingRoll { team: !home as u8, roll: e.p[ROLL] as i8 });
+        }
         e.p[END_TURN] = 0;
         fx.push_self();
         Flow::Continue

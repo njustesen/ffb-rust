@@ -268,6 +268,11 @@ fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if indicator.is_on_pitch() {
         pos.move_squares.add(MoveSq { c: indicator, dodge: 0, gfi: 0 });
     }
+    // `ReportSwoopDirection(direction, roll, player, outOfBounds)`.
+    if D::RECORDS {
+        ctx.dice.report(crate::report::Rep::SwoopDirectionRoll { slot: player, direction: dir as i8 + 1, roll: roll as i8, out: !indicator.is_on_pitch() });
+    }
+    let pos = &mut ctx.pos;
     if e.p[FLAGS] & F_RE_ROLLED == 0 {
         // SWOOP_DIRECTION is a passive re-roll action: no Pro.
         let offer = reroll::offer_passive(pos);

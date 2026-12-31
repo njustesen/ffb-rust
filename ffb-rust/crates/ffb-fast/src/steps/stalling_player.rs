@@ -47,9 +47,17 @@ const LAST_STALLING_TURN: i32 = 6;
 pub fn handle_staller<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, fx: &mut Fx) -> Flow {
     let turn_nr = ctx.pos.turn[!ctx.pos.g.home_playing as usize].turn_nr as i32;
     if turn_nr > LAST_STALLING_TURN {
+        // `ReportThrowAtStallingPlayer(player, 0, false)`: nothing rolled.
+        if D::RECORDS {
+            ctx.dice.report(crate::report::Rep::ThrowAtStallingPlayer { slot, roll: 0, ok: false });
+        }
         return Flow::Next;
     }
     let roll = ctx.dice.d6(RollKind::Other);
+    // `ReportThrowAtStallingPlayer(player, roll, successful)`, right after the roll.
+    if D::RECORDS {
+        ctx.dice.report(crate::report::Rep::ThrowAtStallingPlayer { slot, roll: roll as i8, ok: roll >= turn_nr });
+    }
     if roll < turn_nr || ctx.pos.board.coord(slot) == crate::geom::Coord::NONE {
         return Flow::Next;
     }
@@ -84,9 +92,16 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, fx: &mut Fx) -> Flow {
     let got_rid = pos.g.stalling && !has_ball(pos, slot);
     let scored = check_touchdown(pos);
     let no_stalling = !pos.g.stalling || got_rid || scored;
+    let was_stalling = pos.g.stalling;
     pos.g.stalling = false;
     let down = pos.board.state(slot).is_some_and(|s| s.is_prone_or_stunned());
     if no_stalling || down {
+        // STALLING_REPORT_ONLY_WHEN_STALLING: `ReportPlayerEvent(player, "did not stall after
+        // all")` for a staller who got rid of the ball or scored.
+        if D::RECORDS && was_stalling && (got_rid || scored) {
+            use crate::report::{player_event, Rep};
+            ctx.dice.report(Rep::PlayerEvent { slot, code: player_event::DID_NOT_STALL, skill: 0 });
+        }
         return Flow::Next;
     }
     handle_staller(ctx, slot, fx)

@@ -53,6 +53,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         if e.p[END_PLAYER_ACTION] != 0 || !ball_carrier_standing || !next_move_possible {
             pos.g.ball_moving = false;
         }
+        // `ReportFumblerooskie(acting, false)`: the ball held in place.
+        if D::RECORDS && (e.p[END_PLAYER_ACTION] != 0 || (ball_carrier_standing && !next_move_possible)) {
+            ctx.dice.report(crate::report::Rep::Fumblerooskie { slot, used: false });
+        }
         if !pos.g.ball_moving {
             pos.acting.set_flag(ap::FUMBLEROOSKIE_PENDING, false);
         }

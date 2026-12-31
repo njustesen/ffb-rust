@@ -133,6 +133,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let roll = ctx.dice.d6(RollKind::Other);
         let strong = ctx.pos.players[defender as usize].stats[stat::ST] > 4;
         let result = evaluate(roll, if strong { roll - 1 } else { roll });
+        // `ReportBreatheFire(acting, KNOCK_DOWN, roll, 3 strong else 2, reRolled, defender,
+        // strong, result)`: re-rolled is the recorded action alone.
+        if D::RECORDS {
+            let re_rolled = reroll::action_of(e.p[RR], 0) == action::BREATHE_FIRE;
+            ctx.dice.report(crate::report::Rep::BreatheFire { slot, defender, roll: roll as i8, re_rolled, strong, result: result as u8 });
+        }
         set_status(e, result);
         if result == status::KNOCK_DOWN {
             let Some(injury) = handle_breathe_fire(ctx, slot, defender, ApothecaryMode::Defender) else {
