@@ -107,6 +107,8 @@ pub mod scene {
     pub const BNC_RUSH: u32 = 1 << 16;
     /// (m37 lane T r14) `trapdoors` (not on the sideline).
     pub const TRAP_DOORS: u32 = 1 << 17;
+    /// (F17.1) `trapfan`: `trapdoors` with the Fan Interaction prayer for the home team.
+    pub const TRAP_FAN: u32 = 1 << 18;
 }
 
 /// The scenes of a job (0: none). Panics on a name it does not know or on another version.
@@ -133,6 +135,7 @@ pub fn scenes(spec: &GameSpec) -> u32 {
                 "root" => scene::ROOT,
                 "bncrush" => scene::BNC_RUSH,
                 "trapdoors" => scene::TRAP_DOORS,
+                "trapfan" => scene::TRAP_FAN,
                 other => panic!("{KEY}: unknown scene {other:?}"),
             };
         }
@@ -161,6 +164,9 @@ fn scene_list(f: u32) -> Vec<Scene> {
     }
     if f & scene::TRAP_DOORS != 0 {
         v.push(trap_doors);
+    }
+    if f & scene::TRAP_FAN != 0 {
+        v.push(trap_fan);
     }
     v
 }
@@ -1012,6 +1018,18 @@ fn trap_doors(gs: &mut GameState) -> Option<EngineAction> {
     g.field_model.add_trap_door(sq(19, 13));
     let defender = away[0].clone();
     Some(EngineAction::ActivatePlayer { player_id: attacker, player_action: PlayerActionChoice::Block, block_defender_id: Some(defender) })
+}
+
+/// (F17.1) `trapfan`: [`trap_doors`], and the home team holds the Fan Interaction prayer (a
+/// prayer the game can roll for it), so the pushed player's fall through the trap door is
+/// `InjuryTypeTrapDoorFallForSpp` with the blocker as the attacker.
+fn trap_fan(gs: &mut GameState) -> Option<EngineAction> {
+    let a = trap_doors(gs)?;
+    let home = gs.game.team_home.id.clone();
+    if !gs.game.prayer_state.has_fan_interaction(&home) {
+        gs.game.prayer_state.add_fan_interaction(&home);
+    }
+    Some(a)
 }
 
 fn crowd(gs: &mut GameState) -> Option<EngineAction> {

@@ -6,3 +6,4 @@ injury:pilingOnArmor	bb2025 has no Piling On skill or hook (bb2025 StepDropFalli
 injury:pilingOnInjury	bb2025 has no Piling On skill or hook (bb2025 StepDropFallingPlayers never offers it)
 injury:pilingOnKnockedOut	bb2025 has no Piling On skill or hook (bb2025 StepDropFallingPlayers never offers it)
 injury:lightning	only bb2016 StepSpecialEffect injures with InjuryTypeLightning; no bb2025 spell carries it (fast special_effect.rs refuses it)
+injury:foulWithChainsaw	unreachable through the legal-action API: only StepInitFouling's CLIENT_FOUL with usingChainsaw (Action::FoulWithChainsaw, the GUI client's command) sets USING_CHAINSAW for a foul; legal_actions never lists it (client_block_alternative returns None for bb2025) and no agent sends it; the fast InitFouling refuses the command

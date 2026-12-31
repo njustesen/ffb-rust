@@ -21,7 +21,9 @@ Usage:
 
 The compared counts (report_compared.tsv) are what makes a kind or an injury type done: a ported
 one with 0 compared reports across the runs is not done (a --check problem), unless
-report_dead.tsv states why bb2025 never makes it.
+report_dead.tsv states why bb2025 never makes it. A report_dead.tsv reason that starts with
+"unreachable" marks a type the engine makes, but only after a command no legal action offers (a
+GUI client's), so no harness run can compare it.
 """
 
 import os
@@ -220,7 +222,10 @@ def ledger_text():
     for ty in engine_injury_types():
         key = "injury:" + ty
         n = compared.get(key, 0)
-        if key in dead:
+        if key in dead and dead[key].startswith("unreachable"):
+            # Ported, but no legal action reaches it (only a GUI client's command does).
+            status = ("ported, " if ty in injury_types else "") + dead[key]
+        elif key in dead:
             status = "dead in bb2025: " + dead[key]
             if ty in injury_types:
                 problems.append(f"injury type {ty} is ported and listed dead")
