@@ -1,0 +1,2 @@
+need	kinds	what the report needs	where the model view has it
+unzapPlayers	turnEnd	each unzapped player written whole (unzapArray: the Player JSON of the frog given back, roster data)	the game's team rosters (fixed per game, loaded at game start); the fast records name only how many players were given back

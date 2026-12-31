@@ -155,3 +155,15 @@ and the replacement's model view must keep it. Nothing is added to `Position` fo
 | koBonusSplit | turnEnd | per knock-out recovery the team's Bloodweiser Babes and Bugman's XXXXXX values apart (bloodweiserBabes, bugmansXXXXXXModifier) | one sum per team (ko_recovery_bonus, convert::turn_data) | KoBonusBugmans records where the bonus grows (a bought Bugman's XXXXXX, the Josef Bugman grant at the leave of Buy Inducements) add to RecCarry::bugmans; the recorder writes the split into each TurnEndKo |
 | blockChoiceDice | blockChoice | the block dice of the choice (blockRoll) | not in the BlockChoice entry (its six payload words are taken); BlockRoll and the multiple block publish them | the BlockChoiceDice item goes into RecCarry::choice_dice (first first) and comes out right before its BlockChoice, in the same apply or a later one |
 | injuryContexts | injury | the armour, injury and casualty dice of each injury context and the modified context, their modifier names, the serious injury (casualty dice and the stats it could reduce), and the result's alreadyReported (armorRoll, armorModifiers, injuryRoll, injuryModifiers, casualtyRoll, casualtyModifiers, seriousInjury, seriousInjuryOld, skipInjuryParts) | the injury result only (Injury: defender, mode, injury, armour broken, attacker, request, kind; 27 bits), no dice, no modifiers, no reported flag | the InjuryRolls item of each context (and of its alternate) goes into RecCarry::injuries by defender and apothecary mode; InjuryAlternate swaps or drops the alternate; each Injury record decides there, as StateMechanic::report_injury does, whether a report is made and its skipInjuryParts, and the recorder puts the context item right before it, in the same apply or a later one |
+
+## Needs the model view (F17.2)
+
+Data a report needs that is roster data, fixed per game: the replacement's model view holds
+it, the records do not (`docs/fast/model_view_needs.tsv`, kept by hand;
+`reports::MODEL_VIEW_NEEDS` names them). `--reports` counts a report equal to the engine's but
+for such data under its name (`REPORTMODELVIEW`); any other rebuild failure or difference is a
+fault (`REPORTFAIL`, the run fails).
+
+| need | kinds | what the report needs | where the model view has it |
+|---|---|---|---|
+| unzapPlayers | turnEnd | each unzapped player written whole (unzapArray: the Player JSON of the frog given back, roster data) | the game's team rosters (fixed per game, loaded at game start); the fast records name only how many players were given back |

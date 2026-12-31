@@ -605,14 +605,14 @@ pub fn engine_json(recs: &[Rep], map: &SlotMap) -> Result<Vec<EngineReport>, Str
                 continue;
             }
             Rep::TurnEnd { scorer, fainting, unzapped } => {
-                if unzapped != 0 {
-                    return Err(format!("turnEnd: {unzapped} unzapped players (their whole players are not rebuilt)"));
-                }
+                // `unzapPlayers` ([`MODEL_VIEW_NEEDS`]): the whole players are roster data the
+                // records do not hold; a placeholder each, compared by [`model_view_need`].
+                let unzap = (0..unzapped).map(|_| serde_json::json!({ MODEL_VIEW_KEY: "unzapPlayers" })).collect();
                 Box::new(ReportTurnEnd::new(
                     player_id(map, scorer),
                     std::mem::take(&mut kos),
                     std::mem::take(&mut heats),
-                    Vec::new(),
+                    unzap,
                     fainting as i32,
                 ))
             }
@@ -694,6 +694,8 @@ struct Tally {
     copy_differs: u64,
     /// Decisions whose records did not rebuild as the engine's reports.
     rebuild_failures: u64,
+    /// Per need of [`MODEL_VIEW_NEEDS`]: the reports equal but for that data.
+    model_view: BTreeMap<&'static str, u64>,
     examples: Vec<String>,
 }
 
@@ -721,6 +723,39 @@ pub(crate) fn note_copy_difference(seed: u64, d: usize, what: &str) {
 /// it, carried by the recorder ([`RecCarry`]). Save/resume and the replacement's model view must
 /// keep it.
 pub const STATE_GAPS: &[&str] = &["koBonusSplit", "blockChoiceDice", "injuryContexts"];
+
+/// Data reports need that the replacement's model view holds (roster data, fixed per game) and
+/// the records do not: F17.2. A report equal to the engine's but for such data is counted under
+/// its name (`REPORTMODELVIEW`), apart from the equal ones; anything else that does not rebuild or
+/// differs is a fault (`REPORTFAIL`). Listed in `docs/fast/REPORT_LEDGER.md`
+/// (`docs/fast/model_view_needs.tsv`).
+pub const MODEL_VIEW_NEEDS: &[&str] = &["unzapPlayers"];
+
+/// The key of a model-view placeholder in a rebuilt report.
+const MODEL_VIEW_KEY: &str = "modelViewNeed";
+
+/// `unzapPlayers`: the engine's `turnEnd` writes each unzapped player whole (`unzapArray`);
+/// the fast report holds a placeholder per player. The need, when the two are equal but for
+/// those entries (as many, every placeholder in place of a player object).
+fn model_view_need(e: &EngineReport, f: &EngineReport) -> Option<&'static str> {
+    if e.0 != "turnEnd" || f.0 != "turnEnd" {
+        return None;
+    }
+    let (Some(ev), Some(fv)) = (e.1.as_ref(), f.1.as_ref()) else { return None };
+    let (Some(ea), Some(fa)) = (ev["unzapArray"].as_array(), fv["unzapArray"].as_array()) else { return None };
+    let placeholders = fa.iter().all(|x| x[MODEL_VIEW_KEY] == "unzapPlayers");
+    if ea.is_empty() || ea.len() != fa.len() || !placeholders || ea.iter().any(|x| !x.is_object()) {
+        return None;
+    }
+    let strip = |v: &Value| {
+        let mut v = v.clone();
+        if let Some(o) = v.as_object_mut() {
+            o.remove("unzapArray");
+        }
+        v
+    };
+    (strip(ev) == strip(fv)).then_some("unzapPlayers")
+}
 
 /// The kind a report is compared or counted under: its id; an `injury` report of a type not in
 /// [`PORTED_INJURY`] `injury:<type>` (a kind still to do).
@@ -759,10 +794,15 @@ pub(crate) fn compare(seed: u64, d: usize, recs: &[Rep], engine: &[EngineReport]
         }
         let fast_p: Vec<&EngineReport> = fast.iter().filter(|r| is_ported(r)).collect();
         let n = engine_p.len().max(fast_p.len());
+        let mut needs = false;
         for i in 0..n {
             match (engine_p.get(i), fast_p.get(i)) {
                 (Some(e), Some(f)) if e == f => {
                     t.ported.entry(e.0.clone()).or_default()[0] += 1;
+                }
+                (Some(e), Some(f)) if model_view_need(e, f).is_some() => {
+                    *t.model_view.entry(model_view_need(e, f).unwrap_or_default()).or_default() += 1;
+                    needs = true;
                 }
                 (e, f) => {
                     let k = e.or(f).map(|x| x.0.clone()).unwrap_or_default();
@@ -777,7 +817,9 @@ pub(crate) fn compare(seed: u64, d: usize, recs: &[Rep], engine: &[EngineReport]
                 }
             }
         }
-        t.equal += 1;
+        if !needs {
+            t.equal += 1;
+        }
     });
     if let Err(e) = &verdict {
         if std::env::var_os("FFB_FAST_REPORT_RECS").is_some() {
@@ -817,6 +859,12 @@ pub fn report() -> String {
     for k in PORTED {
         let v = t.ported.get(*k).copied().unwrap_or_default();
         writeln!(s, "REPORTKIND {k} equal={} differences={}", v[0], v[1]).unwrap();
+    }
+    for k in MODEL_VIEW_NEEDS {
+        writeln!(s, "REPORTMODELVIEW {k} reports={}", t.model_view.get(k).copied().unwrap_or_default()).unwrap();
+    }
+    if differences + t.rebuild_failures + t.copy_differs > 0 {
+        writeln!(s, "REPORTFAIL differences={differences} rebuild_failures={} copy_differs={}", t.rebuild_failures, t.copy_differs).unwrap();
     }
     for (k, n) in &t.partial {
         writeln!(s, "REPORTPARTIAL {k} records={n}").unwrap();
@@ -1146,5 +1194,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// `unzapPlayers`: a turnEnd that gives players back rebuilds with a placeholder each; it is
+    /// the model-view need when all else is equal, and a difference otherwise.
+    #[test]
+    fn unzapped_players_are_a_model_view_need() {
+        let recs = [Rep::TurnEnd { scorer: NO_SLOT, fainting: 0, unzapped: 1 }];
+        let fast = engine_json(&recs, &map()).unwrap();
+        let mut engine = fast[0].clone();
+        engine.1.as_mut().unwrap()["unzapArray"] = serde_json::json!([{"playerId": "home_01", "playerKind": "rosterPlayer"}]);
+        assert_eq!(model_view_need(&engine, &fast[0]), Some("unzapPlayers"));
+        let mut two = engine.clone();
+        two.1.as_mut().unwrap()["unzapArray"] = serde_json::json!([{"playerId": "a"}, {"playerId": "b"}]);
+        assert_eq!(model_view_need(&two, &fast[0]), None);
+        let mut other = engine.clone();
+        other.1.as_mut().unwrap()["heatRoll"] = serde_json::json!(3);
+        assert_eq!(model_view_need(&other, &fast[0]), None);
+        assert!(compare(1, 0, &recs, &[engine], &map()).is_ok());
     }
 }

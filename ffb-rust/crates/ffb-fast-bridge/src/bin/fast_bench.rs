@@ -485,10 +485,15 @@ fn diff_run(
     if ffb_fast_bridge::reports::on() {
         let r = ffb_fast_bridge::reports::report();
         std::fs::write(format!("{out_dir}/reports.txt"), &r).expect("write reports.txt");
-        for line in r.lines().filter(|l| l.starts_with("REPORTS ") || l.starts_with("REPORTKIND ")) {
+        let kept = ["REPORTS ", "REPORTKIND ", "REPORTMODELVIEW ", "REPORTFAIL "];
+        for line in r.lines().filter(|l| kept.iter().any(|k| l.starts_with(k))) {
             writeln!(text, "{line}").unwrap();
         }
         std::fs::write(format!("{out_dir}/summary.txt"), &text).expect("write summary.txt");
+        // Any report difference, unnamed rebuild failure or differing copy fails the run.
+        if r.lines().any(|l| l.starts_with("REPORTFAIL ")) {
+            cert_fail = true;
+        }
     }
     if ledger_mode {
         std::fs::write(format!("{out_dir}/ledger.tsv"), total.cov.tsv()).expect("write ledger.tsv");
@@ -501,7 +506,7 @@ fn diff_run(
     println!("fast-bench --diff: wrote {games_path} and {out_dir}/summary.txt");
     if cert_fail {
         // A non-zero exit (the fast crates name no process API: ground rule 2).
-        panic!("FAIL: a certification run (summary.txt: differences, panics, LEGAL-UNLISTED, LEGAL-TRUNCATED, LEGAL-FAULT or the engine self-play)");
+        panic!("FAIL: a certification run (summary.txt: differences, panics, LEGAL-UNLISTED, LEGAL-TRUNCATED, LEGAL-FAULT, the engine self-play, or REPORTFAIL in reports.txt)");
     }
 }
 

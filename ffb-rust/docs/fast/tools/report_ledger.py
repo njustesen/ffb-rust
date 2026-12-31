@@ -26,6 +26,7 @@ ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
 KINDS = os.path.join(ROOT, "docs", "fast", "report_kinds.tsv")
 OUT = os.path.join(ROOT, "docs", "fast", "REPORT_LEDGER.md")
 GAPS = os.path.join(ROOT, "docs", "fast", "state_gaps.tsv")
+MODEL_VIEW = os.path.join(ROOT, "docs", "fast", "model_view_needs.tsv")
 BRIDGE = os.path.join(ROOT, "crates", "ffb-fast-bridge", "src", "reports.rs")
 FAST = os.path.join(ROOT, "crates", "ffb-fast", "src")
 
@@ -78,6 +79,17 @@ def state_gaps():
     rows = []
     if os.path.exists(GAPS):
         with open(GAPS, encoding="utf-8") as f:
+            rows = [l.split("\t") for l in f.read().splitlines()[1:] if l.strip()]
+    return code, rows
+
+
+def named_rows(const, path):
+    text = open(BRIDGE, encoding="utf-8").read()
+    m = re.search(r"pub const " + const + r": &\[&str\] = &\[(.*?)\];", text, re.S)
+    code = re.findall(r'"([^"]+)"', m.group(1)) if m else []
+    rows = []
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
             rows = [l.split("\t") for l in f.read().splitlines()[1:] if l.strip()]
     return code, rows
 
@@ -153,7 +165,25 @@ def ledger_text():
         "|---|---|---|---|---|",
     ]
     out += ["| " + " | ".join(r) + " |" for r in gap_rows]
-    problems = [f"PORTED kind {k} is not an engine kind" for k in ported if k not in names]
+    mv_code, mv_rows = named_rows("MODEL_VIEW_NEEDS", MODEL_VIEW)
+    out += [
+        "",
+        "## Needs the model view (F17.2)",
+        "",
+        "Data a report needs that is roster data, fixed per game: the replacement's model view holds",
+        "it, the records do not (`docs/fast/model_view_needs.tsv`, kept by hand;",
+        "`reports::MODEL_VIEW_NEEDS` names them). `--reports` counts a report equal to the engine's but",
+        "for such data under its name (`REPORTMODELVIEW`); any other rebuild failure or difference is a",
+        "fault (`REPORTFAIL`, the run fails).",
+        "",
+        "| need | kinds | what the report needs | where the model view has it |",
+        "|---|---|---|---|",
+    ]
+    out += ["| " + " | ".join(r) + " |" for r in mv_rows]
+    mv_listed = {r[0] for r in mv_rows}
+    problems = [f"model-view need {g} of reports::MODEL_VIEW_NEEDS is not in model_view_needs.tsv" for g in mv_code if g not in mv_listed]
+    problems += [f"model-view need {g} of model_view_needs.tsv is not in reports::MODEL_VIEW_NEEDS" for g in mv_listed if g not in mv_code]
+    problems += [f"PORTED kind {k} is not an engine kind" for k in ported if k not in names]
     problems += [f"PORTED kind {k} has no record site" for k in ported if not sites(patterns.get(k, []))]
     listed = {r[0] for r in gap_rows}
     problems += [f"state gap {g} of reports::STATE_GAPS is not in state_gaps.tsv" for g in gaps_code if g not in listed]
