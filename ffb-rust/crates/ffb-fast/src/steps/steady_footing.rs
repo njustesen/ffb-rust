@@ -158,14 +158,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // else has no skill and falls.
     let skilled = p.has_prop(prop::CAN_AVOID_FALLING_DOWN) && p.has_skill(SkillId::SteadyFooting);
     if !skip(e) && skilled {
-        // `is_during_activation`; in a bomb turn only the original bombardier's. The engine's
-        // other way out, `injury_result().is_some() && !deferred_commands.is_empty()` (the
-        // stalling rock as it was up to 0909: an injury result with a deferred DropPlayerCommand),
-        // holds for no context the fast core makes: the rock is `from_drop_player` from
-        // DWARFEN_GRIT on (`stalling_player::handle_staller`), and the contexts with commands wrap
-        // a DropPlayerContext, whose `injury_result()` is None. So a Steady Footing staller in his
-        // own activation is asked (seed 9904092; head Java and cert13 0764211c5 bypass the step,
-        // see `the_stalling_rock_is_asked_in_the_own_activation`).
+        // `is_during_activation`; in a bomb turn only the original bombardier's. Head
+        // StepSteadyFooting.java:186 (engine 0764211c5) has no condition on the context's kind:
+        // a context that reaches the step in the own activation is asked. The rocks bypass the
+        // step by never publishing STEADY_FOOTING_CONTEXT (`stalling_player::handle_staller`,
+        // `throw_a_rock`: DROP_PLAYER_CONTEXT; seed 9904092).
         let mode = pos.g.turn_mode;
         let own_activation = pos.acting.slot == slot
             && !matches!(mode, TurnMode::PassBlock | TurnMode::DumpOffPassBlock | TurnMode::KickoffReturn)
@@ -763,9 +760,11 @@ mod tests {
         }
     }
 
-    /// The stalling rock's context as `stalling_player::handle_staller` publishes it (DWARFEN_GRIT
-    /// on): `from_drop_player(DropPlayerContext(rock injury, false, true, null, staller,
-    /// HIT_PLAYER, false))`.
+    /// A HIT_PLAYER drop-player context of a rock-shaped injury (`from_drop_player(DropPlayerContext(
+    /// THROW_A_ROCK injury, false, true, null, player, HIT_PLAYER, false))`): the shape the
+    /// stalling rock had up to 1121. At head the rock never reaches the step (it publishes
+    /// DROP_PLAYER_CONTEXT, `stalling_player.rs`), but such a context still decides by
+    /// `is_during_activation` alone.
     fn rock_ctx(defender: Slot) -> DropCtx {
         use crate::injury::kind;
         let base = drop_ctx(ApothecaryMode::HitPlayer);
@@ -779,16 +778,13 @@ mod tests {
         }
     }
 
-    /// step_steady_footing.rs `execute_step` (this branch's engine, before cert13 0764211c5):
-    /// `outside_activation` bypasses the step only for an injury result WITH deferred commands,
-    /// which the rock is not from DWARFEN_GRIT on (a `from_drop_player` context). So the stalling
-    /// rock on the acting player in his own activation (StepStallingPlayer at the end of his
-    /// action) is asked like any other drop: seed 9904092 decision 120, dwarf_sk v nurgle_sk. The
-    /// answer decides as for every context: declined, the drop goes on; used, a six keeps him up
-    /// and takes the end of the action back. (Head Java and cert13's engine publish the rock as
-    /// DROP_PLAYER_CONTEXT and drop STEADY_FOOTING from EndPlayerAction / EndTurn: no question.)
+    /// step_steady_footing.rs `a_hit_player_drop_context_in_the_own_activation_is_asked_at_head`
+    /// (head StepSteadyFooting.java:186, no condition on the context's kind; engine 0764211c5): a
+    /// HIT_PLAYER drop context of the acting player in his own activation is asked. The answer
+    /// decides as for every context: declined, the drop goes on; used, a six keeps him up and
+    /// takes the end of the action back.
     #[test]
-    fn the_stalling_rock_is_asked_in_the_own_activation() {
+    fn a_hit_player_drop_context_in_the_own_activation_is_asked_at_head() {
         let d = rock_ctx(3);
         let rock_step = || {
             let mut e = Entry::new(StepId::SteadyFooting);
@@ -824,12 +820,11 @@ mod tests {
         assert_eq!(published(&fx), vec![(ParamKey::DropPlayerContext, d.pack())]);
     }
 
-    /// `is_during_activation` decides for the rock as for any drop: a staller who is not the
-    /// acting player (StepForgoneStalling at the end of the turn finds the first active carrier,
-    /// who need not be the last player activated), a staller without Steady Footing, and the
-    /// rock in a kick-off return or a pass block: the drop at once, no question, no die.
+    /// `is_during_activation` decides for such a context as for any drop: a player who is not the
+    /// acting player, a player without Steady Footing, and a kick-off return or a pass block: the
+    /// drop at once, no question, no die.
     #[test]
-    fn the_stalling_rock_is_not_asked_outside_the_own_activation() {
+    fn a_hit_player_drop_context_outside_the_own_activation_is_not_asked() {
         for case in 0..4 {
             let (mut c, _) = steady(&[]);
             match case {

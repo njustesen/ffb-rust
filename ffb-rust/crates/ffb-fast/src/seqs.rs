@@ -1083,7 +1083,8 @@ fn end_player_action_build(seq: &mut Builder, params: &EndPlayerActionParams) {
     seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::Feeding as i32)]);
     seq.add(StepId::CatchScatterThrowIn, &[]);
     seq.add_labelled(StepId::StallingPlayer, fl, &[]);
-    seq.add(StepId::SteadyFooting, &[(K::ApothecaryMode, ApothecaryMode::HitPlayer as i32)]);
+    // No STEADY_FOOTING(HIT_PLAYER) here (engine 0764211c5, head EndPlayerAction.java:36-37): the
+    // stalling rock publishes DROP_PLAYER_CONTEXT itself (head StallingExtension.java:140-141).
     seq.add(StepId::HandleDropPlayerContext, &[]);
     seq.add(StepId::PlaceBall, &[]);
     seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::HitPlayer as i32)]);
@@ -1098,7 +1099,7 @@ pub fn end_turn(fx: &mut Fx, check_forgo: bool) {
 
 fn end_turn_build(seq: &mut Builder, check_forgo: bool) {
     seq.add(StepId::ForgoneStalling, &[(K::CheckForgo, check_forgo as i32)]);
-    seq.add(StepId::SteadyFooting, &[(K::ApothecaryMode, ApothecaryMode::HitPlayer as i32)]);
+    // No STEADY_FOOTING(HIT_PLAYER) here (engine 0764211c5, head EndTurn.java:24-25).
     seq.add(StepId::HandleDropPlayerContext, &[]);
     seq.add(StepId::PlaceBall, &[]);
     seq.add(StepId::Apothecary, &[(K::ApothecaryMode, ApothecaryMode::HitPlayer as i32)]);
@@ -2177,11 +2178,16 @@ mod tests {
         assert_eq!(id[0], StepId::PlaceCarriedPlayer);
         assert_eq!(id[3], StepId::RemoveTargetSelectionState);
         assert_eq!(*id.last().unwrap(), StepId::EndFeeding);
-        assert!(s.iter().any(|e| e.step == StepId::StallingPlayer && e.label == Label::END_FEEDING));
-        assert_eq!(s.len(), 15);
+        let stalling = s.iter().position(|e| e.step == StepId::StallingPlayer && e.label == Label::END_FEEDING).unwrap();
+        // the_stalling_rock_context_is_handled_from_the_switch_on (head EndPlayerAction.java:36-37,
+        // engine 0764211c5): no STEADY_FOOTING after STALLING_PLAYER.
+        assert_eq!(id[stalling + 1], StepId::HandleDropPlayerContext);
+        assert!(!id.contains(&StepId::SteadyFooting));
+        assert_eq!(s.len(), 14);
+        // the_end_turn_sequence_has_no_steady_footing_from_own_activation_on (head EndTurn.java:24-29).
         let s = pushed(|fx| end_turn(fx, true));
         let id = ids(&s);
-        assert_eq!(id.len(), 7);
-        assert_eq!((id[0], id[1], id[2], id[6]), (StepId::ForgoneStalling, StepId::SteadyFooting, StepId::HandleDropPlayerContext, StepId::EndTurn));
+        assert_eq!(id, vec![StepId::ForgoneStalling, StepId::HandleDropPlayerContext, StepId::PlaceBall, StepId::Apothecary,
+            StepId::CatchScatterThrowIn, StepId::EndTurn]);
     }
 }

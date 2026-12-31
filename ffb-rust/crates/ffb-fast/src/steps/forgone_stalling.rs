@@ -39,8 +39,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         if has_ball(pos, slot) && pos.board.state(slot).is_some_and(|ps| ps.is_active()) {
             return match is_considered_stalling(pos, slot) {
                 Ok(false) => Flow::Next,
-                // `handle_staller`: the roll against the turn number, the rock's steady
-                // footing context.
+                // `handle_staller`: the roll against the turn number, the rock's
+                // drop-player context (head: DROP_PLAYER_CONTEXT, no Steady Footing).
                 Ok(true) => handle_staller(ctx, slot, fx),
                 // (a) The refusals are Squig Rage (refused at entry) and the kick-off return
                 // (the turn mode is Regular here).
@@ -138,7 +138,7 @@ mod tests {
     }
 
     /// step_forgone_stalling.rs, the staller (`handle_staller`): up to turn 6 the d6; a hit
-    /// publishes the rock's steady-footing context.
+    /// publishes the rock's drop-player context.
     #[test]
     fn a_staller_is_handled() {
         let mut c = ctx();
@@ -156,8 +156,9 @@ mod tests {
         // The d6, the d26, the armour (and maybe the injury and casualty dice).
         assert!(c.dice.calls >= calls + 4);
         let p = fx.published(0).expect("the context");
-        assert_eq!(p.key, ParamKey::SteadyFootingContext);
-        assert!(matches!(crate::injury::Sfc::unpack(p.v), Some(crate::injury::Sfc::Drop(_))));
+        // Head StallingExtension.java:141 (engine 0764211c5): DROP_PLAYER_CONTEXT.
+        assert_eq!(p.key, ParamKey::DropPlayerContext);
+        assert!(crate::injury::DropCtx::unpack(p.v).is_some());
     }
 
     /// step_forgone_stalling.rs `set_parameter_check_forgo_accepted`, `set_parameter_other_rejected`.

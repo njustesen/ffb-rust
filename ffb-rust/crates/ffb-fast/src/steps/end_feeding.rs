@@ -443,12 +443,14 @@ mod tests {
     /// `end_turn_outside_pass_block_clears_the_acting_player`.
     #[test]
     fn the_end_of_a_turn_clears_the_acting_player_outside_a_pass_block() {
+        // The END_TURN sequence is 6 steps at head (no STEADY_FOOTING, engine 0764211c5); a
+        // regular turn pushes another sequence.
         for (mode, cleared, pushed_len) in [
             (TurnMode::Blitz, true, 0),
-            (TurnMode::KickoffReturn, true, 7),
+            (TurnMode::KickoffReturn, true, 6),
             (TurnMode::Regular, true, 11),
-            (TurnMode::PassBlock, false, 7),
-            (TurnMode::DumpOffPassBlock, false, 7),
+            (TurnMode::PassBlock, false, 6),
+            (TurnMode::DumpOffPassBlock, false, 6),
         ] {
             let mut c = game();
             acting(&mut c);

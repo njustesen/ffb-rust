@@ -16,7 +16,7 @@
 use crate::board::{Slot, NO_SLOT};
 use crate::dice::{Dice, RollKind};
 use crate::enums::ParamKey;
-use crate::injury::{handle_rock, DropCtx, Sfc};
+use crate::injury::{handle_rock, DropCtx};
 use crate::machine::{Flow, Fx, Param, Recv};
 use crate::rules::{Action, Ctx};
 use crate::select::has_ball;
@@ -36,9 +36,12 @@ const LAST_STALLING_TURN: i32 = 6;
 /// 2. the team's `stalled` mark (not held, see the module comment);
 /// 3. a miss, or a player without a square: nothing more;
 /// 4. a hit: the rock's start square, an x coordinate (**D26**) on the nearer touchline (the
-///    animation only); the injury (`injury::handle_rock`); STEADY_FOOTING_CONTEXT, the
-///    drop-player context of the result (DWARFEN_GRIT on: `DropPlayerContext(result, false,
-///    true, null, player, HIT_PLAYER, false)`, eligible for Safe Pair of Hands).
+///    animation only); the injury (`injury::handle_rock`); DROP_PLAYER_CONTEXT, the
+///    drop-player context of the result (`DropPlayerContext(result, false, true, null, player,
+///    HIT_PLAYER, false)`, eligible for Safe Pair of Hands). Head StallingExtension.java:138-141
+///    (engine 0764211c5, STEADY_FOOTING_OWN_ACTIVATION): published as DROP_PLAYER_CONTEXT, so the
+///    rock bypasses Steady Footing (getting hit by the rock is not part of the player's
+///    activation); EndPlayerAction / EndTurn have no STEADY_FOOTING step.
 ///
 /// `Flow::Next`, or `Flow::Unported` for an injury that is not held (the dice drawn).
 pub fn handle_staller<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, fx: &mut Fx) -> Flow {
@@ -63,7 +66,7 @@ pub fn handle_staller<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, fx: &mut Fx) -> Flo
         already_dropped: false,
         end_turn_without_knockdown: false,
     };
-    fx.publish(ParamKey::SteadyFootingContext, Sfc::Drop(context).pack());
+    fx.publish(ParamKey::DropPlayerContext, context.pack());
     Flow::Next
 }
 
@@ -254,7 +257,8 @@ mod tests {
         assert_eq!(c.dice.1, vec![6]);
     }
 
-    /// stalling_extension.rs `a_connecting_rock_is_a_drop_player_context_from_the_switch_on`:
+    /// stalling_extension.rs `a_connecting_rock_is_published_as_drop_player_context_from_own_activation_on`,
+    /// step_stalling_player.rs `a_connecting_stalling_rock_bypasses_steady_footing_from_the_switch_on`:
     /// a hit draws the x coordinate (d26), the armour (and on a break the injury) of
     /// `InjuryTypeThrowARockStalling`, and publishes the context: no turnover, eligible for Safe
     /// Pair of Hands, not dropped yet, mode HIT_PLAYER, no attacker.
@@ -267,8 +271,9 @@ mod tests {
         assert_eq!(flow, Flow::Next);
         assert_eq!(c.dice.1, vec![6, 26, 6, 6]);
         assert_eq!(published.len(), 1);
-        assert_eq!(published[0].0, ParamKey::SteadyFootingContext);
-        let Some(Sfc::Drop(d)) = Sfc::unpack(published[0].1) else { panic!("a drop-player context") };
+        // Head StallingExtension.java:141: DROP_PLAYER_CONTEXT, Steady Footing bypassed.
+        assert_eq!(published[0].0, ParamKey::DropPlayerContext);
+        let Some(d) = DropCtx::unpack(published[0].1) else { panic!("a drop-player context") };
         assert!(!d.end_turn && d.eligible_for_safe_pair_of_hands && !d.already_dropped && !d.requires_armour_break);
         assert_eq!((d.injury.defender, d.injury.attacker, d.injury.kind), (H1, NO_SLOT, kind::THROW_A_ROCK));
         assert_eq!(d.injury.mode, crate::enums::ApothecaryMode::HitPlayer);
@@ -276,7 +281,7 @@ mod tests {
         // Broken (5 + 5 >= 9), injury 4 + 4 = 8: KNOCKED_OUT.
         let mut c = staller(2, &[2, 1, 5, 5, 4, 4]);
         let (_, published) = run_fixed(&mut c);
-        let Some(Sfc::Drop(d)) = Sfc::unpack(published[0].1) else { panic!("a drop-player context") };
+        let Some(d) = DropCtx::unpack(published[0].1) else { panic!("a drop-player context") };
         assert_eq!((d.injury.base, d.injury.armor_broken), (crate::pstate::KNOCKED_OUT, true));
         assert_eq!(c.dice.1, vec![6, 26, 6, 6, 6, 6]);
     }
@@ -298,7 +303,7 @@ mod tests {
         let (flow, published) = run_fixed(&mut c);
         assert_eq!(flow, Flow::Next);
         assert_eq!(c.dice.1, vec![6, 26, 6, 6]);
-        let Some(Sfc::Drop(d)) = Sfc::unpack(published[0].1) else { panic!("a drop-player context") };
+        let Some(d) = DropCtx::unpack(published[0].1) else { panic!("a drop-player context") };
         assert_eq!((d.injury.base, d.injury.armor_broken, d.injury.request), (crate::pstate::KNOCKED_OUT, true, false));
         let mut c = with(crate::enums::SkillId::DwarfenGrit, &[1, 13, 5, 5]);
         crate::entry::assert_refused_at_entry(Flow::Unported, || run_fixed(&mut c).0);

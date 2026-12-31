@@ -1,7 +1,8 @@
 # (12-31, after m38) The stalling family: a ball carrier who stalls gets the rock at the end of his
 # action or of the turn, with and without Steady Footing (the `stall` force sends a carrier one
-# square and ends his action while stalling; see forced.rs). Seed 9904092 is the game that found
-# the m38 defect (the rock in the staller's own activation skipped Steady Footing). Run with
+# square and ends his action while stalling; see forced.rs). Seed 9904092 is the game that showed
+# the oracle gap of 12-31 (head: the rock in the staller's own activation bypasses Steady Footing,
+# engine 0764211c5). Run with
 # --coverage-bias 1 --inducement-cash 2000000 --agent both.
 human_sk orc_sk 9905001-9905040 opts=harnessForce=stall+skillecho@3
 dwarf_sk nurgle_sk 9905041-9905080 opts=harnessForce=stall+skillecho@3
