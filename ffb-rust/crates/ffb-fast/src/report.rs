@@ -32,6 +32,85 @@ pub enum RollId {
     Dodge,
     /// `ReportPickupRoll`, `pickUpRoll`.
     PickUp,
+    /// `ReportPassRoll`, `passRoll`: the report's other fields ride in the modifier word
+    /// ([`pass_mod`]).
+    Pass,
+    /// `ReportCatchRoll`, `catchRoll` ([`catch_mod`]).
+    Catch,
+    /// `ReportInterceptionRoll`, `interceptionRoll` ([`intercept_mod`]).
+    Interception,
+}
+
+/// The modifier bits of a [`Rep::Roll`] of [`RollId::Interception`] (`InterceptionModifierFactory`
+/// for BB2025: Pouring Rain, "Accurate Pass", "Inaccurate Pass", the tackle zones and Disturbing
+/// Presences counted, the skill modifiers Extra Arms, Very Long Legs and the Nerves of Steel
+/// marker); `BOMB` and `EASY` (`ignoreAgility`, the easy interception) are report fields.
+pub mod intercept_mod {
+    pub const RAIN: u64 = 1 << 0;
+    pub const ACCURATE_PASS: u64 = 1 << 1;
+    pub const INACCURATE_PASS: u64 = 1 << 2;
+    pub const EXTRA_ARMS: u64 = 1 << 3;
+    pub const VERY_LONG_LEGS: u64 = 1 << 4;
+    pub const NERVES_OF_STEEL: u64 = 1 << 5;
+    pub const TZ_SHIFT: u32 = 8;
+    pub const TZ_MASK: u64 = 0xf << TZ_SHIFT;
+    pub const DP_SHIFT: u32 = 12;
+    pub const DP_MASK: u64 = 0xf << DP_SHIFT;
+    pub const EASY: u64 = 1 << 62;
+    pub const BOMB: u64 = 1 << 63;
+}
+
+/// The modifier bits of a [`Rep::Roll`] of [`RollId::Pass`] (`PassModifierFactory` for BB2025:
+/// Very Sunny, the tackle zones and Disturbing Presences counted, the skill modifiers Accurate,
+/// Cannoneer and the Nerves of Steel marker), and above them the report's other fields: the
+/// passing distance (`DIST_SHIFT`, the fast distance + 1, 0 for none), the result (`RESULT_SHIFT`,
+/// [`pass_mod::result`]), bomb, Hail Mary, the Strong Passing Game ST added (`STAT_SHIFT`, 0 for
+/// none).
+pub mod pass_mod {
+    pub const VERY_SUNNY: u64 = 1 << 0;
+    pub const ACCURATE: u64 = 1 << 1;
+    pub const CANNONEER: u64 = 1 << 2;
+    pub const NERVES_OF_STEEL: u64 = 1 << 3;
+    pub const TZ_SHIFT: u32 = 8;
+    pub const TZ_MASK: u64 = 0xf << TZ_SHIFT;
+    pub const DP_SHIFT: u32 = 12;
+    pub const DP_MASK: u64 = 0xf << DP_SHIFT;
+    /// The bits that are not modifiers.
+    pub const FIELDS: u64 = !0 << 32;
+    pub const DIST_SHIFT: u32 = 32;
+    pub const DIST_MASK: u64 = 0x7 << DIST_SHIFT;
+    pub const RESULT_SHIFT: u32 = 36;
+    pub const RESULT_MASK: u64 = 0x7 << RESULT_SHIFT;
+    pub const BOMB: u64 = 1 << 40;
+    pub const HAIL_MARY: u64 = 1 << 41;
+    pub const STAT_SHIFT: u32 = 44;
+    pub const STAT_MASK: u64 = 0xf << STAT_SHIFT;
+    /// `PassResult` codes of `RESULT_SHIFT`.
+    pub mod result {
+        pub const ACCURATE: u64 = 1;
+        pub const INACCURATE: u64 = 2;
+        pub const FUMBLE: u64 = 3;
+        pub const SAVED_FUMBLE: u64 = 4;
+        pub const WILDLY_INACCURATE: u64 = 5;
+    }
+}
+
+/// The modifier bits of a [`Rep::Roll`] of [`RollId::Catch`] (`CatchModifierFactory` for BB2025:
+/// Pouring Rain, "Inaccurate Pass or Scatter", "Blast It!", the tackle zones and Disturbing
+/// Presences counted, the skill modifiers Extra Arms, Diving Catch and the Nerves of Steel
+/// marker); `BOMB` is the report's `bomb`, not a modifier.
+pub mod catch_mod {
+    pub const RAIN: u64 = 1 << 0;
+    pub const INACCURATE: u64 = 1 << 1;
+    pub const BLAST_IT: u64 = 1 << 2;
+    pub const EXTRA_ARMS: u64 = 1 << 3;
+    pub const DIVING_CATCH: u64 = 1 << 4;
+    pub const NERVES_OF_STEEL: u64 = 1 << 5;
+    pub const TZ_SHIFT: u32 = 8;
+    pub const TZ_MASK: u64 = 0xf << TZ_SHIFT;
+    pub const DP_SHIFT: u32 = 12;
+    pub const DP_MASK: u64 = 0xf << DP_SHIFT;
+    pub const BOMB: u64 = 1 << 63;
 }
 
 /// The modifier bits of a [`Rep::Roll`] of [`RollId::GoForIt`]
@@ -275,4 +354,19 @@ pub enum Rep {
     /// No report: for the recorder's carry. `swap_to_alternate_context` of the result of this
     /// defender and mode (`use`), or its modified context dropped (`!use`).
     InjuryAlternate { defender: Slot, mode: crate::enums::ApothecaryMode, used: bool },
+    /// `ReportScatterBall` (`scatterBall`): the scatter rolls (1 to 8, their directions
+    /// `Direction::for_roll`), their number, `gustOfWind`. `carried`: the rolls are the
+    /// recorder's (the [`Rep::ScatterRoll`] items since the last carried report; the step
+    /// writes none), as `StepMissedPass` reports its `rollList`, which `Position` does not hold
+    /// across the Blast It dialog.
+    ScatterBall { rolls: [i8; 3], n: u8, gust: bool, carried: bool },
+    /// No report: for the recorder's carry (`missedPassRolls`). A roll `StepMissedPass` added to
+    /// its `rollList`.
+    ScatterRoll { roll: i8 },
+    /// `ReportHandOver` (`handOver`): bb2025 `StepHandOver`, a catcher next to the thrower.
+    HandOver { catcher: Slot },
+    /// `ReportThrowIn` (`throwIn`): bb2025 `StepCatchScatterThrowIn::throw_in_ball`. The
+    /// direction (its `Direction::for_roll` number, 1 to 8), the direction roll, the two
+    /// distance dice.
+    ThrowIn { direction: i8, roll: i8, d1: i8, d2: i8 },
 }

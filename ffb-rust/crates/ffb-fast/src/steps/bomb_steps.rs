@@ -142,6 +142,9 @@ pub mod init_bomb {
         let bounces = pos.g.options & opt::BOMB_BOUNCES_ON_EMPTY_SQUARES != 0;
         if bomb.is_some() && e.p[FLAGS] & F_PASS_FUMBLE == 0 && bounces && pos.board.player_at(bomb) == NO_SLOT {
             let roll = ctx.dice.scatter_direction();
+            if D::RECORDS {
+                ctx.dice.report(crate::report::Rep::ScatterBall { rolls: [roll as i8, 0, 0], n: 1, gust: false, carried: false });
+            }
             let to = bomb.step(DIRECTIONS[(roll - 1) as usize], 1);
             if !to.is_on_pitch() {
                 bomb_out = true;

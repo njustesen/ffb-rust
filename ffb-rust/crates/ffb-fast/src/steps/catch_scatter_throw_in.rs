@@ -288,6 +288,9 @@ fn reset_catch(e: &mut Entry) {
 fn bounce_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, columns: (i8, i8)) -> i16 {
     reset_catch(e);
     let roll = ctx.dice.scatter_direction();
+    if D::RECORDS {
+        ctx.dice.report(crate::report::Rep::ScatterBall { rolls: [roll as i8, 0, 0], n: 1, gust: false, carried: false });
+    }
     let pos = &mut ctx.pos;
     let start = pos.g.ball;
     let end = start.step(DIRECTIONS[(roll - 1) as usize], 1);
@@ -317,15 +320,21 @@ fn scatter_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, columns: (i8, i8)) -> 
     let mut last_valid = ctx.pos.g.ball;
     let mut rolls = 0;
     let mut inside = true;
+    // The rolls kept in bounds (the report's).
+    let mut kept = [0i8; 3];
     while inside && rolls < 3 {
         let roll = ctx.dice.scatter_direction();
         let next = last_valid.step(DIRECTIONS[(roll - 1) as usize], 1);
         if in_bounds(columns, next) {
             last_valid = next;
+            kept[rolls] = roll as i8;
             rolls += 1;
         } else {
             inside = false;
         }
+    }
+    if D::RECORDS {
+        ctx.dice.report(crate::report::Rep::ScatterBall { rolls: kept, n: rolls as u8, gust: false, carried: false });
     }
     let pos = &mut ctx.pos;
     pos.g.ball = last_valid;
@@ -379,7 +388,16 @@ fn throw_in_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, start: Coord) -> i16 
     let corner = (start.x < 1 || start.x > FIELD_WIDTH - 2) && (start.y < 1 || start.y > FIELD_HEIGHT - 2);
     let direction_roll = if corner { ctx.dice.d3(RollKind::ThrowIn) } else { ctx.dice.d6(RollKind::ThrowIn) };
     let direction = throw_in_direction(start, direction_roll);
-    let distance = ctx.dice.d6(RollKind::ThrowIn) + ctx.dice.d6(RollKind::ThrowIn);
+    let (d1, d2) = (ctx.dice.d6(RollKind::ThrowIn), ctx.dice.d6(RollKind::ThrowIn));
+    let distance = d1 + d2;
+    // `ReportThrowIn`: the direction (its scatter number), its roll, the distance dice.
+    if D::RECORDS {
+        let mut number = 0;
+        while number < 8 && DIRECTIONS[number] != direction {
+            number += 1;
+        }
+        ctx.dice.report(crate::report::Rep::ThrowIn { direction: number as i8 + 1, roll: direction_roll as i8, d1: d1 as i8, d2: d2 as i8 });
+    }
     let mut end = start;
     let mut last_valid = start;
     let mut i = 0;
@@ -434,6 +452,44 @@ pub fn catch_modifiers(pos: &Position, catcher: Slot, m: i16) -> i32 {
     sum
 }
 
+/// The modifiers of [`catch_modifiers`] as the bits of a catch report (`report::catch_mod`): the
+/// names the engine's `CatchModifierFactory` lists, with the Nerves of Steel marker (a 0 the sum
+/// leaves out).
+pub fn catch_modifier_bits(pos: &Position, catcher: Slot, m: i16) -> u64 {
+    use crate::report::catch_mod as c;
+    let p = &pos.players[catcher as usize];
+    let mut bits = 0;
+    if pos.g.weather == Weather::PouringRain {
+        bits |= c::RAIN;
+    }
+    if m == mode::CATCH_SCATTER || m == mode::CATCH_BOMB {
+        bits |= c::INACCURATE;
+    }
+    if pos.g.using_blast_it && is_home_slot(catcher) == pos.g.home_playing && (m == mode::CATCH_SCATTER || m == mode::CATCH_MISSED_PASS) {
+        bits |= c::BLAST_IT;
+    }
+    if !p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_CATCHING) {
+        let n = find_tacklezones(pos, catcher) as u64;
+        if n <= 8 {
+            bits |= n << c::TZ_SHIFT;
+        }
+    }
+    bits |= (disturbing_presences(pos, catcher) as u64) << c::DP_SHIFT;
+    if p.has_skill(SkillId::ExtraArms) {
+        bits |= c::EXTRA_ARMS;
+    }
+    if p.has_skill(SkillId::DivingCatch) && (m == mode::CATCH_ACCURATE_PASS || m == mode::CATCH_ACCURATE_BOMB) {
+        bits |= c::DIVING_CATCH;
+    }
+    if p.has_skill(SkillId::NervesOfSteel) {
+        bits |= c::NERVES_OF_STEEL;
+    }
+    if is_bomb_mode(m) {
+        bits |= c::BOMB;
+    }
+    bits
+}
+
 /// `CatchScatterThrowInMode::is_bomb` for the bomb modes this module plays (DEFLECTED_BOMB is
 /// not ported).
 const fn is_bomb_mode(m: i16) -> bool {
@@ -486,6 +542,19 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
         let minimum = (pos.players[catcher as usize].stats[stat::AG] as i32 + catch_modifiers(pos, catcher, m)).max(2);
         let roll = ctx.dice.d6(RollKind::Catch);
         e.p[ROLL] = roll as i16;
+        // `ReportCatchRoll` (`catch_ball_1121`: every die rolled; re-rolled once the re-roll is
+        // used).
+        if D::RECORDS {
+            ctx.dice.report(crate::report::Rep::Roll {
+                id: crate::report::RollId::Catch,
+                slot: catcher,
+                ok: skill_roll_successful(roll, minimum),
+                roll: roll as i8,
+                minimum: minimum as i8,
+                re_rolled: e.p[STATE] & USED != 0,
+                mods: catch_modifier_bits(pos, catcher, m),
+            });
+        }
         if skill_roll_successful(roll, minimum) {
             if is_bomb_mode(m) {
                 pos.g.bomb = pos.board.coord(catcher);

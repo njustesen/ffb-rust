@@ -1755,9 +1755,12 @@ pub mod apply_kickoff_result {
                 if !touchback && weather == Weather::Nice && ctx.pos.g.ball.is_some() {
                     let mut last_valid = ctx.pos.g.ball;
                     let mut i = 0;
+                    // The gust's rolls, the one that leaves the bounds included (the report's).
+                    let mut gust = [0i8; 3];
                     while i < 3 {
                         i += 1;
                         let roll = ctx.dice.scatter_direction();
+                        gust[i - 1] = roll as i8;
                         let candidate = last_valid.step(DIRECTIONS[(roll - 1) as usize], 1);
                         let inside = match bounds {
                             BOUNDS_HALF_HOME => within(candidate, 0, 0, 12, 14),
@@ -1772,6 +1775,10 @@ pub mod apply_kickoff_result {
                             ctx.pos.g.ball = last_valid;
                             break;
                         }
+                    }
+                    // `ReportScatterBall` of the gust of wind.
+                    if D::RECORDS {
+                        ctx.dice.report(crate::report::Rep::ScatterBall { rolls: gust, n: i as u8, gust: true, carried: false });
                     }
                 }
                 e.p[STATE] = (e.p[STATE] & !S_TOUCHBACK) | touchback as i16;

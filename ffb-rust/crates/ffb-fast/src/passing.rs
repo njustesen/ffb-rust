@@ -192,6 +192,36 @@ pub fn pass_modifiers(pos: &Position, thrower: Slot, distance: i32) -> i32 {
     sum
 }
 
+/// The modifiers of [`pass_modifiers`] as the bits of a pass report (`report::pass_mod`): the
+/// names the engine's `PassModifierFactory` lists, with the Nerves of Steel marker (a 0 the sum
+/// leaves out).
+pub fn pass_modifier_bits(pos: &Position, thrower: Slot, distance: i32) -> u64 {
+    use crate::report::pass_mod as m;
+    let mut bits = 0;
+    if pos.g.weather == Weather::VerySunny {
+        bits |= m::VERY_SUNNY;
+    }
+    let p = &pos.players[thrower as usize];
+    let at = pos.board.coord(thrower);
+    if at.is_some() && !p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_PASSING) {
+        let n = adjacent_with_tacklezones(pos, !is_home_slot(thrower), at) as u64;
+        if n <= 8 {
+            bits |= n << m::TZ_SHIFT;
+        }
+    }
+    bits |= (disturbing_presences(pos, thrower) as u64) << m::DP_SHIFT;
+    if p.has_skill(SkillId::Accurate) && distance <= SHORT_PASS {
+        bits |= m::ACCURATE;
+    }
+    if p.has_skill(SkillId::Cannoneer) && (distance == LONG_PASS || distance == LONG_BOMB) {
+        bits |= m::CANNONEER;
+    }
+    if p.has_skill(SkillId::NervesOfSteel) {
+        bits |= m::NERVES_OF_STEEL;
+    }
+    bits
+}
+
 /// bb2025 `PassMechanic::minimum_roll`: 0 for a thrower without a passing ability.
 pub fn pass_minimum_roll(pa: i32, distance: i32, modifier_sum: i32) -> i32 {
     if pa > 0 {

@@ -25,7 +25,7 @@ use std::sync::Mutex;
 /// The report kinds (engine `ReportId` names) the fast core makes at every site the engine
 /// does: the kinds compared. `docs/fast/tools/report_ledger.py` reads this list.
 /// `injury` is compared for the types of [`PORTED_INJURY`].
-pub const PORTED: &[&str] = &["goForItRoll", "pickUpRoll", "dodgeRoll", "playerAction", "turnEnd", "block", "blockRoll", "blockReRoll", "blockChoice", "injury"];
+pub const PORTED: &[&str] = &["goForItRoll", "pickUpRoll", "dodgeRoll", "playerAction", "turnEnd", "block", "blockRoll", "blockReRoll", "blockChoice", "injury", "passRoll", "catchRoll", "scatterBall", "handOver", "throwIn", "interceptionRoll"];
 
 /// Dice that record: `D` with every report record kept in order, and the carry.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +49,8 @@ pub struct RecCarry {
     /// `injuryContexts`: the injury contexts not reported to the end, one per defender and
     /// apothecary mode (the result's key).
     pub injuries: Vec<InjuryCarry>,
+    /// `missedPassRolls`: the rolls of the missed pass in its `rollList` so far.
+    pub scatter_rolls: Vec<i8>,
 }
 
 /// One injury context of the carry (`injuryContexts`): its dice and modifiers
@@ -220,6 +222,15 @@ impl<D: Dice + Clone> Dice for Rec<D> {
             Rep::Injury { injury, pre_regen, reset, .. } => {
                 self.carry.report_injury(injury, pre_regen, reset, &mut self.recs);
             }
+            Rep::ScatterRoll { roll } => self.carry.scatter_rolls.push(roll),
+            Rep::ScatterBall { gust, carried: true, .. } => {
+                // `rollList`: the rolls carried (at most three), taken.
+                let mut rolls = [0i8; 3];
+                let taken = std::mem::take(&mut self.carry.scatter_rolls);
+                let n = taken.len().min(3);
+                rolls[..n].copy_from_slice(&taken[..n]);
+                self.recs.push(Rep::ScatterBall { rolls, n: n as u8, gust, carried: false });
+            }
             _ => self.recs.push(r),
         }
     }
@@ -320,6 +331,28 @@ fn mod_names(id: RollId, bits: u64) -> Result<Vec<String>, String> {
             (ffb_fast::report::dodge_mod::TITCHY, "Titchy"),
             (ffb_fast::report::dodge_mod::DIVING_TACKLE, "Diving Tackle"),
         ],
+        RollId::Pass => &[
+            (ffb_fast::report::pass_mod::VERY_SUNNY, "Very Sunny"),
+            (ffb_fast::report::pass_mod::ACCURATE, "Accurate"),
+            (ffb_fast::report::pass_mod::CANNONEER, "Cannoneer"),
+            (ffb_fast::report::pass_mod::NERVES_OF_STEEL, "Nerves of Steel"),
+        ],
+        RollId::Catch => &[
+            (ffb_fast::report::catch_mod::RAIN, "Pouring Rain"),
+            (ffb_fast::report::catch_mod::INACCURATE, "Inaccurate Pass or Scatter"),
+            (ffb_fast::report::catch_mod::BLAST_IT, "Blast It!"),
+            (ffb_fast::report::catch_mod::EXTRA_ARMS, "Extra Arms"),
+            (ffb_fast::report::catch_mod::DIVING_CATCH, "Diving Catch"),
+            (ffb_fast::report::catch_mod::NERVES_OF_STEEL, "Nerves of Steel"),
+        ],
+        RollId::Interception => &[
+            (ffb_fast::report::intercept_mod::RAIN, "Pouring Rain"),
+            (ffb_fast::report::intercept_mod::ACCURATE_PASS, "Accurate Pass"),
+            (ffb_fast::report::intercept_mod::INACCURATE_PASS, "Inaccurate Pass"),
+            (ffb_fast::report::intercept_mod::EXTRA_ARMS, "Extra Arms"),
+            (ffb_fast::report::intercept_mod::VERY_LONG_LEGS, "Very Long Legs"),
+            (ffb_fast::report::intercept_mod::NERVES_OF_STEEL, "Nerves of Steel"),
+        ],
     };
     // The modifiers named by a number: (mask, shift, singular, plural).
     let counted: &[(u64, u32, &str, &str)] = match id {
@@ -332,11 +365,33 @@ fn mod_names(id: RollId, bits: u64) -> Result<Vec<String>, String> {
             use ffb_fast::report::dodge_mod as m;
             &[(m::TZ_MASK, m::TZ_SHIFT, "Tacklezone", "Tacklezones"), (m::PT_MASK, m::PT_SHIFT, "Prehensile Tail", "Prehensile Tails")]
         }
+        RollId::Pass => {
+            use ffb_fast::report::pass_mod as m;
+            &[(m::TZ_MASK, m::TZ_SHIFT, "Tacklezone", "Tacklezones"), (m::DP_MASK, m::DP_SHIFT, "Disturbing Presence", "Disturbing Presences")]
+        }
+        RollId::Catch => {
+            use ffb_fast::report::catch_mod as m;
+            &[(m::TZ_MASK, m::TZ_SHIFT, "Tacklezone", "Tacklezones"), (m::DP_MASK, m::DP_SHIFT, "Disturbing Presence", "Disturbing Presences")]
+        }
+        RollId::Interception => {
+            use ffb_fast::report::intercept_mod as m;
+            &[(m::TZ_MASK, m::TZ_SHIFT, "Tacklezone", "Tacklezones"), (m::DP_MASK, m::DP_SHIFT, "Disturbing Presence", "Disturbing Presences")]
+        }
     };
     let mut out = Vec::new();
     let mut left = bits;
     if id == RollId::PickUp {
         left &= !ffb_fast::report::pickup_mod::SECURE;
+    }
+    // The report's other fields, not modifiers.
+    if id == RollId::Pass {
+        left &= !ffb_fast::report::pass_mod::FIELDS;
+    }
+    if id == RollId::Catch {
+        left &= !ffb_fast::report::catch_mod::BOMB;
+    }
+    if id == RollId::Interception {
+        left &= !(ffb_fast::report::intercept_mod::BOMB | ffb_fast::report::intercept_mod::EASY);
     }
     for &(mask, shift, one, many) in counted {
         match (bits & mask) >> shift {
@@ -377,6 +432,13 @@ pub fn kind(r: &Rep) -> &'static str {
         Rep::InjuryRolls { .. } => "injury",
         Rep::Injury { .. } => "injury",
         Rep::InjuryAlternate { .. } => "injury",
+        Rep::Roll { id: RollId::Pass, .. } => "passRoll",
+        Rep::Roll { id: RollId::Catch, .. } => "catchRoll",
+        Rep::ScatterBall { .. } => "scatterBall",
+        Rep::ScatterRoll { .. } => "scatterBall",
+        Rep::Roll { id: RollId::Interception, .. } => "interceptionRoll",
+        Rep::HandOver { .. } => "handOver",
+        Rep::ThrowIn { .. } => "throwIn",
     }
 }
 
@@ -558,6 +620,50 @@ fn injury_report(ctx: &Rep, r: &Rep, map: &SlotMap) -> Result<ffb_model::report:
     ))
 }
 
+/// The engine's `ReportPassRoll` of a pass record: the fields `report::pass_mod` carries above
+/// the modifiers (distance, result, bomb, Hail Mary, the Strong Passing Game ST).
+fn pass_report(slot: ffb_fast::board::Slot, ok: bool, roll: i8, minimum: i8, re_rolled: bool, mods: u64, map: &SlotMap) -> Result<ffb_model::report::mixed::report_pass_roll::ReportPassRoll, String> {
+    use ffb_fast::report::pass_mod as m;
+    let distance = match (mods & m::DIST_MASK) >> m::DIST_SHIFT {
+        0 => None,
+        d => Some(match d - 1 {
+            0 => "Quick Pass",
+            1 => "Short Pass",
+            2 => "Long Pass",
+            3 => "Long Bomb",
+            4 => "Pass to Partner",
+            n => return Err(format!("passRoll: distance {n}")),
+        }),
+    };
+    let result = match (mods & m::RESULT_MASK) >> m::RESULT_SHIFT {
+        m::result::ACCURATE => "ACCURATE",
+        m::result::INACCURATE => "INACCURATE",
+        m::result::FUMBLE => "FUMBLE",
+        m::result::SAVED_FUMBLE => "SAVED_FUMBLE",
+        m::result::WILDLY_INACCURATE => "WILDLY_INACCURATE",
+        n => return Err(format!("passRoll: result {n}")),
+    };
+    let mut report = ffb_model::report::mixed::report_pass_roll::ReportPassRoll::new(
+        player_id(map, slot),
+        ok,
+        roll as i32,
+        minimum as i32,
+        re_rolled,
+        mod_names(RollId::Pass, mods)?,
+        distance.map(str::to_string),
+        mods & m::BOMB != 0,
+        Some(result.to_string()),
+        mods & m::HAIL_MARY != 0,
+        None,
+    );
+    let stat = ((mods & m::STAT_MASK) >> m::STAT_SHIFT) as i32;
+    if stat != 0 {
+        let name = ffb_model::enums::SkillId::StrongPassingGame.category_and_name_for(ffb_model::enums::Rules::Bb2025).1;
+        report = report.with_stat_value(name.to_string(), stat);
+    }
+    Ok(report)
+}
+
 /// The dice of a `steps::pack_dice` word.
 fn unpack_dice(w: i16, n: i8) -> Vec<i32> {
     (0..(n.max(0) as usize).min(5)).map(|i| ffb_fast::steps::packed_die(w, i)).collect()
@@ -694,6 +800,50 @@ pub fn engine_json(recs: &[Rep], map: &SlotMap) -> Result<Vec<EngineReport>, Str
                     None,
                 ))
             }
+            Rep::Roll { id: RollId::Pass, slot, ok, roll, minimum, re_rolled, mods } => Box::new(pass_report(slot, ok, roll, minimum, re_rolled, mods, map)?),
+            Rep::Roll { id: RollId::Catch, slot, ok, roll, minimum, re_rolled, mods } => {
+                Box::new(ffb_model::report::report_catch_roll::ReportCatchRoll::new(
+                    player_id(map, slot),
+                    ok,
+                    roll as i32,
+                    minimum as i32,
+                    re_rolled,
+                    mod_names(RollId::Catch, mods)?,
+                    mods & ffb_fast::report::catch_mod::BOMB != 0,
+                ))
+            }
+            Rep::Roll { id: RollId::Interception, slot, ok, roll, minimum, re_rolled, mods } => {
+                use ffb_fast::report::intercept_mod as m;
+                Box::new(ffb_model::report::report_interception_roll::ReportInterceptionRoll::new(
+                    player_id(map, slot),
+                    ok,
+                    roll as i32,
+                    minimum as i32,
+                    re_rolled,
+                    mod_names(RollId::Interception, mods)?,
+                    mods & m::BOMB != 0,
+                    mods & m::EASY != 0,
+                ))
+            }
+            Rep::ScatterBall { carried: true, .. } => return Err("scatterBall: carried rolls the recorder did not fill".into()),
+            Rep::ScatterBall { rolls, n, gust, .. } => {
+                let rolls: Vec<i32> = rolls[..(n as usize).min(3)].iter().map(|&r| r as i32).collect();
+                let directions = rolls
+                    .iter()
+                    .map(|&r| ffb_model::enums::Direction::for_roll(r).ok_or_else(|| format!("scatterBall: roll {r}")))
+                    .collect::<Result<Vec<_>, String>>()?;
+                Box::new(ffb_model::report::report_scatter_ball::ReportScatterBall::new(directions, rolls, gust))
+            }
+            // (RecCarry only.)
+            Rep::ScatterRoll { .. } => continue,
+            Rep::HandOver { catcher } => {
+                let id = player_id(map, catcher).ok_or("handOver: no catcher")?;
+                Box::new(ffb_model::report::report_hand_over::ReportHandOver::new(id))
+            }
+            Rep::ThrowIn { direction, roll, d1, d2 } => {
+                let dir = ffb_model::enums::Direction::for_roll(direction as i32).ok_or_else(|| format!("throwIn: direction {direction}"))?;
+                Box::new(ffb_model::report::report_throw_in::ReportThrowIn::new(dir, roll as i32, vec![d1 as i32, d2 as i32]))
+            }
         };
         out.push((report.get_id().get_name().to_string(), report.to_json()));
     }
@@ -763,7 +913,7 @@ pub(crate) fn note_copy_difference(seed: u64, d: usize, what: &str) {
 /// needs that `Position` does not keep from the apply that knows it to the apply that reports
 /// it, carried by the recorder ([`RecCarry`]). Save/resume and the replacement's model view must
 /// keep it.
-pub const STATE_GAPS: &[&str] = &["koBonusSplit", "blockChoiceDice", "injuryContexts"];
+pub const STATE_GAPS: &[&str] = &["koBonusSplit", "blockChoiceDice", "injuryContexts", "missedPassRolls"];
 
 /// Data reports need that the replacement's model view holds (roster data, fixed per game) and
 /// the records do not: F17.2. A report equal to the engine's but for such data is counted under
@@ -985,7 +1135,7 @@ mod tests {
         let rec = Rep::Roll { id: RollId::GoForIt, slot: 0, ok: true, roll: 4, minimum: 2, re_rolled: false, mods: 0 };
         let same = json(&ReportGoForItRoll::new(Some("home_01".into()), true, 4, 2, false, vec![]));
         let other = json(&ReportGoForItRoll::new(Some("home_01".into()), true, 5, 2, false, vec![]));
-        let unported = ("passRoll".to_string(), None);
+        let unported = ("kickoffResult".to_string(), None);
         assert!(compare(1, 0, &[rec], &[same.clone(), unported.clone()], &map()).is_ok());
         assert!(compare(1, 1, &[rec], &[other], &map()).is_err());
         assert!(compare(1, 2, &[], &[same], &map()).is_err());
@@ -1236,6 +1386,86 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A pass record is the engine's `ReportPassRoll`: the named modifiers, the distance, the
+    /// result, the bomb and Hail Mary flags and the Strong Passing Game ST from the fields above
+    /// the modifiers; a Hail Mary record reads as the engine's.
+    #[test]
+    fn a_pass_record_is_the_engines_report() {
+        use ffb_fast::report::pass_mod as m;
+        use ffb_model::report::mixed::report_pass_roll::ReportPassRoll;
+        let mods = 2 << m::TZ_SHIFT | 1 << m::DP_SHIFT | m::ACCURATE | 2 << m::DIST_SHIFT | m::result::INACCURATE << m::RESULT_SHIFT | 4 << m::STAT_SHIFT;
+        let rec = Rep::Roll { id: RollId::Pass, slot: 0, ok: false, roll: 3, minimum: 5, re_rolled: false, mods };
+        let engine = ReportPassRoll::new(
+            Some("home_01".into()),
+            false,
+            3,
+            5,
+            false,
+            vec!["Accurate".into(), "2 Tacklezones".into(), "1 Disturbing Presence".into()],
+            Some("Short Pass".into()),
+            false,
+            Some("INACCURATE".into()),
+            false,
+            None,
+        )
+        .with_stat_value("Strong Passing Game".into(), 4);
+        assert_eq!(engine_json(&[rec], &map()).unwrap(), vec![json(&engine)]);
+        let hail_mary = 4 << m::DIST_SHIFT | m::result::FUMBLE << m::RESULT_SHIFT | m::HAIL_MARY | m::BOMB | m::VERY_SUNNY;
+        let rec = Rep::Roll { id: RollId::Pass, slot: 40, ok: false, roll: 1, minimum: 5, re_rolled: true, mods: hail_mary };
+        let engine = ReportPassRoll::new(Some("away_01".into()), false, 1, 5, true, vec!["Very Sunny".into()], Some("Long Bomb".into()), true, Some("FUMBLE".into()), true, None);
+        assert_eq!(engine_json(&[rec], &map()).unwrap(), vec![json(&engine)]);
+        // Out of range: no distance.
+        let rec = Rep::Roll { id: RollId::Pass, slot: 0, ok: false, roll: 0, minimum: 0, re_rolled: false, mods: m::result::FUMBLE << m::RESULT_SHIFT };
+        assert_eq!(engine_json(&[rec], &map()).unwrap()[0].1.as_ref().unwrap()["passingDistance"], Value::Null);
+        // A record without a result does not rebuild.
+        let rec = Rep::Roll { id: RollId::Pass, slot: 0, ok: false, roll: 2, minimum: 3, re_rolled: false, mods: 1 << m::DIST_SHIFT };
+        assert!(engine_json(&[rec], &map()).is_err());
+    }
+
+    /// Catch and interception records are the engine's reports, their flags kept out of the
+    /// modifier names.
+    #[test]
+    fn catch_and_interception_records_are_the_engines_reports() {
+        use ffb_fast::report::{catch_mod as c, intercept_mod as i};
+        use ffb_model::report::report_catch_roll::ReportCatchRoll;
+        use ffb_model::report::report_interception_roll::ReportInterceptionRoll;
+        let rec = Rep::Roll { id: RollId::Catch, slot: 40, ok: true, roll: 4, minimum: 3, re_rolled: true, mods: c::INACCURATE | c::NERVES_OF_STEEL | 1 << c::TZ_SHIFT | c::BOMB };
+        let engine = ReportCatchRoll::new(Some("away_01".into()), true, 4, 3, true, vec!["Inaccurate Pass or Scatter".into(), "Nerves of Steel".into(), "1 Tacklezone".into()], true);
+        assert_eq!(engine_json(&[rec], &map()).unwrap(), vec![json(&engine)]);
+        let rec = Rep::Roll { id: RollId::Interception, slot: 0, ok: false, roll: 2, minimum: 6, re_rolled: false, mods: i::ACCURATE_PASS | i::VERY_LONG_LEGS | 3 << i::DP_SHIFT };
+        let engine = ReportInterceptionRoll::new(Some("home_01".into()), false, 2, 6, false, vec!["Accurate Pass".into(), "Very Long Legs".into(), "3 Disturbing Presences".into()], false, false);
+        assert_eq!(engine_json(&[rec], &map()).unwrap(), vec![json(&engine)]);
+        let easy = Rep::Roll { id: RollId::Interception, slot: 0, ok: true, roll: 2, minimum: 2, re_rolled: false, mods: i::EASY | i::BOMB };
+        let engine = ReportInterceptionRoll::new(Some("home_01".into()), true, 2, 2, false, vec![], true, true);
+        assert_eq!(engine_json(&[easy], &map()).unwrap(), vec![json(&engine)]);
+    }
+
+    /// Scatter, hand-over and throw-in records are the engine's reports; the missed pass's
+    /// carried rolls (`missedPassRolls`) reach its report in a later apply, and a carried report
+    /// the recorder did not fill does not rebuild.
+    #[test]
+    fn scatter_records_and_the_carried_rolls() {
+        use ffb_model::enums::Direction;
+        use ffb_model::report::report_scatter_ball::ReportScatterBall;
+        let gust = Rep::ScatterBall { rolls: [1, 3, 8], n: 3, gust: true, carried: false };
+        let engine = ReportScatterBall::new(vec![Direction::North, Direction::East, Direction::Northwest], vec![1, 3, 8], true);
+        assert_eq!(engine_json(&[gust], &map()).unwrap(), vec![json(&engine)]);
+        let mut first = Rec::new(SeededDice::new(1));
+        first.report(Rep::ScatterRoll { roll: 2 });
+        first.report(Rep::ScatterBall { rolls: [5, 0, 0], n: 1, gust: false, carried: false });
+        assert_eq!(first.carry.scatter_rolls, [2]);
+        let mut later = Rec::with_carry(SeededDice::new(2), first.carry.clone());
+        later.report(Rep::ScatterRoll { roll: 7 });
+        later.report(Rep::ScatterBall { rolls: [0; 3], n: 0, gust: false, carried: true });
+        assert!(later.carry.scatter_rolls.is_empty());
+        let engine = ReportScatterBall::new(vec![Direction::Northeast, Direction::West], vec![2, 7], false);
+        assert_eq!(engine_json(&later.recs, &map()).unwrap(), vec![json(&engine)]);
+        assert!(engine_json(&[Rep::ScatterBall { rolls: [0; 3], n: 0, gust: false, carried: true }], &map()).is_err());
+        let out = engine_json(&[Rep::HandOver { catcher: 40 }, Rep::ThrowIn { direction: 3, roll: 4, d1: 2, d2: 6 }], &map()).unwrap();
+        assert_eq!(out[0], json(&ffb_model::report::report_hand_over::ReportHandOver::new("away_01".into())));
+        assert_eq!(out[1], json(&ffb_model::report::report_throw_in::ReportThrowIn::new(Direction::East, 4, vec![2, 6])));
     }
 
     /// `unzapPlayers`: a turnEnd that gives players back rebuilds with a placeholder each; it is

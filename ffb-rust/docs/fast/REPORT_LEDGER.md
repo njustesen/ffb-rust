@@ -9,7 +9,7 @@ sites), and its status:
 - **partial**: some sites record it, the kind is not compared yet;
 - **not yet**: no record.
 
-**10 ported, 0 partial, 116 not yet, of 126 kinds.**
+**16 ported, 0 partial, 110 not yet, of 126 kinds.**
 
 | kind | engine count | fast modules | status |
 |---|---|---|---|
@@ -24,7 +24,7 @@ sites), and its status:
 | dodgeRoll | 355346 | steps/move_dodge.rs | ported |
 | selectBlitzTarget | 211516 | - | not yet |
 | reRoll | 136531 | - | not yet |
-| scatterBall | 128588 | - | not yet |
+| scatterBall | 128588 | steps/bomb_steps.rs, steps/catch_scatter_throw_in.rs, steps/kickoff.rs, steps/pass_steps.rs | ported |
 | apothecaryRoll | 73236 | - | not yet |
 | foul | 69818 | - | not yet |
 | referee | 69818 | - | not yet |
@@ -34,8 +34,8 @@ sites), and its status:
 | pickUpRoll | 52163 | steps/pick_up.rs | ported |
 | fanFactor | 49012 | - | not yet |
 | startHalf | 48942 | - | not yet |
-| passRoll | 41492 | - | not yet |
-| catchRoll | 40016 | - | not yet |
+| passRoll | 41492 | steps/pass_steps.rs | ported |
+| catchRoll | 40016 | steps/catch_scatter_throw_in.rs | ported |
 | prayersAndInducementsBought | 36772 | - | not yet |
 | weather | 31857 | - | not yet |
 | pushback | 28037 | - | not yet |
@@ -53,7 +53,7 @@ sites), and its status:
 | freePettyCash | 17886 | - | not yet |
 | rightStuffRoll | 17714 | - | not yet |
 | animalSavagery | 15694 | - | not yet |
-| handOver | 13488 | - | not yet |
+| handOver | 13488 | steps/pass_steps.rs | ported |
 | extraReRoll | 9122 | - | not yet |
 | foulAppearanceRoll | 9115 | - | not yet |
 | briberyAndCorruptionReRoll | 8817 | - | not yet |
@@ -69,7 +69,7 @@ sites), and its status:
 | brilliantCoachingReRoll | 5988 | - | not yet |
 | quickSnapRoll | 5933 | - | not yet |
 | masterChefRoll | 4952 | - | not yet |
-| interceptionRoll | 4819 | - | not yet |
+| interceptionRoll | 4819 | steps/pass_steps.rs | ported |
 | mascotUsed | 4728 | - | not yet |
 | regenerationRoll | 4668 | - | not yet |
 | solidDefenceRoll | 4501 | - | not yet |
@@ -94,7 +94,7 @@ sites), and its status:
 | hitAndRun | 1972 | - | not yet |
 | bribesRoll | 1597 | - | not yet |
 | kickoffPitchInvasion | 1482 | - | not yet |
-| throwIn | 1284 | - | not yet |
+| throwIn | 1284 | steps/catch_scatter_throw_in.rs | ported |
 | escapeRoll | 1215 | - | not yet |
 | hypnoticGazeRoll | 1125 | - | not yet |
 | kickoffSequenceActivationsExhausted | 597 | - | not yet |
@@ -155,6 +155,7 @@ and the replacement's model view must keep it. Nothing is added to `Position` fo
 | koBonusSplit | turnEnd | per knock-out recovery the team's Bloodweiser Babes and Bugman's XXXXXX values apart (bloodweiserBabes, bugmansXXXXXXModifier) | one sum per team (ko_recovery_bonus, convert::turn_data) | KoBonusBugmans records where the bonus grows (a bought Bugman's XXXXXX, the Josef Bugman grant at the leave of Buy Inducements) add to RecCarry::bugmans; the recorder writes the split into each TurnEndKo |
 | blockChoiceDice | blockChoice | the block dice of the choice (blockRoll) | not in the BlockChoice entry (its six payload words are taken); BlockRoll and the multiple block publish them | the BlockChoiceDice item goes into RecCarry::choice_dice (first first) and comes out right before its BlockChoice, in the same apply or a later one |
 | injuryContexts | injury | the armour, injury and casualty dice of each injury context and the modified context, their modifier names, the serious injury (casualty dice and the stats it could reduce), and the result's alreadyReported (armorRoll, armorModifiers, injuryRoll, injuryModifiers, casualtyRoll, casualtyModifiers, seriousInjury, seriousInjuryOld, skipInjuryParts) | the injury result only (Injury: defender, mode, injury, armour broken, attacker, request, kind; 27 bits), no dice, no modifiers, no reported flag | the InjuryRolls item of each context (and of its alternate) goes into RecCarry::injuries by defender and apothecary mode; InjuryAlternate swaps or drops the alternate; each Injury record decides there, as StateMechanic::report_injury does, whether a report is made and its skipInjuryParts, and the recorder puts the context item right before it, in the same apply or a later one |
+| missedPassRolls | scatterBall | the rolls of StepMissedPass's rollList (rolls, directionArray) for the report at the end of the scatter | their number only (the missed-pass payload's rolls count), the values not: across the Blast It dialog the earlier rolls are gone | each roll that joins rollList is a ScatterRoll item into RecCarry::scatter_rolls; the carried ScatterBall at the end of the scatter takes them, in the same apply or a later one |
 
 ## Needs the model view (F17.2)
 
