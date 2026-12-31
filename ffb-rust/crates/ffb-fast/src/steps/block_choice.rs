@@ -81,17 +81,20 @@ fn pack(e: &mut Entry, v: i32, shift: u32, bits: u32, signed: bool) -> bool {
     true
 }
 
-/// The player has a skill (not a temporary grant) with the property
-/// (`player.all_skill_ids().find(..)`).
-fn skill_with(p: &crate::state::PlayerData, pr: crate::props::Prop) -> bool {
-    p.has_prop(pr) && crate::enums::SkillId::ALL.iter().any(|s| p.has_skill(*s) && crate::props::skill_props(*s).has(pr))
+/// The player's skill (not a temporary grant) with the property
+/// (`player.all_skill_ids().find(..)`; the reports name it).
+fn skill_of(p: &crate::state::PlayerData, pr: crate::props::Prop) -> Option<crate::enums::SkillId> {
+    if !p.has_prop(pr) {
+        return None;
+    }
+    crate::enums::SkillId::ALL.iter().copied().find(|s| p.has_skill(*s) && crate::props::skill_props(*s).has(pr))
 }
 
 /// `UtilBlockSequence::init_pushback`: the starting square, then Strip Ball: an attacker with
 /// a skill that forces the ball loose on a pushback, against a defender of the other team on
 /// the ball's square, knocks it loose (SCATTER_BALL, BALL_KNOCKED_LOOSE) unless the defender
 /// has a skill that cancels it and has tackle zones (in the state he has now).
-pub(crate) fn init_pushback(pos: &Position, fx: &mut Fx) {
+pub(crate) fn init_pushback<D: Dice>(pos: &Position, dice: &mut D, fx: &mut Fx) {
     let attacker = pos.acting.slot;
     let defender = pos.g.defender;
     if attacker == NO_SLOT || defender == NO_SLOT {
@@ -108,13 +111,27 @@ pub(crate) fn init_pushback(pos: &Position, fx: &mut Fx) {
         fx.publish(ParamKey::StartingPushbackSquare, word as i32);
     }
     let carrier = to.is_some() && to == pos.g.ball;
-    if carrier
-        && is_home_slot(attacker) != is_home_slot(defender)
-        && skill_with(&pos.players[attacker as usize], prop::FORCE_OPPONENT_TO_DROP_BALL_ON_PUSHBACK)
-    {
-        let cancel = skill_with(&pos.players[defender as usize], prop::CANCELS_FORCE_OPPONENT_TO_DROP_BALL_ON_PUSHBACK);
+    if !carrier || is_home_slot(attacker) == is_home_slot(defender) {
+        return;
+    }
+    if let Some(strip) = skill_of(&pos.players[attacker as usize], prop::FORCE_OPPONENT_TO_DROP_BALL_ON_PUSHBACK) {
+        let cancel = skill_of(&pos.players[defender as usize], prop::CANCELS_FORCE_OPPONENT_TO_DROP_BALL_ON_PUSHBACK);
         let can_prevent = pos.board.state(defender).is_some_and(|s| s.has_tacklezones());
-        if !(cancel && can_prevent) {
+        use crate::report::su;
+        if let (Some(c), true) = (cancel, can_prevent) {
+            // `ReportSkillUse(defender, cancelling skill, true, CANCEL_STRIP_BALL)`.
+            if D::RECORDS {
+                dice.report(Rep::SkillUse { slot: defender, skill: c, used: true, use_: su::CANCEL_STRIP_BALL, null_skill: false });
+            }
+        } else {
+            // `ReportSkillUse(attacker, strip, true, STEAL_BALL)`, and a cancelling skill the
+            // defender cannot use (no tackle zones): `(defender, it, false, NO_TACKLEZONE)`.
+            if D::RECORDS {
+                dice.report(Rep::SkillUse { slot: attacker, skill: strip, used: true, use_: su::STEAL_BALL, null_skill: false });
+                if let (Some(c), false) = (cancel, can_prevent) {
+                    dice.report(Rep::SkillUse { slot: defender, skill: c, used: false, use_: su::NO_TACKLEZONE, null_skill: false });
+                }
+            }
             // The parameter value is the mode's discriminant; the payload value is one more.
             fx.publish(ParamKey::CatchScatterThrowInMode, crate::steps::catch_scatter_throw_in::mode::SCATTER_BALL as i32 - 1);
             fx.publish(ParamKey::BallKnockedLoose, 1);
@@ -130,7 +147,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         debug_assert!(false, "BlockChoice without a block result");
         return Flow::Continue;
     }
-    let flow = choose(&mut ctx.pos, e, fx);
+    let flow = choose(&mut ctx.pos, &mut ctx.dice, e, fx);
     // (F17.1) `ReportBlockChoice`, after the result's effects; the dice come from BlockRoll's
     // item record (`Rep::BlockChoiceDice`).
     if D::RECORDS {
@@ -150,7 +167,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 }
 
 /// The result's effects (`execute_step`'s match on the block result).
-fn choose(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
+fn choose<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, fx: &mut Fx) -> Flow {
     let old_state = word_state(e.p[OLD_DEFENDER_STATE]);
     let pushback = Label::from_u8(e.p[GOTO_ON_PUSHBACK] as u8);
     let defender = pos.g.defender;
@@ -198,25 +215,37 @@ fn choose(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
                     };
                     // `rightStuffCancelsTackle` with a defender who ignores Tackle when blocked.
                     let right_stuff = pos.g.options & opt::RIGHT_STUFF_CANCELS_TACKLE != 0 && d.has_prop(prop::IGNORE_TACKLE_WHEN_BLOCKED);
+                    // (F17.1) The skill uses, with the literal skills the engine names.
+                    if D::RECORDS && tackle {
+                        use crate::enums::SkillId;
+                        use crate::report::su;
+                        let mut rep = |slot, skill, use_| dice.report(Rep::SkillUse { slot, skill, used: true, use_, null_skill: false });
+                        if right_stuff {
+                            rep(defender, SkillId::RightStuff, su::CANCEL_TACKLE);
+                            rep(defender, SkillId::Dodge, su::AVOID_FALLING);
+                        } else {
+                            rep(attacker, SkillId::Tackle, if watch_out { su::CANCEL_WATCH_OUT } else { su::CANCEL_DODGE });
+                        }
+                    }
                     if !tackle || right_stuff {
                         return Flow::Goto(Label::from_u8(e.p[GOTO_ON_DODGE] as u8));
                     }
                 }
             }
             fall(pos);
-            init_pushback(pos, fx);
+            init_pushback(pos, dice, fx);
             Flow::Goto(pushback)
         }
         result::POW => {
             fall(pos);
-            init_pushback(pos, fx);
+            init_pushback(pos, dice, fx);
             Flow::Goto(pushback)
         }
         result::PUSHBACK => {
             if defender != NO_SLOT {
                 pos.board.set_state(defender, old_state);
             }
-            init_pushback(pos, fx);
+            init_pushback(pos, dice, fx);
             Flow::Goto(pushback)
         }
         // (m37, class a) `set_param` holds the five results only.

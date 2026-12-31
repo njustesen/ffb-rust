@@ -25,7 +25,7 @@ use std::sync::Mutex;
 /// The report kinds (engine `ReportId` names) the fast core makes at every site the engine
 /// does: the kinds compared. `docs/fast/tools/report_ledger.py` reads this list.
 /// `injury` is compared for the types of [`PORTED_INJURY`].
-pub const PORTED: &[&str] = &["goForItRoll", "pickUpRoll", "dodgeRoll", "playerAction", "turnEnd", "block", "blockRoll", "blockReRoll", "blockChoice", "injury", "passRoll", "catchRoll", "scatterBall", "handOver", "throwIn", "interceptionRoll", "confusionRoll", "selectBlitzTarget", "reRoll", "mascotUsed"];
+pub const PORTED: &[&str] = &["goForItRoll", "pickUpRoll", "dodgeRoll", "playerAction", "turnEnd", "block", "blockRoll", "blockReRoll", "blockChoice", "injury", "passRoll", "catchRoll", "scatterBall", "handOver", "throwIn", "interceptionRoll", "confusionRoll", "selectBlitzTarget", "reRoll", "mascotUsed", "skillUse"];
 
 /// Dice that record: `D` with every report record kept in order, and the carry.
 #[derive(Clone, Debug, PartialEq, Eq)]

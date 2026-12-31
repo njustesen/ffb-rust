@@ -1003,7 +1003,7 @@ fn report_secret_weapons_used<D: Dice>(ctx: &mut Ctx<D>) {
 /// secret weapon that are no casualty and not banned, as a bit a team slot. A player with an
 /// unused skill that ignores the first send-off (I'll be back!) spends it here instead: the
 /// mark is taken away and the skill is used.
-fn secret_weapon_players(pos: &mut Position, home: bool) -> Result<u32, Unported> {
+fn secret_weapon_players<D: Dice>(pos: &mut Position, dice: &mut D, home: bool) -> Result<u32, Unported> {
     let base = if home { 0 } else { TEAM_SLOTS };
     let mut out = 0u32;
     let mut i = 0;
@@ -1039,6 +1039,11 @@ fn secret_weapon_players(pos: &mut Position, home: bool) -> Result<u32, Unported
             Some(sk) => {
                 clear_weapon_flag(pos, slot);
                 pos.used[slot as usize].insert(sk);
+                // `ReportSkillUse(player, skill, true, IGNORE_SENT_OFF)`.
+                if D::RECORDS {
+                    use crate::report::{su, Rep};
+                    dice.report(Rep::SkillUse { slot, skill: sk, used: true, use_: su::IGNORE_SENT_OFF, null_skill: false });
+                }
             }
             None => out |= 1 << (slot as usize % TEAM_SLOTS),
         }
@@ -1047,29 +1052,29 @@ fn secret_weapon_players(pos: &mut Position, home: bool) -> Result<u32, Unported
 }
 
 /// `players_for_argue`.
-fn players_for_argue(pos: &mut Position, s: &State, home: bool) -> Result<u32, Unported> {
-    Ok(secret_weapon_players(pos, home)? & !s.argued[!home as usize])
+fn players_for_argue<D: Dice>(pos: &mut Position, dice: &mut D, s: &State, home: bool) -> Result<u32, Unported> {
+    Ok(secret_weapon_players(pos, dice, home)? & !s.argued[!home as usize])
 }
 
 /// `players_for_bribe`.
-fn players_for_bribe(pos: &mut Position, s: &State, home: bool) -> Result<u32, Unported> {
-    Ok(secret_weapon_players(pos, home)? & !s.failed[!home as usize])
+fn players_for_bribe<D: Dice>(pos: &mut Position, dice: &mut D, s: &State, home: bool) -> Result<u32, Unported> {
+    Ok(secret_weapon_players(pos, dice, home)? & !s.failed[!home as usize])
 }
 
 /// `ask_for_argue_the_call`: the question is asked with the option on, a weapon left to argue
 /// for and the coach not banned.
-fn ask_for_argue_the_call(pos: &mut Position, s: &State, home: bool) -> Result<bool, Unported> {
+fn ask_for_argue_the_call<D: Dice>(pos: &mut Position, dice: &mut D, s: &State, home: bool) -> Result<bool, Unported> {
     if pos.g.options & opt::ARGUE_THE_CALL == 0 {
         return Ok(false);
     }
-    let players = players_for_argue(pos, s, home)?;
+    let players = players_for_argue(pos, dice, s, home)?;
     Ok(players != 0 && !pos.turn[!home as usize].flag(td::COACH_BANNED))
 }
 
 /// `ask_for_secret_weapon_bribes`: the question is asked with a weapon left to bribe for and a
 /// bribe left.
-fn ask_for_secret_weapon_bribes(pos: &mut Position, s: &State, home: bool) -> Result<bool, Unported> {
-    if players_for_bribe(pos, s, home)? == 0 {
+fn ask_for_secret_weapon_bribes<D: Dice>(pos: &mut Position, dice: &mut D, s: &State, home: bool) -> Result<bool, Unported> {
+    if players_for_bribe(pos, dice, s, home)? == 0 {
         return Ok(false);
     }
     match bribes_left(pos, home) {
@@ -1092,7 +1097,7 @@ fn argue_the_call<D: Dice>(ctx: &mut Ctx<D>, s: &mut State, home: bool, named: &
     for slot in named {
         s.argued[t] |= 1 << (*slot as usize % TEAM_SLOTS);
     }
-    if players_for_argue(&mut ctx.pos, s, home)? == 0 || !provided {
+    if players_for_argue(&mut ctx.pos, &mut ctx.dice, s, home)? == 0 || !provided {
         s.argue[t] = Some(provided);
     }
     for slot in named {
@@ -1120,7 +1125,7 @@ fn argue_the_call<D: Dice>(ctx: &mut Ctx<D>, s: &mut State, home: bool, named: &
             // use, then `argue_the_call` for this player again).
             if roll == 1 && ctx.pos.turn[t].bribery_left > 0 {
                 ctx.pos.turn[t].bribery_left -= 1;
-                if players_for_argue(&mut ctx.pos, s, home)? == 0 {
+                if players_for_argue(&mut ctx.pos, &mut ctx.dice, s, home)? == 0 {
                     s.argue[t] = Some(true);
                 }
                 continue;
@@ -1157,7 +1162,7 @@ fn use_secret_weapon_bribes<D: Dice>(ctx: &mut Ctx<D>, s: &mut State, home: bool
             }
         }
     }
-    if players_for_bribe(&mut ctx.pos, s, home)? == 0 || n == 0 {
+    if players_for_bribe(&mut ctx.pos, &mut ctx.dice, s, home)? == 0 || n == 0 {
         s.bribes[t] = Some(n != 0);
         s.failed = [0; 2];
     }
@@ -1167,30 +1172,30 @@ fn use_secret_weapon_bribes<D: Dice>(ctx: &mut Ctx<D>, s: &mut State, home: bool
 /// `secret_weapon_gates`: argue the call away, home, then the bribes away, home; each is asked
 /// only at a drive end that is not the end of the game (`ask`). `Ok(true)`: a question waits.
 /// (`re_roll_argue_failures` never has a natural one to ask for: see `argue_the_call`.)
-fn secret_weapon_gates(pos: &mut Position, s: &mut State, ask: bool) -> Result<bool, Unported> {
+fn secret_weapon_gates<D: Dice>(pos: &mut Position, dice: &mut D, s: &mut State, ask: bool) -> Result<bool, Unported> {
     // Away is 1, home is 0.
     if s.argue[1].is_none() {
         s.argue[1] = Some(false);
-        if ask && ask_for_argue_the_call(pos, s, false)? {
+        if ask && ask_for_argue_the_call(pos, dice, s, false)? {
             s.argue[1] = None;
         }
     }
     if s.argue[0].is_none() && s.argue[1].is_some() {
         s.argue[0] = Some(false);
-        if ask && ask_for_argue_the_call(pos, s, true)? {
+        if ask && ask_for_argue_the_call(pos, dice, s, true)? {
             s.argue[0] = None;
         }
     }
     let argued = s.argue[0].is_some() && s.argue[1].is_some();
     if s.bribes[1].is_none() && argued {
         s.bribes[1] = Some(false);
-        if ask && ask_for_secret_weapon_bribes(pos, s, false)? {
+        if ask && ask_for_secret_weapon_bribes(pos, dice, s, false)? {
             s.bribes[1] = None;
         }
     }
     if s.bribes[0].is_none() && s.bribes[1].is_some() && argued {
         s.bribes[0] = Some(false);
-        if ask && ask_for_secret_weapon_bribes(pos, s, true)? {
+        if ask && ask_for_secret_weapon_bribes(pos, dice, s, true)? {
             s.bribes[0] = None;
         }
     }
@@ -1239,7 +1244,7 @@ fn finish<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, s: &mut State, 
         && (new_half || (touchdown && pos.turn[0].turn_nr >= 8 && pos.turn[1].turn_nr >= 8))
         && !(pos.g.half == 2 && draw_with_overtime(pos));
     let ask = drive_end && !is_end_of_game;
-    match secret_weapon_gates(&mut ctx.pos, s, ask) {
+    match secret_weapon_gates(&mut ctx.pos, &mut ctx.dice, s, ask) {
         Err(_) => {
             // (a) The only refusal is `bribes_used` below 0, which only the bridge's converter
             // of a running engine game sets.

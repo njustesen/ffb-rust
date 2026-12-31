@@ -115,6 +115,12 @@
 //!   throw-in from the punter's (interior) square reaches StepCatchScatterThrowIn, where Java's
 //!   ThrowInMechanic throws ("Unable to determine throwInDirection"). Both engines must stall
 //!   there alike. A new name, so [`VERSION`] stays.
+//! - `mascot` (F17.1): the purchase adds one Team Mascot when the dialog offers it and the gold
+//!   left pays for it, and every bb2025 re-roll dialog that lists the mascot (the
+//!   re-roll-properties and the modifier-choice dialogs) is answered "Team Mascot", so the
+//!   mascot roll (`ReportMascotUsed`) is reached without the coverage bias too (the agents buy
+//!   the mascot only under the bias with gold to spend, `COVERAGE_INDUCEMENTS`, and name it
+//!   only under the bias, `bias_re_roll_source`). A new name, so [`VERSION`] stays.
 //!
 //! This file is not part of the cache keys: the games it changes are named by their option,
 //! whose [`VERSION`] moves when a rewrite changes.
@@ -135,48 +141,50 @@ pub mod constructed;
 pub const KEY: &str = "harnessForce";
 
 pub mod force {
-    pub const ZAP: u32 = 1;
-    pub const BUGMAN: u32 = 2;
-    pub const PASTRIES: u32 = 4;
-    pub const ROOKIES2: u32 = 8;
-    pub const BLOODLUST: u32 = 16;
-    pub const STANDUP: u32 = 32;
-    pub const TAKEROOT_PASS: u32 = 64;
-    pub const KICKEM_BLITZ: u32 = 128;
-    pub const TARGET_BNC: u32 = 256;
-    pub const FEED: u32 = 512;
-    pub const LEAP_DT: u32 = 1024;
-    pub const PINNED_GAZER: u32 = 2048;
-    pub const DIVING_CATCH: u32 = 4096;
-    pub const FO_END_TURN: u32 = 8192;
-    pub const SWIFT: u32 = 16384;
-    pub const MULTI_BLOCK: u32 = 32768;
-    pub const REGEN_REROLL: u32 = 65536;
-    pub const LASH_OUT: u32 = 131072;
-    pub const ZAP_WISDOM: u32 = 262144;
-    pub const MERC_VI: u32 = 524288;
-    pub const MERC_VLL: u32 = 1048576;
-    pub const IT_PICK: u32 = 2097152;
-    pub const LASH_BALL: u32 = 4194304;
+    pub const ZAP: u64 = 1;
+    pub const BUGMAN: u64 = 2;
+    pub const PASTRIES: u64 = 4;
+    pub const ROOKIES2: u64 = 8;
+    pub const BLOODLUST: u64 = 16;
+    pub const STANDUP: u64 = 32;
+    pub const TAKEROOT_PASS: u64 = 64;
+    pub const KICKEM_BLITZ: u64 = 128;
+    pub const TARGET_BNC: u64 = 256;
+    pub const FEED: u64 = 512;
+    pub const LEAP_DT: u64 = 1024;
+    pub const PINNED_GAZER: u64 = 2048;
+    pub const DIVING_CATCH: u64 = 4096;
+    pub const FO_END_TURN: u64 = 8192;
+    pub const SWIFT: u64 = 16384;
+    pub const MULTI_BLOCK: u64 = 32768;
+    pub const REGEN_REROLL: u64 = 65536;
+    pub const LASH_OUT: u64 = 131072;
+    pub const ZAP_WISDOM: u64 = 262144;
+    pub const MERC_VI: u64 = 524288;
+    pub const MERC_VLL: u64 = 1048576;
+    pub const IT_PICK: u64 = 2097152;
+    pub const LASH_BALL: u64 = 4194304;
     // (merge of the two lanes' r13/r14 forces: both took 524288; the bits are internal, the
     // option names the forces.)
-    pub const PUSH_CHAIN: u32 = 8388608;
+    pub const PUSH_CHAIN: u64 = 8388608;
     // (merge: the start lane's 1 << 20 is MERC_VLL's bit here.)
-    pub const FORMATION: u32 = 1 << 24;
+    pub const FORMATION: u64 = 1 << 24;
     // (merge: the start lane's 1 << 21 is IT_PICK's bit here.)
-    pub const SKILL_ECHO: u32 = 1 << 25;
+    pub const SKILL_ECHO: u64 = 1 << 25;
     /// (m37 lane T r15) `lashany`.
-    pub const LASH_ANY: u32 = 1 << 26;
+    pub const LASH_ANY: u64 = 1 << 26;
     /// (m37 lane T r15) `zap2`.
-    pub const ZAP2: u32 = 1 << 27;
+    pub const ZAP2: u64 = 1 << 27;
     /// (m37 r18) `wisdomgrant`.
-    pub const WISDOM_GRANT: u32 = 1 << 28;
+    pub const WISDOM_GRANT: u64 = 1 << 28;
     /// (m37 lane T r16) `lashmate`. (merge: the start lane's 1 << 28 is WISDOM_GRANT's.)
-    pub const LASH_MATE: u32 = 1 << 29;
+    pub const LASH_MATE: u64 = 1 << 29;
     /// (12-29) `puntcrowd`.
-    pub const PUNT_CROWD: u32 = 1 << 30;
+    pub const PUNT_CROWD: u64 = 1 << 30;
     /// (F17.1) `leaparmbar`: `leapdt` next to an Arm Bar player (the Arm Bar on a failed leap).
-    pub const LEAP_ARM_BAR: u32 = 1 << 31;
+    pub const LEAP_ARM_BAR: u64 = 1 << 31;
+    /// (F17.1) `mascot`: the Team Mascot bought and used whenever a re-roll dialog lists it.
+    pub const MASCOT: u64 = 1 << 32;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -187,7 +195,7 @@ pub const VERSION: u32 = 3;
 
 /// The forced actions of a job (0: none). Panics on a name it does not know or on a version
 /// other than [`VERSION`], so a mistyped or stale line stops the run.
-pub fn forces(spec: &GameSpec) -> u32 {
+pub fn forces(spec: &GameSpec) -> u64 {
     let mut f = 0;
     for (k, v) in &spec.opts {
         if k != KEY {
@@ -231,6 +239,7 @@ pub fn forces(spec: &GameSpec) -> u32 {
                 "wisdomgrant" => force::WISDOM_GRANT,
                 "puntcrowd" => force::PUNT_CROWD,
                 "leaparmbar" => force::LEAP_ARM_BAR,
+                "mascot" => force::MASCOT,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
             };
         }
@@ -250,8 +259,22 @@ fn skill_echo(gs: &GameState, a: &EngineAction) -> Option<EngineAction> {
     (asked != SkillId::Block).then_some(EngineAction::UseSkill { skill_id: asked, use_skill })
 }
 
+/// `mascot`: at a bb2025 re-roll dialog (`ReRollProperties`, `ReRollModifierChoice`) that lists
+/// the Team Mascot, the answer names it ("Team Mascot", as the coverage bias's
+/// `bias_re_roll_source` sends it), whatever the agent answered. `None` elsewhere.
+fn mascot_answer(gs: &GameState) -> Option<EngineAction> {
+    use ffb_model::enums::ReRollProperty;
+    let Some(AgentPrompt::ReRollOffer { .. }) = gs.current_prompt() else { return None };
+    let properties = match gs.game.dialog_parameter.as_ref()? {
+        DialogParameter::ReRollProperties(p) => &p.re_roll_properties,
+        DialogParameter::ReRollModifierChoice(p) => &p.re_roll_properties,
+        _ => return None,
+    };
+    properties.contains(&Some(ReRollProperty::Mascot)).then(|| EngineAction::UseNamedReRoll { source: "Team Mascot".to_string() })
+}
+
 /// The agent's action `a` at the game's current prompt, with the forced actions `f` applied.
-pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
+pub fn apply(f: u64, gs: &GameState, a: EngineAction) -> EngineAction {
     if f == 0 {
         return a;
     }
@@ -312,6 +335,12 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
                     re_rolled_action: d.re_rolled_action.clone(),
                 };
             }
+        }
+    }
+    // (F17.1) The Team Mascot, whenever a re-roll dialog lists it (see the module doc).
+    if f & force::MASCOT != 0 {
+        if let Some(forced) = mascot_answer(gs) {
+            return forced;
         }
     }
     // (m37 lane T r15) Every wizard use a Zap, on a frog first (see the module doc).
@@ -593,6 +622,8 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
                     (force::REGEN_REROLL, "mortuaryAssistant", 1),
                     // (m37 lane T r15) `zap2`: two wizards, so one team can zap its frog again.
                     (force::ZAP2, "wizard", 2),
+                    // (F17.1) `mascot`: one Team Mascot.
+                    (force::MASCOT, "teamMascot", 1),
                 ] {
                     if f & bit == 0 || (bit == force::REGEN_REROLL && !home) {
                         continue;
@@ -947,7 +978,7 @@ fn ball_to_savage<'a>(gs: &GameState, eligible: impl Iterator<Item = (&'a str, &
 
 /// `mercvi` / `mercvll`: the mercenary row (position-id order) the force hires instead of the
 /// agent's first, with its extra skill.
-fn forced_mercenary(gs: &GameState, home: bool, rows: &[(String, i32)], f: u32) -> Option<(String, i32, ffb_model::enums::SkillId)> {
+fn forced_mercenary(gs: &GameState, home: bool, rows: &[(String, i32)], f: u64) -> Option<(String, i32, ffb_model::enums::SkillId)> {
     use ffb_model::enums::{SkillCategory, SkillId};
     let g = &gs.game;
     let team = if home { &g.team_home } else { &g.team_away };
@@ -1258,6 +1289,47 @@ mod tests {
         assert!(echoed.stops.is_empty(), "stops {:?}", echoed.stops);
         assert!(echoed.out.is_empty(), "outs {:?}", echoed.out);
         assert!(echoed.differences.is_empty(), "differences {:?}", echoed.differences);
+    }
+
+    /// (F17.1) `mascot`: with free inducement cash (the line's own option) the purchase holds a
+    /// Team Mascot and the re-roll dialog's answer names it, so the engine rolls the mascot
+    /// (`mascotUsed`) in one of the first games; the games run without a difference.
+    #[test]
+    fn the_mascot_is_bought_and_rolled() {
+        use std::cell::Cell;
+        assert_eq!(forces(&spec(&format!("mascot@{VERSION}"))), force::MASCOT);
+        assert!(force::MASCOT > u32::MAX as u64, "the bits are a u64");
+        let spec = GameSpec {
+            opts: vec![("freeInducementCash".into(), "2000000".into()), (KEY.into(), format!("mascot@{VERSION}"))],
+            ..GameSpec::plain("human", "orc")
+        };
+        let f = forces(&spec);
+        let mut rolled = false;
+        for seed in 1..=8u64 {
+            let (bought, answered, used) = (Cell::new(false), Cell::new(0), Cell::new(false));
+            let tweak = |g: &GameState, _: usize, a: EngineAction| {
+                let forced = apply(f, g, a);
+                match &forced {
+                    EngineAction::BuyInducements { purchases, .. } => bought.set(bought.get() || purchases.iter().any(|p| p.id == "teamMascot")),
+                    EngineAction::UseNamedReRoll { source } if source == "Team Mascot" => answered.set(answered.get() + 1),
+                    _ => {}
+                }
+                if g.game.report_list.get_reports().iter().any(|r| r.get_id().get_name() == "mascotUsed") {
+                    used.set(true);
+                }
+                forced
+            };
+            let mut live = live_for(seed, &spec, AgentKind::Random, &tweak);
+            let mut ledger = Ledger::default();
+            diff_game_on(seed, &mut live, &mut ledger).expect("the live engine answers every question");
+            assert!(ledger.differences.is_empty() && ledger.stops.is_empty() && ledger.out.is_empty(), "seed {seed}: {:?} {:?} {:?}", ledger.differences, ledger.stops, ledger.out);
+            assert!(bought.get(), "seed {seed}: the mascot is bought");
+            if answered.get() > 0 && used.get() {
+                rolled = true;
+                break;
+            }
+        }
+        assert!(rolled, "no game rolled the mascot");
     }
 
     #[test]

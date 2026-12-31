@@ -92,8 +92,14 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             if !SkillSet(SKILLS_USAGE_REGULAR).has(skill) {
                 pos.used[slot as usize].insert(skill);
             }
+            // `ReportSkillUse(acting, skill, true, RUSH_ADDITIONAL_SQUARE_ONCE)`.
+            if D::RECORDS {
+                use crate::report::{su, Rep};
+                ctx.dice.report(Rep::SkillUse { slot, skill, used: true, use_: su::RUSH_ADDITIONAL_SQUARE_ONCE, null_skill: false });
+            }
         }
     }
+    let pos = &mut ctx.pos;
 
     // `updatePlayerAndBallPosition`: a ball that is not moving on the player's square goes along.
     let old = pos.board.coord(slot);

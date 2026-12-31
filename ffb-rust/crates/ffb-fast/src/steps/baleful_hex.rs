@@ -180,10 +180,18 @@ fn execute<D: Dice>(pos: &mut Position, e: &mut Entry, dice: &mut D) -> Flow {
         return Flow::Goto(failure);
     }
     if e.p[PLAYER] == 0 {
-        match eligible(pos, acting) {
-            (0, _) => return Flow::Next,
-            (1, t) => e.p[PLAYER] = t as i16 + 1,
-            _ => return Flow::Continue,
+        let (n, t) = eligible(pos, acting);
+        if n == 0 {
+            return Flow::Next;
+        }
+        // `ReportSkillUse(acting, Baleful Hex, true, MAKE_OPPONENT_MISS_TURN)`.
+        if D::RECORDS {
+            dice.report(crate::report::Rep::SkillUse { slot: acting, skill, used: true, use_: crate::report::su::MAKE_OPPONENT_MISS_TURN, null_skill: false });
+        }
+        if n == 1 {
+            e.p[PLAYER] = t as i16 + 1;
+        } else {
+            return Flow::Continue;
         }
     }
     let re_rolling = reroll::action_of(e.p[RR], 0) == BALEFUL_HEX;
@@ -236,7 +244,13 @@ fn execute<D: Dice>(pos: &mut Position, e: &mut Entry, dice: &mut D) -> Flow {
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     let before = *e;
     match a.kind {
-        act::SELECT_NONE => return Flow::Next,
+        act::SELECT_NONE => {
+            // `ReportSkillUse(acting, Baleful Hex, false, MAKE_OPPONENT_MISS_TURN)`.
+            if D::RECORDS {
+                ctx.dice.report(crate::report::Rep::SkillUse { slot: ctx.pos.acting.slot, skill: SkillId::BalefulHex, used: false, use_: crate::report::su::MAKE_OPPONENT_MISS_TURN, null_skill: false });
+            }
+            return Flow::Next;
+        }
         act::SELECT_PLAYER => {
             if a.a < 0 || a.a as usize >= SLOTS {
                 return Flow::Unported;

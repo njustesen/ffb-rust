@@ -323,7 +323,11 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     let using_swoop = used && !using_bullseye;
     e.p[FLAGS] = e.p[FLAGS] & !SWOOP_MASK | (1 + using_swoop as i16) << SWOOP_SHIFT;
     let flow = start(ctx, e, fx);
-    if bullseye.is_some() && !using_swoop {
+    if let Some(b) = bullseye.filter(|_| !using_swoop) {
+        // After `execute_step`: `ReportSkillUse(acting, Bullseye, using, REDUCE_TTM_SCATTER)`.
+        if D::RECORDS {
+            ctx.dice.report(crate::report::Rep::SkillUse { slot: ctx.pos.acting.slot, skill: b, used: using_bullseye, use_: crate::report::su::REDUCE_TTM_SCATTER, null_skill: false });
+        }
         fx.publish(ParamKey::UsingBullseye, using_bullseye as i32);
     }
     flow

@@ -167,6 +167,10 @@ pub mod look_into_my_eyes {
             return leave(pos, e, fx, true, true, false);
         }
         let at = pos.board.coord(acting);
+        // `ReportSkillUse(acting, Look Into My Eyes, true, LOOK_INTO_MY_EYES)` before the roll.
+        if D::RECORDS {
+            dice.report(crate::report::Rep::SkillUse { slot: acting, skill, used: true, use_: crate::report::su::LOOK_INTO_MY_EYES, null_skill: false });
+        }
         let roll = dice.d6(RollKind::Other);
         if roll >= MINIMUM_ROLL {
             // `set_ball_coordinate(player_coord)` (a player with no square leaves the ball).

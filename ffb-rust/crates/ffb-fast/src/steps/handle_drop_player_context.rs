@@ -226,6 +226,11 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     let asked = (e.p[PLAYER] - 1) as Slot;
     let skill = SkillId::from_u8((e.p[SKILL] - 1) as u8);
     let doubles = (e.p[ALT_HIGH] >> DOUBLES_SHIFT) as i32 & 15;
+    // `ReportSkillUse(asked, skill, useSkill, the modified context's skill use)`, before Old
+    // Pro's PRO sequence.
+    if D::RECORDS {
+        ctx.dice.report(Rep::SkillUse { slot: asked, skill, used: a.a != 0, use_: modification_skill_use(skill, &c.injury), null_skill: false });
+    }
     if a.a != 0 && skill == SkillId::OldPro {
         // `requiresConditionalReRollSkill`: this step goes back on the stack under a PRO
         // sequence (StepPro with PLAYER_ID) and runs again after it (`start`; a foul's doubles
@@ -258,6 +263,31 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     e.p[SKILL] = 0;
     e.phase &= !PH_ASKED;
     play(ctx, e, fx, c)
+}
+
+/// The `SkillUse` ([`crate::report::su`]) of the modified injury context of the modification
+/// skill `skill` on the original result `original`: the modification's `skill_use()`, except
+/// that `AvOrInjModification` (Ram, the Scourges, bb2025 Slayer) switches to
+/// ADD_INJURY_MODIFIER on its injury path, which runs only on a broken original armour (its
+/// armour path only on a held one, `injury::block_with_modification`).
+fn modification_skill_use(skill: SkillId, original: &Injury) -> u8 {
+    use crate::report::su;
+    match skill {
+        SkillId::OldPro => su::RE_ROLL_SINGLE_ARMOUR_DIE,
+        SkillId::CrushingBlow => su::ADD_ARMOUR_MODIFIER,
+        SkillId::SavageMauling => su::RE_ROLL_INJURY,
+        SkillId::Ram | SkillId::DwarfenScourge | SkillId::DwarvenScourge | SkillId::Slayer => {
+            if original.armor_broken {
+                su::ADD_INJURY_MODIFIER
+            } else {
+                su::ADD_ARMOUR_MODIFIER
+            }
+        }
+        SkillId::BrutalBlock | SkillId::ToxinConnoisseur => su::ADD_INJURY_MODIFIER,
+        SkillId::GhostlyFlames => su::INCREASE_CHAINSAW_DAMAGE,
+        SkillId::MasterAssassin | SkillId::KrumpAndSmash | SkillId::LoneFouler | SkillId::DwarfenGrit => su::RE_ROLL_ARMOUR,
+        _ => su::WOULD_NOT_HELP,
+    }
 }
 
 /// The rest of `execute_step` with the context `c`: the drop, END_TURN, INJURY_RESULT, the label.

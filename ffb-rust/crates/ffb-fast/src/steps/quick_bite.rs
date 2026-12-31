@@ -143,6 +143,11 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, published: &mut [Option<(K,
     if biter == NO_SLOT {
         return Flow::Next;
     }
+    // `ReportSkillUse(biter, Quick Bite, true, QUICK_BITE)`, before the skill is marked.
+    if D::RECORDS {
+        use crate::report::{su, Rep};
+        ctx.dice.report(Rep::SkillUse { slot: biter, skill: SkillId::QuickBite, used: true, use_: su::QUICK_BITE, null_skill: false });
+    }
     mark_skill_used(&mut ctx.pos, biter, SkillId::QuickBite);
     let Some(injury) = handle_quick_bite(ctx, biter, catcher) else {
         // (m37 round 6, class c) `handle_quick_bite` refuses a biter with Dirty Player, Lethal

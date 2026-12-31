@@ -145,11 +145,21 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, answered: Opti
         // Fend: asked of a defender on his feet before and after the push, unless a blitzing
         // (or moving and blocking) Juggernaut cancels it or he had no tackle zones.
         if fend && !state.is_prone_or_stunned() && !old.is_prone_or_stunned() {
+            use crate::report::{su, Rep};
             let cancels = a.has_prop(prop::CANCELS_PREVENT_OPPONENT_FOLLOWING_UP)
                 && (action == Some(PlayerAction::Blitz)
                     || (action == Some(PlayerAction::Move) && a.has_prop(prop::BLOCKS_DURING_MOVE)));
+            let mut cancel_used = false;
             if using_fend == 0 && cancels {
                 using_fend = 1;
+                cancel_used = true;
+                // `ReportSkillUse(attacker, the cancelling skill, true, CANCEL_FEND)`.
+                if D::RECORDS {
+                    let cancel = SkillId::ALL.iter().copied().find(|s| a.has_skill(*s) && crate::props::skill_props(*s).has(prop::CANCELS_PREVENT_OPPONENT_FOLLOWING_UP));
+                    if let Some(skill) = cancel {
+                        ctx.dice.report(Rep::SkillUse { slot: attacker, skill, used: true, use_: su::CANCEL_FEND, null_skill: false });
+                    }
+                }
             }
             if using_fend == 0 {
                 if old.has_tacklezones() {
@@ -157,8 +167,19 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, answered: Opti
                     return Flow::Continue;
                 }
                 using_fend = 1;
-            } else if using_fend == 2 {
-                forced = Some(false);
+                // `ReportSkillUse(defender, Fend, false, NO_TACKLEZONE)`.
+                if D::RECORDS {
+                    ctx.dice.report(Rep::SkillUse { slot: defender, skill: SkillId::Fend, used: false, use_: su::NO_TACKLEZONE, null_skill: false });
+                }
+            } else {
+                if using_fend == 2 {
+                    forced = Some(false);
+                }
+                // `ReportSkillUse(defender, Fend, used, STAY_AWAY_FROM_OPPONENT)` unless the
+                // cancel was used in this run.
+                if D::RECORDS && !cancel_used {
+                    ctx.dice.report(Rep::SkillUse { slot: defender, skill: SkillId::Fend, used: using_fend == 2, use_: su::STAY_AWAY_FROM_OPPONENT, null_skill: false });
+                }
             }
         } else {
             using_fend = 1;
@@ -177,6 +198,11 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, answered: Opti
             }
             if using_taunt == 2 {
                 forced = Some(true);
+            }
+            // `ReportSkillUse(defender, Taunt, used, FORCE_FOLLOW_UP)`.
+            if D::RECORDS {
+                use crate::report::{su, Rep};
+                ctx.dice.report(Rep::SkillUse { slot: defender, skill: SkillId::Taunt, used: using_taunt == 2, use_: su::FORCE_FOLLOW_UP, null_skill: false });
             }
         } else if using_taunt == 0 {
             using_taunt = 1;

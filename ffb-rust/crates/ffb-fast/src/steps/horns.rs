@@ -40,6 +40,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         if !regular {
             pos.used[slot as usize].insert(skill);
         }
+        // `ReportSkillUse(acting, Horns, true, INCREASE_STRENGTH_BY_1)`.
+        if D::RECORDS {
+            use crate::report::{su, Rep};
+            ctx.dice.report(Rep::SkillUse { slot, skill, used: true, use_: su::INCREASE_STRENGTH_BY_1, null_skill: false });
+        }
     }
     Flow::Next
 }

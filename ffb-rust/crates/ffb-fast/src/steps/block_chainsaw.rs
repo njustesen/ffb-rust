@@ -124,6 +124,14 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     } else {
         None
     };
+    // `ReportSkillUse(acting, second attack skill, true, PERFORM_SECOND_CHAINSAW_ATTACK)`: the
+    // engine adds it at the mark, before the re-roll answer's reports.
+    if D::RECORDS {
+        if let Some(s) = second {
+            use crate::report::{su, Rep};
+            ctx.dice.report(Rep::SkillUse { slot, skill: s, used: true, use_: su::PERFORM_SECOND_CHAINSAW_ATTACK, null_skill: false });
+        }
+    }
     // The re-roll answer first (the skill marks below do not change what it reads), so that an
     // undecided source changes nothing.
     let re_rolled = match reroll::answered(&mut ctx.pos, &mut ctx.dice, e.p[RR], 0, action::CHAINSAW) {

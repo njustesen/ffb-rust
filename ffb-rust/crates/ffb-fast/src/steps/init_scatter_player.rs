@@ -339,6 +339,10 @@ fn bullseye_command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &m
             return Flow::Unported;
         }
         e.p[FLAGS] = e.p[FLAGS] & !BULLSEYE_MASK | (1 + used as i16) << BULLSEYE_SHIFT;
+        // `ReportSkillUse(acting, Bullseye, used, REDUCE_TTM_SCATTER)`.
+        if D::RECORDS {
+            ctx.dice.report(crate::report::Rep::SkillUse { slot: ctx.pos.acting.slot, skill: s, used, use_: crate::report::su::REDUCE_TTM_SCATTER, null_skill: false });
+        }
     } else {
         if used {
             e.p[SCATTER_COUNT] |= RE_ROLLING;
@@ -346,6 +350,10 @@ fn bullseye_command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &m
             reroll::mark_skill_used(&mut ctx.pos, thrower, s);
         } else {
             e.p[SCATTER_COUNT] &= !RE_ROLLING;
+        }
+        // `ReportSkillUse(acting, Bullseye, used, RE_ROLL_DIRECTION)`.
+        if D::RECORDS {
+            ctx.dice.report(crate::report::Rep::SkillUse { slot: ctx.pos.acting.slot, skill: s, used, use_: crate::report::su::RE_ROLL_DIRECTION, null_skill: false });
         }
     }
     let flow = start(ctx, e, fx);

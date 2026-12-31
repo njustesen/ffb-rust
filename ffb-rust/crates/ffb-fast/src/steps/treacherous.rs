@@ -145,6 +145,10 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, published: &mut Option<i32>
         let mate = target(pos, acting);
         if mate != NO_SLOT {
             pos.g.ball = pos.board.coord(acting);
+            // `ReportSkillUse(acting, Treacherous, true, TREACHEROUS)` before the stab.
+            if D::RECORDS {
+                ctx.dice.report(crate::report::Rep::SkillUse { slot: acting, skill, used: true, use_: crate::report::su::TREACHEROUS, null_skill: false });
+            }
             let Some(injury) = handle_treacherous_stab(ctx, acting, mate) else {
                 // (m37 round 6, class c) `handle_treacherous_stab` refuses a team-mate with a
                 // chainsaw (who holds the ball here), a stabber with Violent Innovator or an

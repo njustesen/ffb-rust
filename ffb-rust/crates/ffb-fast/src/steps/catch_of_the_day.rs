@@ -105,6 +105,11 @@ fn execute<D: Dice>(pos: &mut Position, e: &mut Entry, dice: &mut D) -> Flow {
         mark_action_used(pos, acting);
         mark_skill_used(pos, acting, skill);
     }
+    // `ReportSkillUse(acting, skill, true, GET_BALL_ON_GROUND)`: the skill null on the re-roll's
+    // run (the unused skill was looked up before it was marked used).
+    if D::RECORDS {
+        dice.report(crate::report::Rep::SkillUse { slot: acting, skill, used: true, use_: crate::report::su::GET_BALL_ON_GROUND, null_skill: !has_skill });
+    }
     let at = pos.board.coord(acting);
     let ball = pos.g.ball;
     if !at.is_some() || !ball.is_some() {

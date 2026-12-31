@@ -95,6 +95,14 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // Declined: the target selection is committed (and a report).
         NOT_USING => {
             pos.commit_target();
+            // `ReportSkillUse(selected player else defender, Dump-off, false, null)`.
+            if D::RECORDS {
+                let who = match pos.target {
+                    Some(t) => t.selected,
+                    None => pos.g.defender,
+                };
+                ctx.dice.report(crate::report::Rep::SkillUse { slot: who, skill: SkillId::DumpOff, used: false, use_: crate::report::su::NONE, null_skill: false });
+            }
             Flow::Next
         }
         _ => {

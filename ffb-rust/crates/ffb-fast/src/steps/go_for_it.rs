@@ -166,7 +166,13 @@ fn rush<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let using = e.p[USING];
     if let (Some(skill), 2) = (ignoring, using) {
         reroll::mark_skill_used(pos, slot, skill);
+        // `ReportSkillUse(player, skill, true, PASS_RUSH_WITHOUT_MODIFIERS)`.
+        if D::RECORDS {
+            use crate::report::{su, Rep};
+            ctx.dice.report(Rep::SkillUse { slot, skill, used: true, use_: su::PASS_RUSH_WITHOUT_MODIFIERS, null_skill: false });
+        }
     }
+    let pos = &mut ctx.pos;
     let ignored = ignoring.is_some() && using == 2;
     let ok = ignored || reroll::skill_roll_successful(e.p[ROLL] as i32, minimum);
     // `ReportGoForItRoll`, while the skill's answer is not held.

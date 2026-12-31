@@ -102,6 +102,10 @@ pub mod init_bomb {
                 e.phase |= PH_ASKED;
                 e.p[FLAGS] = e.p[FLAGS] & !F_SKILL_USED | if used { F_SKILL_USED } else { 0 };
                 let slot = ctx.pos.acting.slot;
+                // `ReportSkillUse(acting, skill, used, FORCE_BOMB_EXPLOSION)` (a decline too).
+                if D::RECORDS {
+                    ctx.dice.report(crate::report::Rep::SkillUse { slot, skill, used, use_: crate::report::su::FORCE_BOMB_EXPLOSION, null_skill: false });
+                }
                 if used && slot != NO_SLOT {
                     mark_skill_used(&mut ctx.pos, slot, skill);
                 }
@@ -240,6 +244,10 @@ pub mod recheck_explode_skill {
                 e.phase |= PH_ASKED;
                 e.p[FLAGS] = e.p[FLAGS] & !F_SKILL_USED | if used { F_SKILL_USED } else { 0 };
                 let slot = ctx.pos.acting.slot;
+                // `ReportSkillUse(acting, skill, used, FORCE_BOMB_EXPLOSION)` (a decline too).
+                if D::RECORDS {
+                    ctx.dice.report(crate::report::Rep::SkillUse { slot, skill, used, use_: crate::report::su::FORCE_BOMB_EXPLOSION, null_skill: false });
+                }
                 if used && slot != NO_SLOT {
                     mark_skill_used(&mut ctx.pos, slot, skill);
                 }

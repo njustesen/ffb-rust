@@ -58,7 +58,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if !end_turn && !old_down {
         return Flow::Next;
     }
-    init_pushback(pos, fx);
+    init_pushback(pos, &mut ctx.dice, fx);
     if end_turn {
         // The attacker falls (his rush failed).
         if let Some(st) = pos.board.state(slot) {

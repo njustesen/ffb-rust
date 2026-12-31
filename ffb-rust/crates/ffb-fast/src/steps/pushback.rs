@@ -681,6 +681,20 @@ pub enum Outcome {
 /// the player a chain push reaches): Take Root and Monstrous Mouth (priority 1), Stand Firm
 /// (2), Side Step (4), Grab (5). The answer maps are updated as the hooks update them.
 pub fn hooks(pos: &Position, e: &mut Entry, h: &mut Held) -> Outcome {
+    hooks_rec(pos, e, h, None)
+}
+
+/// (F17.1) The skill-use records the hooks make in one run: Stand Firm's (`pre`, before the Eye
+/// Gouge hook) and Side Step's (`post`, after it). Each hook makes at most one.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct HookReps {
+    pub pre: Option<crate::report::Rep>,
+    pub post: Option<crate::report::Rep>,
+}
+
+/// [`hooks`], with the records in `reps` when it is given.
+fn hooks_rec(pos: &Position, e: &mut Entry, h: &mut Held, mut reps: Option<&mut HookReps>) -> Outcome {
+    use crate::report::{su, Rep};
     let word = e.p[STARTING_SQUARE];
     if word == 0 {
         // (m37 r12) No starting square: the engine runs no hook and, with nothing to push,
@@ -752,11 +766,23 @@ pub fn hooks(pos: &Position, e: &mut Entry, h: &mut Held) -> Outcome {
         state.map_or(true, |s| s.has_tacklezones())
     };
     if stand_firm {
-        if !tacklezones
-            || (a.has_prop(prop::CANCELS_CAN_REFUSE_TO_BE_PUSHED)
-                && is_blitzing(pos.acting.action)
-                && is_home_slot(attacker) != is_home_slot(defender))
-        {
+        let cancelled = a.has_prop(prop::CANCELS_CAN_REFUSE_TO_BE_PUSHED)
+            && is_blitzing(pos.acting.action)
+            && is_home_slot(attacker) != is_home_slot(defender);
+        if !tacklezones || cancelled {
+            // `ReportSkillUse(pushed, Stand Firm, false, NO_TACKLEZONE)`, else
+            // `(attacker, the cancelling skill, true, CANCEL_STAND_FIRM)`.
+            if let Some(r) = reps.as_deref_mut() {
+                r.pre = if !tacklezones {
+                    Some(Rep::SkillUse { slot: defender, skill: SkillId::StandFirm, used: false, use_: su::NO_TACKLEZONE, null_skill: false })
+                } else {
+                    SkillId::ALL
+                        .iter()
+                        .copied()
+                        .find(|s| a.has_skill(*s) && crate::props::skill_props(*s).has(prop::CANCELS_CAN_REFUSE_TO_BE_PUSHED))
+                        .map(|skill| Rep::SkillUse { slot: attacker, skill, used: true, use_: su::CANCEL_STAND_FIRM, null_skill: false })
+                };
+            }
             firm = Some(false);
             if !set_answer(e, h, STAND_FIRM, defender, k, false) {
                 // (m37 r14, class a) A chain position past CHAIN_CAP: no chain is that long.
@@ -766,7 +792,13 @@ pub fn hooks(pos: &Position, e: &mut Entry, h: &mut Held) -> Outcome {
         }
         match firm {
             None => return Outcome::AskStandFirm,
-            Some(true) => return Outcome::StandsFirm,
+            Some(true) => {
+                // `ReportSkillUse(pushed, Stand Firm, true, AVOID_PUSH)`.
+                if let Some(r) = reps.as_deref_mut() {
+                    r.pre = Some(Rep::SkillUse { slot: defender, skill: SkillId::StandFirm, used: true, use_: su::AVOID_PUSH, null_skill: false });
+                }
+                return Outcome::StandsFirm;
+            }
             Some(false) => {}
         }
     }
@@ -782,6 +814,13 @@ pub fn hooks(pos: &Position, e: &mut Entry, h: &mut Held) -> Outcome {
             None => Outcome::AskSideStep,
             _ => Outcome::SideSteps,
         };
+    }
+    // Side Step without tackle zones: `ReportSkillUse(the game's defender, Sidestep, false,
+    // NO_TACKLEZONE)` (the engine names the game's defender and the skill Sidestep literally).
+    if side_step && !tacklezones {
+        if let Some(r) = reps.as_deref_mut() {
+            r.post = Some(Rep::SkillUse { slot: pos.g.defender, skill: SkillId::Sidestep, used: false, use_: su::NO_TACKLEZONE, null_skill: false });
+        }
     }
     // Grab (priority 5), unless it was declined: with a free square around the defender, in a
     // block action of an attacker next to him. With the regular squares all free it is used
@@ -945,7 +984,13 @@ fn pop_pushes(pos: &mut Position, fx: &mut Fx, pushes: &[(Slot, Coord); CHAIN_CA
 fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, h: &mut Held, fx: &mut Fx) -> Flow {
     let before = *e;
     let pushed_now = waiting_player(&ctx.pos, e, h);
-    let outcome = hooks(&ctx.pos, e, h);
+    let mut reps = HookReps::default();
+    let outcome = hooks_rec(&ctx.pos, e, h, if D::RECORDS { Some(&mut reps) } else { None });
+    if D::RECORDS && outcome != Outcome::Unported {
+        if let Some(r) = reps.pre {
+            ctx.dice.report(r);
+        }
+    }
     // Eye Gouge (priority 3: after a Stand Firm that did not end the hooks, before Side Step
     // and Grab) marks the game's defender, each time the hooks run for him.
     let defender = ctx.pos.g.defender;
@@ -957,6 +1002,16 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, h: &mut Held, fx: &mut Fx) 
     {
         if let Some(s) = old_state {
             ctx.pos.board.set_state(defender, s.change_eye_gouged(true));
+        }
+        // `ReportSkillUse(attacker, Eye Gouge, true, EYE_GOUGED)`.
+        if D::RECORDS {
+            let slot = ctx.pos.acting.slot;
+            ctx.dice.report(crate::report::Rep::SkillUse { slot, skill: SkillId::EyeGouge, used: true, use_: crate::report::su::EYE_GOUGED, null_skill: false });
+        }
+    }
+    if D::RECORDS && outcome != Outcome::Unported {
+        if let Some(r) = reps.post {
+            ctx.dice.report(r);
         }
     }
     match outcome {

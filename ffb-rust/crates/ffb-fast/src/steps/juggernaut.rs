@@ -64,9 +64,21 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     match e.p[USING] {
         // Not answered: the dialog.
         0 => Flow::Continue,
-        // Not used.
-        1 => Flow::Next,
+        // Not used: `ReportSkillUse(acting, Juggernaut, false, null)`.
+        1 => {
+            if D::RECORDS {
+                use crate::report::{su, Rep};
+                ctx.dice.report(Rep::SkillUse { slot, skill: SkillId::Juggernaut, used: false, use_: su::NONE, null_skill: false });
+            }
+            Flow::Next
+        }
         _ => {
+            // `ReportSkillUse(acting, Juggernaut, true, PUSH_BACK_OPPONENT)`, first.
+            if D::RECORDS {
+                use crate::report::{su, Rep};
+                ctx.dice.report(Rep::SkillUse { slot, skill: SkillId::Juggernaut, used: true, use_: su::PUSH_BACK_OPPONENT, null_skill: false });
+            }
+            let pos = &mut ctx.pos;
             // (Class a, m37) Both sequences with this step (Block, BlitzBlock) give it the
             // success label PUSHBACK, and InitBlocking published the old defender state on
             // every path here (its other ends jump to the end label).
@@ -77,7 +89,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 pos.board.set_state(defender, crate::steps::block_ball_and_chain::word_state(e.p[OLD_DEFENDER_STATE]));
             }
             fx.publish(ParamKey::BlockResult, result::PUSHBACK);
-            init_pushback(pos, fx);
+            init_pushback(pos, &mut ctx.dice, fx);
             if e.p[GOTO_ON_SUCCESS] == 0 {
                 return Flow::Next;
             }

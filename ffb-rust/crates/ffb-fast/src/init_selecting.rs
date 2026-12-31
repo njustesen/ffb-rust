@@ -190,13 +190,13 @@ fn dice_decoration_nr_of_dice(pos: &Position, target: Slot) -> Option<i32> {
 /// can move before being blocked) gets the skill into the selection's used skills (the block
 /// roll adds the die and marks it); either way BLITZ is dispatched with the selected target,
 /// then BLOCK_DEFENDER_ID, USING_STAB, USING_CHAINSAW, USING_VOMIT and USE_ALTERNATE_LABEL
-/// (false) are published. Not carried: the skill-use report, the dice decorations.
+/// (false) are published. Not carried: the dice decorations.
 ///
 /// Unported: a skill without the property, or one the player does not hold unused (the engine
 /// then runs `execute_step` with nothing to dispatch); a player whose properties send the
 /// command to the Hail Mary or Dodge-avoiding arm first (`canGainHailMary`,
 /// `canAvoidDodging`, read from the player, not from the skill).
-fn use_add_block_die(pos: &mut Position, e: &mut Entry, fx: &mut Fx, skill: i16) -> Flow {
+fn use_add_block_die<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, fx: &mut Fx, skill: i16) -> Flow {
     if skill < 0 || skill as usize >= SkillId::COUNT {
         return Flow::Unported;
     }
@@ -228,6 +228,12 @@ fn use_add_block_die(pos: &mut Position, e: &mut Entry, fx: &mut Fx, skill: i16)
     if dice_ok && at.is_some() && tc.is_some() && tc.is_adjacent(at) {
         if let Some(t) = pos.target.as_mut() {
             t.used_skills.insert(skill);
+        }
+        // `ReportSkillUse(no player, skill, true, ADD_BLOCK_DIE)` (the engine adds it to the
+        // selection only when there is one, which `pos.target` is here).
+        if D::RECORDS {
+            use crate::report::{su, Rep};
+            dice.report(Rep::SkillUse { slot: NO_SLOT, skill, used: true, use_: su::ADD_BLOCK_DIE, null_skill: false });
         }
     }
     e.p[DISPATCH] = dispatch_word(PlayerAction::Blitz);
@@ -324,7 +330,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 return Flow::Unported;
             }
             ctx.pos.acting.set_flag(ap::BLOOD_LUST_DISCARDS_MOVE_STACK, false);
-            return use_add_block_die(&mut ctx.pos, e, fx, a.b);
+            return use_add_block_die(&mut ctx.pos, &mut ctx.dice, e, fx, a.b);
         }
         plain_block_of = ctx.pos.target.map_or(NO_SLOT, |t| t.selected);
     }
@@ -955,7 +961,7 @@ fn activate_skill_move<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry,
             debug_assert!(changed.is_ok(), "change_player_action refused");
             e.p[FORCE_GOTO] = 0;
             e.p[DISPATCH] = NO_ACTION;
-            if avoid_dodging(pos, slot).is_err()
+            if avoid_dodging(pos, dice, slot).is_err()
                 || check_for_staller(pos).is_err()
                 || apply_moving_activation_updates(pos, slot, PlayerAction::Move).is_err()
             {
@@ -964,7 +970,7 @@ fn activate_skill_move<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry,
             Flow::Continue
         }
         act::SKILL_MOVE_SHOT_TO_NOTHING => {
-            if declare_targetless(pos, dice, e, slot, PlayerAction::PassMove).is_err() || gain_hail_mary(pos, slot).is_err() {
+            if declare_targetless(pos, dice, e, slot, PlayerAction::PassMove).is_err() || gain_hail_mary(pos, dice, slot).is_err() {
                 return Flow::Unported;
             }
             execute_step(pos, e, fx, NO_PLAYER, false)
@@ -976,7 +982,7 @@ fn activate_skill_move<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry,
             }
             crate::select::change_player_action_held(pos, dice, slot, PlayerAction::PassMove, false);
             if declare_targetless(pos, dice, e, slot, PlayerAction::Pass).is_err()
-                || gain_hail_mary(pos, slot).is_err()
+                || gain_hail_mary(pos, dice, slot).is_err()
             {
                 return Flow::Unported;
             }
@@ -1010,7 +1016,7 @@ fn grant_enhancement(pos: &mut Position, slot: Slot, skill: SkillId) -> Result<(
 /// player's unused skill with the property (Incorporeal) gives its enhancement
 /// (`ignoreTacklezonesWhenMoving`) unless he holds it, and is marked used. Without such a skill,
 /// nothing. `Err`: another skill of the property, or an enhancement the position cannot hold.
-fn avoid_dodging(pos: &mut Position, slot: Slot) -> Result<(), Unported> {
+fn avoid_dodging<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot) -> Result<(), Unported> {
     if !reroll::has_unused_skill_with(pos, slot, prop::CAN_AVOID_DODGING) {
         return Ok(());
     }
@@ -1021,6 +1027,11 @@ fn avoid_dodging(pos: &mut Position, slot: Slot) -> Result<(), Unported> {
     }
     grant_enhancement(pos, slot, SkillId::Incorporeal)?;
     reroll::mark_skill_used(pos, slot, SkillId::Incorporeal);
+    // `ReportSkillUse(acting, skill, true, AVOID_DODGING)`.
+    if D::RECORDS {
+        use crate::report::{su, Rep};
+        dice.report(Rep::SkillUse { slot, skill: SkillId::Incorporeal, used: true, use_: su::AVOID_DODGING, null_skill: false });
+    }
     Ok(())
 }
 
@@ -1028,7 +1039,7 @@ fn avoid_dodging(pos: &mut Position, slot: Slot) -> Result<(), Unported> {
 /// acting player's unused skill with the property (Shot to Nothing) gives its enhancement (Hail
 /// Mary Pass); it is not marked used. Without such a skill, nothing. `Err`: another skill of the
 /// property, or an enhancement the position cannot hold.
-fn gain_hail_mary(pos: &mut Position, slot: Slot) -> Result<(), Unported> {
+fn gain_hail_mary<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot) -> Result<(), Unported> {
     if !reroll::has_unused_skill_with(pos, slot, prop::CAN_GAIN_HAIL_MARY) {
         return Ok(());
     }
@@ -1037,7 +1048,13 @@ fn gain_hail_mary(pos: &mut Position, slot: Slot) -> Result<(), Unported> {
         debug_assert!(false, "InitSelecting: a canGainHailMary skill other than Shot to Nothing");
         return Err(Unported("a canGainHailMary skill other than Shot to Nothing"));
     }
-    grant_enhancement(pos, slot, SkillId::ShotToNothing)
+    grant_enhancement(pos, slot, SkillId::ShotToNothing)?;
+    // `ReportSkillUse(acting, skill, true, GAIN_HAIL_MARY)`.
+    if D::RECORDS {
+        use crate::report::{su, Rep};
+        dice.report(Rep::SkillUse { slot, skill: SkillId::ShotToNothing, used: true, use_: su::GAIN_HAIL_MARY, null_skill: false });
+    }
+    Ok(())
 }
 
 /// A FOUL declared with the player to foul: the engine replays the client's two commands, the

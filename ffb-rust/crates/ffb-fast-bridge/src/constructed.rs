@@ -255,7 +255,7 @@ pub fn diff_game_scene(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mu
 /// The coach's answers of a scene job: the scene's planned activation at the activation prompt,
 /// the scene's push choices, then the job's forced actions (`forced::apply`). The same for the
 /// game and for its replays (`search`).
-fn make_tweak<'a>(f: u32, flags: u32, planned: &'a RefCell<Option<EngineAction>>) -> impl Fn(&GameState, usize, EngineAction) -> EngineAction + 'a {
+fn make_tweak<'a>(f: u64, flags: u32, planned: &'a RefCell<Option<EngineAction>>) -> impl Fn(&GameState, usize, EngineAction) -> EngineAction + 'a {
     let straight = flags & scene::CHAIN != 0;
     let sideline = flags & !(scene::CHAIN | scene::BNC_RUSH | scene::TRAP_DOORS) != 0;
     let searched = !goal_list(flags).is_empty();
@@ -590,7 +590,7 @@ fn draws_and_order(goal: Goal, k: u32) -> (u32, u32) {
 /// activation reaches the goal, found by replaying the game (the same seed, agent and answers:
 /// the game up to that turn is the same) for each number in turn; `None` when the scene cannot
 /// be built there or no number below [`Goal::draws`] reaches it.
-fn search(seed: u64, spec: &GameSpec, agent: AgentKind, f: u32, flags: u32, goal: Goal, turn: (i32, i32)) -> Option<u32> {
+fn search(seed: u64, spec: &GameSpec, agent: AgentKind, f: u64, flags: u32, goal: Goal, turn: (i32, i32)) -> Option<u32> {
     use crate::view::EngineSide;
     // `root` tries both push orders for each number of draws ([`draws_and_order`]).
     let tries = if goal == Goal::Root { 2 * goal.draws() } else { goal.draws() };

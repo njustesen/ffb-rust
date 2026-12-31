@@ -126,6 +126,18 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     if e.p[SKILL] == 0 {
+        // Before the skill is taken: `ReportSkillUse(acting, his granting skill, true,
+        // GRANT_SKILL_TO_TEAM_MATE)` when he has one (Wisdom of the White Dwarf alone has the
+        // property; another is unported below).
+        if D::RECORDS && pos.players[acting as usize].has_skill(SkillId::WisdomOfTheWhiteDwarf) {
+            ctx.dice.report(crate::report::Rep::SkillUse {
+                slot: acting,
+                skill: SkillId::WisdomOfTheWhiteDwarf,
+                used: true,
+                use_: crate::report::su::GRANT_SKILL_TO_TEAM_MATE,
+                null_skill: false,
+            });
+        }
         if gainable.count_ones() > 1 {
             return Flow::Continue;
         }

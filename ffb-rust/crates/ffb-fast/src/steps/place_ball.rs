@@ -266,6 +266,16 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         return leave(ctx, e, fx);
     }
     // The answer to the question (in any phase, as the engine's arm).
+    // `ReportSkillUse(carrier, skill, used, PLACE_BALL)`.
+    if D::RECORDS {
+        ctx.dice.report(crate::report::Rep::SkillUse {
+            slot: (e.p[PLAYER] - 1) as u8,
+            skill: SkillId::from_u8(a.b as u8),
+            used: a.a != 0,
+            use_: crate::report::su::PLACE_BALL,
+            null_skill: false,
+        });
+    }
     e.p[PHASE] = if a.a != 0 { SELECT } else { DONE };
     start(ctx, e, fx)
 }

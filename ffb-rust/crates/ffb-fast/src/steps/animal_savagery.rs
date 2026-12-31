@@ -527,6 +527,11 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         // `markUsed` on the player (not the activation's set).
         if used {
             ctx.pos.used[slot as usize].insert(SkillId::PrimalSavagery);
+            // `ReportSkillUse(acting, Primal Savagery, true, LASH_OUT_AGAINST_OPPONENT)`.
+            if D::RECORDS {
+                use crate::report::{su, Rep};
+                ctx.dice.report(Rep::SkillUse { slot, skill: SkillId::PrimalSavagery, used: true, use_: su::LASH_OUT_AGAINST_OPPONENT, null_skill: false });
+            }
         }
         return start(ctx, e, fx);
     }

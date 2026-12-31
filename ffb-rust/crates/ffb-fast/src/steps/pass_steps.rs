@@ -936,6 +936,17 @@ pub mod pass {
             e.p[MINIMUM_ROLL] = minimum as i16;
             e.p[ROLL] = if minimum > 0 { ctx.dice.d6(RollKind::Pass) as i16 } else { 0 };
         }
+        // `ReportSkillUse(thrower, Strong Passing Game, true, ADD_STRENGTH_TO_ROLL)` on every run
+        // while the answer stands, before the roll's report (out of range too).
+        if D::RECORDS && mod_state == SAFE_USED && pos.players[thrower as usize].has_prop(prop::CAN_ADD_STRENGTH_TO_PASS) {
+            ctx.dice.report(crate::report::Rep::SkillUse {
+                slot: thrower,
+                skill: SkillId::StrongPassingGame,
+                used: true,
+                use_: crate::report::su::ADD_STRENGTH_TO_ROLL,
+                null_skill: false,
+            });
+        }
         let Some(d) = distance else {
             // `ReportPassRoll` of the pass out of range: no distance, no modifiers, the result
             // the pass state holds or FUMBLE.
@@ -1086,6 +1097,12 @@ pub mod pass {
                         return Flow::Continue;
                     }
                     reroll::mark_skill_used(pos, thrower, SkillId::SafePass);
+                    // `ReportSkillUse(thrower, Safe Pass, true, SAVED_FUMBLE_BOMB | _BALL)`.
+                    if D::RECORDS {
+                        use crate::report::su;
+                        let use_ = if matches!(thrower_action, PlayerAction::ThrowBomb | PlayerAction::HailMaryBomb) { su::SAVED_FUMBLE_BOMB } else { su::SAVED_FUMBLE_BALL };
+                        ctx.dice.report(crate::report::Rep::SkillUse { slot: thrower, skill: SkillId::SafePass, used: true, use_, null_skill: false });
+                    }
                     if bomb {
                         // The saved bomb is gone: nobody catches it.
                         pos.g.bomb = Coord::NONE;
@@ -1399,6 +1416,11 @@ pub mod hail_mary_pass {
                         debug_assert!(found.is_some(), "only_skill_with undecided");
                         let skill = found.flatten().unwrap_or(SkillId::SafePass);
                         reroll::mark_skill_used(pos, thrower, skill);
+                        // `ReportSkillUse(thrower, skill, true, SAVED_FUMBLE_BALL)` (a
+                        // HAIL_MARY_BOMB, the other use, is refused above).
+                        if D::RECORDS {
+                            ctx.dice.report(crate::report::Rep::SkillUse { slot: thrower, skill, used: true, use_: crate::report::su::SAVED_FUMBLE_BALL, null_skill: false });
+                        }
                         saved = true;
                         dont_drop = Some(true);
                     }
@@ -1658,6 +1680,11 @@ pub mod missed_pass {
                         crate::reroll::mark_skill_used(&mut ctx.pos, acting, skill);
                     }
                 }
+            }
+            // `ReportSkillUse(thrower, skill, doRoll, RE_ROLL_DIRECTION)`.
+            if D::RECORDS {
+                let do_roll = e.p[FLAGS] & DO_ROLL != 0;
+                ctx.dice.report(crate::report::Rep::SkillUse { slot: ctx.pos.g.thrower, skill, used: do_roll, use_: crate::report::su::RE_ROLL_DIRECTION, null_skill: false });
             }
             if used {
                 ctx.pos.g.using_blast_it = true;
@@ -1986,6 +2013,13 @@ pub mod intercept {
         // interception lists no modifiers).
         if D::RECORDS && do_roll {
             use crate::report::intercept_mod as m;
+            // `ReportSkillUse(interceptor, skill, true, EASY_INTERCEPT)` before the roll, on an
+            // easy interception's first die.
+            if e.p[STATE] & USED == 0 {
+                if let Some(s) = easy_skill(&ctx.pos, e, interceptor) {
+                    ctx.dice.report(crate::report::Rep::SkillUse { slot: interceptor, skill: s, used: true, use_: crate::report::su::EASY_INTERCEPT, null_skill: false });
+                }
+            }
             let mut mods = if easy { m::EASY } else { modifier_bits(&ctx.pos, interceptor) };
             if ctx.pos.g.thrower_action == Some(PlayerAction::ThrowBomb) {
                 mods |= m::BOMB;

@@ -171,7 +171,14 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             !s.is_hypnotized() && !s.is_confused() && s.base() != HIT_ON_GROUND && !s.is_prone_or_stunned()
         });
         if own_activation && stands {
-            match (e.p[ANSWER] >> SKILL_SHIFT) & 3 {
+            let answer = (e.p[ANSWER] >> SKILL_SHIFT) & 3;
+            // `ReportSkillUse(player, Steady Footing, useSkill, AVOID_FALLING)` once answered,
+            // unless re-rolled (the re-rolled action with a source).
+            if D::RECORDS && answer != 0 && e.p[ANSWER] & (RR_ACTION | RR_SOURCE) != (RR_ACTION | RR_SOURCE) {
+                use crate::report::{su, Rep};
+                ctx.dice.report(Rep::SkillUse { slot, skill: SkillId::SteadyFooting, used: answer == 2, use_: su::AVOID_FALLING, null_skill: false });
+            }
+            match answer {
                 // The skill-use question.
                 0 => return Flow::Continue,
                 // Declined: the fall.

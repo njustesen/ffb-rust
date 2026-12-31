@@ -68,6 +68,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // `finish`
     fx.publish(ParamKey::UsingDivingTackle, using as i32);
     if using {
+        // `ReportSkillUse(defender (the tackler), Diving Tackle, true, STOP_OPPONENT)`.
+        if D::RECORDS {
+            let slot = ctx.pos.g.defender;
+            ctx.dice.report(crate::report::Rep::SkillUse { slot, skill: crate::enums::SkillId::DivingTackle, used: true, use_: crate::report::su::STOP_OPPONENT, null_skill: false });
+        }
         Flow::Goto(Label::from_u8(e.p[GOTO_ON_SUCCESS] as u8))
     } else {
         Flow::Next

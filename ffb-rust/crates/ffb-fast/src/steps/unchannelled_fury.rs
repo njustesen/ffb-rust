@@ -230,6 +230,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 /// never rests in a waiting step.
 pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
     if a.kind == crate::rules::act::USE_SKILL && a.b == SkillId::FuryOfTheBloodGod as i16 {
+        // `ReportSkillUse(acting, the skill, used, PERFORM_SECOND_TWO_BLOCKS)`, in
+        // `handle_command` before the step runs again.
+        if D::RECORDS {
+            use crate::report::{su, Rep};
+            let slot = ctx.pos.acting.slot;
+            ctx.dice.report(Rep::SkillUse { slot, skill: SkillId::FuryOfTheBloodGod, used: a.a != 0, use_: su::PERFORM_SECOND_TWO_BLOCKS, null_skill: false });
+        }
         let pos = &mut ctx.pos;
         let slot = pos.acting.slot;
         if !check_negatraits(pos.g.turn_mode) || slot == NO_SLOT {

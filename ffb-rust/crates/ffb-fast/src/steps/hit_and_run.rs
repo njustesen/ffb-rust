@@ -145,6 +145,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             pos.g.last_turn_mode = Some(pos.g.turn_mode);
             set_turn_mode(pos, TurnMode::HitAndRun);
         }
+        // `ReportSkillUse(acting, the skill with canMoveAfterBlock, true, MOVE_SQUARE)` (each
+        // wait).
+        if D::RECORDS && pos.players[slot as usize].has_skill(SkillId::HitAndRun) {
+            use crate::report::{su, Rep};
+            ctx.dice.report(Rep::SkillUse { slot, skill: SkillId::HitAndRun, used: true, use_: su::MOVE_SQUARE, null_skill: false });
+        }
+        let pos = &mut ctx.pos;
         pos.move_squares.replace(&squares[..n]);
         return Flow::Continue;
     }

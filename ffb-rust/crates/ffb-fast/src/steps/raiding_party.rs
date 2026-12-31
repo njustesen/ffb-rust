@@ -194,14 +194,14 @@ fn reset_state(pos: &mut Position, e: &mut Entry) -> bool {
 /// `start` (`execute_step`), on copies: nothing changes when it is unported.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let (mut pos, mut entry) = (ctx.pos, *e);
-    let flow = execute(&mut pos, &mut entry, fx);
+    let flow = execute(&mut pos, &mut entry, fx, &mut ctx.dice);
     if flow != Flow::Unported {
         (ctx.pos, *e) = (pos, entry);
     }
     flow
 }
 
-fn execute(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
+fn execute<D: Dice>(pos: &mut Position, e: &mut Entry, fx: &mut Fx, dice: &mut D) -> Flow {
     let acting = pos.acting.slot;
     if acting == NO_SLOT {
         return Flow::Next;
@@ -233,6 +233,10 @@ fn execute(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
         let found = find_players(pos, acting);
         if found == 0 {
             return Flow::Next;
+        }
+        // `ReportSkillUse(acting, Raiding Party, true, MOVE_OPEN_TEAM_MATE)`.
+        if D::RECORDS {
+            dice.report(crate::report::Rep::SkillUse { slot: acting, skill: SkillId::RaidingParty, used: true, use_: crate::report::su::MOVE_OPEN_TEAM_MATE, null_skill: false });
         }
         let base = if pos.g.home_playing { 0 } else { TEAM_SLOTS };
         if found.count_ones() == 1 {
@@ -320,6 +324,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                 return Flow::Unported;
             }
             (ctx.pos, *e) = (pos, entry);
+            // `ReportSkillUse(acting, Raiding Party, false, MOVE_OPEN_TEAM_MATE)`.
+            if D::RECORDS {
+                ctx.dice.report(crate::report::Rep::SkillUse { slot: ctx.pos.acting.slot, skill: SkillId::RaidingParty, used: false, use_: crate::report::su::MOVE_OPEN_TEAM_MATE, null_skill: false });
+            }
             return Flow::Next;
         }
         act::SELECT_PLAYER => {

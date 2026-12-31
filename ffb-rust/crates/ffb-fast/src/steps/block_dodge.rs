@@ -133,6 +133,18 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     e.p[ASK_FOR_SKILL] = ask as i16 + 1;
     e.p[USING_DODGE] = using;
+    // (F17.1) The hooks' `ReportSkillUse(defender, skill, usingDodge, AVOID_FALLING or
+    // NO_TACKLEZONE)`: Dodge's, then an unused Watch Out!'s (both when he has both).
+    if D::RECORDS && defender != NO_SLOT {
+        use crate::report::{su, Rep};
+        let use_ = if old.has_tacklezones() { su::AVOID_FALLING } else { su::NO_TACKLEZONE };
+        let d = &pos.players[defender as usize];
+        let hooks = [d.has_skill(SkillId::Dodge).then_some(SkillId::Dodge), (d.has_skill(SkillId::WatchOut) && !pos.used[defender as usize].has(SkillId::WatchOut)).then_some(SkillId::WatchOut)];
+        for skill in hooks.into_iter().flatten() {
+            ctx.dice.report(Rep::SkillUse { slot: defender, skill, used: using == 2, use_, null_skill: false });
+        }
+    }
+    let pos = &mut ctx.pos;
     if defender != NO_SLOT {
         if using == 2 {
             if e.p[OLD_DEFENDER_STATE] != 0 {
@@ -143,7 +155,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
     }
     // After the defender's state: Strip Ball reads it.
-    init_pushback(pos, fx);
+    init_pushback(pos, &mut ctx.dice, fx);
     Flow::Next
 }
 

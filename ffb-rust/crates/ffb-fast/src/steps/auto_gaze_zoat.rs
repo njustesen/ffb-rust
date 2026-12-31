@@ -95,7 +95,24 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if flow != Flow::Unported {
         (ctx.pos, *e) = (pos, entry);
     }
+    // The wait for the choice (only there): `ReportSkillUse(acting, skill, true,
+    // DISTRACT_OPPONENT)`.
+    if D::RECORDS && flow == Flow::Continue {
+        report_use(ctx, true);
+    }
     flow
+}
+
+/// `ReportSkillUse(acting, his skill with canGazeAutomaticallyThreeSquaresAway, used,
+/// DISTRACT_OPPONENT)`, when he has one.
+fn report_use<D: Dice>(ctx: &mut Ctx<D>, used: bool) {
+    let acting = ctx.pos.acting.slot;
+    if acting == NO_SLOT {
+        return;
+    }
+    if let Some(Some(skill)) = only_skill_with(&ctx.pos, acting, prop::CAN_GAZE_AUTOMATICALLY_THREE_SQUARES_AWAY) {
+        ctx.dice.report(crate::report::Rep::SkillUse { slot: acting, skill, used, use_: crate::report::su::DISTRACT_OPPONENT, null_skill: false });
+    }
 }
 
 fn execute(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
@@ -166,6 +183,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     let before = *e;
     match a.kind {
         act::SELECT_NONE => {
+            if D::RECORDS {
+                report_use(ctx, false);
+            }
             let acting = ctx.pos.acting.slot;
             if !crate::acting::acted(&ctx.pos) && acting != NO_SLOT && e.phase & PH_OLD != 0 {
                 ctx.pos.board.set_state(acting, word_state(e.p[OLD]));

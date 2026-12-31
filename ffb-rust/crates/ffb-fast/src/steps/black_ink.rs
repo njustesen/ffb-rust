@@ -74,6 +74,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if flow != Flow::Unported {
         (ctx.pos, *e) = (pos, entry);
     }
+    // The wait for the choice (only there): `ReportSkillUse(acting, Black Ink, true,
+    // DISTRACT_OPPONENT)`.
+    if D::RECORDS && flow == Flow::Continue {
+        ctx.dice.report(crate::report::Rep::SkillUse { slot: ctx.pos.acting.slot, skill: SkillId::BlackInk, used: true, use_: crate::report::su::DISTRACT_OPPONENT, null_skill: false });
+    }
     flow
 }
 
@@ -129,6 +134,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     match a.kind {
         act::SELECT_NONE => {
             let acting = ctx.pos.acting.slot;
+            // `ReportSkillUse(acting, Black Ink, false, DISTRACT_OPPONENT)` with an acting player.
+            if D::RECORDS && acting != NO_SLOT {
+                ctx.dice.report(crate::report::Rep::SkillUse { slot: acting, skill: SkillId::BlackInk, used: false, use_: crate::report::su::DISTRACT_OPPONENT, null_skill: false });
+            }
             if !crate::acting::acted(&ctx.pos) && acting != NO_SLOT && e.phase & PH_OLD != 0 {
                 ctx.pos.board.set_state(acting, word_state(e.p[OLD]));
             }

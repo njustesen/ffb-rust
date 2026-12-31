@@ -72,8 +72,42 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         if e.p[USING_ATTACKER] == 1 && can_use && !prevented {
             return Flow::Continue;
         }
+        // `ReportSkillUse(attacker, the cancelling skill, true, CANCEL_WRESTLE)`.
+        if D::RECORDS && prevented {
+            let a = &pos.players[attacker as usize];
+            let cancel = SkillId::ALL.iter().copied().find(|s| a.has_skill(*s) && crate::props::skill_props(*s).has(prop::CANCELS_CAN_TAKE_DOWN_PLAYERS_WITH_HIM_ON_BOTH_DOWN));
+            if let Some(skill) = cancel {
+                ctx.dice.report(crate::report::Rep::SkillUse { slot: attacker, skill, used: true, use_: crate::report::su::CANCEL_WRESTLE, null_skill: false });
+            }
+        }
         e.p[USING_DEFENDER] = 1;
     }
+    let pos = &mut ctx.pos;
+    // `performWrestle`'s reports: who brings the other down; else a defender without tackle
+    // zones names his Wrestle, or nobody used it (`ReportSkillUse(null, Wrestle, false, null)`).
+    if D::RECORDS {
+        use crate::report::{su, Rep};
+        let (by_attacker, by_defender) = (e.p[USING_ATTACKER] == 2, e.p[USING_DEFENDER] == 2);
+        let rep = if by_attacker || by_defender {
+            let who = if by_attacker { attacker } else { defender };
+            (who != NO_SLOT).then_some(Rep::SkillUse { slot: who, skill: SkillId::Wrestle, used: true, use_: su::BRING_DOWN_OPPONENT, null_skill: false })
+        } else {
+            let old = e.p[OLD_DEFENDER_STATE];
+            let defender_tz = old == 0 || PState::from_word(old).has_tacklezones();
+            let defender_has = has(pos, defender);
+            if !defender_tz && defender_has {
+                Some(Rep::SkillUse { slot: defender, skill: SkillId::Wrestle, used: false, use_: su::NO_TACKLEZONE, null_skill: false })
+            } else if has(pos, attacker) || defender_has {
+                Some(Rep::SkillUse { slot: NO_SLOT, skill: SkillId::Wrestle, used: false, use_: su::NONE, null_skill: false })
+            } else {
+                None
+            }
+        };
+        if let Some(r) = rep {
+            ctx.dice.report(r);
+        }
+    }
+    let pos = &mut ctx.pos;
     if e.p[USING_ATTACKER] != 2 && e.p[USING_DEFENDER] != 2 {
         return Flow::Next;
     }

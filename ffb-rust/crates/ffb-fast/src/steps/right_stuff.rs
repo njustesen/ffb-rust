@@ -177,13 +177,19 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if do_roll {
         let pos = &mut ctx.pos;
         let minimum = minimum_roll(pos, thrown, result);
-        if e.p[STATE] & ROLL_MASK == 0 {
+        let roll_dice = e.p[STATE] & ROLL_MASK == 0;
+        if roll_dice {
             e.p[STATE] |= ctx.dice.d6(RollKind::Other) as i16 & ROLL_MASK;
         }
         let mut successful = skill_roll_successful((e.p[STATE] & ROLL_MASK) as i32, minimum);
         let thrower = pos.g.thrower;
         if result == R_FUMBLE && thrower != NO_SLOT && pos.players[thrower as usize].has_prop(prop::FUMBLED_PLAYER_LANDS_SAFELY) {
             successful = true;
+            // `ReportSkillUse(thrower, Reliable, true, FUMBLED_PLAYER_LANDS_SAFELY)`, only on a
+            // fresh roll (1121).
+            if D::RECORDS && roll_dice {
+                ctx.dice.report(crate::report::Rep::SkillUse { slot: thrower, skill: SkillId::Reliable, used: true, use_: crate::report::su::FUMBLED_PLAYER_LANDS_SAFELY, null_skill: false });
+            }
         }
         if successful {
             fx.publish(ParamKey::ThrownPlayerCoordinate, Coord::NONE.pack() as i32);

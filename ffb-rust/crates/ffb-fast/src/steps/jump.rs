@@ -300,6 +300,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         && reroll::has_unused_skill_with(pos, pos.acting.slot, prop::CAN_IGNORE_JUMP_MODIFIERS)
     {
         e.p[RR] |= 1 << IGNORE_SHIFT;
+        // `ReportSkillUse(player, the skill, true, PASS_JUMP_WITHOUT_MODIFIERS)` (Bounding Leap,
+        // the one skill with the property, as `spend_bounding_leap` holds).
+        if D::RECORDS {
+            use crate::report::{su, Rep};
+            let slot = pos.acting.slot;
+            ctx.dice.report(Rep::SkillUse { slot, skill: SkillId::BoundingLeap, used: true, use_: su::PASS_JUMP_WITHOUT_MODIFIERS, null_skill: false });
+        }
     }
     // `leap_1121` :386-394: the die is rolled before the Diving Tackle answer (or with the
     // declared Bounding Leap in use), on a re-roll with a source, or at the first leap and after
@@ -539,6 +546,14 @@ fn leap<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool) -> Fl
     let report = dt_on && !bit(e.p[ROLL], REPORTED_SHIFT);
     if report {
         e.p[ROLL] |= 1 << REPORTED_SHIFT;
+        // `ReportSkillUse(defender, the Diving Tackle skill, true, STOP_OPPONENT)`.
+        if D::RECORDS {
+            use crate::report::{su, Rep};
+            let d = ctx.pos.g.defender;
+            if let Some(Some(skill)) = reroll::only_skill_with(&ctx.pos, d, prop::CAN_ATTEMPT_TO_TACKLE_JUMPING_PLAYER) {
+                ctx.dice.report(Rep::SkillUse { slot: d, skill, used: true, use_: su::STOP_OPPONENT, null_skill: false });
+            }
+        }
     }
     let flow = leap_body(ctx, e, fx, roll, dt_on);
     if flow != Flow::Unported {
@@ -629,9 +644,15 @@ fn leap_body<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool, 
         if let Some(Some(skill)) = reroll::only_skill_with(pos, slot, prop::CAN_CHOOSE_TO_IGNORE_JUMP_MODIFIER_AFTER_ROLL) {
             if !pos.used[slot as usize].has(skill) && !pos.acting.used_skills.has(skill) {
                 reroll::mark_skill_used(pos, slot, skill);
+                // `ReportSkillUse(player, skill, true, PASS_JUMP_WITHOUT_MODIFIERS)`.
+                if D::RECORDS {
+                    use crate::report::{su, Rep};
+                    ctx.dice.report(Rep::SkillUse { slot, skill, used: true, use_: su::PASS_JUMP_WITHOUT_MODIFIERS, null_skill: false });
+                }
             }
         }
     }
+    let pos = &mut ctx.pos;
     if chosen || reroll::skill_roll_successful((e.p[ROLL] & ROLL_MASK) as i32, minimum) {
         // `check_diving_tackle_1121` before the opposing coach answered.
         if using_dt(e).is_none() {
@@ -934,6 +955,12 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         }
         e.p[at] = skill_word(Some(skill));
         set_pending(e, None);
+        // `commit_free_modifier_skill`: `ReportSkillUse(acting, skill, used, ADD_AGILITY_MODIFIER)`.
+        if D::RECORDS {
+            use crate::report::{su, Rep};
+            let slot = ctx.pos.acting.slot;
+            ctx.dice.report(Rep::SkillUse { slot, skill, used: a.a != 0, use_: su::ADD_AGILITY_MODIFIER, null_skill: false });
+        }
         let pos = &ctx.pos;
         if !pos.acting.flag(ap::JUMPING) || !can_still_jump(pos) {
             return Flow::Next;

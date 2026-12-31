@@ -813,6 +813,18 @@ pub mod scatter_roll {
             && a.b >= 0
             && (a.b as usize) < SkillId::COUNT
             && crate::props::skill_props(SkillId::from_u8(a.b as u8)).has(prop::CAN_REDUCE_KICK_DISTANCE);
+        // Used: `ReportSkillUse(kicker, the command's skill, true, HALVE_KICKOFF_SCATTER)`, the
+        // kicker of the question (none before it).
+        if D::RECORDS && kick && a.a != 0 {
+            let kicker = if e.p[KICKER] != 0 { ctx.pos.board.player_at(word_sq(e.p[KICKER])) } else { NO_SLOT };
+            ctx.dice.report(crate::report::Rep::SkillUse {
+                slot: kicker,
+                skill: SkillId::from_u8(a.b as u8),
+                used: true,
+                use_: crate::report::su::HALVE_KICKOFF_SCATTER,
+                null_skill: false,
+            });
+        }
         roll(ctx, e, fx, if kick { Some(a.a != 0) } else { None })
     }
 
@@ -1011,6 +1023,19 @@ pub mod scatter_roll_ask_after {
         // Phase 2, after the question.
         let distance = e.p[DISTANCE] as i32;
         let distance = if choice == Some(true) { (distance + 1) / 2 } else { distance };
+        // Used, a kicker with the skill: `ReportSkillUse(kicker, Kick, true, HALVE_KICKOFF_SCATTER)`.
+        if D::RECORDS && choice == Some(true) {
+            let kicker = ctx.pos.board.player_at(word_sq(e.p[KICKER]));
+            if kicker != NO_SLOT && ctx.pos.players[kicker as usize].has_prop(prop::CAN_REDUCE_KICK_DISTANCE) {
+                ctx.dice.report(crate::report::Rep::SkillUse {
+                    slot: kicker,
+                    skill: crate::enums::SkillId::Kick,
+                    used: true,
+                    use_: crate::report::su::HALVE_KICKOFF_SCATTER,
+                    null_skill: false,
+                });
+            }
+        }
         land(ctx, fx, start, home, word_sq(e.p[KICKER]), e.p[DIRECTION] as i32, distance)
     }
 
