@@ -1019,6 +1019,9 @@ inside a group; groups in order unless an item's **Dep** says otherwise.
    (first value: head of `cert13` when F0.1 is done; cert40 is its certificate). A difference
    is fixed in the fast engine. A suspected defect of the existing engine is reported to the
    user; it is never fixed on this branch. The oracle moves forward only through F0.4.
+   (12-31) Re-based to `cert13` head `41edb3d1d` (merge into `fast-core-start`; brings
+   0764211c5, 28a36289f, edb4839b3, 19e13ea63, b61c5c816, 25fc9d1a5, 1c1baeb1d); the m38
+   certificate was made against the engine as of `ffe455631`.
 2. **No JVM, ever (N6).** Forbidden in every item: `ffb-parity` in its default parity mode (it
    fetches Java output and falls back to starting `java` on a cache miss,
    `ffb-parity/src/runner.rs` `run_java_headless_range`; `scripts/java_cache.py`

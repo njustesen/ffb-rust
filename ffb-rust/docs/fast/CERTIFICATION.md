@@ -38,7 +38,8 @@ source checks, the unit suites and the debug sets), 4 threads each, 18:01-20:34.
 
 **Oracle:** the existing Rust engine in the same tree (`crates/ffb-engine`, unchanged since
 `ffe455631`, the behaviour-neutral m34 exception). Java was never run (decision N6), so there is
-no Java figure anywhere in this report.
+no Java figure anywhere in this report. (12-31, after this certificate: the oracle is re-based to
+`cert13` head `41edb3d1d`; the next certificate names it.)
 
 **Cache:** `D:/ffb_fast/cache_m38_cert`, seeded by copy from `D:/ffb_fast/cache_m37` (both lanes'
 certified m37 recordings; never written). The engine side and the slow keys did not change
