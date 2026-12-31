@@ -65,6 +65,10 @@ pub struct InjuryCarry {
     pub modification: u8,
     /// `InjuryResult::already_reported`.
     pub reported: bool,
+    /// The attacker of the result this context was first reported with: two results of one key
+    /// in flight at once (the attacker of a Multiple Block falling against both defenders) are
+    /// told apart by their attacker.
+    pub bound: Option<ffb_fast::board::Slot>,
 }
 
 impl InjuryCarry {
@@ -73,9 +77,21 @@ impl InjuryCarry {
     /// rolls while a bomb's result is the one reported, is another context).
     fn key(r: &Rep) -> Option<(ffb_fast::board::Slot, ffb_fast::enums::ApothecaryMode, u8)> {
         match *r {
-            Rep::InjuryRolls { defender, mode, kind, .. } => Some((defender, mode, kind)),
+            Rep::InjuryRolls { defender, mode, kind, .. } => Some((defender, mode, result_kind(kind))),
             _ => None,
         }
+    }
+}
+
+/// The kind a context is keyed under: the engine's type. The Treacherous and the Furious
+/// Outburst stab are kinds of their own only until StepHandleDropPlayerContext publishes their
+/// result, which is the plain stab from there on (the apothecary reports it as a STAB).
+fn result_kind(kind: u8) -> u8 {
+    use ffb_fast::injury::kind as k;
+    if kind == k::TREACHEROUS || kind == k::FO_STAB {
+        k::STAB
+    } else {
+        kind
     }
 }
 
@@ -97,10 +113,21 @@ impl RecCarry {
     /// context the carry does not hold (an injury type not ported) gives the report alone, its
     /// skip 0.
     fn report_injury(&mut self, injury: ffb_fast::injury::Injury, pre_regen: bool, reset: bool, out: &mut Vec<Rep>) {
-        let found = self.injuries.iter_mut().find(|c| {
+        let of_key = |c: &InjuryCarry| {
             matches!(c.ctx, Rep::InjuryRolls { defender, mode, kind, .. }
-                if defender == injury.defender && mode == injury.mode && kind == injury.kind)
-        });
+                if defender == injury.defender && mode == injury.mode && result_kind(kind) == result_kind(injury.kind))
+        };
+        // The context bound to this result's attacker; else the first one not reported yet whose
+        // armour agrees with the result's, else the first not reported yet; else the newest.
+        let broke = |c: &InjuryCarry| matches!(c.ctx, Rep::InjuryRolls { injury: i, .. } if (i != 0) == injury.armor_broken);
+        let at = self
+            .injuries
+            .iter()
+            .position(|c| of_key(c) && c.bound == Some(injury.attacker))
+            .or_else(|| self.injuries.iter().position(|c| of_key(c) && c.bound.is_none() && broke(c)))
+            .or_else(|| self.injuries.iter().position(|c| of_key(c) && c.bound.is_none()))
+            .or_else(|| self.injuries.iter().rposition(of_key));
+        let found = at.map(|i| &mut self.injuries[i]);
         let Some(c) = found else {
             out.push(Rep::Injury { injury, pre_regen, reset, skip: 0 });
             return;
@@ -129,6 +156,7 @@ impl RecCarry {
                 s = if alt_modification == 1 { skip::INJURY } else { skip::CAS };
             }
         }
+        c.bound = Some(injury.attacker);
         if !c.reported {
             out.push(c.ctx);
             out.push(Rep::Injury { injury, pre_regen, reset, skip: s });
@@ -192,14 +220,14 @@ impl<D: Dice + Clone> Dice for Rec<D> {
             }
             Rep::InjuryRolls { alt, .. } => {
                 let key = InjuryCarry::key(&r);
-                let found = self.carry.injuries.iter_mut().find(|c| InjuryCarry::key(&c.ctx) == key);
-                match (alt, found) {
-                    // A new context: it replaces the one of its key.
-                    (0, Some(c)) => *c = InjuryCarry { ctx: r, alt: None, modification: 0, reported: false },
-                    (0, None) => self.carry.injuries.push(InjuryCarry { ctx: r, alt: None, modification: 0, reported: false }),
-                    (_, Some(c)) => c.alt = Some(r),
-                    // (An alternate follows its context.)
-                    (_, None) => {}
+                if alt == 0 {
+                    // A new context: it replaces the reported ones of its key and goes beside one
+                    // not reported yet (two results of one key in flight).
+                    self.carry.injuries.retain(|c| !(InjuryCarry::key(&c.ctx) == key && c.bound.is_some()));
+                    self.carry.injuries.push(InjuryCarry { ctx: r, alt: None, modification: 0, reported: false, bound: None });
+                } else if let Some(c) = self.carry.injuries.iter_mut().rev().find(|c| InjuryCarry::key(&c.ctx) == key) {
+                    // An alternate follows its context.
+                    c.alt = Some(r);
                 }
             }
             Rep::InjuryAlternate { defender, mode, used } => {
@@ -219,6 +247,12 @@ impl<D: Dice + Clone> Dice for Rec<D> {
             }
             Rep::Injury { injury, pre_regen, reset, .. } => {
                 self.carry.report_injury(injury, pre_regen, reset, &mut self.recs);
+            }
+            Rep::TurnEnd { .. } => {
+                // A context never reported (its result's report not shown) does not outlive the
+                // turn: no later result takes it.
+                self.carry.injuries.retain(|c| c.bound.is_some());
+                self.recs.push(r);
             }
             _ => self.recs.push(r),
         }
@@ -420,12 +454,15 @@ const INJURY_TYPES: &[(u8, &str)] = {
         (t::BALL_AND_CHAIN, "ballAndChain"),
         (t::BLOCK_PRONE_FOR_SPP, "blockProneForSpp"),
         (t::BLOCK_STUNNED_FOR_SPP, "blockStunnedForSpp"),
+        (t::TTM_HIT_PLAYER_FOR_SPP, "ttmHitPlayerForSpp"),
+        (t::BITTEN, "bitten"),
+        (t::STARTED_BLASTIN, "startedBlastin"),
     ]
 };
 
 /// The injury types whose reports the fast core makes at every site the engine does: the
 /// `injury` reports compared (the others are counted as `injury:<type>`).
-pub const PORTED_INJURY: &[&str] = &["block", "dropGfi", "dropDodge", "dropLeap", "crowdpush", "trapdoorFall", "trapdoorFallForSpp", "ttmLanding", "ttmHitPlayer", "kegHit", "foul", "foulWithChainsaw", "foulForSpp", "fireball", "bomb", "bombForSpp", "dropDodgeForSpp", "quickBite", "projectileVomit", "breatheFire", "breatheFireForSpp", "stab", "stabForSpp", "throwARock", "blockProne", "blockStunned", "sabotaged", "saboteur", "eatPlayer", "ktmFumbleApoKoInjury", "chainsaw", "chainsawForSpp", "ballAndChain", "blockProneForSpp", "blockStunnedForSpp"];
+pub const PORTED_INJURY: &[&str] = &["block", "dropGfi", "dropDodge", "dropLeap", "crowdpush", "trapdoorFall", "trapdoorFallForSpp", "ttmLanding", "ttmHitPlayer", "kegHit", "foul", "foulWithChainsaw", "foulForSpp", "fireball", "bomb", "bombForSpp", "dropDodgeForSpp", "quickBite", "projectileVomit", "breatheFire", "breatheFireForSpp", "stab", "stabForSpp", "throwARock", "blockProne", "blockStunned", "sabotaged", "saboteur", "eatPlayer", "ktmFumbleApoKoInjury", "chainsaw", "chainsawForSpp", "ballAndChain", "blockProneForSpp", "blockStunnedForSpp", "crowdpushForSpp", "ttmHitPlayerForSpp", "bitten", "startedBlastin"];
 
 /// The names of an injury modifier list (`report::imod`, in order).
 fn injury_mod_names(list: u64) -> Result<Vec<String>, String> {
@@ -453,6 +490,7 @@ fn injury_mod_names(list: u64) -> Result<Vec<String>, String> {
             m::A_SNEAKY_PAIR => "A Sneaky Pair",
             m::FIREBALL => "Fireball",
             m::TOXIN_CONNOISSEUR => "Toxin Connoisseur",
+            m::LETHAL_FLIGHT => "Lethal Flight",
             m::CHAINSAW => "Chainsaw",
             m::CLAWS => "Claws",
             m::MIGHTY_BLOW => "Mighty Blow",
@@ -735,6 +773,11 @@ struct Tally {
     copy_differs: u64,
     /// Decisions whose records did not rebuild as the engine's reports.
     rebuild_failures: u64,
+    /// Per injury type of [`PORTED_INJURY`]: the `injury` reports compared equal.
+    injury_types: BTreeMap<String, u64>,
+    /// Per injury type and modifier name of the equal `injury` reports (armour and injury
+    /// modifiers): which modifier branches the runs reached.
+    injury_mods: BTreeMap<String, u64>,
     /// Per need of [`MODEL_VIEW_NEEDS`]: the reports equal but for that data.
     model_view: BTreeMap<&'static str, u64>,
     examples: Vec<String>,
@@ -840,6 +883,16 @@ pub(crate) fn compare(seed: u64, d: usize, recs: &[Rep], engine: &[EngineReport]
             match (engine_p.get(i), fast_p.get(i)) {
                 (Some(e), Some(f)) if e == f => {
                     t.ported.entry(e.0.clone()).or_default()[0] += 1;
+                    if e.0 == "injury" {
+                        let ty = e.1.as_ref().and_then(|v| v["injuryType"].as_str()).unwrap_or("?");
+                        *t.injury_types.entry(ty.to_string()).or_default() += 1;
+                        for list in ["armorModifiers", "injuryModifiers"] {
+                            let names = e.1.as_ref().and_then(|v| v[list].as_array().cloned()).unwrap_or_default();
+                            for m in names.iter().filter_map(|m| m.as_str()) {
+                                *t.injury_mods.entry(format!("{ty}\t{m}")).or_default() += 1;
+                            }
+                        }
+                    }
                 }
                 (Some(e), Some(f)) if model_view_need(e, f).is_some() => {
                     *t.model_view.entry(model_view_need(e, f).unwrap_or_default()).or_default() += 1;
@@ -900,6 +953,12 @@ pub fn report() -> String {
     for k in PORTED {
         let v = t.ported.get(*k).copied().unwrap_or_default();
         writeln!(s, "REPORTKIND {k} equal={} differences={}", v[0], v[1]).unwrap();
+    }
+    for ty in PORTED_INJURY {
+        writeln!(s, "REPORTINJURY {ty} equal={}", t.injury_types.get(*ty).copied().unwrap_or_default()).unwrap();
+    }
+    for (k, n) in &t.injury_mods {
+        writeln!(s, "REPORTINJURYMOD {k}\tequal={n}").unwrap();
     }
     for k in MODEL_VIEW_NEEDS {
         writeln!(s, "REPORTMODELVIEW {k} reports={}", t.model_view.get(k).copied().unwrap_or_default()).unwrap();
@@ -1203,6 +1262,68 @@ mod tests {
         used.report(Rep::Injury { injury, pre_regen: true, reset: true, skip: 0 });
         assert_eq!(used.recs[0], block_rolls(1));
         assert_eq!(skip_of(&used.recs), [skip::CAS]);
+    }
+
+    /// Two contexts of one key in flight (a Multiple Block's attacker falling against both
+    /// defenders, options2 seed 47046): each result takes the context rolled for it, the first
+    /// not reported yet whose armour agrees, and keeps it by its attacker; a new roll of the key
+    /// replaces the reported ones; a context never reported does not outlive the turn.
+    #[test]
+    fn two_contexts_of_one_key_go_to_their_results() {
+        let held_rolls = match block_rolls(0) {
+            Rep::InjuryRolls { defender, mode, kind, ty, alt, cas_mods, reducible, .. } => Rep::InjuryRolls {
+                defender,
+                mode,
+                kind,
+                ty,
+                alt,
+                armour: 1 << 4 | 5,
+                armour_mods: 0,
+                injury: 0,
+                injury_mods: 0,
+                cas_d16: 0,
+                cas_d6: 0,
+                cas_mods,
+                reducible,
+            },
+            r => r,
+        };
+        let mut d = Rec::new(SeededDice::new(1));
+        d.report(held_rolls);
+        d.report(block_rolls(0));
+        let saved = ffb_fast::injury::Injury { base: ffb_fast::pstate::PRONE, armor_broken: false, attacker: 6, ..block_injury() };
+        let hurt = ffb_fast::injury::Injury { attacker: 9, ..block_injury() };
+        d.report(Rep::Injury { injury: saved, pre_regen: true, reset: true, skip: 0 });
+        d.report(Rep::Injury { injury: hurt, pre_regen: true, reset: true, skip: 0 });
+        d.report(Rep::Injury { injury: saved, pre_regen: false, reset: false, skip: 0 });
+        let ctxs: Vec<Rep> = d.recs.iter().filter(|r| matches!(r, Rep::InjuryRolls { .. })).copied().collect();
+        assert_eq!(ctxs, [held_rolls, block_rolls(0), held_rolls]);
+        d.report(block_rolls(0));
+        assert_eq!(d.carry.injuries.len(), 1, "the new roll replaced both reported contexts");
+        d.report(Rep::TurnEnd { scorer: 255, fainting: 0, unzapped: 0 });
+        assert!(d.carry.injuries.is_empty());
+    }
+
+    /// The types the two first sets never reached carry the engine's names: the crowd push with a
+    /// pusher, the thrown player's hit with an attacker, the bite, the blast; Lethal Flight's
+    /// modifier is named as the engine names it.
+    #[test]
+    fn the_rare_injury_types_have_the_engines_names() {
+        use ffb_fast::report::{imod, ity, mods_add};
+        let name = |t: u8| INJURY_TYPES.iter().find(|(c, _)| *c == t).map(|(_, n)| *n);
+        assert_eq!(name(ity::CROWD_PUSH_FOR_SPP), Some("crowdpushForSpp"));
+        assert_eq!(name(ity::TTM_HIT_PLAYER_FOR_SPP), Some("ttmHitPlayerForSpp"));
+        assert_eq!(name(ity::BITTEN), Some("bitten"));
+        assert_eq!(name(ity::STARTED_BLASTIN), Some("startedBlastin"));
+        for n in ["crowdpushForSpp", "ttmHitPlayerForSpp", "bitten", "startedBlastin"] {
+            assert!(PORTED_INJURY.contains(&n), "{n}");
+        }
+        assert_eq!(injury_mod_names(mods_add(0, imod::LETHAL_FLIGHT)).unwrap(), ["Lethal Flight"]);
+        // Every code has one name.
+        let mut codes: Vec<u8> = INJURY_TYPES.iter().map(|(c, _)| *c).collect();
+        codes.sort_unstable();
+        codes.dedup();
+        assert_eq!(codes.len(), INJURY_TYPES.len());
     }
 
     /// An engine injury report of a type not ported is counted under `injury:<type>`.

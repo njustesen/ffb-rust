@@ -1744,6 +1744,20 @@ pub fn handle_ttm_hit_for_spp<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, hit: Sl
     let opponent = is_home_slot(attacker) != is_home_slot(hit);
     let held = Injury { defender: hit, mode: ApothecaryMode::HitPlayer, attacker, kind: kind::TTM_HIT_PLAYER, ..Injury::FALL };
     let mut on_armour = false;
+    // The report (`report::ity::TTM_HIT_PLAYER_FOR_SPP`): `standard_armour_roll`'s modifiers, Lethal
+    // Flight's where it went.
+    let mut armour = None;
+    let mut armour_mods = 0;
+    let rolls = |armour, armour_mods, injury, injury_mods, cas| Rolls {
+        kind: kind::TTM_HIT_PLAYER,
+        ty: crate::report::ity::TTM_HIT_PLAYER_FOR_SPP,
+        alt: 0,
+        armour,
+        armour_mods,
+        injury,
+        injury_mods,
+        cas,
+    };
     if !ball_and_chain {
         let chainsaw = if ctx.pos.players[hit as usize].has_prop(prop::BLOCKS_LIKE_CHAINSAW) && !ignores { CHAINSAW } else { 0 };
         let av = ctx.pos.av(hit) as i32;
@@ -1751,12 +1765,20 @@ pub fn handle_ttm_hit_for_spp<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, hit: Sl
         let d2 = ctx.dice.d6(RollKind::Armour);
         let sum = d1 + d2 + chainsaw;
         let mut broken = sum >= av;
+        if D::RECORDS {
+            armour = Some((d1, d2));
+            armour_mods = standard_armour_mods(&ctx.pos, hit);
+        }
         // Lethal Flight's armour modifier (on the armour only when it held).
         if !broken && lethal_flight && !ignores && opponent {
             on_armour = true;
             broken = sum + 1 >= av;
+            if D::RECORDS {
+                armour_mods = crate::report::mods_add(armour_mods, crate::report::imod::LETHAL_FLIGHT);
+            }
         }
         if !broken {
+            report_rolls(ctx, hit, ApothecaryMode::HitPlayer, rolls(armour, armour_mods, None, 0, CasRoll::default()));
             return evaluated(&ctx.pos, held);
         }
         if grit_blocks(&ctx.pos, hit) {
@@ -1767,15 +1789,27 @@ pub fn handle_ttm_hit_for_spp<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, hit: Sl
     let i1 = ctx.dice.d6(RollKind::Injury);
     let i2 = ctx.dice.d6(RollKind::Injury);
     let total = i1 + i2 + modifier;
-    let base = if total == 8 && ctx.pos.players[hit as usize].has_skill(SkillId::ThickSkull) {
+    let thick_skull = total == 8 && ctx.pos.players[hit as usize].has_skill(SkillId::ThickSkull);
+    let mut cas = CasRoll::default();
+    let base = if thick_skull {
         STUNNED
     } else if total > 9 {
-        casualty_roll(ctx, hit)?
+        let (b, c) = casualty_full(ctx, hit);
+        cas = c;
+        b
     } else if total > 7 {
         KNOCKED_OUT
     } else {
         STUNNED
     };
+    if D::RECORDS {
+        // No `find_injury_modifiers` (no Stunty): Lethal Flight's 1, then Thick Skull on an 8.
+        let mut mods = if modifier != 0 { crate::report::mods_add(0, crate::report::imod::LETHAL_FLIGHT) } else { 0 };
+        if thick_skull {
+            mods = crate::report::mods_add(mods, crate::report::imod::THICK_SKULL);
+        }
+        report_rolls(ctx, hit, ApothecaryMode::HitPlayer, rolls(armour, armour_mods, Some((i1, i2)), mods, cas));
+    }
     evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..held }, convert_stun, ball_and_chain)
 }
 
@@ -1847,7 +1881,9 @@ pub fn eaten_recorded<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Injury {
 ///
 /// `None`: as [`handle_fall`] for the outcome.
 pub fn handle_crowd_push<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) -> Option<Injury> {
-    crowd_injury(ctx, attacker, defender, ApothecaryMode::CrowdPush, kind::CROWD_PUSH, crate::report::ity::CROWD_PUSH)
+    // The report's type: `InjuryTypeCrowdPushForSpp` comes with the pusher as the attacker.
+    let ty = if attacker == NO_SLOT { crate::report::ity::CROWD_PUSH } else { crate::report::ity::CROWD_PUSH_FOR_SPP };
+    crowd_injury(ctx, attacker, defender, ApothecaryMode::CrowdPush, kind::CROWD_PUSH, ty)
 }
 
 /// `crowd_handle_injury` with the injury type of the report (`ty`) in the mode and kind of the
@@ -1900,8 +1936,25 @@ pub fn handle_trap_door<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slo
 /// (`PREVENT_DAMAGING_INJURY_MODIFICATIONS` clears no modifier: there is none.)
 pub fn handle_bitten<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) -> Injury {
     debug_assert!((attacker as usize) < SLOTS && (defender as usize) < SLOTS, "a bite without its players");
-    let total = ctx.dice.d6(RollKind::Injury) + ctx.dice.d6(RollKind::Injury);
+    let d1 = ctx.dice.d6(RollKind::Injury);
+    let d2 = ctx.dice.d6(RollKind::Injury);
+    let total = d1 + d2;
     let thick_skull = ctx.pos.players[defender as usize].has_skill(SkillId::ThickSkull);
+    if D::RECORDS {
+        // No Stunty modifier (the normal table): Thick Skull listed when it saved an 8.
+        let mods = if thick_skull && total == 8 { crate::report::mods_add(0, crate::report::imod::THICK_SKULL) } else { 0 };
+        let rolls = Rolls {
+            kind: kind::BITTEN,
+            ty: crate::report::ity::BITTEN,
+            alt: 0,
+            armour: None,
+            armour_mods: 0,
+            injury: Some((d1, d2)),
+            injury_mods: mods,
+            cas: CasRoll::default(),
+        };
+        report_rolls(ctx, defender, ApothecaryMode::Feeding, rolls);
+    }
     let base = if total <= 7 || (total == 8 && thick_skull) {
         STUNNED
     } else if total <= 9 {
@@ -2991,13 +3044,31 @@ pub fn handle_blastin<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<Injur
     debug_assert!((defender as usize) < SLOTS, "a blast off the slots");
     let (ball_and_chain, convert_stun) = ball_and_chain_props(&ctx.pos.players[defender as usize])?;
     let hit = Injury { defender, mode: ApothecaryMode::Defender, kind: kind::BLASTIN, ..Injury::FALL };
-    if !armour_roll(ctx, defender, 0) {
+    // The report (`report::ity::STARTED_BLASTIN`): `do_armor_roll` lists no modifier; the injury
+    // modifiers of `find_injury_modifiers` without an attacker (Stunty), Thick Skull.
+    let rolls = |armour, injury, injury_mods, cas| Rolls {
+        kind: kind::BLASTIN,
+        ty: crate::report::ity::STARTED_BLASTIN,
+        alt: 0,
+        armour: Some(armour),
+        armour_mods: 0,
+        injury,
+        injury_mods,
+        cas,
+    };
+    let (armour, broken) = plain_armour(ctx, defender);
+    if !broken {
+        report_rolls(ctx, defender, ApothecaryMode::Defender, rolls(armour, None, 0, CasRoll::default()));
         return evaluated(&ctx.pos, Injury { base: UNKNOWN, ..hit });
     }
     if grit_blocks(&ctx.pos, defender) {
         return None;
     }
-    let base = injury_roll(ctx, defender, 0)?;
+    let (base, dice, cas) = injury_roll_full(ctx, defender, 0);
+    if D::RECORDS {
+        let mods = plain_injury_mods(0, &ctx.pos.players[defender as usize], dice.0 + dice.1);
+        report_rolls(ctx, defender, ApothecaryMode::Defender, rolls(armour, Some(dice), mods, cas));
+    }
     evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..hit }, convert_stun, ball_and_chain)
 }
 
@@ -3019,13 +3090,36 @@ pub fn handle_spiked_ball<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> Option<I
     debug_assert!((defender as usize) < SLOTS, "a spiked ball off the slots");
     let (ball_and_chain, convert_stun) = ball_and_chain_props(&ctx.pos.players[defender as usize])?;
     let hit = Injury { defender, mode: ApothecaryMode::Catcher, kind: kind::STAB, ..Injury::FALL };
-    if !armour_roll(ctx, defender, 0) {
+    // The report (`report::ity::STAB`): `stab_armour_roll` lists Iron Hard Skin's marker alone (as
+    // the stab of an attacker does); the injury modifiers without an attacker (Stunty), Thick Skull.
+    let armour_mods = if D::RECORDS && special_effect_marker(&ctx.pos, defender) {
+        crate::report::mods_add(0, crate::report::imod::IRON_HARD_SKIN)
+    } else {
+        0
+    };
+    let rolls = |armour, injury, injury_mods, cas| Rolls {
+        kind: kind::STAB,
+        ty: crate::report::ity::STAB,
+        alt: 0,
+        armour: Some(armour),
+        armour_mods,
+        injury,
+        injury_mods,
+        cas,
+    };
+    let (armour, broken) = plain_armour(ctx, defender);
+    if !broken {
+        report_rolls(ctx, defender, ApothecaryMode::Catcher, rolls(armour, None, 0, CasRoll::default()));
         return evaluated(&ctx.pos, Injury { base: UNKNOWN, ..hit });
     }
     if grit_blocks(&ctx.pos, defender) {
         return None;
     }
-    let base = injury_roll(ctx, defender, 0)?;
+    let (base, dice, cas) = injury_roll_full(ctx, defender, 0);
+    if D::RECORDS {
+        let mods = plain_injury_mods(0, &ctx.pos.players[defender as usize], dice.0 + dice.1);
+        report_rolls(ctx, defender, ApothecaryMode::Catcher, rolls(armour, Some(dice), mods, cas));
+    }
     evaluated_converting(&ctx.pos, Injury { base, armor_broken: true, ..hit }, convert_stun, ball_and_chain)
 }
 

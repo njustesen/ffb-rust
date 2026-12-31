@@ -15,6 +15,13 @@ Usage:
   python -I report_ledger.py --check         exit 1 when the ledger file is stale, or a PORTED kind
                                              has no record site or is not an engine kind
   python -I report_ledger.py --refresh L...  rewrite report_kinds.tsv from the ledger.tsv files L
+  python -I report_ledger.py --compared NAME=DIR...
+                                             rewrite report_compared.tsv from the reports.txt of
+                                             the --diff --reports runs DIR (summed; NAME labels)
+
+The compared counts (report_compared.tsv) are what makes a kind or an injury type done: a ported
+one with 0 compared reports across the runs is not done (a --check problem), unless
+report_dead.tsv states why bb2025 never makes it.
 """
 
 import os
@@ -27,11 +34,16 @@ KINDS = os.path.join(ROOT, "docs", "fast", "report_kinds.tsv")
 OUT = os.path.join(ROOT, "docs", "fast", "REPORT_LEDGER.md")
 GAPS = os.path.join(ROOT, "docs", "fast", "state_gaps.tsv")
 MODEL_VIEW = os.path.join(ROOT, "docs", "fast", "model_view_needs.tsv")
+COMPARED = os.path.join(ROOT, "docs", "fast", "report_compared.tsv")
+DEAD = os.path.join(ROOT, "docs", "fast", "report_dead.tsv")
+STEP_JSON = os.path.join(ROOT, "crates", "ffb-engine", "src", "step", "step_json.rs")
 BRIDGE = os.path.join(ROOT, "crates", "ffb-fast-bridge", "src", "reports.rs")
 FAST = os.path.join(ROOT, "crates", "ffb-fast", "src")
 
 
 def refresh(paths):
+    if not paths:
+        sys.exit("report_ledger: --refresh needs the ledger.tsv files (it would empty report_kinds.tsv)")
     totals = {}
     for p in paths:
         with open(p, encoding="utf-8") as f:
@@ -44,6 +56,47 @@ def refresh(paths):
     with open(KINDS, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     print(f"report_ledger: wrote {KINDS} ({len(rows)} kinds from {len(paths)} ledgers)")
+
+
+def compared_refresh(args):
+    totals = {}
+    where = {}
+    for a in args:
+        name, d = a.split("=", 1)
+        with open(os.path.join(d, "reports.txt"), encoding="utf-8") as f:
+            for line in f.read().splitlines():
+                m = re.match(r"(REPORTKIND|REPORTINJURY|REPORTMODELVIEW) (\S+) (?:equal|reports)=(\d+)", line)
+                if not m:
+                    continue
+                prefix = {"REPORTKIND": "", "REPORTINJURY": "injury:", "REPORTMODELVIEW": "modelview:"}[m.group(1)]
+                key = prefix + m.group(2)
+                n = int(m.group(3))
+                totals[key] = totals.get(key, 0) + n
+                if n:
+                    where.setdefault(key, []).append(name)
+    rows = sorted(totals)
+    text = "key\tcompared\tsets\n" + "".join(f"{k}\t{totals[k]}\t{','.join(where.get(k, [])) or '-'}\n" for k in rows)
+    with open(COMPARED, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    print(f"report_ledger: wrote {COMPARED} ({len(rows)} keys from {len(args)} runs)")
+
+
+def tsv_rows(path):
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [l.split("\t") for l in f.read().splitlines()[1:] if l.strip()]
+
+
+def engine_injury_types():
+    text = open(STEP_JSON, encoding="utf-8").read()
+    names = set(re.findall(r'\("InjuryType\w+", "(\w+)"\)', text))
+    # With the fast core's names (`reports::INJURY_TYPES`; the foul types are not in the table).
+    bridge = open(BRIDGE, encoding="utf-8").read()
+    body = bridge[bridge.find("const INJURY_TYPES"):]
+    body = body[: body.find("];")]
+    names |= set(re.findall(r'\(t::\w+, "(\w+)"\)', body))
+    return sorted(names)
 
 
 def engine_kinds():
@@ -111,19 +164,21 @@ def ledger_text():
     ported, patterns = bridge_tables()
     kinds = engine_kinds()
     names = {k for k, _ in kinds}
+    compared = {r[0]: int(r[1]) for r in tsv_rows(COMPARED)}
+    dead = {r[0]: r[1] for r in tsv_rows(DEAD)}
     rows = []
     n_ported = n_partial = 0
     for k, n in kinds:
         where = sites(patterns.get(k, [])) if k in patterns else []
         if k in ported:
-            status = "ported"
+            status = "ported" if compared.get(k, 0) else "ported, 0 compared (not done)"
             n_ported += 1
         elif where:
             status = "partial"
             n_partial += 1
         else:
             status = "not yet"
-        rows.append(f"| {k} | {n} | {', '.join(where) or '-'} | {status} |")
+        rows.append(f"| {k} | {n} | {compared.get(k, 0)} | {', '.join(where) or '-'} | {status} |")
     out = [
         "# F17.1 report ledger",
         "",
@@ -136,10 +191,13 @@ def ledger_text():
         "- **partial**: some sites record it, the kind is not compared yet;",
         "- **not yet**: no record.",
         "",
+        "*compared*: the reports compared equal over the runs of `docs/fast/report_compared.tsv`",
+        "(`--compared`); a ported kind with none is not done.",
+        "",
         f"**{n_ported} ported, {n_partial} partial, {len(kinds) - n_ported - n_partial} not yet, of {len(kinds)} kinds.**",
         "",
-        "| kind | engine count | fast modules | status |",
-        "|---|---|---|---|",
+        "| kind | engine count | compared | fast modules | status |",
+        "|---|---|---|---|---|",
     ]
     out += rows
     m = re.search(r"pub const PORTED_INJURY: &\[&str\] = &\[(.*?)\];", open(BRIDGE, encoding="utf-8").read(), re.S)
@@ -149,7 +207,33 @@ def ledger_text():
         "`injury` is compared for the injury types of `reports::PORTED_INJURY`: "
         + ", ".join(injury_types or ["none"])
         + ". The engine's injury reports of the other types are counted as `injury:<type>`.",
+        "",
+        "## Injury types",
+        "",
+        "Every injury type the engine names (`step_json.rs`), the `injury` reports of it compared equal",
+        "over the runs, and its status; *dead in bb2025* comes from `docs/fast/report_dead.tsv`.",
+        "",
+        "| injury type | compared | status |",
+        "|---|---|---|",
     ]
+    problems = []
+    for ty in engine_injury_types():
+        key = "injury:" + ty
+        n = compared.get(key, 0)
+        if key in dead:
+            status = "dead in bb2025: " + dead[key]
+            if ty in injury_types:
+                problems.append(f"injury type {ty} is ported and listed dead")
+        elif ty in injury_types:
+            status = "ported" if n else "ported, 0 compared (not done)"
+            if not n:
+                problems.append(f"injury type {ty} is ported with 0 compared reports")
+        else:
+            status = "not yet"
+        out.append(f"| {ty} | {n} | {status} |")
+    problems += [f"PORTED kind {k} has 0 compared reports" for k in ported if not compared.get(k, 0) and k not in dead]
+    problems += [f"report_dead.tsv names {k}, not an engine injury type" for k in dead
+                 if k.startswith("injury:") and k[7:] not in engine_injury_types()]
     gaps_code, gap_rows = state_gaps()
     out += [
         "",
@@ -181,7 +265,7 @@ def ledger_text():
     ]
     out += ["| " + " | ".join(r) + " |" for r in mv_rows]
     mv_listed = {r[0] for r in mv_rows}
-    problems = [f"model-view need {g} of reports::MODEL_VIEW_NEEDS is not in model_view_needs.tsv" for g in mv_code if g not in mv_listed]
+    problems += [f"model-view need {g} of reports::MODEL_VIEW_NEEDS is not in model_view_needs.tsv" for g in mv_code if g not in mv_listed]
     problems += [f"model-view need {g} of model_view_needs.tsv is not in reports::MODEL_VIEW_NEEDS" for g in mv_listed if g not in mv_code]
     problems += [f"PORTED kind {k} is not an engine kind" for k in ported if k not in names]
     problems += [f"PORTED kind {k} has no record site" for k in ported if not sites(patterns.get(k, []))]
@@ -194,6 +278,9 @@ def ledger_text():
 def main(argv):
     if argv[:1] == ["--refresh"]:
         refresh(argv[1:])
+        return 0
+    if argv[:1] == ["--compared"]:
+        compared_refresh(argv[1:])
         return 0
     text, problems, (n_ported, n) = ledger_text()
     if argv[:1] == ["--check"]:

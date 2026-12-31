@@ -107,6 +107,9 @@ pub mod ity {
     pub const BALL_AND_CHAIN: u8 = 34;
     pub const BLOCK_PRONE_FOR_SPP: u8 = 35;
     pub const BLOCK_STUNNED_FOR_SPP: u8 = 36;
+    pub const TTM_HIT_PLAYER_FOR_SPP: u8 = 37;
+    pub const BITTEN: u8 = 38;
+    pub const STARTED_BLASTIN: u8 = 39;
 }
 
 /// The armour and injury modifier codes of a [`Rep::InjuryRolls`] (the names the engine's
@@ -134,6 +137,8 @@ pub mod imod {
     /// The FIREBALL special effect (armour or injury).
     pub const FIREBALL: u8 = 17;
     pub const TOXIN_CONNOISSEUR: u8 = 18;
+    /// Lethal Flight's 1 (`InjuryTypeTTMHitPlayerForSpp`, armour or injury).
+    pub const LETHAL_FLIGHT: u8 = 19;
     /// "N Offensive Assist(s)": `OFFENSIVE_ASSISTS + n`, n 1..=7.
     pub const OFFENSIVE_ASSISTS: u8 = 20;
     /// "N Defensive Assist(s)": `DEFENSIVE_ASSISTS + n`, n 1..=5.

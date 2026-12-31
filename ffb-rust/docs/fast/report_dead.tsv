@@ -1,0 +1,8 @@
+key	why bb2025 never makes it
+injury:ktmCrowd	only bb2016 StepInitScatterPlayer and bb2016 StepKickTeamMateDoubleRolled build InjuryTypeKTMCrowd; bb2025 StepInitScatterPlayer always uses CrowdPush (use_ktm_crowd = false)
+injury:ktmInjury	no step builds InjuryTypeKTMInjury (only the by-name table of ffb-engine injury.rs, which no bb2025 step asks for it)
+injury:ktmFumbleInjury	InjuryTypeFumbledKtm is named only by bb2020 StepRightStuff; the bb2025 fumbled kick is ktmFumbleApoKoInjury
+injury:pilingOnArmor	bb2025 has no Piling On skill or hook (bb2025 StepDropFallingPlayers never offers it)
+injury:pilingOnInjury	bb2025 has no Piling On skill or hook (bb2025 StepDropFallingPlayers never offers it)
+injury:pilingOnKnockedOut	bb2025 has no Piling On skill or hook (bb2025 StepDropFallingPlayers never offers it)
+injury:lightning	only bb2016 StepSpecialEffect injures with InjuryTypeLightning; no bb2025 spell carries it (fast special_effect.rs refuses it)

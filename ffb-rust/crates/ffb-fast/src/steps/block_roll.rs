@@ -441,7 +441,30 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Option<(i16
         // acting player's Team Mascot, which no prompt of the engine offers: with it the report
         // names the attacker's team though the defender picks the die.
         let mascot = source(e.p[STATE]) == src::NONE && reroll::mascot_available(&ctx.pos, ctx.pos.acting.slot);
-        let defender_picks = e.phase & PH_DEFENDER_DIE != 0 && !mascot;
+        // So does the Hatred re-roll (`evaluateHatredAvailability`), offered by the dialog and by
+        // no prompt half (CLIENT_USE_HATRED is answered at any wait).
+        let hatred = hatred_offered(&ctx.pos, e).unwrap_or(false);
+        // And an unused SINGLE_DIE re-roll source of the acting player (`source_for("SINGLE_DIE")`:
+        // Halfling Luck, Thinking Man's Troll, Consummate Professional), in the dialog's
+        // `actionToSource` but in no prompt half.
+        let single_die = source(e.p[STATE]) == src::NONE && {
+            let s = ctx.pos.acting.slot;
+            s != NO_SLOT
+                && (s as usize) < SLOTS
+                && (matches!(reroll::unused_single_die_skill(&ctx.pos, s), Ok(Some(_)))
+                    || (ctx.pos.players[s as usize].has_skill(SkillId::ConsummateProfessional)
+                        && !ctx.pos.used[s as usize].has(SkillId::ConsummateProfessional)))
+        };
+        // Past the fresh roll (a re-roll source held, or the dice re-shown after a decline) the
+        // dialog lists no re-roll (`showBlockRollDialog(noReRollUsed)`, its properties built only
+        // without a source; re-shown without one, `noReRollUsed` is true): the defender picks
+        // whenever the dice are against.
+        let fresh = source(e.p[STATE]) == src::NONE && reroll::action_of(e.p[STATE], RR_SHIFT) != action::BLOCK;
+        let defender_picks = if fresh {
+            e.phase & PH_DEFENDER_DIE != 0 && !mascot && !hatred && !single_die
+        } else {
+            e.p[NR_OF_DICE] < 0
+        };
         let home_chooses = ctx.pos.g.home_playing != defender_picks;
         let n = (e.p[NR_OF_DICE].unsigned_abs() as i8).min(5);
         ctx.dice.report(Rep::BlockRoll { home_chooses, dice: e.p[BLOCK_ROLL], n });

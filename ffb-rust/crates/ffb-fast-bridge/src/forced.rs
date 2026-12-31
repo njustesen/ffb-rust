@@ -175,6 +175,8 @@ pub mod force {
     pub const LASH_MATE: u32 = 1 << 29;
     /// (12-29) `puntcrowd`.
     pub const PUNT_CROWD: u32 = 1 << 30;
+    /// (F17.1) `leaparmbar`: `leapdt` next to an Arm Bar player (the Arm Bar on a failed leap).
+    pub const LEAP_ARM_BAR: u32 = 1 << 31;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -228,6 +230,7 @@ pub fn forces(spec: &GameSpec) -> u32 {
                 "lashmate" => force::LASH_MATE,
                 "wisdomgrant" => force::WISDOM_GRANT,
                 "puntcrowd" => force::PUNT_CROWD,
+                "leaparmbar" => force::LEAP_ARM_BAR,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
             };
         }
@@ -486,12 +489,13 @@ pub fn apply(f: u32, gs: &GameState, a: EngineAction) -> EngineAction {
             }
         }
     }
-    if f & force::LEAP_DT != 0 {
+    if f & (force::LEAP_DT | force::LEAP_ARM_BAR) != 0 {
         // Before the jump the agent's move is rewritten; once jumping (the Random agent then
         // often ends the action) whatever it answers.
         let moving = matches!(a, EngineAction::Move { .. }) || gs.game.acting_player.jumping;
+        let skill = if f & force::LEAP_DT != 0 { ffb_model::enums::SkillId::DivingTackle } else { ffb_model::enums::SkillId::ArmBar };
         if let (Some(AgentPrompt::Move { player_id, squares }), true) = (gs.current_prompt(), moving) {
-            if let Some(forced) = leap_away_from_a_tackler(gs, player_id, squares) {
+            if let Some(forced) = leap_away_from_a_tackler(gs, player_id, squares, skill) {
                 return forced;
             }
         }
@@ -1088,7 +1092,13 @@ fn target_ball_and_chain(gs: &GameState, player_id: &str) -> Option<EngineAction
 /// heuristic agent's gates, `jump_over_first_step`: `can_still_jump`, the movement budget, a
 /// valid jump square two steps away), then the first square two steps away the move prompt
 /// offers.
-fn leap_away_from_a_tackler(gs: &GameState, player_id: &str, squares: &[ffb_model::types::FieldCoordinate]) -> Option<EngineAction> {
+/// (`leaparmbar`: the opposing player next to him has Arm Bar, `skill`, instead.)
+fn leap_away_from_a_tackler(
+    gs: &GameState,
+    player_id: &str,
+    squares: &[ffb_model::types::FieldCoordinate],
+    skill: ffb_model::enums::SkillId,
+) -> Option<EngineAction> {
     use ffb_model::model::property::named_properties::NamedProperties;
     use ffb_model::util::util_player::UtilPlayer;
     let g = &gs.game;
@@ -1101,7 +1111,7 @@ fn leap_away_from_a_tackler(gs: &GameState, player_id: &str, squares: &[ffb_mode
     let tackler_next = here.neighbours().into_iter().any(|c| {
         g.field_model.player_at(c).is_some_and(|o| {
             g.team_home.has_player(o) != home
-                && g.player(o).is_some_and(|p| p.has_skill(ffb_model::enums::SkillId::DivingTackle))
+                && g.player(o).is_some_and(|p| p.has_skill(skill))
                 && g.field_model.player_state(o).is_some_and(|s| s.is_standing())
         })
     });
