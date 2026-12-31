@@ -25,7 +25,7 @@ use std::sync::Mutex;
 /// The report kinds (engine `ReportId` names) the fast core makes at every site the engine
 /// does: the kinds compared. `docs/fast/tools/report_ledger.py` reads this list.
 /// `injury` is compared for the types of [`PORTED_INJURY`].
-pub const PORTED: &[&str] = &["goForItRoll", "pickUpRoll", "dodgeRoll", "playerAction", "turnEnd", "block", "blockRoll", "blockReRoll", "blockChoice", "injury", "passRoll", "catchRoll", "scatterBall", "handOver", "throwIn", "interceptionRoll", "confusionRoll", "selectBlitzTarget", "reRoll", "mascotUsed", "skillUse", "apothecaryRoll", "apothecaryChoice", "regenerationRoll", "pushback", "dauntlessRoll", "foulAppearanceRoll", "standUpRoll", "jumpUpRoll", "bloodLustRoll", "gettingEvenRoll", "tentaclesShadowingRoll", "animalSavagery"];
+pub const PORTED: &[&str] = &["goForItRoll", "pickUpRoll", "dodgeRoll", "playerAction", "turnEnd", "block", "blockRoll", "blockReRoll", "blockChoice", "injury", "passRoll", "catchRoll", "scatterBall", "handOver", "throwIn", "interceptionRoll", "confusionRoll", "selectBlitzTarget", "reRoll", "mascotUsed", "skillUse", "apothecaryRoll", "apothecaryChoice", "regenerationRoll", "pushback", "dauntlessRoll", "foulAppearanceRoll", "standUpRoll", "jumpUpRoll", "bloodLustRoll", "gettingEvenRoll", "tentaclesShadowingRoll", "animalSavagery", "foul", "referee", "argueTheCall", "briberyAndCorruptionReRoll", "secretWeaponBan", "kickoffResult", "kickoffScatter", "startHalf", "coinThrow", "receiveChoice", "weather", "cheeringFans", "extraReRoll", "brilliantCoachingReRoll", "blitzRoll", "quickSnapRoll", "solidDefenceRoll", "kickoffDodgySnack", "dodgySnackRoll", "kickoffTimeout", "kickoffPitchInvasion", "event"];
 
 /// Dice that record: `D` with every report record kept in order, and the carry.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -492,6 +492,28 @@ pub fn kind(r: &Rep) -> &'static str {
         Rep::GettingEvenRoll { .. } => "gettingEvenRoll",
         Rep::TentaclesShadowingRoll { .. } => "tentaclesShadowingRoll",
         Rep::AnimalSavagery { .. } => "animalSavagery",
+        Rep::Foul { .. } => "foul",
+        Rep::Referee { .. } => "referee",
+        Rep::ArgueTheCall { .. } => "argueTheCall",
+        Rep::BriberyReRoll { .. } => "briberyAndCorruptionReRoll",
+        Rep::SecretWeaponBanItem { .. } | Rep::SecretWeaponBan => "secretWeaponBan",
+        Rep::KickoffResult { .. } => "kickoffResult",
+        Rep::KickoffScatter { .. } => "kickoffScatter",
+        Rep::StartHalf { .. } => "startHalf",
+        Rep::CoinThrow { .. } => "coinThrow",
+        Rep::ReceiveChoice { .. } => "receiveChoice",
+        Rep::Weather { .. } => "weather",
+        Rep::CheeringFans { .. } => "cheeringFans",
+        Rep::ExtraReRoll { .. } => "extraReRoll",
+        Rep::BrilliantCoachingLost { .. } => "brilliantCoachingReRoll",
+        Rep::BlitzRoll { .. } => "blitzRoll",
+        Rep::QuickSnapRoll { .. } => "quickSnapRoll",
+        Rep::SolidDefenceRoll { .. } => "solidDefenceRoll",
+        Rep::KickoffDodgySnack { .. } => "kickoffDodgySnack",
+        Rep::DodgySnackRoll { .. } => "dodgySnackRoll",
+        Rep::KickoffTimeout { .. } => "kickoffTimeout",
+        Rep::PitchInvasionPlayer { .. } | Rep::KickoffPitchInvasion { .. } => "kickoffPitchInvasion",
+        Rep::Event { .. } => "event",
     }
 }
 
@@ -843,6 +865,8 @@ pub fn engine_json(recs: &[Rep], map: &SlotMap) -> Result<Vec<EngineReport>, Str
     let mut heats: Vec<HeatExhaustion> = Vec::new();
     let mut choice_dice: std::collections::VecDeque<i16> = std::collections::VecDeque::new();
     let mut injury_ctx: Option<Rep> = None;
+    let mut bans: Vec<(String, i32, bool)> = Vec::new();
+    let mut invaded: Vec<String> = Vec::new();
     for r in recs {
         let report: Box<dyn IReport> = match *r {
             Rep::Block { defender } => {
@@ -1143,11 +1167,159 @@ pub fn engine_json(recs: &[Rep], map: &SlotMap) -> Result<Vec<EngineReport>, Str
                 player_id(map, slot),
                 if target == ffb_fast::board::NO_SLOT { None } else { player_id(map, target) },
             )),
+            Rep::Foul { defender } => {
+                let id = player_id(map, defender).ok_or("foul: no defender")?;
+                Box::new(ffb_model::report::report_foul::ReportFoul::new(id))
+            }
+            Rep::Referee { banned, under_scrutiny } => Box::new(ffb_model::report::mixed::report_referee::ReportReferee::new(banned, under_scrutiny)),
+            Rep::ArgueTheCall { slot, ok, coach_banned, roll, stays_on_pitch, friends, biased_refs } => {
+                Box::new(ffb_model::report::mixed::report_argue_the_call_roll::ReportArgueTheCallRoll::new(
+                    player_id(map, slot),
+                    ok,
+                    coach_banned,
+                    roll as i32,
+                    stays_on_pitch,
+                    friends,
+                    biased_refs as i32,
+                ))
+            }
+            Rep::BriberyReRoll { team, used } => Box::new(
+                ffb_model::report::mixed::report_bribery_and_corruption_re_roll::ReportBriberyAndCorruptionReRoll::new(
+                    Some(map.teams[team as usize & 1].clone()),
+                    if used { "USED" } else { "ADDED" }.to_string(),
+                ),
+            ),
+            Rep::SecretWeaponBanItem { slot, roll, banned } => {
+                let id = player_id(map, slot).ok_or("secretWeaponBan: a player without an id")?;
+                bans.push((id, roll as i32, banned));
+                continue;
+            }
+            Rep::SecretWeaponBan => {
+                let mut report = ffb_model::report::report_secret_weapon_ban::ReportSecretWeaponBan::new();
+                for (id, roll, banned) in std::mem::take(&mut bans) {
+                    report.add(id, roll, banned);
+                }
+                Box::new(report)
+            }
+            Rep::KickoffResult { result, d1, d2 } => {
+                use ffb_model::enums::KickoffResult as K;
+                // The bb2025 table (`kickoff_result_for_roll_in`) of the fast core's result.
+                let k = match result {
+                    2 => K::GetTheRef,
+                    3 => K::TimeOut,
+                    4 => K::SolidDefence,
+                    5 => K::HighKick,
+                    6 => K::CheeringFans,
+                    7 => K::BrilliantCoaching,
+                    8 => K::WeatherChange,
+                    9 => K::QuickSnap,
+                    10 => K::Charge,
+                    11 => K::DodgySnack,
+                    12 => K::PitchInvasion,
+                    n => return Err(format!("kickoffResult: result {n}")),
+                };
+                let roll = if d1 == 0 { vec![] } else { vec![d1 as i32, d2 as i32] };
+                Box::new(ffb_model::report::report_kickoff_result::ReportKickoffResult::new(k, roll))
+            }
+            Rep::KickoffScatter { end_x, end_y, roll, distance } => {
+                let dir = ffb_model::enums::Direction::for_roll(roll as i32).ok_or_else(|| format!("kickoffScatter: roll {roll}"))?;
+                Box::new(ffb_model::report::report_kickoff_scatter::ReportKickoffScatter::new(
+                    ffb_model::types::FieldCoordinate::new(end_x as i32, end_y as i32),
+                    dir,
+                    roll as i32,
+                    distance as i32,
+                ))
+            }
+            Rep::StartHalf { half } => Box::new(ffb_model::report::report_start_half::ReportStartHalf::new(half as i32)),
+            Rep::CoinThrow { heads, team: _, called_heads } => {
+                // `coachName` ([`MODEL_VIEW_NEEDS`]): the coach's name is roster data the records
+                // do not hold; a placeholder, compared by [`model_view_need`].
+                let report = ffb_model::report::report_coin_throw::ReportCoinThrow::new(heads, String::new(), called_heads);
+                let mut json = report.to_json();
+                if let Some(v) = json.as_mut() {
+                    v["coach"] = serde_json::json!({ MODEL_VIEW_KEY: "coachName" });
+                }
+                out.push((report.get_id().get_name().to_string(), json));
+                continue;
+            }
+            Rep::ReceiveChoice { team, receive } => {
+                Box::new(ffb_model::report::report_receive_choice::ReportReceiveChoice::new(map.teams[team as usize & 1].clone(), receive))
+            }
+            Rep::Weather { d1, d2 } => Box::new(ffb_model::report::report_weather::ReportWeather::new(
+                ffb_model::enums::Weather::for_roll(d1 as i32 + d2 as i32),
+                vec![d1 as i32, d2 as i32],
+            )),
+            Rep::CheeringFans { roll_home, roll_away, winners, rerolled } => {
+                let teams = |bits: u8| (0..2).filter(|t| bits >> t & 1 == 1).map(|t| map.teams[t].clone()).collect::<Vec<_>>();
+                Box::new(ffb_model::report::bb2025::report_cheering_fans::ReportCheeringFans::new(
+                    teams(winners),
+                    roll_home as i32,
+                    roll_away as i32,
+                    teams(rerolled),
+                ))
+            }
+            Rep::ExtraReRoll { roll_home, roll_away, team } => Box::new(
+                ffb_model::report::mixed::report_kickoff_extra_re_roll::ReportKickoffExtraReRoll::new(
+                    roll_home as i32,
+                    roll_away as i32,
+                    map.teams.get(team as usize).cloned(),
+                ),
+            ),
+            Rep::BrilliantCoachingLost { team, amount } => Box::new(
+                ffb_model::report::mixed::report_brilliant_coaching_re_rolls_lost::ReportBrilliantCoachingReRollsLost::new(
+                    Some(map.teams[team as usize & 1].clone()),
+                    amount as i32,
+                ),
+            ),
+            Rep::BlitzRoll { team, roll, amount } => Box::new(ffb_model::report::mixed::report_blitz_roll::ReportBlitzRoll::new(
+                Some(map.teams[team as usize & 1].clone()),
+                amount as i32,
+                roll as i32,
+            )),
+            Rep::QuickSnapRoll { team, roll, amount } => Box::new(ffb_model::report::mixed::report_quick_snap_roll::ReportQuickSnapRoll::new(
+                Some(map.teams[team as usize & 1].clone()),
+                roll as i32,
+                amount as i32,
+            )),
+            Rep::SolidDefenceRoll { team, roll, amount } => Box::new(
+                ffb_model::report::mixed::report_solid_defence_roll::ReportSolidDefenceRoll::new(Some(map.teams[team as usize & 1].clone()), roll as i32, amount as i32),
+            ),
+            Rep::KickoffDodgySnack { roll_home, roll_away, players } => {
+                let ids = players.iter().filter(|&&s| s != ffb_fast::board::NO_SLOT).map(|&s| player_id(map, s).ok_or("kickoffDodgySnack: a player without an id")).collect::<Result<Vec<_>, _>>()?;
+                Box::new(ffb_model::report::bb2025::report_kickoff_dodgy_snack::ReportKickoffDodgySnack::new(roll_home as i32, roll_away as i32, ids))
+            }
+            Rep::DodgySnackRoll { slot, roll } => {
+                let id = player_id(map, slot).ok_or("dodgySnackRoll: no player")?;
+                Box::new(ffb_model::report::bb2025::report_dodgy_snack_roll::ReportDodgySnackRoll::new(roll as i32, id))
+            }
+            Rep::KickoffTimeout { turn, modifier } => {
+                Box::new(ffb_model::report::mixed::report_kickoff_timeout::ReportKickoffTimeout::new(modifier as i32, turn as i32))
+            }
+            Rep::PitchInvasionPlayer { slot } => {
+                invaded.push(player_id(map, slot).ok_or("kickoffPitchInvasion: a player without an id")?);
+                continue;
+            }
+            Rep::KickoffPitchInvasion { roll_home, roll_away } => {
+                let ids = std::mem::take(&mut invaded);
+                Box::new(ffb_model::report::mixed::report_kickoff_pitch_invasion::ReportKickoffPitchInvasion::new(
+                    roll_home as i32,
+                    roll_away as i32,
+                    ids.len() as i32,
+                    ids,
+                ))
+            }
+            Rep::Event { code } => {
+                let text = ffb_fast::report::event::TEXTS.get(code as usize).filter(|_| code != 0).ok_or_else(|| format!("event: code {code}"))?;
+                Box::new(ffb_model::report::mixed::report_event::ReportEvent::new(Some(text.to_string())))
+            }
         };
         out.push((report.get_id().get_name().to_string(), report.to_json()));
     }
     if !kos.is_empty() || !heats.is_empty() {
         return Err("turnEnd: items without their report".into());
+    }
+    if !bans.is_empty() || !invaded.is_empty() {
+        return Err("secretWeaponBan / kickoffPitchInvasion: items without their report".into());
     }
     // (Dice items left over are the choices of a multiple block that run in a later apply.)
     Ok(out)
@@ -1191,6 +1363,8 @@ struct Tally {
     injury_mods: BTreeMap<String, u64>,
     /// Per need of [`MODEL_VIEW_NEEDS`]: the reports equal but for that data.
     model_view: BTreeMap<&'static str, u64>,
+    /// Per message of the equal `event` reports: which of the event sites the runs reached.
+    events: BTreeMap<String, u64>,
     examples: Vec<String>,
 }
 
@@ -1224,7 +1398,7 @@ pub const STATE_GAPS: &[&str] = &["koBonusSplit", "blockChoiceDice", "injuryCont
 /// its name (`REPORTMODELVIEW`), apart from the equal ones; anything else that does not rebuild or
 /// differs is a fault (`REPORTFAIL`). Listed in `docs/fast/REPORT_LEDGER.md`
 /// (`docs/fast/model_view_needs.tsv`).
-pub const MODEL_VIEW_NEEDS: &[&str] = &["unzapPlayers", "customKeywordSpelling"];
+pub const MODEL_VIEW_NEEDS: &[&str] = &["unzapPlayers", "customKeywordSpelling", "coachName"];
 
 /// The key of a model-view placeholder in a rebuilt report.
 const MODEL_VIEW_KEY: &str = "modelViewNeed";
@@ -1236,7 +1410,19 @@ const MODEL_VIEW_KEY: &str = "modelViewNeed";
 /// `customKeywordSpelling`: a custom keyword (`Keyword::CUSTOM`) is held by its key (trimmed,
 /// lower case: `SlotMap::customs`); the spelling the engine's `gettingEvenRoll` writes is the
 /// roster's. The need, when the two are equal but for a keyword whose key is the fast one.
+///
+/// `coachName`: the engine's `coinThrow` names the playing team's coach (`Team::coach`, roster
+/// data); the fast report holds a placeholder. The need, when the two are equal but for it.
 fn model_view_need(e: &EngineReport, f: &EngineReport) -> Option<&'static str> {
+    if e.0 == "coinThrow" && f.0 == "coinThrow" {
+        let (Some(ev), Some(fv)) = (e.1.as_ref(), f.1.as_ref()) else { return None };
+        if fv["coach"][MODEL_VIEW_KEY] != "coachName" || !ev["coach"].is_string() {
+            return None;
+        }
+        let mut fixed = fv.clone();
+        fixed["coach"] = ev["coach"].clone();
+        return (*ev == fixed).then_some("coachName");
+    }
     if e.0 == "gettingEvenRoll" && f.0 == "gettingEvenRoll" {
         let (Some(ev), Some(fv)) = (e.1.as_ref(), f.1.as_ref()) else { return None };
         let (Some(ek), Some(fk)) = (ev["keyword"].as_str(), fv["keyword"].as_str()) else { return None };
@@ -1308,6 +1494,10 @@ pub(crate) fn compare(seed: u64, d: usize, recs: &[Rep], engine: &[EngineReport]
             match (engine_p.get(i), fast_p.get(i)) {
                 (Some(e), Some(f)) if e == f => {
                     t.ported.entry(e.0.clone()).or_default()[0] += 1;
+                    if e.0 == "event" {
+                        let m = e.1.as_ref().and_then(|v| v["message"].as_str()).unwrap_or("?");
+                        *t.events.entry(m.to_string()).or_default() += 1;
+                    }
                     if e.0 == "injury" {
                         let ty = e.1.as_ref().and_then(|v| v["injuryType"].as_str()).unwrap_or("?");
                         *t.injury_types.entry(ty.to_string()).or_default() += 1;
@@ -1388,6 +1578,9 @@ pub fn report() -> String {
     for k in MODEL_VIEW_NEEDS {
         writeln!(s, "REPORTMODELVIEW {k} reports={}", t.model_view.get(k).copied().unwrap_or_default()).unwrap();
     }
+    for text in &ffb_fast::report::event::TEXTS[1..] {
+        writeln!(s, "REPORTEVENT {text}\tequal={}", t.events.get(*text).copied().unwrap_or_default()).unwrap();
+    }
     if differences + t.rebuild_failures + t.copy_differs > 0 {
         writeln!(s, "REPORTFAIL differences={differences} rebuild_failures={} copy_differs={}", t.rebuild_failures, t.copy_differs).unwrap();
     }
@@ -1461,6 +1654,140 @@ mod tests {
         assert!(engine_json(&recs[..1], &map()).is_err());
     }
 
+    /// The foul family's records are the engine's reports: foul, referee, the argue rolls (on the
+    /// pitch and at the end of the drive), the Bribery and Corruption re-roll added and used.
+    #[test]
+    fn the_foul_records_are_the_engines_reports() {
+        use ffb_model::report::mixed::report_argue_the_call_roll::ReportArgueTheCallRoll;
+        use ffb_model::report::mixed::report_bribery_and_corruption_re_roll::ReportBriberyAndCorruptionReRoll;
+        let recs = [
+            Rep::Foul { defender: 40 },
+            Rep::Referee { banned: true, under_scrutiny: false },
+            Rep::ArgueTheCall { slot: 0, ok: false, coach_banned: true, roll: 1, stays_on_pitch: true, friends: true, biased_refs: 1 },
+            Rep::BriberyReRoll { team: 0, used: true },
+            Rep::BriberyReRoll { team: 1, used: false },
+        ];
+        let engine = vec![
+            json(&ffb_model::report::report_foul::ReportFoul::new("away_01".into())),
+            json(&ffb_model::report::mixed::report_referee::ReportReferee::new(true, false)),
+            json(&ReportArgueTheCallRoll::new(Some("home_01".into()), false, true, 1, true, true, 1)),
+            json(&ReportBriberyAndCorruptionReRoll::new(Some("teamHome".into()), "USED".into())),
+            json(&ReportBriberyAndCorruptionReRoll::new(Some("teamAway".into()), "ADDED".into())),
+        ];
+        assert_eq!(engine_json(&recs, &map()).unwrap(), engine);
+    }
+
+    /// Secret-weapon ban items and pitch-invasion players join their reports; items without
+    /// their report are refused.
+    #[test]
+    fn ban_and_invasion_items_join_their_reports() {
+        use ffb_model::report::report_secret_weapon_ban::ReportSecretWeaponBan;
+        let recs = [
+            Rep::SecretWeaponBanItem { slot: 0, roll: 7, banned: false },
+            Rep::SecretWeaponBanItem { slot: 40, roll: 0, banned: true },
+            Rep::SecretWeaponBan,
+            Rep::PitchInvasionPlayer { slot: 40 },
+            Rep::KickoffPitchInvasion { roll_home: 5, roll_away: 2 },
+        ];
+        let mut ban = ReportSecretWeaponBan::new();
+        ban.add("home_01".into(), 7, false);
+        ban.add("away_01".into(), 0, true);
+        let invasion = ffb_model::report::mixed::report_kickoff_pitch_invasion::ReportKickoffPitchInvasion::new(5, 2, 1, vec!["away_01".into()]);
+        assert_eq!(engine_json(&recs, &map()).unwrap(), vec![json(&ban), json(&invasion)]);
+        assert!(engine_json(&recs[..1], &map()).is_err());
+        assert!(engine_json(&recs[3..4], &map()).is_err());
+    }
+
+    /// The kick-off records are the engine's reports.
+    #[test]
+    fn the_kickoff_records_are_the_engines_reports() {
+        use ffb_model::enums::{Direction, KickoffResult, Weather};
+        use ffb_model::report::{bb2025, mixed};
+        let t = |s: &str| Some(s.to_string());
+        let recs = [
+            Rep::StartHalf { half: 2 },
+            Rep::ReceiveChoice { team: 1, receive: true },
+            Rep::KickoffScatter { end_x: 27, end_y: 3, roll: 3, distance: 4 },
+            Rep::Event { code: ffb_fast::report::event::KICKOFF_TOUCHBACK },
+            Rep::KickoffResult { result: 8, d1: 5, d2: 3 },
+            Rep::Weather { d1: 6, d2: 6 },
+            Rep::KickoffResult { result: 10, d1: 0, d2: 0 },
+            Rep::CheeringFans { roll_home: 1, roll_away: 4, winners: 3, rerolled: 1 },
+            Rep::ExtraReRoll { roll_home: 3, roll_away: 3, team: 2 },
+            Rep::ExtraReRoll { roll_home: 2, roll_away: 3, team: 1 },
+            Rep::BrilliantCoachingLost { team: 0, amount: 1 },
+            Rep::BlitzRoll { team: 0, roll: 2, amount: 4 },
+            Rep::QuickSnapRoll { team: 1, roll: 3, amount: 6 },
+            Rep::SolidDefenceRoll { team: 1, roll: 1, amount: 3 },
+            Rep::KickoffDodgySnack { roll_home: 2, roll_away: 2, players: [0, 40] },
+            Rep::DodgySnackRoll { slot: 40, roll: 1 },
+            Rep::KickoffTimeout { turn: 6, modifier: -1 },
+        ];
+        let engine = vec![
+            json(&ffb_model::report::report_start_half::ReportStartHalf::new(2)),
+            json(&ffb_model::report::report_receive_choice::ReportReceiveChoice::new("teamAway".into(), true)),
+            json(&ffb_model::report::report_kickoff_scatter::ReportKickoffScatter::new(
+                ffb_model::types::FieldCoordinate::new(27, 3),
+                Direction::for_roll(3).unwrap(),
+                3,
+                4,
+            )),
+            json(&mixed::report_event::ReportEvent::new(t("The ball lands out of bounds -> TOUCHBACK!!"))),
+            json(&ffb_model::report::report_kickoff_result::ReportKickoffResult::new(KickoffResult::WeatherChange, vec![5, 3])),
+            json(&ffb_model::report::report_weather::ReportWeather::new(Weather::Blizzard, vec![6, 6])),
+            json(&ffb_model::report::report_kickoff_result::ReportKickoffResult::new(KickoffResult::Charge, vec![])),
+            json(&bb2025::report_cheering_fans::ReportCheeringFans::new(vec!["teamHome".into(), "teamAway".into()], 1, 4, vec!["teamHome".into()])),
+            json(&mixed::report_kickoff_extra_re_roll::ReportKickoffExtraReRoll::new(3, 3, None)),
+            json(&mixed::report_kickoff_extra_re_roll::ReportKickoffExtraReRoll::new(2, 3, t("teamAway"))),
+            json(&mixed::report_brilliant_coaching_re_rolls_lost::ReportBrilliantCoachingReRollsLost::new(t("teamHome"), 1)),
+            json(&mixed::report_blitz_roll::ReportBlitzRoll::new(t("teamHome"), 4, 2)),
+            json(&mixed::report_quick_snap_roll::ReportQuickSnapRoll::new(t("teamAway"), 3, 6)),
+            json(&mixed::report_solid_defence_roll::ReportSolidDefenceRoll::new(t("teamAway"), 1, 3)),
+            json(&bb2025::report_kickoff_dodgy_snack::ReportKickoffDodgySnack::new(2, 2, vec!["home_01".into(), "away_01".into()])),
+            json(&bb2025::report_dodgy_snack_roll::ReportDodgySnackRoll::new(1, "away_01".into())),
+            json(&mixed::report_kickoff_timeout::ReportKickoffTimeout::new(-1, 6)),
+        ];
+        assert_eq!(engine_json(&recs, &map()).unwrap(), engine);
+        assert!(engine_json(&[Rep::Event { code: 0 }], &map()).is_err());
+        assert!(engine_json(&[Rep::KickoffResult { result: 13, d1: 6, d2: 6 }], &map()).is_err());
+    }
+
+    /// The coin throw, the receive choice and the weather steps record their reports on
+    /// recording dice, and only there.
+    #[test]
+    fn the_start_steps_record_on_recording_dice() {
+        use ffb_fast::enums::StepId;
+        use ffb_fast::machine::Fx;
+        use ffb_fast::rules::{act, Action, Ctx};
+        use ffb_fast::stack::Entry;
+        use ffb_fast::steps::{coin_choice, receive_choice, weather};
+        let mut c = Ctx { pos: ffb_fast::state::Position::blank(), dice: Rec::new(SeededDice::new(5)), path: ffb_fast::geom::Path::EMPTY };
+        c.pos.g.home_playing = false;
+        let mut fx = Box::new(Fx::new());
+        let mut e = Entry::new(StepId::CoinChoice);
+        coin_choice::command(&mut c, &mut e, &Action::new(act::COIN_CHOICE, 1, 0), &mut fx);
+        let mut e = Entry::new(StepId::ReceiveChoice);
+        e.p[receive_choice::CHOOSING_TEAM] = 2;
+        receive_choice::command(&mut c, &mut e, &Action::new(act::RECEIVE_CHOICE, 0, 0), &mut fx);
+        weather::start(&mut c, &mut Entry::new(StepId::Weather), &mut fx);
+        let [Rep::CoinThrow { team: 1, called_heads: true, .. }, Rep::ReceiveChoice { team: 0, receive: false }, Rep::Weather { d1, d2 }] = c.dice.recs[..] else {
+            panic!("{:?}", c.dice.recs);
+        };
+        assert_eq!(weather::for_roll(d1 as i32 + d2 as i32), c.pos.g.weather);
+    }
+
+    /// The coin throw names the coach, roster data: the placeholder is the `coachName` need, and
+    /// a report that differs otherwise is a difference.
+    #[test]
+    fn the_coin_throw_coach_is_a_model_view_need() {
+        use ffb_model::report::report_coin_throw::ReportCoinThrow;
+        let fast = engine_json(&[Rep::CoinThrow { heads: true, team: 0, called_heads: false }], &map()).unwrap();
+        let same = json(&ReportCoinThrow::new(true, "Coach A".into(), false));
+        let other = json(&ReportCoinThrow::new(false, "Coach A".into(), false));
+        assert_eq!(model_view_need(&same, &fast[0]), Some("coachName"));
+        assert_eq!(model_view_need(&other, &fast[0]), None);
+    }
+
     /// The comparison finds a changed field and a missing report, and passes an equal one; the
     /// engine's kinds that are not ported are only counted.
     #[test]
@@ -1469,7 +1796,7 @@ mod tests {
         let rec = Rep::Roll { id: RollId::GoForIt, slot: 0, ok: true, roll: 4, minimum: 2, re_rolled: false, mods: 0 };
         let same = json(&ReportGoForItRoll::new(Some("home_01".into()), true, 4, 2, false, vec![]));
         let other = json(&ReportGoForItRoll::new(Some("home_01".into()), true, 5, 2, false, vec![]));
-        let unported = ("kickoffResult".to_string(), None);
+        let unported = ("bribesRoll".to_string(), None);
         assert!(compare(1, 0, &[rec], &[same.clone(), unported.clone()], &map()).is_ok());
         assert!(compare(1, 1, &[rec], &[other], &map()).is_err());
         assert!(compare(1, 2, &[], &[same], &map()).is_err());

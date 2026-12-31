@@ -981,7 +981,9 @@ fn clear_weapon_flag(pos: &mut Position, slot: Slot) {
 /// (home team first) whose weapon has a penalty value, 2d6; the mark stays when the total
 /// reaches the value. A weapon without a value keeps its mark without a roll.
 fn report_secret_weapons_used<D: Dice>(ctx: &mut Ctx<D>) {
+    use crate::report::Rep;
     let mut s = 0;
+    let mut items = 0;
     while s < SLOTS {
         let slot = s as Slot;
         s += 1;
@@ -990,12 +992,26 @@ fn report_secret_weapons_used<D: Dice>(ctx: &mut Ctx<D>) {
         }
         let p = &ctx.pos.players[slot as usize];
         let penalty = p.weapon_penalty as i32;
-        if p.has_prop(prop::GETS_SENT_OFF_AT_END_OF_DRIVE) && penalty > 0 {
+        let has = p.has_prop(prop::GETS_SENT_OFF_AT_END_OF_DRIVE);
+        if has && penalty > 0 {
             let total = ctx.dice.d6(RollKind::Other) + ctx.dice.d6(RollKind::Other);
             if total < penalty {
                 clear_weapon_flag(&mut ctx.pos, slot);
             }
+            // `reportBan.add(player, total, banned)`.
+            if D::RECORDS {
+                ctx.dice.report(Rep::SecretWeaponBanItem { slot, roll: total as i8, banned: total >= penalty });
+                items += 1;
+            }
+        } else if has && D::RECORDS {
+            // `reportBan.add(player, 0, true)`: the weapon without a penalty value.
+            ctx.dice.report(Rep::SecretWeaponBanItem { slot, roll: 0, banned: true });
+            items += 1;
         }
+    }
+    // `ReportSecretWeaponBan`, added when it lists a player.
+    if D::RECORDS && items > 0 {
+        ctx.dice.report(Rep::SecretWeaponBan);
     }
 }
 
@@ -1117,6 +1133,19 @@ fn argue_the_call<D: Dice>(ctx: &mut Ctx<D>, s: &mut State, home: bool, named: &
             let roll = ctx.dice.d6(RollKind::Other);
             let friends = ctx.pos.g.friends_with_ref[t];
             let modified = if friends && roll > 1 { roll + 1 } else { roll } + ctx.pos.turn[t].argue_bonus as i32;
+            // `ReportArgueTheCallRoll(player, successful, coachBanned, roll, false, friends,
+            // biasedRefs)`.
+            if D::RECORDS {
+                ctx.dice.report(crate::report::Rep::ArgueTheCall {
+                    slot: *slot,
+                    ok: modified > 5,
+                    coach_banned: roll < 2,
+                    roll: roll as i8,
+                    stays_on_pitch: false,
+                    friends,
+                    biased_refs: ctx.pos.turn[t].argue_bonus as i8,
+                });
+            }
             if modified > 5 {
                 clear_weapon_flag(&mut ctx.pos, *slot);
             }
@@ -1125,6 +1154,10 @@ fn argue_the_call<D: Dice>(ctx: &mut Ctx<D>, s: &mut State, home: bool, named: &
             // use, then `argue_the_call` for this player again).
             if roll == 1 && ctx.pos.turn[t].bribery_left > 0 {
                 ctx.pos.turn[t].bribery_left -= 1;
+                // `ReportBriberyAndCorruptionReRoll(team, "USED")`.
+                if D::RECORDS {
+                    ctx.dice.report(crate::report::Rep::BriberyReRoll { team: t as u8, used: true });
+                }
                 if players_for_argue(&mut ctx.pos, &mut ctx.dice, s, home)? == 0 {
                     s.argue[t] = Some(true);
                 }
@@ -1286,8 +1319,8 @@ fn finish<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, s: &mut State, 
         if pos.g.overlay.any() {
             pos.g.overlay.remove_kind(crate::state::ov::SNACK);
         }
-        remove_rerolls_lasting_for_drive(pos, true, new_half);
-        remove_rerolls_lasting_for_drive(pos, false, new_half);
+        remove_rerolls_lasting_for_drive(pos, &mut ctx.dice, true, new_half);
+        remove_rerolls_lasting_for_drive(pos, &mut ctx.dice, false, new_half);
         prepare_for_setup(pos, true);
         prepare_for_setup(pos, false);
         if new_half && pos.g.half <= 1 && !super::kickoff::update_player_state_dependent_properties(pos) {
@@ -1307,6 +1340,11 @@ fn finish<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, s: &mut State, 
         start_half(pos, pos.g.half + 1);
         if star {
             grant(pos);
+        }
+        // `ReportStartHalf(half)` of `start_half` (the Star of the Show report after it is not
+        // carried).
+        if D::RECORDS {
+            ctx.dice.report(crate::report::Rep::StartHalf { half: ctx.pos.g.half });
         }
     }
     Flow::Next
@@ -1607,12 +1645,17 @@ fn recover_knockouts_and_fainting<D: Dice>(ctx: &mut Ctx<D>) -> i32 {
 }
 
 /// `StepEndTurn::remove_rerolls_lasting_for_drive`.
-fn remove_rerolls_lasting_for_drive(pos: &mut Position, home: bool, new_half: bool) {
+fn remove_rerolls_lasting_for_drive<D: Dice>(pos: &mut Position, dice: &mut D, home: bool, new_half: bool) {
     let half = pos.g.half;
     let t = &mut pos.turn[!home as usize];
     let sum = t.rerolls_brilliant_coaching_one_drive + t.rerolls_pump_up_the_crowd_one_drive + t.reroll_show_star_one_drive;
     if sum <= 0 {
         return;
+    }
+    // `ReportBrilliantCoachingReRollsLost(team, amount)` (the reports follow the changes; the
+    // other two sources' reports are not carried).
+    if D::RECORDS && t.rerolls_brilliant_coaching_one_drive > 0 {
+        dice.report(crate::report::Rep::BrilliantCoachingLost { team: !home as u8, amount: t.rerolls_brilliant_coaching_one_drive as i8 });
     }
     t.rerolls_brilliant_coaching_one_drive = 0;
     t.rerolls_pump_up_the_crowd_one_drive = 0;

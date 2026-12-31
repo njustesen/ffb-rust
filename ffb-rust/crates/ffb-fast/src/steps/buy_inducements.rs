@@ -768,6 +768,11 @@ fn leave_step<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, fx: &mut
     for (t, bit, josef) in [(0, pg::BRIBERY_AND_CORRUPTION_HOME, JOSEF_HOME), (1, pg::BRIBERY_AND_CORRUPTION_AWAY, JOSEF_AWAY)] {
         if pos.g.pregame.flags & bit != 0 {
             pos.turn[t].bribery_left = 1;
+            // `ReportBriberyAndCorruptionReRoll(team, "ADDED")` (the home team's before the
+            // away team's; the Bugman's change between them makes no report).
+            if D::RECORDS {
+                dice.report(crate::report::Rep::BriberyReRoll { team: t as u8, used: false });
+            }
         }
         if e.p[PARALLEL] & josef != 0 {
             pos.turn[t].ko_recovery_bonus += 1;

@@ -1622,6 +1622,10 @@ pub mod missed_pass {
                     if D::RECORDS {
                         let roll = (e.p[FLAGS] >> ROLL_SHIFT & 15) as i8;
                         ctx.dice.report(crate::report::Rep::ScatterBall { rolls: [roll, 0, 0], n: 1, gust: false, carried: false });
+                        // "The ball would land out of bounds!" for a square off the pitch.
+                        if !end.is_on_pitch() {
+                            ctx.dice.report(crate::report::Rep::Event { code: crate::report::event::BALL_WOULD_LAND_OUT });
+                        }
                     }
                     return Flow::Continue;
                 }
@@ -1631,6 +1635,9 @@ pub mod missed_pass {
                 // `reportDirectionRoll` of the square rolled again after the dialog.
                 if re_rolling && e.p[FLAGS] & DO_ROLL != 0 {
                     ctx.dice.report(crate::report::Rep::ScatterBall { rolls: [roll, 0, 0], n: 1, gust: false, carried: false });
+                    if !end.is_on_pitch() {
+                        ctx.dice.report(crate::report::Rep::Event { code: crate::report::event::BALL_WOULD_LAND_OUT });
+                    }
                 }
                 // The roll joins `rollList` (the recorder carries it to the report).
                 ctx.dice.report(crate::report::Rep::ScatterRoll { roll });

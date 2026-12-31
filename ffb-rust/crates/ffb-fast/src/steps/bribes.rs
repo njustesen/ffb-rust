@@ -12,7 +12,8 @@
 //! (the next step, EjectPlayer), both with FOULER_HAS_BALL, ARGUE_THE_CALL_SUCCESSFUL and
 //! END_TURN.
 //!
-//! Not carried: the dialogs, the reports.
+//! Not carried: the dialogs, the bribe roll report. Reported (F17.1): `argueTheCall`,
+//! `briberyAndCorruptionReRoll`.
 //!
 //! Unported: the argue roll while `Scalars::argue_unheld`; the bribe question while
 //! `TurnData::bribes_used` is -1; a command other than the two answers (the answer to the
@@ -243,8 +244,25 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, s: &mut State, fx: &mut Fx) -> 
                 // re-rolled (the engine asks only when the 1 does not ban, which it always
                 // does).
                 let coach_banned = roll < 2;
+                // `ReportArgueTheCallRoll(fouler, successful, coachBanned, roll, true, friends,
+                // biasedRefs)`.
+                if D::RECORDS {
+                    ctx.dice.report(crate::report::Rep::ArgueTheCall {
+                        slot: fouler,
+                        ok: successful,
+                        coach_banned,
+                        roll: roll as i8,
+                        stays_on_pitch: true,
+                        friends,
+                        biased_refs: ctx.pos.turn[team].argue_bonus as i8,
+                    });
+                }
                 if roll == 1 && bribery && ctx.pos.turn[team].bribery_left > 0 {
                     ctx.pos.turn[team].bribery_left -= 1;
+                    // `use_bribery_re_roll`: `ReportBriberyAndCorruptionReRoll(team, "USED")`.
+                    if D::RECORDS {
+                        ctx.dice.report(crate::report::Rep::BriberyReRoll { team: team as u8, used: true });
+                    }
                     bribery = false;
                     continue;
                 }

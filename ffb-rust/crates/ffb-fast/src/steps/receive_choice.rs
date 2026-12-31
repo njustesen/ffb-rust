@@ -5,7 +5,7 @@
 //! team itself; `home_first_offense` is the other side, and the setup starts with the kicking
 //! team.
 //!
-//! Not carried: the dialog, the receive choice report.
+//! Not carried: the dialog. Reported (F17.1): `receiveChoice`.
 //!
 //! Payload: the choosing team (0 = none, 1 = the away team, 2 = the home team) and the choice
 //! as value + 1 (0 = none yet).
@@ -45,6 +45,11 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         return Flow::Continue;
     }
     let receive = e.p[CHOICE] == 2;
+    // `ReportReceiveChoice(the choosing team, receiveChoice)`: the home team's id when it
+    // chooses, else the away team's (also for no choosing team).
+    if D::RECORDS {
+        ctx.dice.report(crate::report::Rep::ReceiveChoice { team: (e.p[CHOOSING_TEAM] != 2) as u8, receive });
+    }
     let g = &mut ctx.pos.g;
     // Only the home team's id equals the choosing team's: no team is the away team's case.
     g.home_playing = if e.p[CHOOSING_TEAM] == 2 { !receive } else { receive };

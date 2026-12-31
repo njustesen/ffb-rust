@@ -14,7 +14,7 @@
 //! ([`pack_foul_alternate`]) and no doubles are published; StepHandleDropPlayerContext asks
 //! and publishes the doubles of the result it plays.
 //!
-//! Not carried: the foul report, the sound.
+//! Not carried: the sound. Reported (F17.1): `foul`.
 //!
 //! A fouler or a victim with a chainsaw fouls as without it unless `usingChainsaw`
 //! (`InjuryTypeFoulChainsaw`: the chainsaw's armour modifier, kind FOUL_CHAINSAW); a victim
@@ -50,6 +50,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // (a) The Foul sequence runs for the acting player only.
         debug_assert!(false, "a foul without a fouler");
         return Flow::Unported;
+    }
+    // `ReportFoul(defender)`, before the injury.
+    if D::RECORDS {
+        ctx.dice.report(crate::report::Rep::Foul { defender });
     }
     let Some((injury, doubles, alternate)) = handle_foul_modified(ctx, fouler, defender, e.p[USING_CHAINSAW] != 0) else {
         // (m37 round 6, class c) `handle_foul_modified` refuses `foul_unheld` (a bb2016 card,

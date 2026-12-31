@@ -690,6 +690,8 @@ pub fn hooks(pos: &Position, e: &mut Entry, h: &mut Held) -> Outcome {
 pub(crate) struct HookReps {
     pub pre: Option<crate::report::Rep>,
     pub post: Option<crate::report::Rep>,
+    /// The strip-ball event of a hook that ends the push with the ball held (after `pre`).
+    pub event: Option<crate::report::Rep>,
 }
 
 /// [`hooks`], with the records in `reps` when it is given.
@@ -726,11 +728,30 @@ fn hooks_rec(pos: &Position, e: &mut Entry, h: &mut Held, mut reps: Option<&mut 
     // r11) A defender who is both: the engine's order of the two is its registry's HashMap
     // order, but either hook ends the push the same way. The chomped one publishes the cleared
     // starting square once more, first, and the parameters' last values are the same, so the
-    // position after the step is the same. Only the report text differs, and the fast core
-    // keeps no reports. Taken as chomped.
+    // position after the step is the same. Only the strip-ball event's text differs (F17.1: the
+    // fast record names the chomped one; the engine's may name the rooted one). Taken as chomped.
+    // The strip-ball events: `ReportEvent("Strip ball is prevented as the player is ...")` when
+    // the pushed player holds the ball (Stand Firm and Take Root: a ball not moving; Monstrous
+    // Mouth: any ball on his square).
+    let on_ball = pos.g.ball.is_some() && pos.g.ball == pos.board.coord(defender);
+    let strip_event = |code: u8| Some(Rep::Event { code });
     match state.map_or((false, false), |s| (s.is_rooted(), s.is_chomped())) {
-        (true, false) => return Outcome::StandsFirm,
-        (_, true) => return Outcome::Chomped,
+        (true, false) => {
+            if let Some(r) = reps.as_deref_mut() {
+                if on_ball && !pos.g.ball_moving {
+                    r.event = strip_event(crate::report::event::STRIP_BALL_ROOTED);
+                }
+            }
+            return Outcome::StandsFirm;
+        }
+        (_, true) => {
+            if let Some(r) = reps.as_deref_mut() {
+                if on_ball {
+                    r.event = strip_event(crate::report::event::STRIP_BALL_CHOMPED);
+                }
+            }
+            return Outcome::Chomped;
+        }
         (false, false) => {}
     }
     // Grab is found by the skill and cancels Side Step by its two properties; Eye Gouge is
@@ -796,6 +817,9 @@ fn hooks_rec(pos: &Position, e: &mut Entry, h: &mut Held, mut reps: Option<&mut 
                 // `ReportSkillUse(pushed, Stand Firm, true, AVOID_PUSH)`.
                 if let Some(r) = reps.as_deref_mut() {
                     r.pre = Some(Rep::SkillUse { slot: defender, skill: SkillId::StandFirm, used: true, use_: su::AVOID_PUSH, null_skill: false });
+                    if on_ball && !pos.g.ball_moving {
+                        r.event = strip_event(crate::report::event::STRIP_BALL_STANDING_FIRM);
+                    }
                 }
                 return Outcome::StandsFirm;
             }
@@ -988,6 +1012,9 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, h: &mut Held, fx: &mut Fx) 
     let outcome = hooks_rec(&ctx.pos, e, h, if D::RECORDS { Some(&mut reps) } else { None });
     if D::RECORDS && outcome != Outcome::Unported {
         if let Some(r) = reps.pre {
+            ctx.dice.report(r);
+        }
+        if let Some(r) = reps.event {
             ctx.dice.report(r);
         }
     }

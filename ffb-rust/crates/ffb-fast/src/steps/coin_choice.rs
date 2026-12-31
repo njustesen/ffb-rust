@@ -4,7 +4,8 @@
 //! thrown (one draw of a two-sided die on the main stream, heads on a 1) and CHOOSING_TEAM_ID
 //! is published: the team that plays when the call was right, else the other.
 //!
-//! Not carried: the dialogs, the coin throw report.
+//! Not carried: the dialogs. Reported (F17.1): `coinThrow` (the coach's name is roster data:
+//! `coachName` of the bridge's model-view needs).
 //!
 //! Payload: the call as value + 1 (0 = none yet, 1 = tails, 2 = heads). CHOOSING_TEAM_ID
 //! carries 1 for the home team and 0 for the away team.
@@ -43,6 +44,10 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // `rng.bool()`: `range(2) == 0`, a two-sided die showing 1.
     let heads = ctx.dice.die(2, RollKind::Coin) == 1;
     let home_playing = ctx.pos.g.home_playing;
+    // `ReportCoinThrow(coinThrowHeads, the playing team's coach, coinChoiceHeads)`.
+    if D::RECORDS {
+        ctx.dice.report(crate::report::Rep::CoinThrow { heads, team: !home_playing as u8, called_heads });
+    }
     let away_chooses = (home_playing && heads != called_heads) || (!home_playing && heads == called_heads);
     fx.publish(ParamKey::ChoosingTeamId, !away_chooses as i32);
     Flow::Next

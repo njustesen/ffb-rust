@@ -68,6 +68,8 @@
 //!   into a block, `StepDropFallingPlayers`' `fell_from_rush`); the harness has him move on (a
 //!   square next to him) once per square where the agent would stop. `trapdoors`: a push onto a
 //!   trap door while a player stands on the other one. See [`bnc_rush`] and [`trap_doors`].
+//! - (F17.1) `stripball`: a block on a ball carrier who stands firm, is rooted or chomped (the
+//!   pushback hooks' strip-ball events). See [`strip_ball`].
 //!
 //! Interface (for a new scene): a [`Scene`] is a function of the engine's game at the home
 //! team's activation prompt that changes the game and returns the activation the home coach then
@@ -109,6 +111,8 @@ pub mod scene {
     pub const TRAP_DOORS: u32 = 1 << 17;
     /// (F17.1) `trapfan`: `trapdoors` with the Fan Interaction prayer for the home team.
     pub const TRAP_FAN: u32 = 1 << 18;
+    /// (F17.1) `stripball`: a block on a ball carrier who stands firm, is rooted or chomped.
+    pub const STRIP_BALL: u32 = 1 << 19;
 }
 
 /// The scenes of a job (0: none). Panics on a name it does not know or on another version.
@@ -136,6 +140,7 @@ pub fn scenes(spec: &GameSpec) -> u32 {
                 "bncrush" => scene::BNC_RUSH,
                 "trapdoors" => scene::TRAP_DOORS,
                 "trapfan" => scene::TRAP_FAN,
+                "stripball" => scene::STRIP_BALL,
                 other => panic!("{KEY}: unknown scene {other:?}"),
             };
         }
@@ -167,6 +172,9 @@ fn scene_list(f: u32) -> Vec<Scene> {
     }
     if f & scene::TRAP_FAN != 0 {
         v.push(trap_fan);
+    }
+    if f & scene::STRIP_BALL != 0 {
+        v.push(strip_ball);
     }
     v
 }
@@ -1030,6 +1038,56 @@ fn trap_fan(gs: &mut GameState) -> Option<EngineAction> {
         gs.game.prayer_state.add_fan_interaction(&home);
     }
     Some(a)
+}
+
+/// (F17.1) `stripball`: the home player offered a block stands at (12, 7), the first opposing
+/// player on the pitch at (13, 7) holding the ball (standing, the ball not moving), every other
+/// player apart. By the home team's turn number the defender has Stand Firm (turn 3k), is rooted
+/// (3k + 1) or chomped (3k + 2), so a push of him ends in one of the pushback hooks' strip-ball
+/// events ("Strip ball is prevented as the player is ..."). He declares the block.
+fn strip_ball(gs: &mut GameState) -> Option<EngineAction> {
+    let attacker = offered(gs, PlayerAction::Block).into_iter().next()?;
+    let g = &mut gs.game;
+    let (home, away) = on_pitch(g);
+    let defender = away.first()?.clone();
+    let others: Vec<String> = home.iter().chain(away.iter()).filter(|id| **id != attacker && **id != defender).cloned().collect();
+    let sq = |x, y| FieldCoordinate::new(x, y);
+    let mut used = Vec::new();
+    for dx in -2..=2 {
+        for dy in -2..=2 {
+            used.push(sq(12 + dx, 7 + dy));
+            used.push(sq(13 + dx, 7 + dy));
+        }
+    }
+    let rest = apart(others.len(), &used);
+    if rest.len() != others.len() {
+        return None;
+    }
+    let mut at = vec![(attacker.clone(), sq(12, 7)), (defender.clone(), sq(13, 7))];
+    for (id, c) in others.iter().zip(rest.iter()) {
+        at.push((id.clone(), *c));
+    }
+    place(g, &at, sq(9, 7));
+    let fm = &mut g.field_model;
+    fm.ball_coordinate = Some(sq(13, 7));
+    fm.ball_moving = false;
+    fm.ball_in_play = true;
+    match g.turn_data_home.turn_nr.rem_euclid(3) {
+        0 => {
+            if let Some(p) = g.player_mut(&defender) {
+                if !p.has_skill(SkillId::StandFirm) {
+                    p.add_skill(SkillId::StandFirm);
+                }
+            }
+        }
+        k => {
+            let fm = &mut g.field_model;
+            if let Some(s) = fm.player_state(&defender) {
+                fm.set_player_state(&defender, if k == 1 { s.change_rooted(true) } else { s.change_chomped(true) });
+            }
+        }
+    }
+    Some(EngineAction::ActivatePlayer { player_id: attacker, player_action: PlayerActionChoice::Block, block_defender_id: Some(defender) })
 }
 
 fn crowd(gs: &mut GameState) -> Option<EngineAction> {

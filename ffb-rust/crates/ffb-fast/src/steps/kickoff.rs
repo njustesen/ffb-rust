@@ -732,11 +732,18 @@ pub mod init_kickoff {
 
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, fx: &mut Fx) -> Flow {
         // (`game.turn_mode` reads START_GAME also while the mode is still unset.)
-        if ctx.pos.g.turn_mode == TurnMode::StartGame && !crate::steps::end_turn::start_game(&mut ctx.pos) {
-            // `start_game` refuses only Two for One and a used Ghostly Flames / Then I Started
-            // Blastin' / I'll Carry You.
-            debug_assert!(false, "Two for One and the bb2020 once-a-half skills are refused at entry (entry::class_c)");
-            return Flow::Unported;
+        if ctx.pos.g.turn_mode == TurnMode::StartGame {
+            if !crate::steps::end_turn::start_game(&mut ctx.pos) {
+                // `start_game` refuses only Two for One and a used Ghostly Flames / Then I Started
+                // Blastin' / I'll Carry You.
+                debug_assert!(false, "Two for One and the bb2020 once-a-half skills are refused at entry (entry::class_c)");
+                return Flow::Unported;
+            }
+            // `ReportStartHalf(1)` of `start_half` in the START_GAME branch (the reports after it
+            // in `start_game` are not carried).
+            if D::RECORDS {
+                ctx.dice.report(crate::report::Rep::StartHalf { half: 1 });
+            }
         }
         let home = ctx.pos.g.home_playing;
         inducement(fx, phase::BEFORE_SETUP, !home, false);
@@ -898,7 +905,18 @@ pub mod scatter_roll {
     fn scatter<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, start: Coord, home: bool, kicking_coordinate: Coord, use_kick: bool) -> Flow {
         let dir_roll = ctx.dice.scatter_direction();
         let raw_distance = if use_kick { ctx.dice.d3(RollKind::Kickoff) } else { ctx.dice.d6(RollKind::Kickoff) };
+        // `ReportKickoffScatter` comes after the ball is placed, before the touchback event:
+        // the ball's placement makes no record, so it is made first here.
+        report_scatter(ctx, start, dir_roll, raw_distance);
         land(ctx, fx, start, home, kicking_coordinate, dir_roll, raw_distance)
+    }
+
+    /// `ReportKickoffScatter(start + raw_distance squares, direction, dir_roll, raw_distance)`.
+    pub(super) fn report_scatter<D: Dice>(ctx: &mut Ctx<D>, start: Coord, dir_roll: i32, raw_distance: i32) {
+        if D::RECORDS {
+            let end = start.step(DIRECTIONS[(dir_roll - 1) as usize], raw_distance as i8);
+            ctx.dice.report(crate::report::Rep::KickoffScatter { end_x: end.x, end_y: end.y, roll: dir_roll as i8, distance: raw_distance as i8 });
+        }
     }
 
     /// The flight of `raw_distance` squares in the direction of `dir_roll` from `start`: the
@@ -933,6 +951,10 @@ pub mod scatter_roll {
         let touchback = !in_half;
         if touchback {
             pos.g.out_of_bounds = true;
+            // `ReportEvent("The ball lands out of bounds -> TOUCHBACK!!")`.
+            if D::RECORDS {
+                ctx.dice.report(crate::report::Rep::Event { code: crate::report::event::KICKOFF_TOUCHBACK });
+            }
         }
         fx.publish(ParamKey::KickingPlayerCoordinate, kicking_coordinate.pack() as i32);
         fx.publish(ParamKey::Touchback, touchback as i32);
@@ -965,7 +987,7 @@ pub mod scatter_roll {
 /// d6 once rolled (all of them are set while the question waits). The choice and what the step
 /// writes when it lands are not held: it leaves in the same run.
 pub mod scatter_roll_ask_after {
-    use super::scatter_roll::{find_kicker, land};
+    use super::scatter_roll::{find_kicker, land, report_scatter};
     use crate::board::NO_SLOT;
     use crate::dice::{Dice, RollKind};
     use crate::enums::ParamKey;
@@ -1012,6 +1034,8 @@ pub mod scatter_roll_ask_after {
             let dir_roll = ctx.dice.scatter_direction();
             let distance = ctx.dice.d6(RollKind::Kickoff);
             let (kicker, kicking_coordinate) = find_kicker(&ctx.pos, home);
+            // `ReportKickoffScatter` of the d6, before the question.
+            report_scatter(ctx, start, dir_roll, distance);
             if kicker != NO_SLOT && ctx.pos.players[kicker as usize].has_prop(prop::CAN_REDUCE_KICK_DISTANCE) {
                 e.p[DIRECTION] = dir_roll as i16;
                 e.p[DISTANCE] = distance as i16;
@@ -1202,28 +1226,40 @@ pub mod result_roll {
 
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, fx: &mut Fx) -> Flow {
         let o = ctx.pos.g.options;
-        let result = if ctx.pos.g.half < 3 || o & opt::OVERTIME_KICKOFF_ALL != 0 {
+        // The dice the report shows (0, 0: none).
+        let (result, d1, d2) = if ctx.pos.g.half < 3 || o & opt::OVERTIME_KICKOFF_ALL != 0 {
             let d1 = ctx.dice.d6(RollKind::Kickoff);
             let d2 = ctx.dice.d6(RollKind::Kickoff);
-            d1 + d2
+            (d1 + d2, d1, d2)
         } else if o & opt::OVERTIME_KICKOFF_RANDOM != 0 {
-            if ctx.dice.d6(RollKind::Kickoff) <= 3 { super::result::SOLID_DEFENCE } else { super::result::CHARGE }
+            // The engine's valid-roll pair of the d6 (they sum to 4 or 10).
+            const PAIRS: [[i32; 2]; 6] = [[1, 3], [2, 2], [3, 1], [6, 4], [5, 5], [4, 6]];
+            let [d1, d2] = PAIRS[(ctx.dice.d6(RollKind::Kickoff) - 1).clamp(0, 5) as usize];
+            (d1 + d2, d1, d2)
         } else if o & opt::OVERTIME_KICKOFF_BLITZ != 0 {
-            super::result::CHARGE
+            (super::result::CHARGE, 0, 0)
         } else if o & opt::OVERTIME_KICKOFF_SOLID_DEFENCE != 0 {
-            super::result::SOLID_DEFENCE
+            (super::result::SOLID_DEFENCE, 0, 0)
         } else {
             return Flow::Continue;
         };
+        // `ReportKickoffResult(result, roll)`.
+        if D::RECORDS {
+            ctx.dice.report(crate::report::Rep::KickoffResult { result: result as i8, d1: d1 as i8, d2: d2 as i8 });
+        }
         fx.publish(ParamKey::KickoffResult, result);
         Flow::Next
     }
 
     /// `handle_command`: CLIENT_KICK_OFF_RESULT_CHOICE publishes the chosen result (`a`); any
     /// other command leaves the dialog open.
-    pub fn command<D: Dice>(_ctx: &mut Ctx<D>, _e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
+    pub fn command<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, a: &Action, fx: &mut Fx) -> Flow {
         if a.kind != act::KICKOFF_RESULT_CHOICE {
             return Flow::Continue;
+        }
+        // `ReportKickoffResult(the choice, [])`.
+        if D::RECORDS {
+            ctx.dice.report(crate::report::Rep::KickoffResult { result: a.a as i8, d1: 0, d2: 0 });
         }
         fx.publish(ParamKey::KickoffResult, a.a as i32);
         Flow::Next
@@ -1468,6 +1504,10 @@ pub mod apply_kickoff_result {
             let apo = Entry::new(StepId::Apothecary).with(apothecary::APOTHECARY_MODE, mode + 1);
             // The engine's ordered effects (`out.ordered`).
             fx.then_push(&[apo, consume_parameter::injury_result_consumer()]);
+            // The player joins the `affectedPlayers` of `ReportKickoffPitchInvasion`.
+            if D::RECORDS {
+                ctx.dice.report(crate::report::Rep::PitchInvasionPlayer { slot });
+            }
             crate::injury::stun_player(ctx, fx, slot, apothecary_mode)?;
         }
         Ok(())
@@ -1624,9 +1664,14 @@ pub mod apply_kickoff_result {
             }
             result::TIME_OUT => {
                 let pos = &mut ctx.pos;
-                let modifier = if pos.turn[!home as usize].turn_nr >= 6 { -1 } else { 1 };
+                let kicking_turn = pos.turn[!home as usize].turn_nr;
+                let modifier = if kicking_turn >= 6 { -1 } else { 1 };
                 pos.turn[0].turn_nr += modifier;
                 pos.turn[1].turn_nr += modifier;
+                // `ReportKickoffTimeout(kickingTeamTurn, turnModifier)`.
+                if D::RECORDS {
+                    ctx.dice.report(crate::report::Rep::KickoffTimeout { turn: kicking_turn as i8, modifier: modifier as i8 });
+                }
                 Flow::Next
             }
             result::SOLID_DEFENCE => {
@@ -1678,8 +1723,13 @@ pub mod apply_kickoff_result {
                     }
                 }
                 let roll = ctx.dice.d3(RollKind::Kickoff);
-                set_allowed(e, (roll + 3).min(free.count_ones() as i32));
+                let allowed_n = (roll + 3).min(free.count_ones() as i32);
+                set_allowed(e, allowed_n);
                 set_eligible(e, free);
+                // `ReportSolidDefenceRoll(acting team, roll, nrOfPlayersAllowed)`.
+                if D::RECORDS {
+                    ctx.dice.report(crate::report::Rep::SolidDefenceRoll { team: !home as u8, roll: roll as i8, amount: allowed_n as i8 });
+                }
                 if free == 0 {
                     Flow::Next
                 } else {
@@ -1721,23 +1771,32 @@ pub mod apply_kickoff_result {
             }
             result::CHEERING_FANS => {
                 let mut rolls = [0i32; 2];
+                let mut rerolled = 0u8;
                 for t in 0..2 {
                     rolls[t] = ctx.dice.d6(RollKind::Kickoff);
                     if rolls[t] == 1 && ctx.pos.turn[t].inducements & ind::REROLL_CHEERING_FANS != 0 {
+                        rerolled |= 1 << t;
                         rolls[t] = ctx.dice.d6(RollKind::Kickoff);
                     }
                 }
                 let pos = &mut ctx.pos;
                 let total_home = rolls[0] + pos.g.cheerleaders[0] as i32 + pos.turn[0].add_cheerleaders as i32;
                 let total_away = rolls[1] + pos.g.cheerleaders[1] as i32 + pos.turn[1].add_cheerleaders as i32;
+                let mut winners = 0u8;
                 if total_home >= total_away {
                     pos.g.home_additional_assists += 1;
+                    winners |= 1;
                 }
                 if total_away >= total_home {
                     pos.g.away_additional_assists += 1;
+                    winners |= 2;
                 }
                 pos.turn[0].cheering_fans_block_assist = pos.g.home_additional_assists;
                 pos.turn[1].cheering_fans_block_assist = pos.g.away_additional_assists;
+                // `ReportCheeringFans(winners, rollHome, rollAway, rerolled)`.
+                if D::RECORDS {
+                    ctx.dice.report(crate::report::Rep::CheeringFans { roll_home: rolls[0] as i8, roll_away: rolls[1] as i8, winners, rerolled });
+                }
                 Flow::Next
             }
             result::BRILLIANT_COACHING => {
@@ -1754,10 +1813,21 @@ pub mod apply_kickoff_result {
                     pos.turn[1].rerolls += 1;
                     pos.turn[1].rerolls_brilliant_coaching_one_drive += 1;
                 }
+                // `ReportKickoffExtraReRoll(rollHome, rollAway, the higher total's team or none)`.
+                if D::RECORDS {
+                    let team = if total_home == total_away { 2 } else if total_home > total_away { 0 } else { 1 };
+                    ctx.dice.report(crate::report::Rep::ExtraReRoll { roll_home: roll_home as i8, roll_away: roll_away as i8, team });
+                }
                 Flow::Next
             }
             result::WEATHER_CHANGE => {
-                let total = ctx.dice.d6(RollKind::Weather) + ctx.dice.d6(RollKind::Weather);
+                let d1 = ctx.dice.d6(RollKind::Weather);
+                let d2 = ctx.dice.d6(RollKind::Weather);
+                let total = d1 + d2;
+                // `ReportWeather(weather, weatherRoll)`, before the weather's changes.
+                if D::RECORDS {
+                    ctx.dice.report(crate::report::Rep::Weather { d1: d1 as i8, d2: d2 as i8 });
+                }
                 // `Weather::for_roll`
                 let weather = match total {
                     2 => Weather::SwelteringHeat,
@@ -1857,6 +1927,10 @@ pub mod apply_kickoff_result {
                 set_turn_mode(pos, TurnMode::QuickSnap);
                 let roll = ctx.dice.d3(RollKind::Kickoff);
                 set_allowed(e, roll + 3);
+                // `ReportQuickSnapRoll(the receiving team, now acting, roll, roll + 3)`.
+                if D::RECORDS {
+                    ctx.dice.report(crate::report::Rep::QuickSnapRoll { team: home as u8, roll: roll as i8, amount: (roll + 3) as i8 });
+                }
                 let pos = &mut ctx.pos;
                 // The receiving team (now playing): next to a tackle zone of the kicking team.
                 for s in team_slots(!home) {
@@ -1880,10 +1954,15 @@ pub mod apply_kickoff_result {
             result::CHARGE => {
                 if eligible(e) == 0 {
                     let roll = ctx.dice.d3(RollKind::Kickoff);
-                    let pos = &mut ctx.pos;
-                    let free = free_on_pitch(pos, home);
-                    set_allowed(e, (roll + 3).min(free.count_ones() as i32));
+                    let free = free_on_pitch(&ctx.pos, home);
+                    let allowed_n = (roll + 3).min(free.count_ones() as i32);
+                    set_allowed(e, allowed_n);
                     set_eligible(e, free);
+                    // `ReportBlitzRoll(kicking team, nrOfPlayersAllowed, roll)`.
+                    if D::RECORDS {
+                        ctx.dice.report(crate::report::Rep::BlitzRoll { team: !home as u8, roll: roll as i8, amount: allowed_n as i8 });
+                    }
+                    let pos = &mut ctx.pos;
                     if free == 0 {
                         set_turn_mode(pos, TurnMode::Kickoff);
                         return Flow::Next;
@@ -1935,6 +2014,10 @@ pub mod apply_kickoff_result {
                         picked[i] = on_pitch[ctx.dice.range(n as u32, RollKind::Kickoff) as usize];
                     }
                 }
+                // `ReportKickoffDodgySnack(rollHome, rollAway, the picks)`.
+                if D::RECORDS {
+                    ctx.dice.report(crate::report::Rep::KickoffDodgySnack { roll_home: roll_home as i8, roll_away: roll_away as i8, players: picked });
+                }
                 // Then a d6 for each: a 1 sends him to the reserves, anything else is the
                 // snack (MA - 1 and AV - 1 for the drive; nothing for a player who has it).
                 let mut held = true;
@@ -1943,6 +2026,10 @@ pub mod apply_kickoff_result {
                         continue;
                     }
                     let roll = ctx.dice.d6(RollKind::Kickoff);
+                    // `ReportDodgySnackRoll(roll, player)`.
+                    if D::RECORDS {
+                        ctx.dice.report(crate::report::Rep::DodgySnackRoll { slot, roll: roll as i8 });
+                    }
                     let pos = &mut ctx.pos;
                     if roll == 1 {
                         if let Some(st) = pos.board.state(slot) {
@@ -1979,6 +2066,10 @@ pub mod apply_kickoff_result {
                         debug_assert!(false, "stun_player refused a team apothecary mode");
                         return Flow::Unported;
                     }
+                }
+                // `ReportKickoffPitchInvasion(rollHome, rollAway, affected.len(), affected)`.
+                if D::RECORDS {
+                    ctx.dice.report(crate::report::Rep::KickoffPitchInvasion { roll_home: roll_home as i8, roll_away: roll_away as i8 });
                 }
                 Flow::Next
             }

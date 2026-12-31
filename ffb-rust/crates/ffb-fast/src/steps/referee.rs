@@ -9,7 +9,8 @@
 //! next step; else the end label. An armour broken without a roll (`F_NO_ARMOUR_ROLL`) whose
 //! dice are looked at: the step waits without a prompt (JD-002, as the engine).
 //!
-//! Not carried: the referee and Biased Referee reports and events, the whistle.
+//! Not carried: the Biased Referee reports, the events, the whistle. Reported (F17.1):
+//! `referee`.
 //!
 //! Unported while `Scalars::foul_unheld`: an armour broken without a roll.
 //!
@@ -73,7 +74,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         spotted = facts & F_INJURY_DOUBLE != 0;
     }
     // Under Scrutiny (bb2025: with the armour broken) of the fouler's team.
-    spotted |= pos.g.under_scrutiny[!crate::board::is_home_slot(fouler) as usize] && broken;
+    let under_scrutiny = pos.g.under_scrutiny[!crate::board::is_home_slot(fouler) as usize];
+    spotted |= under_scrutiny && broken;
+    // `ReportReferee(spotted, underScrutiny)`, before the Biased Referees.
+    if D::RECORDS {
+        ctx.dice.report(crate::report::Rep::Referee { banned: spotted, under_scrutiny });
+    }
     // The Biased Referees (SPOT_FOUL) of the team that does not play: one d6 each until a 5+.
     if !spotted {
         let count = ctx.pos.turn[ctx.pos.g.home_playing as usize].biased_refs;

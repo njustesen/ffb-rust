@@ -4,7 +4,7 @@
 //! `DiceInterpreter::interpret_roll_weather` (the sum: 2 Sweltering Heat, 3 Very Sunny, 11
 //! Pouring Rain, 12 Blizzard, else Nice) becomes the field's weather. Next step.
 //!
-//! Not carried: the weather report.
+//! Reported (F17.1): `weather`.
 //!
 //! Payload: none.
 
@@ -34,6 +34,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
     let a = ctx.dice.d6(RollKind::Weather);
     let b = ctx.dice.d6(RollKind::Weather);
     ctx.pos.g.weather = for_roll(a + b);
+    // `ReportWeather(weather, weatherRoll)`.
+    if D::RECORDS {
+        ctx.dice.report(crate::report::Rep::Weather { d1: a as i8, d2: b as i8 });
+    }
     Flow::Next
 }
 

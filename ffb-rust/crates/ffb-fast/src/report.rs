@@ -547,6 +547,93 @@ pub enum Rep {
     /// `ReportAnimalSavagery(player, target)`: the lash-out target, `NO_SLOT` when there is
     /// none (the action is cancelled).
     AnimalSavagery { slot: Slot, target: Slot },
+    /// `ReportFoul(defender)`: mixed `StepFoul`, before the foul's injury.
+    Foul { defender: Slot },
+    /// `ReportReferee(foulingPlayerBanned, underScrutiny)`: the bb2025 referee hook
+    /// (`sneaky_git_behaviour.rs` `referee`), before the Biased Referees roll.
+    Referee { banned: bool, under_scrutiny: bool },
+    /// `ReportArgueTheCallRoll(player, successful, coachBanned, roll, staysOnPitch,
+    /// friendsWithRef, biasedRefs)`: bb2025 `StepBribes` (`staysOnPitch` true) and `StepEndTurn`'s
+    /// secret-weapon argue (false), one per roll.
+    ArgueTheCall { slot: Slot, ok: bool, coach_banned: bool, roll: i8, stays_on_pitch: bool, friends: bool, biased_refs: i8 },
+    /// `ReportBriberyAndCorruptionReRoll(team, "ADDED" | "USED")`: the team (0 home, 1 away),
+    /// `used` (else added: bb2025 `grant_special_rule_inducements`).
+    BriberyReRoll { team: u8, used: bool },
+    /// An item of [`Rep::SecretWeaponBan`]: `reportBan.add(player, roll, banned)`.
+    SecretWeaponBanItem { slot: Slot, roll: i8, banned: bool },
+    /// `ReportSecretWeaponBan`, closing its items (bb2025 `StepEndTurn::
+    /// report_secret_weapons_used`; made only with at least one item).
+    SecretWeaponBan,
+    /// `ReportKickoffResult(result, roll)`: bb2025 `StepKickoffResultRoll`. The result as
+    /// `steps::kickoff::result`; the two dice (0, 0: the result was not rolled from two dice, the
+    /// roll is empty).
+    KickoffResult { result: i8, d1: i8, d2: i8 },
+    /// `ReportKickoffScatter(ballCoordinateEnd, direction, rollScatterDirection, distance)`: the
+    /// end square of the whole flight (it may lie off the pitch), the direction roll (1 to 8), the
+    /// distance rolled.
+    KickoffScatter { end_x: i8, end_y: i8, roll: i8, distance: i8 },
+    /// `ReportStartHalf(half)`: bb2025 `StateMechanic::start_half`.
+    StartHalf { half: i8 },
+    /// `ReportCoinThrow(coinThrowHeads, coach, coinChoiceHeads)`: the coach is the one of the
+    /// team that plays (`home_playing`: 0 home, 1 away), roster data (`coachName` of
+    /// MODEL_VIEW_NEEDS).
+    CoinThrow { heads: bool, team: u8, called_heads: bool },
+    /// `ReportReceiveChoice(team, receiveChoice)`: the team (0 home, 1 away).
+    ReceiveChoice { team: u8, receive: bool },
+    /// `ReportWeather(weather, roll)`: `StepWeather` and the Weather Change kick-off result; the
+    /// weather is the dice's (`Weather::for_roll` of their sum).
+    Weather { d1: i8, d2: i8 },
+    /// bb2025 `ReportCheeringFans(winners, rollHome, rollAway, rerolled)`: the teams as bits
+    /// (1 home, 2 away).
+    CheeringFans { roll_home: i8, roll_away: i8, winners: u8, rerolled: u8 },
+    /// `ReportKickoffExtraReRoll(rollHome, rollAway, team)`: Brilliant Coaching; the team of the
+    /// higher total (0 home, 1 away, 2 none on a tie).
+    ExtraReRoll { roll_home: i8, roll_away: i8, team: u8 },
+    /// `ReportBrilliantCoachingReRollsLost(team, amount)`: bb2025 `StepEndTurn::
+    /// remove_rerolls_lasting_for_drive`.
+    BrilliantCoachingLost { team: u8, amount: i8 },
+    /// `ReportBlitzRoll(team, amount, roll)` of a Charge.
+    BlitzRoll { team: u8, roll: i8, amount: i8 },
+    /// `ReportQuickSnapRoll(team, roll, amount)`.
+    QuickSnapRoll { team: u8, roll: i8, amount: i8 },
+    /// `ReportSolidDefenceRoll(team, roll, amount)`.
+    SolidDefenceRoll { team: u8, roll: i8, amount: i8 },
+    /// bb2025 `ReportKickoffDodgySnack(rollHome, rollAway, players)`: the players picked, home
+    /// first (`NO_SLOT` for none).
+    KickoffDodgySnack { roll_home: i8, roll_away: i8, players: [Slot; 2] },
+    /// bb2025 `ReportDodgySnackRoll(roll, player)`.
+    DodgySnackRoll { slot: Slot, roll: i8 },
+    /// `ReportKickoffTimeout(turnNumber, turnModifier)`: the kicking team's turn before the change.
+    KickoffTimeout { turn: i8, modifier: i8 },
+    /// An item of [`Rep::KickoffPitchInvasion`]: a stunned player, in the order picked.
+    PitchInvasionPlayer { slot: Slot },
+    /// `ReportKickoffPitchInvasion(rollHome, rollAway, amount, players)`, closing its items.
+    KickoffPitchInvasion { roll_home: i8, roll_away: i8 },
+    /// `ReportEvent(message)`: the message by [`event`] code.
+    Event { code: u8 },
+}
+
+/// The messages of a [`Rep::Event`] (the engine's literal texts; the bridge writes them).
+pub mod event {
+    /// bb2025 `StepKickoffScatterRoll` / `StepKickoffScatterRollAskAfter`.
+    pub const KICKOFF_TOUCHBACK: u8 = 1;
+    /// bb2025 `StepMissedPass::report_direction_roll`.
+    pub const BALL_WOULD_LAND_OUT: u8 = 2;
+    /// bb2025 `StandFirmBehaviour`.
+    pub const STRIP_BALL_STANDING_FIRM: u8 = 3;
+    /// bb2025 `TakeRootBehaviour`.
+    pub const STRIP_BALL_ROOTED: u8 = 4;
+    /// bb2025 `MonstrousMouthBehaviour`.
+    pub const STRIP_BALL_CHOMPED: u8 = 5;
+    /// The texts by code (index 0 unused).
+    pub const TEXTS: [&str; 6] = [
+        "",
+        "The ball lands out of bounds -> TOUCHBACK!!",
+        "The ball would land out of bounds!",
+        "Strip ball is prevented as the player is standing firm.",
+        "Strip ball is prevented as the player is rooted.",
+        "Strip ball is prevented as the player is chomped.",
+    ];
 }
 
 /// The `PushbackMode` of a [`Rep::Pushback`].
