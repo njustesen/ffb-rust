@@ -39,6 +39,26 @@ pub enum RollId {
     Catch,
     /// `ReportInterceptionRoll`, `interceptionRoll` ([`intercept_mod`]).
     Interception,
+    /// `ReportDauntlessRoll`, `dauntlessRoll`: the word holds the report's strength and target
+    /// ([`dauntless_mod`]), no modifiers.
+    Dauntless,
+    /// `ReportFoulAppearanceRoll`, `foulAppearanceRoll`: the word holds the target of the
+    /// multiple block's roll ([`dauntless_mod::TARGET_SHIFT`], slot + 1, 0 none), no modifiers.
+    FoulAppearance,
+}
+
+/// The report fields a [`Rep::Roll`] of [`RollId::Dauntless`] / [`RollId::FoulAppearance`]
+/// carries in its word: the strength (Dauntless only, low byte) and the target (slot + 1, 0 for
+/// none).
+pub mod dauntless_mod {
+    pub const STRENGTH_MASK: u64 = 0xff;
+    pub const TARGET_SHIFT: u32 = 8;
+    pub const TARGET_MASK: u64 = 0xff << TARGET_SHIFT;
+
+    pub const fn of(strength: i32, target: crate::board::Slot) -> u64 {
+        let t = if target == crate::board::NO_SLOT { 0 } else { target as u64 + 1 };
+        (strength as u8) as u64 | t << TARGET_SHIFT
+    }
 }
 
 /// The modifier bits of a [`Rep::Roll`] of [`RollId::Interception`] (`InterceptionModifierFactory`
@@ -494,4 +514,44 @@ pub enum Rep {
     /// direction (its `Direction::for_roll` number, 1 to 8), the direction roll, the two
     /// distance dice.
     ThrowIn { direction: i8, roll: i8, d1: i8, d2: i8 },
+    /// `ReportApothecaryRoll` (`apothecaryRoll`): bb2025 `StepApothecary` (the apothecary not
+    /// used, or used on a casualty) and `StepApothecaryMultiple` (used on a casualty). `d16` 0:
+    /// no roll (casualty roll, state, injuries null, no modifiers). Else the new casualty dice,
+    /// the casualty modifiers ([`cmod`], the player's: the first result's context lists the same)
+    /// and the player's reducible stats ([`reducible`]): the bridge interprets the new result as
+    /// it does an injury's casualty roll.
+    ApothecaryRoll { slot: Slot, d16: i8, d6: i8, cas_mods: u8, reducible: u8 },
+    /// `ReportApothecaryChoice` (`apothecaryChoice`): the apothecary healed the player without a
+    /// choice (a knock-out STUNNED or a RESERVE): the player, his new state's base.
+    ApothecaryChoice { slot: Slot, state: u32 },
+    /// `ReportRegenerationRoll` (`regenerationRoll`): `handle_regeneration_with_state` (minimum
+    /// 4): the player, success, the roll, whether it is a re-roll.
+    RegenerationRoll { slot: Slot, ok: bool, roll: i8, re_rolled: bool },
+    /// `ReportPushback` (`pushback`): bb2025 `StepPushback` after its hooks, when the starting
+    /// square is gone (a Stand Firm, a rooted or chomped player, a side step, a Grab, a push into
+    /// the crowd): the pushed player, the mode ([`pushback_mode`]).
+    Pushback { defender: Slot, mode: u8 },
+    /// `ReportStandUpRoll(player, successful, roll, modifier, reRolled)`.
+    StandUpRoll { slot: Slot, ok: bool, roll: i8, modifier: i8, re_rolled: bool },
+    /// `ReportJumpUpRoll(player, successful, roll, minimum, reRollUsed, ["Jump Up"])` (the bb2025
+    /// collection's one modifier).
+    JumpUpRoll { slot: Slot, ok: bool, roll: i8, minimum: i8, re_rolled: bool },
+    /// `ReportBloodLustRoll(player, successful, roll, minimum, reRolled, [])`.
+    BloodLustRoll { slot: Slot, ok: bool, roll: i8, minimum: i8, re_rolled: bool },
+    /// `ReportGettingEvenRoll(player, successful, roll, 4, rerolled, keyword)`: the keyword as
+    /// `state::keyword`.
+    GettingEvenRoll { slot: Slot, ok: bool, roll: i8, re_rolled: bool, keyword: u8 },
+    /// `ReportTentaclesShadowingRoll(Tentacles or Shadowing, defender, roll, successful,
+    /// minimum, reRolled)`.
+    TentaclesShadowingRoll { tentacles: bool, defender: Slot, roll: i8, ok: bool, minimum: i8, re_rolled: bool },
+    /// `ReportAnimalSavagery(player, target)`: the lash-out target, `NO_SLOT` when there is
+    /// none (the action is cancelled).
+    AnimalSavagery { slot: Slot, target: Slot },
+}
+
+/// The `PushbackMode` of a [`Rep::Pushback`].
+pub mod pushback_mode {
+    pub const REGULAR: u8 = 0;
+    pub const SIDE_STEP: u8 = 1;
+    pub const GRAB: u8 = 2;
 }

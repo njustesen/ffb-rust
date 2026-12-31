@@ -1359,8 +1359,7 @@ pub(crate) fn casualty_full<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> (u32, 
     }
     let p = &ctx.pos.players[defender as usize];
     if D::RECORDS {
-        roll.mods = p.has_skill(SkillId::Decay) as u8 * crate::report::cmod::DECAY
-            | (p.niggling.clamp(0, 15) as u8) << crate::report::cmod::NIGGLING_SHIFT;
+        roll.mods = cas_mods(p);
     }
     let total = d16 + casualty_modifier(p);
     let base = if total >= 15 {
@@ -1371,6 +1370,12 @@ pub(crate) fn casualty_full<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) -> (u32, 
         BADLY_HURT
     };
     (base, roll)
+}
+
+/// The casualty modifiers of a (not zapped) player's casualty roll (`report::cmod`): Decay and
+/// his niggling injuries (report data).
+pub(crate) fn cas_mods(p: &PlayerData) -> u8 {
+    p.has_skill(SkillId::Decay) as u8 * crate::report::cmod::DECAY | (p.niggling.clamp(0, 15) as u8) << crate::report::cmod::NIGGLING_SHIFT
 }
 
 /// [`injury_roll`] with its report data: the injury, the dice, the casualty dice
@@ -1422,7 +1427,7 @@ pub(crate) fn report_rolls<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, mode: Apot
 
 /// bb2025 `can_be_reduced` of each stat of the player (`report::reducible`): above 0 and not at
 /// the edition's floor (MA 1, ST 1, AG 6, PA 6, AV 3).
-fn reducible_stats(p: &PlayerData) -> u8 {
+pub(crate) fn reducible_stats(p: &PlayerData) -> u8 {
     use crate::report::reducible as r;
     let ok = |v: i8, floor: i8| v > 0 && v != floor;
     (ok(p.stats[0], 1) as u8 * r::MA)

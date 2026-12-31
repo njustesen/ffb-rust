@@ -133,20 +133,28 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     let assisted = p.has_prop(prop::ALLOW_STAND_UP_ASSISTS);
-    match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::STAND_UP) {
+    let re_rolled = match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::STAND_UP) {
         Answered::Unknown => {
             debug_assert!(false, "StandUp: reroll::answered never answers Unknown since m37");
             return Flow::Unported;
         }
         Answered::Failed => return fail(pos, e, fx),
-        Answered::ReRoll | Answered::First => {}
-    }
+        Answered::ReRoll => true,
+        Answered::First => false,
+    };
     pos.commit_target();
     let roll = ctx.dice.d6(RollKind::Other);
+    let pos = &mut ctx.pos;
     // `DiceInterpreter::is_stand_up_successful` with the assists of a player whose skill counts
     // them (read after the roll, as the engine does; the roll changes nothing they read).
     let modifier = if assisted { stand_up_assists(pos, slot) } else { 0 };
-    if roll > 1 && roll + modifier > 3 {
+    let ok = roll > 1 && roll + modifier > 3;
+    // `ReportStandUpRoll(acting player, successful, roll, modifier, reRolled)`.
+    if D::RECORDS {
+        ctx.dice.report(crate::report::Rep::StandUpRoll { slot, ok, roll: roll as i8, modifier: modifier as i8, re_rolled });
+    }
+    let pos = &mut ctx.pos;
+    if ok {
         pos.acting.set_flag(ap::HAS_MOVED, true);
         pos.acting.set_flag(ap::STANDING_UP, false);
         let mut pinned = false;

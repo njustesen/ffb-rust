@@ -94,6 +94,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         }
     }
     let roll = ctx.dice.d6(RollKind::Other);
+    // `ReportGettingEvenRoll(player, successful, roll, 4, rerolled, keyword)`.
+    if D::RECORDS {
+        ctx.dice.report(crate::report::Rep::GettingEvenRoll { slot, ok: roll >= MINIMUM_ROLL, roll: roll as i8, re_rolled: rerolled, keyword: kw as u8 });
+    }
+    let pos = &mut ctx.pos;
     if roll >= MINIMUM_ROLL {
         // (m37 r14) A hatred gained next to a temporary Hatred (Intensive Training's) is held:
         // the overlay holds the gained one apart, and the conversion strips the enhancement by

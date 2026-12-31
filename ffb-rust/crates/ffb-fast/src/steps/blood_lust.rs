@@ -222,7 +222,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // `minimum_roll_blood_lust_with`
         let minimum = (pos.players[slot as usize].blood_lust as i32 - good_conditions as i32).max(2);
         pos.acting.used_skills.insert(SkillId::BloodLust);
-        if !skill_roll_successful(roll, minimum) {
+        let ok = skill_roll_successful(roll, minimum);
+        // `ReportBloodLustRoll(player, successful, roll, minimum, reRolled, [])` (the engine adds
+        // it after the re-roll question, which reports nothing).
+        if D::RECORDS {
+            ctx.dice.report(crate::report::Rep::BloodLustRoll { slot, ok, roll: roll as i8, minimum: minimum as i8, re_rolled });
+        }
+        if !ok {
             failure = true;
             if !re_rolled {
                 match reroll::offer(pos, action::BLOOD_LUST, false) {

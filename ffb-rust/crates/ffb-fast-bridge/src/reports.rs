@@ -25,7 +25,7 @@ use std::sync::Mutex;
 /// The report kinds (engine `ReportId` names) the fast core makes at every site the engine
 /// does: the kinds compared. `docs/fast/tools/report_ledger.py` reads this list.
 /// `injury` is compared for the types of [`PORTED_INJURY`].
-pub const PORTED: &[&str] = &["goForItRoll", "pickUpRoll", "dodgeRoll", "playerAction", "turnEnd", "block", "blockRoll", "blockReRoll", "blockChoice", "injury", "passRoll", "catchRoll", "scatterBall", "handOver", "throwIn", "interceptionRoll", "confusionRoll", "selectBlitzTarget", "reRoll", "mascotUsed", "skillUse"];
+pub const PORTED: &[&str] = &["goForItRoll", "pickUpRoll", "dodgeRoll", "playerAction", "turnEnd", "block", "blockRoll", "blockReRoll", "blockChoice", "injury", "passRoll", "catchRoll", "scatterBall", "handOver", "throwIn", "interceptionRoll", "confusionRoll", "selectBlitzTarget", "reRoll", "mascotUsed", "skillUse", "apothecaryRoll", "apothecaryChoice", "regenerationRoll", "pushback", "dauntlessRoll", "foulAppearanceRoll", "standUpRoll", "jumpUpRoll", "bloodLustRoll", "gettingEvenRoll", "tentaclesShadowingRoll", "animalSavagery"];
 
 /// Dice that record: `D` with every report record kept in order, and the carry.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -387,10 +387,12 @@ fn mod_names(id: RollId, bits: u64) -> Result<Vec<String>, String> {
             (ffb_fast::report::intercept_mod::VERY_LONG_LEGS, "Very Long Legs"),
             (ffb_fast::report::intercept_mod::NERVES_OF_STEEL, "Nerves of Steel"),
         ],
+        // The word holds report fields, no modifiers.
+        RollId::Dauntless | RollId::FoulAppearance => return Ok(Vec::new()),
     };
     // The modifiers named by a number: (mask, shift, singular, plural).
     let counted: &[(u64, u32, &str, &str)] = match id {
-        RollId::GoForIt => &[],
+        RollId::GoForIt | RollId::Dauntless | RollId::FoulAppearance => &[],
         RollId::PickUp => {
             use ffb_fast::report::pickup_mod as m;
             &[(m::TZ_MASK, m::TZ_SHIFT, "Tacklezone", "Tacklezones")]
@@ -471,6 +473,8 @@ pub fn kind(r: &Rep) -> &'static str {
         Rep::ScatterBall { .. } => "scatterBall",
         Rep::ScatterRoll { .. } => "scatterBall",
         Rep::Roll { id: RollId::Interception, .. } => "interceptionRoll",
+        Rep::Roll { id: RollId::Dauntless, .. } => "dauntlessRoll",
+        Rep::Roll { id: RollId::FoulAppearance, .. } => "foulAppearanceRoll",
         Rep::HandOver { .. } => "handOver",
         Rep::ThrowIn { .. } => "throwIn",
         Rep::ConfusionRoll { .. } => "confusionRoll",
@@ -478,6 +482,16 @@ pub fn kind(r: &Rep) -> &'static str {
         Rep::ReRoll { .. } => "reRoll",
         Rep::MascotUsed { .. } => "mascotUsed",
         Rep::SkillUse { .. } => "skillUse",
+        Rep::ApothecaryRoll { .. } => "apothecaryRoll",
+        Rep::ApothecaryChoice { .. } => "apothecaryChoice",
+        Rep::RegenerationRoll { .. } => "regenerationRoll",
+        Rep::Pushback { .. } => "pushback",
+        Rep::StandUpRoll { .. } => "standUpRoll",
+        Rep::JumpUpRoll { .. } => "jumpUpRoll",
+        Rep::BloodLustRoll { .. } => "bloodLustRoll",
+        Rep::GettingEvenRoll { .. } => "gettingEvenRoll",
+        Rep::TentaclesShadowingRoll { .. } => "tentaclesShadowingRoll",
+        Rep::AnimalSavagery { .. } => "animalSavagery",
     }
 }
 
@@ -644,9 +658,7 @@ fn injury_mod_names(list: u64) -> Result<Vec<String>, String> {
 
 /// The engine's `ReportInjury` of an injury context's record `ctx` and the report record `r`.
 fn injury_report(ctx: &Rep, r: &Rep, map: &SlotMap) -> Result<ffb_model::report::mixed::report_injury::ReportInjury, String> {
-    use ffb_fast::report::{cmod, reducible};
     use ffb_model::enums::{PlayerState, SeriousInjuryKind};
-    use ffb_model::model::injury_attribute::InjuryAttribute;
     let Rep::InjuryRolls { ty, armour, armour_mods, injury: inj, injury_mods, cas_d16, cas_d6, cas_mods, reducible: red, .. } = *ctx else {
         return Err("injury: no context".into());
     };
@@ -663,8 +675,42 @@ fn injury_report(ctx: &Rep, r: &Rep, map: &SlotMap) -> Result<ffb_model::report:
         skip::CAS => ffb_model::report::skip_injury_parts::SkipInjuryParts::Cas,
         n => return Err(format!("injury: skip {n}")),
     };
-    // The casualty roll: its modifiers (none for a zapped player), the serious injury of a
-    // SERIOUS_INJURY total (bb2025 `interpret_serious_injury_roll`).
+    let (cas_names, serious, original) = casualty_parts(cas_d16, cas_d6, cas_mods, red)?;
+    let si_name = |k: SeriousInjuryKind| ffb_engine::mechanic::state_mechanic::serious_injury_display_name(k, ffb_model::enums::Rules::Bb2025);
+    Ok(ffb_model::report::mixed::report_injury::ReportInjury::new(
+        player_id(map, injury.attacker),
+        player_id(map, injury.defender),
+        name.to_string(),
+        injury.armor_broken,
+        injury_mod_names(armour_mods)?,
+        dice(armour),
+        injury_mod_names(injury_mods)?,
+        dice(inj),
+        if cas_d16 != 0 { vec![cas_d16 as i32, cas_d6 as i32] } else { Vec::new() },
+        serious.map(si_name),
+        Vec::new(),
+        None,
+        original.map(si_name),
+        (injury.base != 0).then(|| PlayerState::new(injury.base)),
+        None,
+        cas_names,
+        skip.to_string(),
+    ))
+}
+
+/// A casualty roll's report parts (bb2025): its modifier names (none for a zapped player or
+/// no roll), the serious injury of a SERIOUS_INJURY total (`interpret_serious_injury_roll`) and
+/// the rolled one it replaced when the player's stat cannot be reduced.
+#[allow(clippy::type_complexity)]
+fn casualty_parts(
+    cas_d16: i8,
+    cas_d6: i8,
+    cas_mods: u8,
+    red: u8,
+) -> Result<(Vec<String>, Option<ffb_model::enums::SeriousInjuryKind>, Option<ffb_model::enums::SeriousInjuryKind>), String> {
+    use ffb_fast::report::{cmod, reducible};
+    use ffb_model::enums::SeriousInjuryKind;
+    use ffb_model::model::injury_attribute::InjuryAttribute;
     let mut cas_names = Vec::new();
     let (mut serious, mut original) = (None, None);
     if cas_d16 != 0 && cas_mods & cmod::ZAPPED == 0 {
@@ -705,25 +751,36 @@ fn injury_report(ctx: &Rep, r: &Rep, map: &SlotMap) -> Result<ffb_model::report:
             serious = Some(kind);
         }
     }
-    let si_name = |k: SeriousInjuryKind| ffb_engine::mechanic::state_mechanic::serious_injury_display_name(k, ffb_model::enums::Rules::Bb2025);
-    Ok(ffb_model::report::mixed::report_injury::ReportInjury::new(
-        player_id(map, injury.attacker),
-        player_id(map, injury.defender),
-        name.to_string(),
-        injury.armor_broken,
-        injury_mod_names(armour_mods)?,
-        dice(armour),
-        injury_mod_names(injury_mods)?,
-        dice(inj),
-        if cas_d16 != 0 { vec![cas_d16 as i32, cas_d6 as i32] } else { Vec::new() },
+    Ok((cas_names, serious, original))
+}
+
+/// The engine's `ReportApothecaryRoll` of a [`Rep::ApothecaryRoll`]: no roll (`d16` 0), or the
+/// new casualty result interpreted (bb2025: BADLY HURT to 8, SERIOUS INJURY 9 to 14, RIP from 15),
+/// its serious injury, and the casualty modifiers.
+fn apothecary_roll_report(r: &Rep, map: &SlotMap) -> Result<ffb_model::report::mixed::report_apothecary_roll::ReportApothecaryRoll, String> {
+    use ffb_fast::report::cmod;
+    use ffb_model::report::mixed::report_apothecary_roll::ReportApothecaryRoll;
+    let Rep::ApothecaryRoll { slot, d16, d6, cas_mods, reducible } = *r else { return Err("apothecaryRoll: no record".into()) };
+    if d16 == 0 {
+        return Ok(ReportApothecaryRoll::new(player_id(map, slot), Vec::new(), None, None, None, Vec::new()));
+    }
+    let (names, serious, original) = casualty_parts(d16, d6, cas_mods, reducible)?;
+    let total = d16 as i32 + (cas_mods & cmod::DECAY) as i32 + ((cas_mods >> cmod::NIGGLING_SHIFT) & 15) as i32;
+    let base = if total >= 15 {
+        ffb_fast::pstate::RIP
+    } else if total >= 9 {
+        ffb_fast::pstate::SERIOUS_INJURY
+    } else {
+        ffb_fast::pstate::BADLY_HURT
+    };
+    let si_name = |k: ffb_model::enums::SeriousInjuryKind| ffb_engine::mechanic::state_mechanic::serious_injury_display_name(k, ffb_model::enums::Rules::Bb2025);
+    Ok(ReportApothecaryRoll::new(
+        player_id(map, slot),
+        vec![d16 as i32, d6 as i32],
+        Some(ffb_model::enums::PlayerState::new(base)),
         serious.map(si_name),
-        Vec::new(),
-        None,
         original.map(si_name),
-        (injury.base != 0).then(|| PlayerState::new(injury.base)),
-        None,
-        cas_names,
-        skip.to_string(),
+        names,
     ))
 }
 
@@ -932,6 +989,34 @@ pub fn engine_json(recs: &[Rep], map: &SlotMap) -> Result<Vec<EngineReport>, Str
                     mods & m::EASY != 0,
                 ))
             }
+            Rep::Roll { id: id @ (RollId::Dauntless | RollId::FoulAppearance), slot, ok, roll, minimum, re_rolled, mods } => {
+                use ffb_fast::report::dauntless_mod as m;
+                let target = match (mods & m::TARGET_MASK) >> m::TARGET_SHIFT {
+                    0 => None,
+                    t => Some(map.id((t - 1) as ffb_fast::board::Slot).ok_or("dauntless/foul appearance: a target without an id")?.to_string()),
+                };
+                if id == RollId::Dauntless {
+                    Box::new(ffb_model::report::report_dauntless_roll::ReportDauntlessRoll::new(
+                        player_id(map, slot),
+                        ok,
+                        roll as i32,
+                        minimum as i32,
+                        re_rolled,
+                        (mods & m::STRENGTH_MASK) as u8 as i8 as i32,
+                        target,
+                    ))
+                } else {
+                    Box::new(ffb_model::report::report_foul_appearance_roll::ReportFoulAppearanceRoll::new(
+                        player_id(map, slot),
+                        ok,
+                        roll as i32,
+                        minimum as i32,
+                        re_rolled,
+                        vec![],
+                        target,
+                    ))
+                }
+            }
             Rep::ScatterBall { carried: true, .. } => return Err("scatterBall: carried rolls the recorder did not fill".into()),
             Rep::ScatterBall { rolls, n, gust, .. } => {
                 let rolls: Vec<i32> = rolls[..(n as usize).min(3)].iter().map(|&r| r as i32).collect();
@@ -991,6 +1076,73 @@ pub fn engine_json(recs: &[Rep], map: &SlotMap) -> Result<Vec<EngineReport>, Str
                 }
                 Box::new(report)
             }
+            Rep::ApothecaryRoll { .. } => Box::new(apothecary_roll_report(r, map)?),
+            Rep::ApothecaryChoice { slot, state } => {
+                let id = player_id(map, slot).ok_or("apothecaryChoice: no player")?;
+                Box::new(ffb_model::report::report_apothecary_choice::ReportApothecaryChoice::new(
+                    id,
+                    ffb_model::model::player_state::PlayerState::new(state),
+                    None,
+                ))
+            }
+            Rep::RegenerationRoll { slot, ok, roll, re_rolled } => Box::new(
+                ffb_model::report::report_regeneration_roll::ReportRegenerationRoll::new(player_id(map, slot), ok, roll as i32, 4, re_rolled, Vec::new()),
+            ),
+            Rep::Pushback { defender, mode } => {
+                use ffb_model::model::pushback_mode::PushbackMode;
+                let id = player_id(map, defender).ok_or("pushback: no defender")?;
+                let m = match mode {
+                    ffb_fast::report::pushback_mode::REGULAR => PushbackMode::REGULAR,
+                    ffb_fast::report::pushback_mode::SIDE_STEP => PushbackMode::SIDE_STEP,
+                    ffb_fast::report::pushback_mode::GRAB => PushbackMode::GRAB,
+                    n => return Err(format!("pushback: mode {n}")),
+                };
+                Box::new(ffb_model::report::report_pushback::ReportPushback::new(id, m))
+            }
+            Rep::StandUpRoll { slot, ok, roll, modifier, re_rolled } => Box::new(
+                ffb_model::report::report_stand_up_roll::ReportStandUpRoll::new(player_id(map, slot), ok, roll as i32, modifier as i32, re_rolled),
+            ),
+            Rep::JumpUpRoll { slot, ok, roll, minimum, re_rolled } => Box::new(ffb_model::report::report_jump_up_roll::ReportJumpUpRoll::new(
+                player_id(map, slot),
+                ok,
+                roll as i32,
+                minimum as i32,
+                re_rolled,
+                vec!["Jump Up".to_string()],
+            )),
+            Rep::BloodLustRoll { slot, ok, roll, minimum, re_rolled } => Box::new(
+                ffb_model::report::report_blood_lust_roll::ReportBloodLustRoll::new(player_id(map, slot), ok, roll as i32, minimum as i32, re_rolled, vec![]),
+            ),
+            Rep::GettingEvenRoll { slot, ok, roll, re_rolled, keyword } => {
+                // An official keyword by its name, a custom one by its key in the match's custom
+                // keywords (the spelling is `customKeywordSpelling` of MODEL_VIEW_NEEDS).
+                use ffb_fast::state::keyword::{NAMES, OFFICIAL};
+                let k = keyword as usize;
+                let name: &str = if k < OFFICIAL { NAMES[k] } else { map.customs.get(k - OFFICIAL).ok_or("gettingEvenRoll: a keyword without a name")?.as_str() };
+                Box::new(ffb_model::report::bb2025::report_getting_even_roll::ReportGettingEvenRoll::new(
+                    player_id(map, slot),
+                    ok,
+                    roll as i32,
+                    4,
+                    re_rolled,
+                    name.to_string(),
+                ))
+            }
+            Rep::TentaclesShadowingRoll { tentacles, defender, roll, ok, minimum, re_rolled } => {
+                use ffb_model::enums::SkillId;
+                Box::new(ffb_model::report::mixed::report_tentacles_shadowing_roll::ReportTentaclesShadowingRoll::new(
+                    Some(if tentacles { SkillId::Tentacles } else { SkillId::Shadowing }),
+                    player_id(map, defender),
+                    roll as i32,
+                    ok,
+                    minimum as i32,
+                    re_rolled,
+                ))
+            }
+            Rep::AnimalSavagery { slot, target } => Box::new(ffb_model::report::mixed::report_animal_savagery::ReportAnimalSavagery::new(
+                player_id(map, slot),
+                if target == ffb_fast::board::NO_SLOT { None } else { player_id(map, target) },
+            )),
         };
         out.push((report.get_id().get_name().to_string(), report.to_json()));
     }
@@ -1072,7 +1224,7 @@ pub const STATE_GAPS: &[&str] = &["koBonusSplit", "blockChoiceDice", "injuryCont
 /// its name (`REPORTMODELVIEW`), apart from the equal ones; anything else that does not rebuild or
 /// differs is a fault (`REPORTFAIL`). Listed in `docs/fast/REPORT_LEDGER.md`
 /// (`docs/fast/model_view_needs.tsv`).
-pub const MODEL_VIEW_NEEDS: &[&str] = &["unzapPlayers"];
+pub const MODEL_VIEW_NEEDS: &[&str] = &["unzapPlayers", "customKeywordSpelling"];
 
 /// The key of a model-view placeholder in a rebuilt report.
 const MODEL_VIEW_KEY: &str = "modelViewNeed";
@@ -1080,7 +1232,21 @@ const MODEL_VIEW_KEY: &str = "modelViewNeed";
 /// `unzapPlayers`: the engine's `turnEnd` writes each unzapped player whole (`unzapArray`);
 /// the fast report holds a placeholder per player. The need, when the two are equal but for
 /// those entries (as many, every placeholder in place of a player object).
+///
+/// `customKeywordSpelling`: a custom keyword (`Keyword::CUSTOM`) is held by its key (trimmed,
+/// lower case: `SlotMap::customs`); the spelling the engine's `gettingEvenRoll` writes is the
+/// roster's. The need, when the two are equal but for a keyword whose key is the fast one.
 fn model_view_need(e: &EngineReport, f: &EngineReport) -> Option<&'static str> {
+    if e.0 == "gettingEvenRoll" && f.0 == "gettingEvenRoll" {
+        let (Some(ev), Some(fv)) = (e.1.as_ref(), f.1.as_ref()) else { return None };
+        let (Some(ek), Some(fk)) = (ev["keyword"].as_str(), fv["keyword"].as_str()) else { return None };
+        if ek == fk || ek.trim().to_lowercase() != fk {
+            return None;
+        }
+        let mut fixed = fv.clone();
+        fixed["keyword"] = Value::String(ek.to_string());
+        return (*ev == fixed).then_some("customKeywordSpelling");
+    }
     if e.0 != "turnEnd" || f.0 != "turnEnd" {
         return None;
     }
@@ -1739,6 +1905,140 @@ mod tests {
         let rec = Rep::MascotUsed { team: 1, roll: 2, ok: false, fallback: true };
         let engine = ReportMascotUsed::new("teamAway".into(), 4, 2, false, true);
         assert_eq!(engine_json(&[rec], &map()).unwrap(), vec![json(&engine)]);
+    }
+
+    /// The apothecary choice, regeneration and pushback records are the engine's reports; the
+    /// apothecary roll without a roll writes nulls.
+    #[test]
+    fn apothecary_regeneration_and_pushback_records_are_the_engines_reports() {
+        use ffb_model::model::player_state::PlayerState;
+        use ffb_model::model::pushback_mode::PushbackMode;
+        let state = ffb_fast::pstate::STUNNED;
+        let rec = Rep::ApothecaryChoice { slot: 40, state };
+        let engine = ffb_model::report::report_apothecary_choice::ReportApothecaryChoice::new("away_01".into(), PlayerState::new(state), None);
+        assert_eq!(engine_json(&[rec], &map()).unwrap(), vec![json(&engine)]);
+        let rec = Rep::RegenerationRoll { slot: 0, ok: false, roll: 3, re_rolled: true };
+        let engine = ffb_model::report::report_regeneration_roll::ReportRegenerationRoll::new(Some("home_01".into()), false, 3, 4, true, vec![]);
+        assert_eq!(engine_json(&[rec], &map()).unwrap(), vec![json(&engine)]);
+        for (mode, engine_mode) in [
+            (ffb_fast::report::pushback_mode::REGULAR, PushbackMode::REGULAR),
+            (ffb_fast::report::pushback_mode::SIDE_STEP, PushbackMode::SIDE_STEP),
+            (ffb_fast::report::pushback_mode::GRAB, PushbackMode::GRAB),
+        ] {
+            let rec = Rep::Pushback { defender: 40, mode };
+            let engine = ffb_model::report::report_pushback::ReportPushback::new("away_01".into(), engine_mode);
+            assert_eq!(engine_json(&[rec], &map()).unwrap(), vec![json(&engine)]);
+        }
+        assert!(engine_json(&[Rep::Pushback { defender: 40, mode: 9 }], &map()).is_err());
+        let rec = Rep::ApothecaryRoll { slot: 40, d16: 0, d6: 0, cas_mods: 0, reducible: 0 };
+        let engine = ffb_model::report::mixed::report_apothecary_roll::ReportApothecaryRoll::new(Some("away_01".into()), vec![], None, None, None, vec![]);
+        assert_eq!(engine_json(&[rec], &map()).unwrap(), vec![json(&engine)]);
+        // A roll: the result follows the total (8 badly hurt, 15 dead).
+        let mut states = Vec::new();
+        for d16 in [8, 12, 15] {
+            let rec = Rep::ApothecaryRoll { slot: 40, d16, d6: 2, cas_mods: 0, reducible: 0 };
+            let v = engine_json(&[rec], &map()).unwrap()[0].1.clone().unwrap();
+            assert!(!v["playerState"].is_null(), "{d16}");
+            states.push(v["playerState"].clone());
+        }
+        assert!(states[0] != states[1] && states[1] != states[2] && states[0] != states[2]);
+    }
+
+    /// Dauntless and Foul Appearance records: the single block's form without a target, the
+    /// multiple block's with the target (and his strength for Dauntless).
+    #[test]
+    fn dauntless_and_foul_appearance_records_are_the_engines_reports() {
+        use ffb_fast::report::{dauntless_mod, RollId};
+        use ffb_model::report::report_dauntless_roll::ReportDauntlessRoll;
+        use ffb_model::report::report_foul_appearance_roll::ReportFoulAppearanceRoll;
+        let rec = Rep::Roll { id: RollId::Dauntless, slot: 0, ok: false, roll: 2, minimum: 4, re_rolled: true, mods: dauntless_mod::of(5, NO_SLOT) };
+        let engine = ReportDauntlessRoll::new(Some("home_01".into()), false, 2, 4, true, 5, None);
+        assert_eq!(engine_json(&[rec], &map()).unwrap(), vec![json(&engine)]);
+        let rec = Rep::Roll { id: RollId::Dauntless, slot: 0, ok: true, roll: 6, minimum: 3, re_rolled: false, mods: dauntless_mod::of(4, 40) };
+        let engine = ReportDauntlessRoll::new(Some("home_01".into()), true, 6, 3, false, 4, Some("away_01".into()));
+        assert_eq!(engine_json(&[rec], &map()).unwrap(), vec![json(&engine)]);
+        let rec = Rep::Roll { id: RollId::FoulAppearance, slot: 40, ok: false, roll: 1, minimum: 2, re_rolled: false, mods: dauntless_mod::of(0, NO_SLOT) };
+        let engine = ReportFoulAppearanceRoll::new(Some("away_01".into()), false, 1, 2, false, vec![], None);
+        assert_eq!(engine_json(&[rec], &map()).unwrap(), vec![json(&engine)]);
+        let rec = Rep::Roll { id: RollId::FoulAppearance, slot: 40, ok: true, roll: 5, minimum: 2, re_rolled: false, mods: dauntless_mod::of(0, 0) };
+        let engine = ReportFoulAppearanceRoll::new(Some("away_01".into()), true, 5, 2, false, vec![], Some("home_01".into()));
+        assert_eq!(engine_json(&[rec], &map()).unwrap(), vec![json(&engine)]);
+    }
+
+    /// The activation roll records are the engine's reports.
+    #[test]
+    fn activation_roll_records_are_the_engines_reports() {
+        use ffb_model::report as r;
+        let cases: Vec<(Rep, Box<dyn IReport>)> = vec![
+            (
+                Rep::StandUpRoll { slot: 0, ok: false, roll: 3, modifier: 0, re_rolled: true },
+                Box::new(r::report_stand_up_roll::ReportStandUpRoll::new(Some("home_01".into()), false, 3, 0, true)),
+            ),
+            (
+                Rep::JumpUpRoll { slot: 40, ok: true, roll: 4, minimum: 2, re_rolled: false },
+                Box::new(r::report_jump_up_roll::ReportJumpUpRoll::new(Some("away_01".into()), true, 4, 2, false, vec!["Jump Up".into()])),
+            ),
+            (
+                Rep::BloodLustRoll { slot: 0, ok: false, roll: 1, minimum: 2, re_rolled: false },
+                Box::new(r::report_blood_lust_roll::ReportBloodLustRoll::new(Some("home_01".into()), false, 1, 2, false, vec![])),
+            ),
+            (
+                Rep::GettingEvenRoll { slot: 40, ok: true, roll: 5, re_rolled: true, keyword: 17 },
+                Box::new(r::bb2025::report_getting_even_roll::ReportGettingEvenRoll::new(Some("away_01".into()), true, 5, 4, true, "Human".into())),
+            ),
+            (
+                Rep::TentaclesShadowingRoll { tentacles: true, defender: 40, roll: 2, ok: false, minimum: 5, re_rolled: true },
+                Box::new(r::mixed::report_tentacles_shadowing_roll::ReportTentaclesShadowingRoll::new(
+                    Some(ffb_model::enums::SkillId::Tentacles),
+                    Some("away_01".into()),
+                    2,
+                    false,
+                    5,
+                    true,
+                )),
+            ),
+            (
+                Rep::TentaclesShadowingRoll { tentacles: false, defender: 0, roll: 4, ok: true, minimum: 4, re_rolled: false },
+                Box::new(r::mixed::report_tentacles_shadowing_roll::ReportTentaclesShadowingRoll::new(
+                    Some(ffb_model::enums::SkillId::Shadowing),
+                    Some("home_01".into()),
+                    4,
+                    true,
+                    4,
+                    false,
+                )),
+            ),
+            (
+                Rep::AnimalSavagery { slot: 0, target: 40 },
+                Box::new(r::mixed::report_animal_savagery::ReportAnimalSavagery::new(Some("home_01".into()), Some("away_01".into()))),
+            ),
+            (
+                Rep::AnimalSavagery { slot: 0, target: NO_SLOT },
+                Box::new(r::mixed::report_animal_savagery::ReportAnimalSavagery::new(Some("home_01".into()), None)),
+            ),
+        ];
+        for (rec, engine) in cases {
+            assert_eq!(engine_json(&[rec], &map()).unwrap(), vec![json(engine.as_ref())], "{rec:?}");
+        }
+    }
+
+    /// `customKeywordSpelling`: a custom keyword rebuilds by its key; the engine's spelling of
+    /// that key is the model-view need, another keyword is a difference.
+    #[test]
+    fn a_custom_keyword_is_held_by_its_key() {
+        use ffb_model::report::bb2025::report_getting_even_roll::ReportGettingEvenRoll;
+        let mut m = map();
+        m.customs = vec!["dark elf".into()];
+        let rec = Rep::GettingEvenRoll { slot: 0, ok: true, roll: 6, re_rolled: false, keyword: ffb_fast::state::keyword::OFFICIAL as u8 };
+        let fast = engine_json(&[rec], &m).unwrap();
+        assert_eq!(fast[0].1.as_ref().unwrap()["keyword"], "dark elf");
+        let engine = json(&ReportGettingEvenRoll::new(Some("home_01".into()), true, 6, 4, false, "Dark Elf".into()));
+        assert_eq!(model_view_need(&engine, &fast[0]), Some("customKeywordSpelling"));
+        let other = json(&ReportGettingEvenRoll::new(Some("home_01".into()), true, 6, 4, false, "Slann".into()));
+        assert_eq!(model_view_need(&other, &fast[0]), None);
+        let rolled = json(&ReportGettingEvenRoll::new(Some("home_01".into()), true, 5, 4, false, "Dark Elf".into()));
+        assert_eq!(model_view_need(&rolled, &fast[0]), None);
+        assert!(engine_json(&[Rep::GettingEvenRoll { slot: 0, ok: true, roll: 6, re_rolled: false, keyword: 60 }], &m).is_err());
     }
 
     /// The blitz target and skill-use records are the engine's reports; a skill use without a

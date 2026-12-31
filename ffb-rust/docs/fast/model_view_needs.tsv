@@ -1,2 +1,3 @@
 need	kinds	what the report needs	where the model view has it
 unzapPlayers	turnEnd	each unzapped player written whole (unzapArray: the Player JSON of the frog given back, roster data)	the game's team rosters (fixed per game, loaded at game start); the fast records name only how many players were given back
+customKeywordSpelling	gettingEvenRoll	a custom keyword (Keyword::CUSTOM) in the roster's spelling (the report's keyword)	the game's team rosters (the players' keywords as written); the fast core and the slot map hold a custom keyword by its key (trimmed, lower case)

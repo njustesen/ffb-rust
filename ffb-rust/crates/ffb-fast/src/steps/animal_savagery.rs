@@ -370,6 +370,10 @@ fn failure<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             pos.board.set_state(slot, state.change_base(base).change_active(false).change_confused(true));
         }
         pos.fail_target();
+        // `ReportAnimalSavagery(player, null)`.
+        if D::RECORDS {
+            ctx.dice.report(crate::report::Rep::AnimalSavagery { slot, target: NO_SLOT });
+        }
         fx.publish(ParamKey::EndPlayerAction, 1);
         return Flow::Goto(Label::from_u8(e.p[GOTO_ON_FAILURE] as u8));
     }
@@ -400,6 +404,10 @@ fn lash_out<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, target: Slot)
         fx.publish(ParamKey::GazeVictimId, ctx.pos.g.defender as i32);
     }
     ctx.pos.g.defender = target;
+    // `ReportAnimalSavagery(player, target)`, before the injury.
+    if D::RECORDS {
+        ctx.dice.report(crate::report::Rep::AnimalSavagery { slot, target });
+    }
     let Some(injury) = handle_savagery(ctx, slot, target) else {
         // (m37 round 6, class c) `handle_savagery` refuses a block injury modification of the
         // savage player, the bb2016 defender properties and Dwarfen Grit, all refused at entry.

@@ -1013,6 +1013,19 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, h: &mut Held, fx: &mut Fx) 
         if let Some(r) = reps.post {
             ctx.dice.report(r);
         }
+        // `ReportPushback(pushed player, pushbackMode)` when the hooks (or the push into the
+        // crowd, which cannot fail here but for a refusal that discards the apply) cleared the
+        // starting square.
+        use crate::report::pushback_mode as m;
+        let mode = match outcome {
+            Outcome::StandsFirm | Outcome::Chomped | Outcome::Crowd => Some(m::REGULAR),
+            Outcome::SideSteps => Some(m::SIDE_STEP),
+            Outcome::Grabs => Some(m::GRAB),
+            _ => None,
+        };
+        if let (Some(mode), Some((pushed, _))) = (mode, pushed_now) {
+            ctx.dice.report(crate::report::Rep::Pushback { defender: pushed, mode });
+        }
     }
     match outcome {
         Outcome::Unported => {

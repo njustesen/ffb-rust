@@ -123,6 +123,11 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             return Flow::Unported;
         }
         let roll = ctx.dice.d6(RollKind::Other);
+        // `ReportTentaclesShadowingRoll(Shadowing, shadower, roll, successful, 4, false)` (a
+        // re-roll is refused above).
+        if D::RECORDS {
+            ctx.dice.report(crate::report::Rep::TentaclesShadowingRoll { tentacles: false, defender: shadower, roll: roll as i8, ok: skill_roll_successful(roll, 4), minimum: 4, re_rolled: false });
+        }
         if !skill_roll_successful(roll, 4) {
             using = false;
         }

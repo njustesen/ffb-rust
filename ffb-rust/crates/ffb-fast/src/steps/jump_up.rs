@@ -117,10 +117,18 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // `jump_up_modifier_selection_service::find_modifiers`: the agility with modifiers and the
     // collection's one modifier, "Jump Up" -1.
     let minimum = (p.stats[stat::AG] as i32 - 1).max(2);
-    if e.p[ROLL] == 0 {
+    let rolled = e.p[ROLL] == 0;
+    if rolled {
         e.p[ROLL] = ctx.dice.d6(RollKind::Other) as i16;
     }
     let successful = reroll::skill_roll_successful(e.p[ROLL] as i32, minimum);
+    // `ReportJumpUpRoll(player, successful, roll, minimum, reRollUsed, ["Jump Up"])`, for a
+    // roll made now only.
+    if D::RECORDS && rolled {
+        let re_rolled = e.p[RE_ROLL_USED] != 0;
+        ctx.dice.report(crate::report::Rep::JumpUpRoll { slot, ok: successful, roll: e.p[ROLL] as i8, minimum: minimum as i8, re_rolled });
+    }
+    let pos = &mut ctx.pos;
     // `mark_skill_used`
     pos.acting.used_skills.insert(jump_up);
     if SKILLS_USAGE_REGULAR[jump_up as usize >> 6] >> (jump_up as usize & 63) & 1 == 0 {

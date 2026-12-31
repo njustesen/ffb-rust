@@ -274,6 +274,21 @@ pub mod re_rolled {
     pub const FOUL_APPEARANCE: i16 = 1;
 }
 
+/// The hook's `add_report` of one target's roll (the first run: not a re-roll): Dauntless's
+/// `ReportDauntlessRoll` with the target and his strength, Foul Appearance's
+/// `ReportFoulAppearanceRoll` with the target.
+fn report_hook_roll<D: Dice>(ctx: &mut Ctx<D>, m: Modifier, actor: Slot, target: Slot, ok: bool, roll: i32, min: i32) {
+    if D::RECORDS {
+        use crate::report::{dauntless_mod, Rep, RollId};
+        let (id, strength) = match m {
+            Modifier::Dauntless => (RollId::Dauntless, ctx.pos.players[target as usize].stats[crate::state::stat::ST] as i32),
+            _ => (RollId::FoulAppearance, 0),
+        };
+        let mods = dauntless_mod::of(strength, target);
+        ctx.dice.report(Rep::Roll { id, slot: actor, ok, roll: roll as i8, minimum: min as i8, re_rolled: false, mods });
+    }
+}
+
 /// `execute_multiple` (`handleExecuteStepHook`). After the first run only the declined dialog
 /// comes here (the re-roll answers are not ported): `next_step`.
 fn run_hook<D: Dice>(ctx: &mut Ctx<D>, m: Modifier, e: &mut Entry, fx: &mut Fx) -> Flow {
@@ -315,7 +330,8 @@ fn run_hook<D: Dice>(ctx: &mut Ctx<D>, m: Modifier, e: &mut Entry, fx: &mut Fx) 
             continue;
         }
         let min = minimum_roll(&ctx.pos, m, actor, t);
-        let mut ok = reroll::skill_roll_successful(ctx.dice.d6(RollKind::Other), min);
+        let mut roll = ctx.dice.d6(RollKind::Other);
+        let mut ok = reroll::skill_roll_successful(roll, min);
         if !set_minimum(e, t, min) {
             // (m37 r9, class a) Dauntless's minimum is the target's base strength less the
             // attacker's (multiple block) strength, plus 1. bb2025 has no temporary strength
@@ -327,13 +343,16 @@ fn run_hook<D: Dice>(ctx: &mut Ctx<D>, m: Modifier, e: &mut Entry, fx: &mut Fx) 
             return Flow::Unported;
         }
         if !ok && blind_rage(&ctx.pos, m, actor) {
-            ok = ctx.dice.d6(RollKind::Other) >= min;
+            report_hook_roll(ctx, m, actor, t, false, roll, min);
+            roll = ctx.dice.d6(RollKind::Other);
+            ok = roll >= min;
             left = pair_remove(left, t);
             // `ReportReRoll(actor, "Blind Rage", successful, minimumRoll)`.
             if D::RECORDS {
                 ctx.dice.report(crate::report::Rep::ReRoll { slot: actor, source: crate::report::rr_src::BLIND_RAGE, ok, roll: min as i8 });
             }
         }
+        report_hook_roll(ctx, m, actor, t, ok, roll, min);
         if ok {
             left = pair_remove(left, t);
             if m == Modifier::Dauntless {
@@ -1707,7 +1726,7 @@ pub mod apothecary_multiple {
         if do_roll
             && casualty
             && ctx.pos.players[player as usize].has_prop(prop::CAN_ROLL_TO_SAVE_FROM_INJURY)
-            && ctx.dice.d6(RollKind::Other) >= 4
+            && crate::steps::apothecary::regeneration_roll(ctx, player, true)
         {
             if crate::injury::regenerate(&mut ctx.pos, player).is_err() {
                 return Err(());
@@ -1875,7 +1894,7 @@ pub mod apothecary_multiple {
                 && r.kind != kind::SABOTEUR;
             let g = can_regen as usize;
             if can_regen && r.is_casualty() {
-                if ctx.dice.d6(RollKind::Other) >= 4 {
+                if crate::steps::apothecary::regeneration_roll(ctx, r.defender, false) {
                     if crate::injury::regenerate(&mut ctx.pos, r.defender).is_err() {
                         return false;
                     }
@@ -2227,7 +2246,8 @@ pub mod apothecary_multiple {
             let first = r.base;
             if first != crate::pstate::BADLY_HURT && first != crate::pstate::KNOCKED_OUT {
                 let d16 = ctx.dice.die(16, RollKind::Casualty);
-                let _lasting = ctx.dice.d6(RollKind::Casualty);
+                let lasting = ctx.dice.d6(RollKind::Casualty);
+                crate::steps::apothecary::report_apothecary_roll(ctx, r.defender, d16, lasting);
                 if d16 + crate::injury::casualty_modifier(&ctx.pos.players[r.defender as usize]) >= 9 {
                     put(e, i, r, status::WAIT_FOR_APOTHECARY_CHOICE);
                     return Flow::Continue;
@@ -2235,6 +2255,9 @@ pub mod apothecary_multiple {
             }
             let ko_into_stun = !matches!(r.kind, kind::CROWD_PUSH | kind::TRAP_DOOR_FALL);
             r.base = if first == crate::pstate::KNOCKED_OUT && ko_into_stun { crate::pstate::STUNNED } else { crate::pstate::RESERVE };
+            if D::RECORDS {
+                ctx.dice.report(crate::report::Rep::ApothecaryChoice { slot: r.defender, state: r.base });
+            }
             put(e, i, r, status::RESULT_CHOICE);
         }
         if (0..n).any(|i| status_of(e, i) == status::WAIT_FOR_APOTHECARY_CHOICE) {

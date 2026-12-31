@@ -149,7 +149,13 @@ fn hook<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, mut held: bool) -
             let roll = ctx.dice.d6(RollKind::Other);
             let st = |s: Slot| pos.players[s as usize].stats[stat::ST] as i32;
             let minimum = (6 - (st(holder) - st(mover))).max(2);
-            if !skill_roll_successful(roll, minimum) {
+            let ok = skill_roll_successful(roll, minimum);
+            // `ReportTentaclesShadowingRoll(Tentacles, defender, roll, successful, minimum,
+            // reRolled)`: a re-roll that rolls has its source.
+            if D::RECORDS {
+                ctx.dice.report(crate::report::Rep::TentaclesShadowingRoll { tentacles: true, defender: holder, roll: roll as i8, ok, minimum: minimum as i8, re_rolled });
+            }
+            if !ok {
                 if !re_rolled {
                     match holder_offer(pos, holder) {
                         // (m37 r6, class a) `reroll::other_offer` decides every offer since m37.

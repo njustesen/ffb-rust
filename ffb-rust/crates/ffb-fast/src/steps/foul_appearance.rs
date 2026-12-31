@@ -92,17 +92,25 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     let pos = &mut ctx.pos;
-    match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::FOUL_APPEARANCE) {
+    let re_rolled = match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::FOUL_APPEARANCE) {
         // (a): Unknown is never produced since m37 (`use_source_of` is total).
         r @ (Answered::Failed | Answered::Unknown) => {
             debug_assert!(r != Answered::Unknown, "an undecided re-roll");
             return fail(pos, e, fx);
         }
-        Answered::ReRoll | Answered::First => {}
-    }
+        Answered::ReRoll => true,
+        Answered::First => false,
+    };
     // The Foul Appearance roll: one d6, `minimum_roll_resisting_foul_appearance` = 2.
     let roll = ctx.dice.d6(RollKind::Other);
-    if reroll::skill_roll_successful(roll, 2) {
+    let ok = reroll::skill_roll_successful(roll, 2);
+    // `ReportFoulAppearanceRoll(attacker, mayBlock, roll, 2, reRolled, null)`.
+    if D::RECORDS {
+        let mods = crate::report::dauntless_mod::of(0, NO_SLOT);
+        ctx.dice.report(crate::report::Rep::Roll { id: crate::report::RollId::FoulAppearance, slot: attacker, ok, roll: roll as i8, minimum: 2, re_rolled, mods });
+    }
+    let pos = &mut ctx.pos;
+    if ok {
         // `step.commitTargetSelection()`
         pos.commit_target();
         return Flow::Next;

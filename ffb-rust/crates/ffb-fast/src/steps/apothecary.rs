@@ -320,7 +320,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             None => return Flow::Unported,
             Some(false) => {}
             Some(true) => {
-                if ctx.dice.d6(RollKind::Other) >= 4 {
+                if regeneration_roll(ctx, injury.defender, true) {
                     if regenerate(&mut ctx.pos, injury.defender).is_err() {
                         return Flow::Unported;
                     }
@@ -427,8 +427,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             && ctx.pos.players[defender as usize].has_prop(prop::CAN_ROLL_TO_SAVE_FROM_INJURY)
         {
             // `handle_regeneration_with_state`: one D6, 4 or more saves the player.
-            let roll = ctx.dice.d6(RollKind::Other);
-            if roll >= 4 {
+            if regeneration_roll(ctx, defender, false) {
                 if regenerate(&mut ctx.pos, defender).is_err() {
                     debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
                     return Flow::Unported;
@@ -483,9 +482,10 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if held == status::FRESH && injury.request {
         let t = &ctx.pos.turn[!home as usize];
         if t.apothecaries + t.plague_doctors <= 0 {
-            // Counts as declined; a knock-out is offered the Bretonnian Pastries on their own
-            // (`offer_knockout_reserve`).
+            // Counts as declined (its `ReportApothecaryRoll` of no roll); a knock-out is offered
+            // the Bretonnian Pastries on their own (`offer_knockout_reserve`).
             set_status(e, status::DO_NOT_USE_APOTHECARY);
+            report_not_used(ctx, defender);
             if knockout_reserve_on_offer(&ctx.pos, injury) {
                 set_status(e, status::WAIT_FOR_PASTRIES_USE);
                 share(e, fx);
@@ -542,8 +542,11 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         if first != BADLY_HURT && first != KNOCKED_OUT {
             // The casualty again, on a new context: the same modifiers of the player.
             let d16 = ctx.dice.die(16, RollKind::Casualty);
-            let _lasting = ctx.dice.d6(RollKind::Casualty);
+            let lasting = ctx.dice.d6(RollKind::Casualty);
             let total = d16 + casualty_modifier(&ctx.pos.players[defender as usize]);
+            if D::RECORDS {
+                report_apothecary_roll(ctx, defender, d16, lasting);
+            }
             if total >= 9 {
                 // Not BADLY HURT: the coach chooses between the two.
                 let second = if total >= 15 { RIP } else { SERIOUS_INJURY };
@@ -558,8 +561,14 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // is a reserve either way.
         let ko_into_stun = !matches!(injury.kind, kind::CROWD_PUSH | kind::TRAP_DOOR_FALL);
         injury.base = if first == KNOCKED_OUT && ko_into_stun { STUNNED } else { RESERVE };
+        if D::RECORDS {
+            ctx.dice.report(crate::report::Rep::ApothecaryChoice { slot: defender, state: injury.base });
+        }
         set_result(e, injury);
         set_status(e, status::RESULT_CHOICE);
+    } else if held == status::DO_NOT_USE_APOTHECARY && injury.request {
+        // DO_NOT_USE_APOTHECARY (not the pastries' twin): `ReportApothecaryRoll` of no roll.
+        report_not_used(ctx, defender);
     }
     // DO_NOT_USE_APOTHECARY, RESULT_CHOICE and the statuses above that go on:
     // `InjuryResult::apply_to`.
@@ -619,6 +628,35 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     e.p[RESULT + 1] = 0;
     e.p[STATE] = 0;
     Flow::Next
+}
+
+/// `handle_regeneration_with_state` for a casualty who can roll to save from an injury: one
+/// **D6**, 4 or more saves him; its `ReportRegenerationRoll`. Whether it saved him (the caller
+/// moves him).
+pub(crate) fn regeneration_roll<D: Dice>(ctx: &mut Ctx<D>, player: Slot, re_rolled: bool) -> bool {
+    let roll = ctx.dice.d6(RollKind::Other);
+    let ok = roll >= 4;
+    if D::RECORDS {
+        ctx.dice.report(crate::report::Rep::RegenerationRoll { slot: player, ok, roll: roll as i8, re_rolled });
+    }
+    ok
+}
+
+/// `ReportApothecaryRoll(defender, null, null, null, null, [])`: the apothecary not used.
+fn report_not_used<D: Dice>(ctx: &mut Ctx<D>, defender: Slot) {
+    if D::RECORDS {
+        ctx.dice.report(crate::report::Rep::ApothecaryRoll { slot: defender, d16: 0, d6: 0, cas_mods: 0, reducible: 0 });
+    }
+}
+
+/// `ReportApothecaryRoll` of `roll_apothecary`'s new casualty dice (the player's casualty
+/// modifiers and reducible stats; the bridge interprets the new result).
+pub(crate) fn report_apothecary_roll<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, d16: i32, d6: i32) {
+    if D::RECORDS {
+        let p = &ctx.pos.players[defender as usize];
+        let (cas_mods, reducible) = (crate::injury::cas_mods(p), crate::injury::reducible_stats(p));
+        ctx.dice.report(crate::report::Rep::ApothecaryRoll { slot: defender, d16: d16 as i8, d6: d6 as i8, cas_mods, reducible });
+    }
 }
 
 /// `InjuryResult::report` (`report::Rep::Injury`): the recorder decides the report.
@@ -727,7 +765,7 @@ fn igor_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, mut injury:
             if td.mortuary_left <= 0 && td.plague_regen_left <= 0 {
                 td.inducements &= !ind::REGENERATION;
             }
-            if ctx.dice.d6(RollKind::Other) >= 4 {
+            if regeneration_roll(ctx, defender, true) {
                 if regenerate(&mut ctx.pos, defender).is_err() {
                     debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
                     return Flow::Unported;

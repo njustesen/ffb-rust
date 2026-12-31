@@ -168,7 +168,8 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             if do_roll {
                 // `minimum_roll_dauntless`
                 let minimum = (defender - attacker + 1).min(6);
-                let mut success = ctx.dice.d6(RollKind::Other) >= minimum;
+                let mut roll = ctx.dice.d6(RollKind::Other);
+                let mut success = roll >= minimum;
                 let pos = &mut ctx.pos;
                 // Blind Rage re-rolls every failed first roll; it is never marked used here.
                 if !success
@@ -176,7 +177,10 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                     && pos.players[slot as usize].has_skill(SkillId::BlindRage)
                     && !pos.used[slot as usize].has(SkillId::BlindRage)
                 {
-                    success = ctx.dice.d6(RollKind::Other) >= minimum;
+                    // The first roll's `ReportDauntlessRoll` (not a re-roll, no target).
+                    report_roll(ctx, slot, false, roll, minimum, false, defender);
+                    roll = ctx.dice.d6(RollKind::Other);
+                    success = roll >= minimum;
                     e.p[STATE] = e.p[STATE] & !SRC_MASK | RE_ROLLED | SRC_BLIND_RAGE;
                     // `ReportReRoll(player, "Blind Rage", successful, minimumRoll)`.
                     if D::RECORDS {
@@ -184,6 +188,8 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                     }
                 }
                 let reported_re_rolled = e.p[STATE] & RE_ROLLED != 0 && e.p[STATE] & SRC_MASK != 0;
+                report_roll(ctx, slot, success, roll, minimum, reported_re_rolled, defender);
+                let pos = &mut ctx.pos;
                 if success {
                     fx.publish(ParamKey::SuccessfulDauntless, 1);
                     // `canDoubleStrengthAfterDauntless` is Indomitable's alone.
@@ -224,6 +230,15 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         Flow::Continue
     } else {
         Flow::Next
+    }
+}
+
+/// `ReportDauntlessRoll(player, success, roll, minimum, re_rolled, defender ST with modifiers,
+/// no target)` (`report::Rep::Roll` of `RollId::Dauntless`).
+fn report_roll<D: Dice>(ctx: &mut Ctx<D>, slot: crate::board::Slot, ok: bool, roll: i32, minimum: i32, re_rolled: bool, strength: i32) {
+    if D::RECORDS {
+        let mods = crate::report::dauntless_mod::of(strength, NO_SLOT);
+        ctx.dice.report(crate::report::Rep::Roll { id: crate::report::RollId::Dauntless, slot, ok, roll: roll as i8, minimum: minimum as i8, re_rolled, mods });
     }
 }
 
