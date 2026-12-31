@@ -329,6 +329,10 @@ fn run_hook<D: Dice>(ctx: &mut Ctx<D>, m: Modifier, e: &mut Entry, fx: &mut Fx) 
         if !ok && blind_rage(&ctx.pos, m, actor) {
             ok = ctx.dice.d6(RollKind::Other) >= min;
             left = pair_remove(left, t);
+            // `ReportReRoll(actor, "Blind Rage", successful, minimumRoll)`.
+            if D::RECORDS {
+                ctx.dice.report(crate::report::Rep::ReRoll { slot: actor, source: crate::report::rr_src::BLIND_RAGE, ok, roll: min as i8 });
+            }
         }
         if ok {
             left = pair_remove(left, t);

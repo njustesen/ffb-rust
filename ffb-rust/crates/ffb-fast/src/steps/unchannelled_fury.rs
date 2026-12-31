@@ -173,7 +173,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if !pos.players[slot as usize].has_skill(SkillId::UnchannelledFury) {
         return Flow::Next;
     }
-    match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::UNCHANNELLED_FURY) {
+    let answered = reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::UNCHANNELLED_FURY);
+    match answered {
         // The declined or failed re-roll asks for Fury of the Blood God on BLOCK alone.
         // (a): Unknown is never produced since m37 (`use_source_of` is total).
         r @ (Answered::Failed | Answered::Unknown) => {
@@ -201,6 +202,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let minimum = if good_conditions(action) { 2 } else { 4 };
     let successful = reroll::skill_roll_successful(roll, minimum);
     pos.acting.used_skills.insert(SkillId::UnchannelledFury);
+    if D::RECORDS {
+        let re_rolled = answered == Answered::ReRoll;
+        ctx.dice.report(crate::report::Rep::ConfusionRoll { slot, ok: successful, roll: roll as i8, minimum: minimum as i8, re_rolled, skill: SkillId::UnchannelledFury });
+    }
     if successful {
         return Flow::Next;
     }

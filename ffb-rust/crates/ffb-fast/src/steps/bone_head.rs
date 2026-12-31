@@ -115,7 +115,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if !pos.players[slot as usize].has_skill(SkillId::BoneHead) {
         return Flow::Next;
     }
-    match reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::BONE_HEAD) {
+    let answered = reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, action::BONE_HEAD);
+    match answered {
         // (a): Unknown is never produced since m37 (`use_source_of` is total).
         r @ (Answered::Failed | Answered::Unknown) => {
             debug_assert!(r != Answered::Unknown, "an undecided re-roll");
@@ -135,6 +136,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // `minimum_roll_confusion(true)`
     let successful = reroll::skill_roll_successful(roll, 2);
     pos.acting.used_skills.insert(SkillId::BoneHead);
+    if D::RECORDS {
+        let re_rolled = answered == Answered::ReRoll;
+        ctx.dice.report(crate::report::Rep::ConfusionRoll { slot, ok: successful, roll: roll as i8, minimum: 2, re_rolled, skill: SkillId::BoneHead });
+    }
     if successful {
         return Flow::Next;
     }

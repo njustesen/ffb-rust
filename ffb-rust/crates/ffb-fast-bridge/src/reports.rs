@@ -25,7 +25,7 @@ use std::sync::Mutex;
 /// The report kinds (engine `ReportId` names) the fast core makes at every site the engine
 /// does: the kinds compared. `docs/fast/tools/report_ledger.py` reads this list.
 /// `injury` is compared for the types of [`PORTED_INJURY`].
-pub const PORTED: &[&str] = &["goForItRoll", "pickUpRoll", "dodgeRoll", "playerAction", "turnEnd", "block", "blockRoll", "blockReRoll", "blockChoice", "injury", "passRoll", "catchRoll", "scatterBall", "handOver", "throwIn", "interceptionRoll"];
+pub const PORTED: &[&str] = &["goForItRoll", "pickUpRoll", "dodgeRoll", "playerAction", "turnEnd", "block", "blockRoll", "blockReRoll", "blockChoice", "injury", "passRoll", "catchRoll", "scatterBall", "handOver", "throwIn", "interceptionRoll", "confusionRoll", "selectBlitzTarget", "reRoll", "mascotUsed"];
 
 /// Dice that record: `D` with every report record kept in order, and the carry.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -473,7 +473,76 @@ pub fn kind(r: &Rep) -> &'static str {
         Rep::Roll { id: RollId::Interception, .. } => "interceptionRoll",
         Rep::HandOver { .. } => "handOver",
         Rep::ThrowIn { .. } => "throwIn",
+        Rep::ConfusionRoll { .. } => "confusionRoll",
+        Rep::SelectBlitzTarget { .. } => "selectBlitzTarget",
+        Rep::ReRoll { .. } => "reRoll",
+        Rep::MascotUsed { .. } => "mascotUsed",
+        Rep::SkillUse { .. } => "skillUse",
     }
+}
+
+/// The engine's `SkillId` of a fast one (the same discriminants and variant names; serde
+/// writes the variant in camelCase).
+fn engine_skill(s: ffb_fast::enums::SkillId) -> Option<ffb_model::enums::SkillId> {
+    let name = format!("{s:?}");
+    let mut c = name.chars();
+    let first = c.next()?;
+    let camel: String = first.to_lowercase().chain(c).collect();
+    serde_json::from_value(Value::String(camel)).ok()
+}
+
+/// A skill's bb2025 name (`category_and_name_for(Bb2025).1`), as reports and re-roll sources
+/// name it.
+fn skill_name(s: ffb_fast::enums::SkillId) -> Result<&'static str, String> {
+    let e = engine_skill(s).ok_or_else(|| format!("skill {s:?} without an engine skill"))?;
+    Ok(e.category_and_name_for(ffb_model::enums::Rules::Bb2025).1)
+}
+
+/// The `ReRollSource` name of a [`Rep::ReRoll`] source (`report::rr_src`).
+fn re_roll_source_name(source: u16) -> Result<String, String> {
+    use ffb_fast::report::rr_src as r;
+    Ok(match source {
+        r::LONER => "Loner".into(),
+        r::PRO => "Pro".into(),
+        r::TEAM_RE_ROLL => "Team ReRoll".into(),
+        r::LEADER => "Leader".into(),
+        r::BRILLIANT_COACHING => "Brilliant Coaching ReRoll".into(),
+        r::PUMP_UP_THE_CROWD => "Pump up the Crowd".into(),
+        r::STAR_OF_THE_SHOW => "Star of the Show".into(),
+        r::BLIND_RAGE => "Blind Rage".into(),
+        s if s & !0xff == r::SKILL && ((s & 0xff) as usize) < ffb_fast::enums::SkillId::COUNT => {
+            skill_name(ffb_fast::enums::SkillId::from_u8((s & 0xff) as u8))?.to_string()
+        }
+        s => return Err(format!("reRoll: source {s:#x}")),
+    })
+}
+
+/// The engine's `SkillUse` of a [`Rep::SkillUse`] code (`report::su`: the discriminant + 1).
+fn engine_skill_use(code: u8) -> Option<ffb_model::model::skill_use::SkillUse> {
+    use ffb_model::model::skill_use::SkillUse as S;
+    const ALL: [S; ffb_fast::report::su::COUNT as usize - 1] = [
+        S::WOULD_NOT_HELP, S::NO_TEAM_MATE_IN_RANGE, S::STOP_OPPONENT, S::PUSH_BACK_OPPONENT,
+        S::BRING_DOWN_OPPONENT, S::AVOID_PUSH, S::CANCEL_FEND, S::CANCEL_STAND_FIRM,
+        S::STAY_AWAY_FROM_OPPONENT, S::CATCH_BALL, S::STEAL_BALL, S::CANCEL_STRIP_BALL,
+        S::HALVE_KICKOFF_SCATTER, S::CANCEL_DODGE, S::CANCEL_WATCH_OUT, S::AVOID_FALLING,
+        S::CANCEL_TACKLE, S::INCREASE_STRENGTH_BY_1, S::CANCEL_DIVING_CATCH, S::PLACE_BALL,
+        S::RE_ROLL_SINGLE_ARMOUR_DIE, S::ADD_ARMOUR_MODIFIER, S::INCREASE_CHAINSAW_DAMAGE,
+        S::ADD_INJURY_MODIFIER, S::RE_ROLL_INJURY, S::RE_ROLL_ARMOUR, S::FUMBLED_PLAYER_LANDS_SAFELY,
+        S::GAIN_FRENZY_FOR_BLITZ, S::GAIN_GAZE, S::GAIN_HAIL_MARY, S::TREACHEROUS,
+        S::RUSH_ADDITIONAL_SQUARE_ONCE, S::ADD_STRENGTH_TO_ROLL, S::GAIN_GRANTED_SKILL,
+        S::IGNORE_SENT_OFF, S::MOVE_OPEN_TEAM_MATE, S::MOVE_SQUARE, S::ADD_BLOCK_DIE,
+        S::PERFORM_SECOND_CHAINSAW_ATTACK, S::PERFORM_SECOND_TWO_BLOCKS, S::FORCE_BOMB_EXPLOSION,
+        S::RE_ROLL_DIRECTION, S::GRANT_CATCH_BONUS, S::RE_ROLL_CATCH, S::LOOK_INTO_MY_EYES,
+        S::MAKE_OPPONENT_MISS_TURN, S::LASH_OUT_AGAINST_OPPONENT, S::EASY_INTERCEPT,
+        S::PERFORM_ADDITIONAL_ATTACK, S::CANCEL_WRESTLE, S::REMOVE_TACKLEZONE, S::GET_BALL_ON_GROUND,
+        S::PASS_DODGE_WITHOUT_MODIFIERS, S::PASS_JUMP_WITHOUT_MODIFIERS, S::PASS_RUSH_WITHOUT_MODIFIERS,
+        S::QUICK_BITE, S::STEADY_FOOTING, S::NO_TACKLEZONE, S::FORCE_FOLLOW_UP, S::EYE_GOUGED,
+        S::DISTRACT_OPPONENT, S::BULLSEYE, S::SAVED_FUMBLE_BALL, S::SAVED_FUMBLE_BOMB,
+        S::GAIN_CLAWS_FOR_BLITZ, S::RE_ROLL_PUNT_DIRECTION, S::RE_ROLL_PUNT_DISTANCE,
+        S::AVOID_DODGING, S::GRANT_SKILL_TO_TEAM_MATE, S::ILL_CARRY_YOU, S::ADD_DODGE_MODIFIER,
+        S::REDUCE_TTM_SCATTER, S::ADD_AGILITY_MODIFIER,
+    ];
+    ALL.get((code as usize).wrapping_sub(1)).copied()
 }
 
 /// The engine's `injuryType` names of `report::ity`.
@@ -881,6 +950,46 @@ pub fn engine_json(recs: &[Rep], map: &SlotMap) -> Result<Vec<EngineReport>, Str
             Rep::ThrowIn { direction, roll, d1, d2 } => {
                 let dir = ffb_model::enums::Direction::for_roll(direction as i32).ok_or_else(|| format!("throwIn: direction {direction}"))?;
                 Box::new(ffb_model::report::report_throw_in::ReportThrowIn::new(dir, roll as i32, vec![d1 as i32, d2 as i32]))
+            }
+            Rep::ConfusionRoll { slot, ok, roll, minimum, re_rolled, skill } => {
+                Box::new(ffb_model::report::report_confusion_roll::ReportConfusionRoll::new(
+                    player_id(map, slot),
+                    ok,
+                    roll as i32,
+                    minimum as i32,
+                    re_rolled,
+                    Some(skill_name(skill)?.to_string()),
+                ))
+            }
+            Rep::SelectBlitzTarget { attacker, defender } => Box::new(
+                ffb_model::report::mixed::report_select_blitz_target::ReportSelectBlitzTarget::new(player_id(map, attacker), player_id(map, defender)),
+            ),
+            Rep::ReRoll { slot, source, ok, roll } => Box::new(ffb_model::report::report_re_roll::ReportReRoll::new(
+                player_id(map, slot),
+                ffb_model::enums::ReRollSource::new(&re_roll_source_name(source)?),
+                ok,
+                roll as i32,
+            )),
+            Rep::MascotUsed { team, roll, ok, fallback } => Box::new(ffb_model::report::bb2025::report_mascot_used::ReportMascotUsed::new(
+                map.teams[team as usize & 1].clone(),
+                ffb_fast::reroll::MASCOT_MINIMUM_ROLL,
+                roll as i32,
+                ok,
+                fallback,
+            )),
+            Rep::SkillUse { slot, skill, used, use_, null_skill } => {
+                use ffb_model::report::report_skill_use::ReportSkillUse;
+                let s = engine_skill(skill).ok_or_else(|| format!("skillUse: skill {skill:?}"))?;
+                let mut report = if use_ == ffb_fast::report::su::NONE {
+                    ReportSkillUse::new_without_skill_use(player_id(map, slot), s, used)
+                } else {
+                    let u = engine_skill_use(use_).ok_or_else(|| format!("skillUse: use {use_}"))?;
+                    ReportSkillUse::new(player_id(map, slot), s, used, u)
+                };
+                if null_skill {
+                    report = report.with_null_skill();
+                }
+                Box::new(report)
             }
         };
         out.push((report.get_id().get_name().to_string(), report.to_json()));
@@ -1587,6 +1696,97 @@ mod tests {
         let out = engine_json(&[Rep::HandOver { catcher: 40 }, Rep::ThrowIn { direction: 3, roll: 4, d1: 2, d2: 6 }], &map()).unwrap();
         assert_eq!(out[0], json(&ffb_model::report::report_hand_over::ReportHandOver::new("away_01".into())));
         assert_eq!(out[1], json(&ffb_model::report::report_throw_in::ReportThrowIn::new(Direction::East, 4, vec![2, 6])));
+    }
+
+    /// A negative trait's record is the engine's `ReportConfusionRoll`, the skill by its bb2025
+    /// name.
+    #[test]
+    fn a_confusion_record_is_the_engines_report() {
+        use ffb_model::report::report_confusion_roll::ReportConfusionRoll;
+        let rec = Rep::ConfusionRoll { slot: 0, ok: false, roll: 1, minimum: 2, re_rolled: true, skill: ffb_fast::enums::SkillId::BoneHead };
+        let engine = ReportConfusionRoll::new(Some("home_01".into()), false, 1, 2, true, Some("Bone Head".into()));
+        assert_eq!(engine_json(&[rec], &map()).unwrap(), vec![json(&engine)]);
+        let rec = Rep::ConfusionRoll { slot: 40, ok: true, roll: 4, minimum: 4, re_rolled: false, skill: ffb_fast::enums::SkillId::ReallyStupid };
+        let engine = ReportConfusionRoll::new(Some("away_01".into()), true, 4, 4, false, Some("Really Stupid".into()));
+        assert_eq!(engine_json(&[rec], &map()).unwrap(), vec![json(&engine)]);
+    }
+
+    /// Re-roll records name their sources as the engine's `ReRollSource`s (a skill by its bb2025
+    /// name); the mascot record names the re-roll team.
+    #[test]
+    fn re_roll_and_mascot_records_are_the_engines_reports() {
+        use ffb_fast::report::rr_src;
+        use ffb_model::enums::ReRollSource;
+        use ffb_model::report::bb2025::report_mascot_used::ReportMascotUsed;
+        use ffb_model::report::report_re_roll::ReportReRoll;
+        let cases: [(u16, &str); 9] = [
+            (rr_src::LONER, "Loner"),
+            (rr_src::PRO, "Pro"),
+            (rr_src::TEAM_RE_ROLL, "Team ReRoll"),
+            (rr_src::LEADER, "Leader"),
+            (rr_src::BRILLIANT_COACHING, "Brilliant Coaching ReRoll"),
+            (rr_src::PUMP_UP_THE_CROWD, "Pump up the Crowd"),
+            (rr_src::STAR_OF_THE_SHOW, "Star of the Show"),
+            (rr_src::BLIND_RAGE, "Blind Rage"),
+            (rr_src::skill(ffb_fast::enums::SkillId::SureFeet), "Sure Feet"),
+        ];
+        for (source, name) in cases {
+            let rec = Rep::ReRoll { slot: 0, source, ok: true, roll: 3 };
+            let engine = ReportReRoll::new(Some("home_01".into()), ReRollSource::new(name), true, 3);
+            assert_eq!(engine_json(&[rec], &map()).unwrap(), vec![json(&engine)], "{name}");
+        }
+        assert!(engine_json(&[Rep::ReRoll { slot: 0, source: 0, ok: false, roll: 0 }], &map()).is_err());
+        let rec = Rep::MascotUsed { team: 1, roll: 2, ok: false, fallback: true };
+        let engine = ReportMascotUsed::new("teamAway".into(), 4, 2, false, true);
+        assert_eq!(engine_json(&[rec], &map()).unwrap(), vec![json(&engine)]);
+    }
+
+    /// The blitz target and skill-use records are the engine's reports; a skill use without a
+    /// use writes null, a null skill writes null.
+    #[test]
+    fn select_blitz_target_and_skill_use_records_are_the_engines_reports() {
+        use ffb_fast::report::su;
+        use ffb_model::model::skill_use::SkillUse;
+        use ffb_model::report::mixed::report_select_blitz_target::ReportSelectBlitzTarget;
+        use ffb_model::report::report_skill_use::ReportSkillUse;
+        let rec = Rep::SelectBlitzTarget { attacker: 0, defender: 40 };
+        let engine = ReportSelectBlitzTarget::new(Some("home_01".into()), Some("away_01".into()));
+        assert_eq!(engine_json(&[rec], &map()).unwrap(), vec![json(&engine)]);
+        let skill = ffb_fast::enums::SkillId::FrenziedRush;
+        let rec = Rep::SkillUse { slot: 0, skill, used: true, use_: su::GAIN_FRENZY_FOR_BLITZ, null_skill: false };
+        let engine = ReportSkillUse::new(Some("home_01".into()), ffb_model::enums::SkillId::FrenziedRush, true, SkillUse::GAIN_FRENZY_FOR_BLITZ);
+        assert_eq!(engine_json(&[rec], &map()).unwrap(), vec![json(&engine)]);
+        let rec = Rep::SkillUse { slot: NO_SLOT, skill, used: false, use_: su::NONE, null_skill: true };
+        let v = engine_json(&[rec], &map()).unwrap()[0].1.clone().unwrap();
+        assert_eq!((v["playerId"].is_null(), v["skill"].is_null(), v["skillUse"].is_null()), (true, true, true));
+    }
+
+    /// `report::su` holds the engine's `SkillUse` discriminants + 1; every fast skill has its
+    /// engine skill.
+    #[test]
+    fn skill_use_codes_and_skills_match_the_engine() {
+        use ffb_fast::report::su;
+        use ffb_model::model::skill_use::SkillUse as S;
+        for (code, s) in [
+            (su::WOULD_NOT_HELP, S::WOULD_NOT_HELP),
+            (su::CANCEL_TACKLE, S::CANCEL_TACKLE),
+            (su::GAIN_FRENZY_FOR_BLITZ, S::GAIN_FRENZY_FOR_BLITZ),
+            (su::STEADY_FOOTING, S::STEADY_FOOTING),
+            (su::GAIN_CLAWS_FOR_BLITZ, S::GAIN_CLAWS_FOR_BLITZ),
+            (su::AVOID_DODGING, S::AVOID_DODGING),
+            (su::ADD_AGILITY_MODIFIER, S::ADD_AGILITY_MODIFIER),
+        ] {
+            assert_eq!(code, s as u8 + 1, "{s:?}");
+            assert_eq!(engine_skill_use(code), Some(s));
+        }
+        for code in 1..su::COUNT {
+            assert_eq!(engine_skill_use(code).map(|s| s as u8 + 1), Some(code));
+        }
+        assert_eq!(engine_skill_use(su::NONE), None);
+        assert_eq!(engine_skill_use(su::COUNT), None);
+        for &s in ffb_fast::enums::SkillId::ALL.iter() {
+            assert_eq!(engine_skill(s).map(|e| e as u8), Some(s as u8), "{s:?}");
+        }
     }
 
     /// `unzapPlayers`: a turnEnd that gives players back rebuilds with a placeholder each; it is

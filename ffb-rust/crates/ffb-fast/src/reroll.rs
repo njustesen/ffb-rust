@@ -925,7 +925,7 @@ fn use_named<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, n: u16) -> O
             team_re_rolls(pos, dice, slot, n)
         }
     } else if n & !0xff == named::SKILL {
-        Some(skill_re_roll(pos, slot, SkillId::from_u8((n & 0xff) as u8)))
+        Some(skill_re_roll(pos, dice, slot, SkillId::from_u8((n & 0xff) as u8)))
     } else {
         Some(false)
     }
@@ -973,7 +973,12 @@ fn loner_roll<D: Dice>(pos: &Position, dice: &mut D, slot: Slot) -> bool {
         return true;
     }
     let roll = dice.d6(RollKind::Other);
-    skill_roll_successful(roll, p.loner as i32)
+    let ok = skill_roll_successful(roll, p.loner as i32);
+    // `ReportReRoll(player, "Loner", success, roll)`.
+    if D::RECORDS {
+        dice.report(crate::report::Rep::ReRoll { slot, source: crate::report::rr_src::LONER, ok, roll: roll as i8 });
+    }
+    ok
 }
 
 /// bb2025 `RollMechanic.MASCOT_MINIMUM_ROLL`.
@@ -1012,6 +1017,11 @@ fn team_re_rolls<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, n: u16) 
     if n & named::MASCOT != 0 && mascot_available {
         let roll = dice.d6(RollKind::Other);
         pos.turn[turn_at].inducements &= !ind::MASCOT;
+        // `use_mascot`: `ReportMascotUsed(team, 4, roll, successful, !successful && team part)`.
+        if D::RECORDS {
+            let ok = roll >= MASCOT_MINIMUM_ROLL;
+            dice.report(crate::report::Rep::MascotUsed { team: turn_at as u8, roll: roll as i8, ok, fallback: !ok && spent.is_some() });
+        }
         if roll >= MASCOT_MINIMUM_ROLL {
             return Some(loner_roll(pos, dice, slot));
         }
@@ -1030,6 +1040,18 @@ fn team_re_rolls<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, n: u16) 
         Spent::Leader => t.leader_state = LeaderState::Used,
         Spent::Regular => {}
     }
+    // `ReportReRoll(player, used source, false, 0)`.
+    if D::RECORDS {
+        use crate::report::rr_src;
+        let source = match spent {
+            Spent::Bonus(1) => rr_src::BRILLIANT_COACHING,
+            Spent::Bonus(2) => rr_src::PUMP_UP_THE_CROWD,
+            Spent::Bonus(_) => rr_src::STAR_OF_THE_SHOW,
+            Spent::Leader => rr_src::LEADER,
+            Spent::Regular => rr_src::TEAM_RE_ROLL,
+        };
+        dice.report(crate::report::Rep::ReRoll { slot, source, ok: false, roll: 0 });
+    }
     Some(loner_roll(pos, dice, slot))
 }
 
@@ -1037,25 +1059,28 @@ fn team_re_rolls<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, n: u16) 
 /// skill branch; never Pro), or with the source the command named.
 pub fn use_skill<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, skill: SkillId) -> Option<bool> {
     match take_named(pos) {
-        named::NONE => Some(skill_re_roll(pos, slot, skill)),
+        named::NONE => Some(skill_re_roll(pos, dice, slot, skill)),
         n => use_named(pos, dice, slot, n),
     }
 }
 
 /// The skill branch of `use_pro_or_skill_re_roll` for a roll of `slot`.
-fn skill_re_roll(pos: &mut Position, slot: Slot, skill: SkillId) -> bool {
+fn skill_re_roll<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, skill: SkillId) -> bool {
     if slot == NO_SLOT || !pos.players[slot as usize].has_skill(skill) {
         return false;
     }
     let tracked = SKILLS_USAGE_REGULAR[skill as usize >> 6] >> (skill as usize & 63) & 1 == 0;
-    if !tracked {
-        return true;
+    let successful = !tracked || !pos.used[slot as usize].has(skill);
+    if tracked {
+        if pos.acting.slot == slot {
+            pos.acting.used_skills.insert(skill);
+        }
+        pos.used[slot as usize].insert(skill);
     }
-    let successful = !pos.used[slot as usize].has(skill);
-    if pos.acting.slot == slot {
-        pos.acting.used_skills.insert(skill);
+    // `ReportReRoll(player, the skill, successful, 0)`.
+    if D::RECORDS {
+        dice.report(crate::report::Rep::ReRoll { slot, source: crate::report::rr_src::skill(skill), ok: successful, roll: 0 });
     }
-    pos.used[slot as usize].insert(skill);
     successful
 }
 
@@ -1142,11 +1167,21 @@ fn pro_re_roll<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, n: u16) ->
     if tracked(skill) {
         mark_skill_used(pos, slot, skill);
     }
-    let mut successful = skill_roll_successful(dice.d6(RollKind::Other), MINIMUM_PRO_ROLL);
+    let mut successful = pro_roll(dice, slot);
     if !successful && fallback && team_re_rolls(pos, dice, slot, n & !named::PRO)? {
-        successful = skill_roll_successful(dice.d6(RollKind::Other), MINIMUM_PRO_ROLL);
+        successful = pro_roll(dice, slot);
     }
     Some(successful)
+}
+
+/// `pro_roll`: one d6, 3 or more, reported (`ReportReRoll(player, PRO, successful, roll)`).
+fn pro_roll<D: Dice>(dice: &mut D, slot: Slot) -> bool {
+    let roll = dice.d6(RollKind::Other);
+    let ok = skill_roll_successful(roll, MINIMUM_PRO_ROLL);
+    if D::RECORDS {
+        dice.report(crate::report::Rep::ReRoll { slot, source: crate::report::rr_src::PRO, ok, roll: roll as i8 });
+    }
+    ok
 }
 
 /// `use_reroll` with the source a step holds ([`source`]) for a roll of the acting player, or

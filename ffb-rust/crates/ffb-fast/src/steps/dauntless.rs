@@ -178,6 +178,10 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 {
                     success = ctx.dice.d6(RollKind::Other) >= minimum;
                     e.p[STATE] = e.p[STATE] & !SRC_MASK | RE_ROLLED | SRC_BLIND_RAGE;
+                    // `ReportReRoll(player, "Blind Rage", successful, minimumRoll)`.
+                    if D::RECORDS {
+                        ctx.dice.report(crate::report::Rep::ReRoll { slot, source: crate::report::rr_src::BLIND_RAGE, ok: success, roll: minimum as i8 });
+                    }
                 }
                 let reported_re_rolled = e.p[STATE] & RE_ROLLED != 0 && e.p[STATE] & SRC_MASK != 0;
                 if success {

@@ -195,7 +195,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if attack(e) != ATTACK_UNSET {
         return failure(ctx, e, fx);
     }
-    match reroll::answered(pos, &mut ctx.dice, e.p[END_TURN], RR_SHIFT, action::ANIMAL_SAVAGERY) {
+    let answered = reroll::answered(pos, &mut ctx.dice, e.p[END_TURN], RR_SHIFT, action::ANIMAL_SAVAGERY);
+    match answered {
         // The failure branch (also after a source that did not work, which was spent).
         // (a): Unknown is never produced since m37 (`use_source_of` is total).
         r @ (Answered::Failed | Answered::Unknown) => {
@@ -217,6 +218,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let minimum = if good_conditions(pos.acting.action) { 2 } else { 4 };
     let successful = reroll::skill_roll_successful(roll, minimum);
     mark_skill_used(pos, SkillId::AnimalSavagery);
+    if D::RECORDS {
+        let re_rolled = answered == Answered::ReRoll;
+        ctx.dice.report(crate::report::Rep::ConfusionRoll { slot, ok: successful, roll: roll as i8, minimum: minimum as i8, re_rolled, skill: SkillId::AnimalSavagery });
+    }
     if successful {
         return Flow::Next;
     }

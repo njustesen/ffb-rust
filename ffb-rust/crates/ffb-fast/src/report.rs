@@ -288,9 +288,129 @@ pub const fn force_log(a: PlayerAction) -> bool {
     matches!(a, PlayerAction::PutridRegurgitationBlitz | PlayerAction::PutridRegurgitationBlock)
 }
 
+/// The re-roll source of a [`Rep::ReRoll`] (the report's `reRollSource`, a `ReRollSource` name;
+/// the bridge names them): the fixed ones, and a skill's ([`rr_src::skill`], named by the
+/// skill's bb2025 name).
+pub mod rr_src {
+    pub const LONER: u16 = 1;
+    pub const PRO: u16 = 2;
+    /// "Team ReRoll".
+    pub const TEAM_RE_ROLL: u16 = 3;
+    pub const LEADER: u16 = 4;
+    /// "Brilliant Coaching ReRoll".
+    pub const BRILLIANT_COACHING: u16 = 5;
+    pub const PUMP_UP_THE_CROWD: u16 = 6;
+    pub const STAR_OF_THE_SHOW: u16 = 7;
+    /// "Blind Rage" (the Dauntless re-roll's literal source).
+    pub const BLIND_RAGE: u16 = 8;
+    /// A skill's source: this bit and the skill id in the low byte.
+    pub const SKILL: u16 = 0x100;
+
+    pub const fn skill(s: crate::enums::SkillId) -> u16 {
+        SKILL | s as u16
+    }
+}
+
+/// The `SkillUse` of a [`Rep::SkillUse`]: the engine's `SkillUse` discriminant + 1 (the bridge
+/// names them; a test there checks the numbers), 0 for none (`skillUse` null).
+pub mod su {
+    pub const NONE: u8 = 0;
+    pub const WOULD_NOT_HELP: u8 = 1;
+    pub const NO_TEAM_MATE_IN_RANGE: u8 = 2;
+    pub const STOP_OPPONENT: u8 = 3;
+    pub const PUSH_BACK_OPPONENT: u8 = 4;
+    pub const BRING_DOWN_OPPONENT: u8 = 5;
+    pub const AVOID_PUSH: u8 = 6;
+    pub const CANCEL_FEND: u8 = 7;
+    pub const CANCEL_STAND_FIRM: u8 = 8;
+    pub const STAY_AWAY_FROM_OPPONENT: u8 = 9;
+    pub const CATCH_BALL: u8 = 10;
+    pub const STEAL_BALL: u8 = 11;
+    pub const CANCEL_STRIP_BALL: u8 = 12;
+    pub const HALVE_KICKOFF_SCATTER: u8 = 13;
+    pub const CANCEL_DODGE: u8 = 14;
+    pub const CANCEL_WATCH_OUT: u8 = 15;
+    pub const AVOID_FALLING: u8 = 16;
+    pub const CANCEL_TACKLE: u8 = 17;
+    pub const INCREASE_STRENGTH_BY_1: u8 = 18;
+    pub const CANCEL_DIVING_CATCH: u8 = 19;
+    pub const PLACE_BALL: u8 = 20;
+    pub const RE_ROLL_SINGLE_ARMOUR_DIE: u8 = 21;
+    pub const ADD_ARMOUR_MODIFIER: u8 = 22;
+    pub const INCREASE_CHAINSAW_DAMAGE: u8 = 23;
+    pub const ADD_INJURY_MODIFIER: u8 = 24;
+    pub const RE_ROLL_INJURY: u8 = 25;
+    pub const RE_ROLL_ARMOUR: u8 = 26;
+    pub const FUMBLED_PLAYER_LANDS_SAFELY: u8 = 27;
+    pub const GAIN_FRENZY_FOR_BLITZ: u8 = 28;
+    pub const GAIN_GAZE: u8 = 29;
+    pub const GAIN_HAIL_MARY: u8 = 30;
+    pub const TREACHEROUS: u8 = 31;
+    pub const RUSH_ADDITIONAL_SQUARE_ONCE: u8 = 32;
+    pub const ADD_STRENGTH_TO_ROLL: u8 = 33;
+    pub const GAIN_GRANTED_SKILL: u8 = 34;
+    pub const IGNORE_SENT_OFF: u8 = 35;
+    pub const MOVE_OPEN_TEAM_MATE: u8 = 36;
+    pub const MOVE_SQUARE: u8 = 37;
+    pub const ADD_BLOCK_DIE: u8 = 38;
+    pub const PERFORM_SECOND_CHAINSAW_ATTACK: u8 = 39;
+    pub const PERFORM_SECOND_TWO_BLOCKS: u8 = 40;
+    pub const FORCE_BOMB_EXPLOSION: u8 = 41;
+    pub const RE_ROLL_DIRECTION: u8 = 42;
+    pub const GRANT_CATCH_BONUS: u8 = 43;
+    pub const RE_ROLL_CATCH: u8 = 44;
+    pub const LOOK_INTO_MY_EYES: u8 = 45;
+    pub const MAKE_OPPONENT_MISS_TURN: u8 = 46;
+    pub const LASH_OUT_AGAINST_OPPONENT: u8 = 47;
+    pub const EASY_INTERCEPT: u8 = 48;
+    pub const PERFORM_ADDITIONAL_ATTACK: u8 = 49;
+    pub const CANCEL_WRESTLE: u8 = 50;
+    pub const REMOVE_TACKLEZONE: u8 = 51;
+    pub const GET_BALL_ON_GROUND: u8 = 52;
+    pub const PASS_DODGE_WITHOUT_MODIFIERS: u8 = 53;
+    pub const PASS_JUMP_WITHOUT_MODIFIERS: u8 = 54;
+    pub const PASS_RUSH_WITHOUT_MODIFIERS: u8 = 55;
+    pub const QUICK_BITE: u8 = 56;
+    pub const STEADY_FOOTING: u8 = 57;
+    pub const NO_TACKLEZONE: u8 = 58;
+    pub const FORCE_FOLLOW_UP: u8 = 59;
+    pub const EYE_GOUGED: u8 = 60;
+    pub const DISTRACT_OPPONENT: u8 = 61;
+    pub const BULLSEYE: u8 = 62;
+    pub const SAVED_FUMBLE_BALL: u8 = 63;
+    pub const SAVED_FUMBLE_BOMB: u8 = 64;
+    pub const GAIN_CLAWS_FOR_BLITZ: u8 = 65;
+    pub const RE_ROLL_PUNT_DIRECTION: u8 = 66;
+    pub const RE_ROLL_PUNT_DISTANCE: u8 = 67;
+    pub const AVOID_DODGING: u8 = 68;
+    pub const GRANT_SKILL_TO_TEAM_MATE: u8 = 69;
+    pub const ILL_CARRY_YOU: u8 = 70;
+    pub const ADD_DODGE_MODIFIER: u8 = 71;
+    pub const REDUCE_TTM_SCATTER: u8 = 72;
+    pub const ADD_AGILITY_MODIFIER: u8 = 73;
+    /// The number of codes (the last + 1).
+    pub const COUNT: u8 = 74;
+}
+
 /// One report.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Rep {
+    /// `ReportConfusionRoll` (`confusionRoll`): the negative trait's roll (Bone Head, Really
+    /// Stupid, Take Root, Unchannelled Fury, Animal Savagery): the player, success, the roll, the
+    /// minimum roll, whether it is the re-roll, the skill.
+    ConfusionRoll { slot: Slot, ok: bool, roll: i8, minimum: i8, re_rolled: bool, skill: crate::enums::SkillId },
+    /// `ReportSelectBlitzTarget` (`selectBlitzTarget`): bb2025 `StepSelectBlitzTarget`, an
+    /// opponent selected.
+    SelectBlitzTarget { attacker: Slot, defender: Slot },
+    /// `ReportReRoll` (`reRoll`): a re-roll used (`util_server_re_roll.rs`, the Pro step, Blind
+    /// Rage): the player, the source ([`rr_src`]), success, the roll.
+    ReRoll { slot: Slot, source: u16, ok: bool, roll: i8 },
+    /// `ReportMascotUsed` (`mascotUsed`): bb2025 `use_mascot`. The team of the re-roll (0 home,
+    /// 1 away), the roll (minimum 4), success, `reRollUsed` (the team re-roll falls back).
+    MascotUsed { team: u8, roll: i8, ok: bool, fallback: bool },
+    /// `ReportSkillUse` (`skillUse`): the player (`NO_SLOT` for none), the skill, used, the
+    /// skill use ([`su`]); `null_skill`: the report's `skill` is null.
+    SkillUse { slot: Slot, skill: crate::enums::SkillId, used: bool, use_: u8, null_skill: bool },
     /// `ReportPlayerAction` (`playerAction`): `util_server_steps::change_player_action`.
     PlayerAction { slot: Slot, action: PlayerAction },
     /// A `ReportSkillRoll` (`id` names which): the player, success, the roll, the minimum

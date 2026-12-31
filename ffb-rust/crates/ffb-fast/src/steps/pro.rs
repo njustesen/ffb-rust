@@ -9,8 +9,6 @@
 //! player, the action "Old Pro", the source "Team ReRoll"): the step waits; no offer, the next
 //! step without SUCCESSFUL_PRO. Else SUCCESSFUL_PRO with the result, the next step.
 //!
-//! Not carried: the re-roll report.
-//!
 //! Unported: an offer `crate::reroll` does not decide, a team re-roll it does not decide, a
 //! command other than the two re-roll answers.
 //!
@@ -89,7 +87,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         let s = pos.board.state(slot).unwrap_or(state);
         if pos.players[slot as usize].has_prop(prop::CAN_REROLL_ONCE_PER_TURN) && !s.has_used_pro() {
             pos.board.set_state(slot, s.change_used_pro(true));
-            successful = ctx.dice.d6(RollKind::Other) >= MINIMUM_ROLL;
+            let roll = ctx.dice.d6(RollKind::Other);
+            successful = roll >= MINIMUM_ROLL;
+            // `ReportReRoll(player, PRO, successful, roll)`.
+            if D::RECORDS {
+                ctx.dice.report(crate::report::Rep::ReRoll { slot, source: crate::report::rr_src::PRO, ok: successful, roll: roll as i8 });
+            }
         }
         reroll::mark_skill_used(pos, slot, SkillId::Pro);
     }

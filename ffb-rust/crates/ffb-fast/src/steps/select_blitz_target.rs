@@ -209,6 +209,25 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
     }
     pos.players = players;
+    // `ReportSelectBlitzTarget(acting, selected)`, then the skill uses of a used skill's
+    // enhancement (three independent ifs on its properties).
+    if D::RECORDS {
+        use crate::report::{su, Rep};
+        ctx.dice.report(Rep::SelectBlitzTarget { attacker: acting, defender: selected });
+        if let Some(skill) = used_skill(e).filter(|&s| has_enhancements(s)) {
+            let p = crate::props::skill_props(skill);
+            for (property, use_) in [
+                (prop::CAN_GAIN_FRENZY_FOR_BLITZ, su::GAIN_FRENZY_FOR_BLITZ),
+                (prop::CAN_GAIN_CLAWS_FOR_BLITZ, su::GAIN_CLAWS_FOR_BLITZ),
+                (prop::CAN_AVOID_DODGING, su::AVOID_DODGING),
+            ] {
+                if p.has(property) {
+                    ctx.dice.report(Rep::SkillUse { slot: acting, skill, used: true, use_, null_skill: false });
+                }
+            }
+        }
+    }
+    let pos = &mut ctx.pos;
     restore_turn_mode(pos);
     if let Some(state) = pos.board.state(selected) {
         pos.board.set_state(selected, state.change_selected_blitz_target(true));
