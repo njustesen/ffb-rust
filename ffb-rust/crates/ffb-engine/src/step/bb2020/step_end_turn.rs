@@ -2332,4 +2332,76 @@ mod tests {
         assert!(StepEndTurn::check_end_of_half(&game));
     }
 
+    /// NEVER_REACHED bb2020 dialog briberyAndCorruptionReRoll. Java bb2020/StepEndTurn.java: the secret-weapon
+    /// argue (:806-841) rolls a natural 1 that a Biased Referee (ADD_TO_ARGUE_ROLL) keeps from
+    /// banning the coach (isCoachBanned(modifiedRoll)), so with a Bribery and Corruption use left
+    /// the player goes on `playerIdsNaturalOnes`; `reRollArgueFailures` (:533-547) then shows
+    /// `DialogBriberyAndCorruptionParameter(team.getId())` for the one player whose roll was
+    /// modified. CLIENT_USE_RE_ROLL (ARGUE_THE_CALL) answers it (:178-190): the list is cleared and,
+    /// with source BRIBERY_AND_CORRUPTION and a use left, `reRollArgue` spends the use, reports
+    /// USED and argues again; any other source declines without a die.
+    #[test]
+    fn a_natural_one_saved_by_a_biased_ref_asks_for_the_bribery_and_corruption_re_roll() {
+        use ffb_model::dialog::dialog_id::DialogId;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::inducement::inducement::Inducement as InducementModel;
+        use ffb_model::prompts::AgentPrompt;
+        use ffb_model::report::report_id::ReportId;
+        let built = crate::step::driver::make_step_for(StepId::EndTurn, Rules::Bb2020);
+        assert!(built.type_name().contains("::bb2020::step_end_turn::"), "{}", built.type_name());
+        let mut seed = 0u64;
+        loop {
+            let mut r = GameRng::new(seed);
+            if r.d6() == 1 && r.d6() == 6 { break; }
+            seed += 1;
+            assert!(seed < 100_000, "no seed with d6 sequence 1,6 found");
+        }
+        for accept in [true, false] {
+            let mut game = make_game();
+            game.rules = Rules::Bb2020;
+            game.team_home.players.push(make_player("sw"));
+            game.field_model.set_player_coordinate("sw", FieldCoordinate::new(5, 5));
+            game.field_model.set_player_state("sw", PlayerState::new(PS_STANDING));
+            game.game_result.team_result_mut(true).player_result_mut("sw").has_used_secret_weapon = true;
+            game.turn_data_home.inducement_set.add_inducement(
+                InducementModel::new("briberyAndCorruption", 1, vec![Usage::REROLL_ARGUE]));
+            game.turn_data_home.inducement_set.add_inducement(
+                InducementModel::new("biasedRef", 1, vec![Usage::ADD_TO_ARGUE_ROLL]));
+            let mut step = StepEndTurn::new();
+            let mut rng = GameRng::new(seed);
+
+            // The argue: natural 1, +1 Biased Referee = 2: failed, no ban, re-rollable.
+            step.argue_the_call(&mut game, &mut rng, true, &["sw".to_string()]);
+            assert_eq!(rng.call_count, 1);
+            assert_eq!(step.player_ids_natural_ones, vec!["sw".to_string()]);
+            assert!(!game.turn_data_home.coach_banned);
+            assert!(game.report_list.has_report(ReportId::ARGUE_THE_CALL));
+            assert!(game.game_result.team_result_mut(true).player_result_mut("sw").has_used_secret_weapon);
+
+            // The dialog.
+            assert!(step.re_roll_argue_failures(&mut game, &mut rng), "the step waits");
+            match &game.dialog_parameter {
+                Some(DialogParameter::BriberyAndCorruption(p)) => assert_eq!(p.team_id.as_deref(), Some("home")),
+                other => panic!("no briberyAndCorruptionReRoll dialog: {other:?}"),
+            }
+            assert_eq!(game.dialog_id, Some(DialogId::BRIBERY_AND_CORRUPTION_RE_ROLL));
+            assert_eq!(step.prompt, Some(AgentPrompt::BriberyAndCorruption { team_id: "home".into() }));
+            assert_eq!(rng.call_count, 1, "no die before the answer");
+            assert!(!game.report_list.has_report(ReportId::BRIBERY_AND_CORRUPTION_RE_ROLL));
+
+            // The answer.
+            step.handle_command(&Action::UseReRoll { use_reroll: accept }, &mut game, &mut rng);
+            assert!(step.player_ids_natural_ones.is_empty(), "accept={accept}");
+            if accept {
+                assert!(!game.turn_data_home.inducement_set.has_uses_left("briberyAndCorruption"));
+                assert!(game.report_list.has_report(ReportId::BRIBERY_AND_CORRUPTION_RE_ROLL));
+                assert!(!game.game_result.team_result_mut(true).player_result_mut("sw").has_used_secret_weapon,
+                    "the re-rolled argue (6) succeeds");
+                assert!(!game.turn_data_home.coach_banned);
+            } else {
+                assert!(game.turn_data_home.inducement_set.has_uses_left("briberyAndCorruption"));
+                assert!(!game.report_list.has_report(ReportId::BRIBERY_AND_CORRUPTION_RE_ROLL));
+            }
+        }
+    }
 }

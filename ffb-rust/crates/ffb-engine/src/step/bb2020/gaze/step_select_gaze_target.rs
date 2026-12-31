@@ -254,8 +254,9 @@ impl StepSelectGazeTarget {
             let has_acted = game.acting_player.acted();
             if has_acted && !self.confirmed {
                 // Java: showDialog(new DialogConfirmEndActionParameter(actingTeamId, playerAction)); CONTINUE
+                let team_id = game.active_team().id.clone();
                 let parameter = ffb_model::dialog::dialog_confirm_end_action_parameter::DialogConfirmEndActionParameter {
-                    team_id: Some(game.active_team().id.clone()),
+                    team_id: Some(team_id.clone()),
                     player_action: game.acting_player.player_action,
                 };
                 crate::util::util_server_dialog::UtilServerDialog::show_dialog(
@@ -263,7 +264,9 @@ impl StepSelectGazeTarget {
                     ffb_model::dialog::dialog_parameter_factory::DialogParameter::ConfirmEndAction(parameter),
                     false,
                 );
-                return StepOutcome::cont();
+                // The dialog is the agent's question (as in StepSelectBlitzTarget): a bare cont()
+                // parks the step with nothing asked.
+                return StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::ConfirmEndAction { team_id });
             } else {
                 // Java: game.setTurnMode(lastTurnMode); setTargetSelectionState(cancel()); GOTO_LABEL
                 game.set_turn_mode(game.last_turn_mode.unwrap_or(game.turn_mode));
@@ -434,6 +437,45 @@ mod tests {
         assert_eq!(out.action, StepAction::Continue);
     }
 
+    /// NEVER_REACHED bb2020 dialog confirmEndAction. Java bb2020/gaze/StepSelectGazeTarget.java:
+    /// the acting player selecting himself after having acted, before a confirm (:213), shows
+    /// `DialogConfirmEndActionParameter(actingTeam, playerAction)` (:214) and waits; nothing is
+    /// cancelled yet. CLIENT_CONFIRM (:159-160) sets `confirmed` and runs the step again: the
+    /// selection is cancelled (:217) and the step goes to the end label (:218).
+    #[test]
+    fn deselecting_an_acted_gazer_asks_to_confirm_first() {
+        use ffb_model::dialog::dialog_id::DialogId;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::enums::PlayerAction;
+        let built = crate::step::driver::make_step_for(StepId::SelectGazeTarget, ffb_model::enums::Rules::Bb2020);
+        assert!(built.type_name().contains("::bb2020::gaze::step_select_gaze_target::"), "{}", built.type_name());
+        let mut game = make_game();
+        game.home_playing = true;
+        game.acting_player.player_id = Some("actor".into());
+        game.acting_player.player_action = Some(PlayerAction::Gaze);
+        game.acting_player.has_moved = true;
+        let mut step = StepSelectGazeTarget::new();
+        step.goto_label_on_end = "END".into();
+        let out = step.handle_command(&Action::SelectPlayer { player_id: "actor".into() }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(out.prompt, Some(ffb_model::prompts::AgentPrompt::ConfirmEndAction { team_id: game.team_home.id.clone() }));
+        match &game.dialog_parameter {
+            Some(DialogParameter::ConfirmEndAction(d)) => {
+                assert_eq!(d.team_id, Some(game.team_home.id.clone()));
+                assert_eq!(d.player_action, Some(PlayerAction::Gaze));
+            }
+            other => panic!("no confirmEndAction dialog: {other:?}"),
+        }
+        assert_eq!(game.dialog_id, Some(DialogId::CONFIRM_END_ACTION));
+        assert!(game.field_model.target_selection_state.is_none());
+
+        let out = step.handle_command(&Action::Acknowledge, &mut game, &mut GameRng::new(0));
+        assert!(step.confirmed);
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert_eq!(out.goto_label.as_deref(), Some("END"));
+        assert!(game.field_model.target_selection_state.as_ref().is_some_and(|t| t.is_canceled()));
+    }
+
     #[test]
     fn selecting_self_without_has_acted_returns_goto() {
         let mut game = make_game();
@@ -572,6 +614,31 @@ mod tests {
         step.selected_player_id = Some(pid.clone());
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// Java bb2020/gaze/StepSelectGazeTarget.java, the twin of StepSelectBlitzTarget's own
+    /// team-mate case: a selected player of the acting team who is not the gazer fails :212 and
+    /// :220, so the else at :240-243 puts the turn mode back (:241) and ends with NEXT_STEP
+    /// (:242); no target selection state, no player marked.
+    #[test]
+    fn selecting_an_own_team_mate_restores_the_turn_mode_and_goes_on() {
+        use ffb_model::model::player::Player;
+        let mut game = make_game();
+        game.home_playing = true;
+        game.set_turn_mode(TurnMode::Regular);
+        game.acting_player.player_id = Some("home_p1".into());
+        game.team_home.players.push(Player { id: "home_p2".into(), nr: 2, ..Default::default() });
+        let mut step = StepSelectGazeTarget::new();
+        step.goto_label_on_end = "END".into();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(game.turn_mode, TurnMode::SelectGazeTarget);
+        let out = step.handle_command(&Action::SelectPlayer { player_id: "home_p2".into() },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep, ":242 NEXT_STEP");
+        assert!(out.prompt.is_none());
+        assert_eq!(game.turn_mode, TurnMode::Regular, ":241 setTurnMode(getLastTurnMode())");
+        assert!(game.field_model.target_selection_state.is_none());
     }
 
     #[test]

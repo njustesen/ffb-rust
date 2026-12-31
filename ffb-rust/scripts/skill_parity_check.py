@@ -219,7 +219,12 @@ def check(manifest_path):
             if not pattern:
                 problems.append('suite %s: not in the manifest' % kind)
                 continue
-            expected = len(skill_ledger.jobs(kind))
+            # The certified skill suite is the squads only. The hunted-seed extras
+            # (data/teams_skills/seed_hunts.json, ledger keys "<ed>_<squad>@<range>") are gated by
+            # scripts/sksweep.py only when its seeds are the old fixed "1-20"; since the suites play
+            # mapped seeds (map:skill, scripts/seed_map.py; cert_tally.py expects the squads alone)
+            # no cert has a verdict for them. The ledger still plays them as bench games.
+            expected = len([j for j in skill_ledger.jobs(kind) if '@' not in j[0]])
             last, files = suite_verdicts(kind, pattern)
             red = sorted(str(k) for k, ok in last.items() if not ok)
             if exe_sha and any(os.path.getmtime(f) < exe_mtime for f in files):

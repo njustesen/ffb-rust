@@ -6,8 +6,9 @@ A gate line is green when it matches
 
 Usage:
   python -I scripts/cert_tally.py cert9 [--revision head|base]
-    -> mirror ../mirror_<name>, cross ../cross_<name>, star ../starjobs_<name> (scratch/sweep_w*.log,
-       expected 330 / 4012 / 4012) and skill D:/ffb_sksweep/<name>/results.txt (expected 116,
+    -> mirror ../runs/mirror_<name>, cross ../runs/cross_<name>, star ../runs/starjobs_<name>
+       (scratch/sweep_w*.log, expected 330 / 4012 / 4012; the directory is scripts/run_paths.py
+       RUNS) and skill D:/ffb_sksweep/<name>/results.txt (expected 116,
        lines 'parity=n/n reports=n/n rc=0').
 """
 import glob
@@ -16,7 +17,8 @@ import re
 import subprocess
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from run_paths import RUNS as ROOT  # noqa: E402  (the directory holding <suite>_<name>/)
 GREEN = re.compile(r"PARITY: (\d+)/\1 games match.*REPORTS: \1/\1 games identical, 0 differ, 0 skipped\.")
 SKILL_GREEN = re.compile(r"parity=(\d+)/\1 reports=(\d+)/\2 rc=0")
 VIEW_GREEN = re.compile(r"^OK .*CLIENT VIEW: (\d+) steps, \1 identical")

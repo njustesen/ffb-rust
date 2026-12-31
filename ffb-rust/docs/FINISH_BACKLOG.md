@@ -4419,7 +4419,7 @@ penaltyShootout, playCard, prayerAmount, riotousRookies, skillWasted, swoopDista
 teamEvent, throwAtPlayer, timeoutEnforced, weatherMageResult, weatherMageRoll,
 weepingDaggerRoll, wizardUse.
 
-### Carry-over from §Q (`HARDENING_BACKLOG.md`; complete 2026-12-04, R0.3)
+### Carry-over from §Q (`archive/HARDENING_BACKLOG.md`; complete 2026-12-04, R0.3)
 
 Every unticked `[ ]` / `[~]` item of that file (20 on 2026-12-04) has a row; so do the
 sub-items (Q1.xb) that are open inside ticked parents.

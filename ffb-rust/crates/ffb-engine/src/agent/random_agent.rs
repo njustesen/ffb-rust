@@ -1206,6 +1206,14 @@ impl Agent for RandomAgent {
             // — echo the real skill, exactly like the HitAndRun arm above.
             Some(AgentPrompt::SkillUse { skill_name, .. }) if skill_name == "QuickBite" =>
                 Action::UseSkill { skill_id: SkillId::QuickBite, use_skill: true },
+            // Chainsaw on a Pile Driver foul (mixed StepPileDriver, DialogUseChainsawParameter):
+            // the step takes CLIENT_USE_CHAINSAW only (StepPileDriver.java:78-85), decoded to
+            // UseSkill { Chainsaw }, so the Block placeholder below would leave it waiting for
+            // ever -- echo the real skill. Always use, 0 rng (contract §7). ParityRunner has no
+            // USE_CHAINSAW case yet (default arm: the unseeded RandomStrategy); its twin of this
+            // arm is `comm.sendUseChainsaw(true)`.
+            Some(AgentPrompt::SkillUse { skill_name, .. }) if skill_name == "Chainsaw" =>
+                Action::UseSkill { skill_id: SkillId::Chainsaw, use_skill: true },
             Some(AgentPrompt::SkillUse { skill_name, .. }) if skill_name == "Swoop" =>
                 Action::UseSkill { skill_id: SkillId::Swoop, use_skill: false },
             // Safe Pair of Hands (BB2020/BB2025): DECLINE, like DumpOff/PrimalSavagery/Swoop —
@@ -2992,6 +3000,26 @@ mod tests {
     /// behaviour) left `StepApothecary` stuck in `WAIT_FOR_APOTHECARY_USE`, whose main switch has
     /// no arm, so the computed injury was silently discarded - an Animal Savagery lash-out that
     /// KO'd its victim in Java left it STANDING in Rust (underworld bb2020 seed 2).
+    /// Java mixed/foul/StepPileDriver.java:78-85: the useChainsaw wait takes CLIENT_USE_CHAINSAW
+    /// and nothing else (the server decodes it to `Action::UseSkill { Chainsaw, .. }`), so the
+    /// answer must carry the Chainsaw skill: the generic SkillUse answer's Block placeholder
+    /// would leave the step waiting for ever. "Use" and no draw, as every SKILL_USE of the
+    /// contract (§7). ParityRunner has no USE_CHAINSAW case yet (its default arm answers with the
+    /// unseeded RandomStrategy): the Java twin of this arm is `comm.sendUseChainsaw(true)`.
+    #[test]
+    fn the_use_chainsaw_question_is_answered_with_the_chainsaw_skill() {
+        let mut gs = new_game(1);
+        gs.pending_prompt = Some(AgentPrompt::SkillUse {
+            player_id: "home_01".into(),
+            skill_id: SkillId::Chainsaw as u16,
+            skill_name: "Chainsaw".into(),
+        });
+        let mut agent = RandomAgent::new_parity(1);
+        let (a, d) = (agent.action_rng_count, agent.decision_rng_count);
+        assert_eq!(agent.act(&gs), Action::UseSkill { skill_id: SkillId::Chainsaw, use_skill: true });
+        assert_eq!((agent.action_rng_count, agent.decision_rng_count), (a, d), "no draw");
+    }
+
     /// Hit and Run answers with a CANONICAL square, coordinate-sorted, one `actionRng` draw
     /// (AGENT_CONTRACT §6). Rust's `StepHitAndRun` stores `coord` verbatim, unlike
     /// `StepInitThrowTeamMate` which un-mirrors it — mirroring here put the away player on the

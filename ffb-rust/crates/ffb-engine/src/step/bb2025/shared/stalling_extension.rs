@@ -140,13 +140,18 @@ impl StallingExtension {
     /// The rock-hit branch is ported (x die, InjuryTypeThrowARockStalling, SteadyFootingContext
     /// with a DropPlayerCommand; the animation is client-only). §Q3.7: the "TODO stub" note that
     /// stood here was stale.
+    ///
+    /// The second value is the parameter Java publishes for a connecting rock
+    /// (`step.publishParameter(...)`): STEADY_FOOTING_CONTEXT up to 1121, DROP_PLAYER_CONTEXT from
+    /// STEADY_FOOTING_OWN_ACTIVATION on. The calling step publishes it.
     pub fn handle_staller(
         &self,
         game: &mut Game,
         player_id: &str,
         turn_nr: i32,
         rng: &mut ffb_model::util::rng::GameRng,
-    ) -> (ffb_model::events::GameEvent, Option<SteadyFootingContext>) {
+    ) -> (ffb_model::events::GameEvent, Option<crate::step::framework::StepParameter>) {
+        use crate::step::framework::StepParameter;
         let roll: i32;
         let successful: bool;
 
@@ -245,7 +250,17 @@ impl StallingExtension {
             && game.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT) {
             let dpc = crate::drop_player_context::DropPlayerContext::with_injury(
                 injury_result, player_id.to_string(), ApothecaryMode::HitPlayer, true);
-            return (event, Some(SteadyFootingContext::from_drop_player(dpc)));
+            // §U1.5 STEADY_FOOTING_OWN_ACTIVATION (upstream d2e1502ec; head
+            // StallingExtension.java:138-141): the same DropPlayerContext, but
+            // "bypass Steady Footing, getting hit by the rock is not part of the player's
+            // activation" -- `step.publishParameter(new StepParameter(DROP_PLAYER_CONTEXT,
+            // dropPlayerContext))`. The staller is the acting player in his own activation, so
+            // StepSteadyFooting.isDuringActivation would let him roll (soak game 16720).
+            if game.server_revision.is_on(ffb_model::model::server_revision::sw::STEADY_FOOTING_OWN_ACTIVATION) {
+                return (event, Some(StepParameter::DropPlayerContext(Box::new(dpc))));
+            }
+            return (event, Some(StepParameter::SteadyFootingContext(Box::new(
+                SteadyFootingContext::from_drop_player(dpc)))));
         }
         let commands: Vec<std::sync::Arc<dyn crate::step::framework::DeferredCommand>> =
             vec![std::sync::Arc::new(DropPlayerCommand::new(
@@ -255,7 +270,8 @@ impl StallingExtension {
             ))];
         (
             event,
-            Some(SteadyFootingContext::from_injury_result_with_commands(injury_result, commands)),
+            Some(StepParameter::SteadyFootingContext(Box::new(
+                SteadyFootingContext::from_injury_result_with_commands(injury_result, commands)))),
         )
     }
 }
@@ -434,7 +450,10 @@ mod tests {
             }
             other => panic!("expected ThrowAtStallingPlayer, got {other:?}"),
         }
-        let ctx = ctx.expect("a connecting rock must produce a SteadyFooting context");
+        let ctx = match ctx {
+            Some(crate::step::framework::StepParameter::SteadyFootingContext(c)) => c,
+            other => panic!("a connecting rock must produce a SteadyFooting context, got {other:?}"),
+        };
         assert!(
             ctx.injury_result().is_some(),
             "the context must carry the INJURY RESULT -- a DropPlayerContext wrapper hides it from              StepSteadyFooting::fail, and nothing downstream applies the injury"
@@ -463,12 +482,52 @@ mod tests {
         g.field_model.set_player_coordinate("home_01", FieldCoordinate::new(20, 7));
         g.field_model.set_player_state("home_01", PlayerState::new(PS_STANDING).change_active(true));
         let (_, ctx) = StallingExtension::new().handle_staller(&mut g, "home_01", 1, &mut GameRng::new(4));
-        let ctx = ctx.expect("a connecting rock");
+        let ctx = match ctx {
+            Some(crate::step::framework::StepParameter::SteadyFootingContext(c)) => c,
+            other => panic!("a connecting rock at 0909 is a STEADY_FOOTING_CONTEXT, got {other:?}"),
+        };
         assert!(ctx.deferred_commands.is_empty());
         let dpc = ctx.drop_player_context().expect("a DropPlayerContext");
         assert!(!dpc.end_turn && dpc.eligible_for_safe_pair_of_hands && !dpc.already_dropped);
         assert_eq!(dpc.player_id.as_deref(), Some("home_01"));
         assert_eq!(dpc.apothecary_mode, Some(ApothecaryMode::HitPlayer));
         assert!(dpc.injury_result.is_some());
+    }
+
+    /// §U1.5 STEADY_FOOTING_OWN_ACTIVATION (upstream d2e1502ec,
+    /// `RockBypassesSteadyFootingTest.stallingPlayerIsDroppedDirectly`): head
+    /// StallingExtension.java:138-141 publishes the DropPlayerContext itself as
+    /// DROP_PLAYER_CONTEXT ("bypass Steady Footing, getting hit by the rock is not part of the
+    /// player's activation"), no STEADY_FOOTING_CONTEXT. The context's fields are those of 0909.
+    #[test]
+    fn a_connecting_rock_is_published_as_drop_player_context_from_own_activation_on() {
+        use crate::step::framework::StepParameter;
+        use ffb_model::enums::{PlayerState, PS_STANDING, Rules};
+        use ffb_model::model::player::Player;
+        use ffb_model::model::server_revision::ServerRevision;
+        use ffb_model::types::FieldCoordinate;
+        use ffb_model::util::rng::GameRng;
+
+        for rev in ["d2e1502ec", "u14head"] {
+            let mut home = test_team("home", 0);
+            home.players.push(Player {
+                id: "home_01".into(), nr: 1, movement: 6, strength: 3, agility: 3, armour: 8,
+                ..Default::default()
+            });
+            let mut g = Game::new(home, test_team("away", 0), Rules::Bb2025);
+            g.server_revision = ServerRevision::at(rev).unwrap();
+            g.home_playing = true;
+            g.field_model.set_player_coordinate("home_01", FieldCoordinate::new(20, 7));
+            g.field_model.set_player_state("home_01", PlayerState::new(PS_STANDING).change_active(true));
+            let (_, param) = StallingExtension::new().handle_staller(&mut g, "home_01", 1, &mut GameRng::new(4));
+            let dpc = match param {
+                Some(StepParameter::DropPlayerContext(d)) => d,
+                other => panic!("{rev}: DROP_PLAYER_CONTEXT expected, got {other:?}"),
+            };
+            assert!(!dpc.end_turn && dpc.eligible_for_safe_pair_of_hands && !dpc.already_dropped);
+            assert_eq!(dpc.player_id.as_deref(), Some("home_01"));
+            assert_eq!(dpc.apothecary_mode, Some(ApothecaryMode::HitPlayer));
+            assert!(dpc.injury_result.is_some());
+        }
     }
 }

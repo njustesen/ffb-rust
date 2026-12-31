@@ -21,7 +21,8 @@ block is an error, never a silent fallback.
     python -I scripts/seed_map.py table                            -> the block table
     python -I scripts/seed_map.py --check <cert> [--revision head|base] [--outer DIR]
         every verdict line of the cert's suites whose seeds= differ from the map is listed;
-        exit 1 if any (cert_tally.py runs it too).
+        exit 1 if any (cert_tally.py runs it too). DIR holds <suite>_<cert>/scratch (default
+        scripts/run_paths.py RUNS = <checkout root>/runs).
 """
 import glob
 import json
@@ -56,6 +57,22 @@ BLOCKS = {
     "view_cross":      (1,  {"head": 130001}),
     "view_star":       (1,  {"head": 140001}),
 }
+
+# The soak (scripts/soak.py; user, 2026-12-22): a never-ending background run beside the suites, NOT
+# a suite: it has no cells of its own and no verdict file a cert reads, so it is deliberately not
+# in BLOCKS (full_map, check and the off-map count never see it). Game n plays SOAK[rev] + n. Its
+# blocks lie above the suites' blocks AND above the fresh counter (scripts/seed_alloc.py, from
+# 1,000,001 up; it refuses to hand out a seed from SOAK_FIRST on), and below 2^31.
+SOAK = {"head": 1_000_000_001, "base": 1_500_000_001}
+SOAK_SPAN = 500_000_000
+SOAK_FIRST = min(SOAK.values())
+
+
+def soak_seed(n, rev):
+    """The seed of soak game n (0, 1, 2, ...) at the revision; the same every time."""
+    if not 0 <= n < SOAK_SPAN:
+        raise KeyError(f"seed_map: soak game {n} is outside the soak block ({SOAK_SPAN} games)")
+    return SOAK[rev] + n
 
 
 def _job_lines(paths):
@@ -160,6 +177,10 @@ def validate():
     for suite, (k, st) in BLOCKS.items():
         used = len(cells(suite)) * k
         assert used <= BLOCK, f"{suite} needs {used} seeds, its block holds {BLOCK}"
+    # the soak blocks: above every suite block and the fresh counter's range, disjoint, below 2^31
+    soak = sorted(SOAK.values())
+    assert spans[-1][1] < 1_000_001 <= SOAK_FIRST, "a suite block reaches the fresh or the soak seeds"
+    assert all(a + SOAK_SPAN <= b for a, b in zip(soak, soak[1:])) and soak[-1] + SOAK_SPAN - 1 < 2 ** 31
     return spans
 
 
@@ -299,10 +320,13 @@ def main(argv):
             for rev, s in st.items():
                 print(f"{suite:<16} {rev:<5} {n:5d} cells x{k:<3} = {n * k:5d} games  seeds {s}-{s + n * k - 1}"
                       f"  (block {s}-{s + BLOCK - 1})")
+        for rev, s in SOAK.items():
+            print(f"{'soak (no suite)':<16} {rev:<5} game n plays seed {s} + n  (block {s}-{s + SOAK_SPAN - 1})")
         return 0
     if argv[:1] == ["--check"] and len(argv) >= 2:
         rev = revision()
-        outer = os.path.dirname(REPO)
+        sys.path.insert(0, HERE)
+        from run_paths import RUNS as outer   # <checkout root>/runs, where the suite logs live
         rest = argv[2:]
         for i, a in enumerate(rest):
             if a == "--revision":

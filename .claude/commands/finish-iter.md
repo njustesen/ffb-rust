@@ -17,7 +17,7 @@ Swing GUI playing on the Rust server with Java's server features.
   tail of its Log first. Do not re-run a refuted hypothesis.
 - `git status` before anything else. Uncommitted work from a previous iteration is finished or
   understood first, never discarded.
-- Older ledgers (`HARDENING_BACKLOG.md` §Q, `BACKLOG.md`) are history. Their open items are owned
+- Older ledgers (`archive/HARDENING_BACKLOG.md` §Q, `BACKLOG.md`) are history. Their open items are owned
   by R items through the carry-over table; read the §Q text of an item for its detail.
 
 ## Non-negotiable rules

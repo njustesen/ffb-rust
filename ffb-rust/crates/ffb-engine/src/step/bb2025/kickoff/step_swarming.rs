@@ -443,6 +443,61 @@ mod tests {
         assert_eq!(game.kicking_swarmers, 1);
     }
 
+    /// NEVER_REACHED bb2025 dialog swarmingError. Java bb2025/kickoff/StepSwarming.java:100-122:
+    /// CLIENT_END_TURN (:79-82) counts the team's active players on the pitch (:104-111); more
+    /// than `state.rolledAmount` shows `DialogSwarmingErrorParameter(rolledAmount, placed)`
+    /// (:116-118) and the step keeps waiting in TurnMode SWARMING. With a player taken back the
+    /// next CLIENT_END_TURN passes checkSetup (:119) and leaves (:177-197): KICKOFF, the kicking
+    /// swarmers recorded (:191), the dialog hidden (:194).
+    #[test]
+    fn more_swarmers_than_rolled_show_the_swarming_error_dialog() {
+        use ffb_model::dialog::dialog_id::DialogId;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::enums::PS_STANDING;
+        use ffb_model::option::game_option_id;
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_swarming_game();
+        for id in ["p2", "old"] {
+            let p = Player { id: id.into(), name: id.into(), is_lineman: true, ..Default::default() };
+            game.team_home.players.push(p);
+        }
+        game.options.set(game_option_id::MAX_PLAYERS_ON_FIELD, "1");
+        game.options.set(game_option_id::MAX_PLAYERS_IN_WIDE_ZONE, "2");
+        game.options.set(game_option_id::MIN_PLAYERS_ON_LOS, "0");
+        game.turn_mode = TurnMode::Swarming;
+        // p1 and p2 swarmed on (active); "old" was fielded before and deactivated (:149-152).
+        for (id, y, active) in [("p1", 5, true), ("p2", 6, true), ("old", 7, false)] {
+            game.field_model.set_player_coordinate(id, FieldCoordinate::new(8, y));
+            game.field_model.set_player_state(id, PlayerState::new(PS_STANDING).change_active(active));
+        }
+        let built = crate::step::driver::make_step_for(StepId::Swarming, Rules::Bb2025);
+        assert!(built.type_name().contains("::bb2025::kickoff::step_swarming::"));
+        let mut step = StepSwarming::new();
+        step.team_id = Some("home".into());
+        step.rolled_amount = 1;
+        step.allowed_amount = 1;
+
+        let out = step.handle_command(&Action::ConfirmSetup, &mut game, &mut GameRng::new(0));
+        match &game.dialog_parameter {
+            Some(DialogParameter::SwarmingError(p)) => assert_eq!((p.allowed, p.actual), (1, 2)),
+            other => panic!("no swarmingError dialog: {other:?}"),
+        }
+        assert_eq!(game.dialog_id, Some(DialogId::SWARMING_ERROR));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(out.prompt, Some(ffb_model::prompts::AgentPrompt::SwarmingPlacement { team_id: "home".into(), amount: 1 }));
+        assert_eq!(game.turn_mode, TurnMode::Swarming);
+        assert_eq!(game.kicking_swarmers, 0);
+
+        // p2 goes back to the reserve box; one regular-cap player plus one swarmer is legal.
+        game.field_model.set_player_coordinate("p2", FieldCoordinate::new(-1, 0));
+        game.field_model.set_player_state("p2", PlayerState::new(PS_RESERVE));
+        let out = step.handle_command(&Action::ConfirmSetup, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.turn_mode, TurnMode::Kickoff);
+        assert_eq!(game.kicking_swarmers, 1);
+        assert!(game.dialog_parameter.is_none(), ":194 hideDialog");
+    }
+
     #[test]
     fn start_no_swarming_reserves_returns_next_step() {
         let mut game = make_game();

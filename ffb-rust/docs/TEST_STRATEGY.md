@@ -182,8 +182,25 @@ recorded, so it changes whenever Rust does.
 > push and plan for the next phase of testing."
 
 The fixed set all green is the finish line. There are no exploration runs on fresh seeds to look
-for more differences. When every suite is green: write the certificate, close the backlog items,
+for more differences (the one exception, since 12-22, is the background soak below, which is no
+suite and gates nothing). When every suite is green: write the certificate, close the backlog items,
 commit, merge, push, and plan the next phase of testing with the user.
+
+### The soak: fresh seeds, beside the suites (user, 2026-12-22)
+
+The suites stay the fixed seed set above. Beside them `scripts/soak.py` plays new games for ever in
+the background, to find the bugs the fixed set cannot show. **The soak is the only place fresh seeds
+are played, and it is not a test suite, not part of any suite or certificate, and not a gate**: no
+verdict of it is tallied, and a cert is green or red without it. Game number n is always the same
+game: the suites' own cells in turn (mirror, cross, star, skill, options; the BC set is left out)
+on seed 1,000,000,001 + n at the head (1,500,000,001 + n at 3.2.0), the soak blocks of
+`scripts/seed_map.py`, above every suite block and the fresh counter. Java's side goes through the
+Java-output cache, so playing game n again after a Rust fix is Rust-only (`--replay n`). It runs at
+below-normal priority on 2 workers, starts a game only while 5 GB of memory are free, and obeys
+`<root>/STOP` and `<root>/PAUSE`; output in `D:/ffb_soak/<name>/` (`games.txt`, `reds.txt` with
+the one-line repro command per red, `progress.txt`, `state.json`). **A soak red is fixed like any
+red: a Rust unit test from the Java class, then the fix. Its seed joins the fixed set only if no
+unit test can hold the bug.**
 
 ### Seeds before 2026-12-21: never the same twice
 

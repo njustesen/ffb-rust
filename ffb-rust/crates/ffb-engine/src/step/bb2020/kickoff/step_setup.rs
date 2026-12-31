@@ -289,4 +289,58 @@ mod tests {
         assert!(!game.turn_data_mut().turn_started);
         assert!(!game.turn_data_mut().first_turn_after_kickoff);
     }
+
+    /// NEVER_REACHED bb2020 dialog setupError, on the dispatched step. Java bb2020/kickoff/StepSetup.java:
+    /// CLIENT_END_TURN (:105-108) sets fEndSetup and runs `mechanic.checkSetup` (:128), which shows
+    /// `DialogSetupErrorParameter` (mechanic/mixed/SetupMechanic.java:110-113) for an illegal setup; the step then
+    /// clears fEndSetup (:145) and keeps waiting with the same team to set up. A CLIENT_SETUP_PLAYER
+    /// (:99) that makes the setup legal lets the next CLIENT_END_TURN pass: the other team is on,
+    /// and the second setup sets TurnMode KICKOFF.
+    #[test]
+    fn an_illegal_setup_shows_the_setup_error_dialog_and_asks_again() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::enums::{PlayerState, PS_RESERVE, TurnMode};
+        use ffb_model::model::player::Player;
+        use ffb_model::option::game_option_id;
+        use ffb_model::prompts::AgentPrompt;
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.options.set(game_option_id::MAX_PLAYERS_ON_FIELD, "11");
+        game.options.set(game_option_id::MAX_PLAYERS_IN_WIDE_ZONE, "2");
+        game.options.set(game_option_id::MIN_PLAYERS_ON_LOS, "3");
+        for (home, id) in [(true, "h1"), (false, "a1")] {
+            let p = Player { id: id.into(), name: id.into(), nr: 1, movement: 6, strength: 3, agility: 3, armour: 8, ..Default::default() };
+            if home { game.team_home.players.push(p) } else { game.team_away.players.push(p) }
+            game.field_model.set_player_state(id, PlayerState::new(PS_RESERVE));
+        }
+        game.home_playing = true;
+        game.setup_offense = true;
+        let mut step = crate::step::driver::make_step_for(StepId::Setup, Rules::Bb2020);
+        assert!(step.type_name().contains("::bb2020::kickoff::step_setup::"), "{}", step.type_name());
+        step.set_parameter(&StepParameter::GotoLabelOnEnd("end".into()));
+
+        let out = step.handle_command(&Action::ConfirmSetup, &mut game, &mut GameRng::new(0));
+        match &game.dialog_parameter {
+            Some(DialogParameter::SetupError(p)) => {
+                assert_eq!(p.team_id.as_deref(), Some("home"));
+                assert_eq!(p.setup_errors, vec![
+                    "You placed 0 Players on the field. You have to put all players (except Keen Players) on the field.".to_string(),
+                    "You placed 0 Players on the Line of Scrimmage. You have to put all your Players there.".to_string(),
+                ]);
+            }
+            other => panic!("no setupError dialog: {other:?}"),
+        }
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(matches!(&out.prompt, Some(AgentPrompt::TeamSetup { team_id, .. }) if team_id == "home"), "{:?}", out.prompt);
+        assert!(game.home_playing, "the same team sets up again");
+        assert!(out.pushes.is_empty());
+
+        let out = step.handle_command(
+            &Action::PlacePlayer { player_id: "h1".into(), coord: FieldCoordinate::new(12, 7) }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        let out = step.handle_command(&Action::ConfirmSetup, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(!game.home_playing);
+        assert_eq!(game.turn_mode, TurnMode::Kickoff);
+    }
 }

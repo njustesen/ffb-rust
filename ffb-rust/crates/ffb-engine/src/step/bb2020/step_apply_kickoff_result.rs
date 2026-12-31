@@ -627,8 +627,11 @@ impl StepApplyKickoffResult {
                 // Java: validSolidDefence(movedPlayers) && mechanic.checkSetup(gameState, game.isHomePlaying(), getKickingSwarmers())
                 // Both conditions must hold to leave Solid Defence; checkSetup is a real (non-client-only)
                 // validity check and must gate the transition, not just the moved-player count.
-                let valid = SetupMechanic::new().check_setup_with_swarmers(game, game.home_playing, game.kicking_swarmers);
-                if moved_players <= self.nr_of_players_allowed && valid {
+                // Java :283 `validSolidDefence(movedPlayers) && mechanic.checkSetup(..)`: `&&`
+                // short-circuits, so with too many moved players the setup is NOT checked (no
+                // setupError dialog under the invalidSolidDefence one).
+                if moved_players <= self.nr_of_players_allowed
+                    && SetupMechanic::new().check_setup_with_swarmers(game, game.home_playing, game.kicking_swarmers) {
                     // Java: leaveSolidDefence → setKickingSwarmers(0)
                     game.kicking_swarmers = 0;
                     game.set_turn_mode(TurnMode::Kickoff);
@@ -1698,6 +1701,75 @@ mod tests {
         assert_eq!(game.turn_mode, TurnMode::Kickoff);
         assert!(game.field_model.get_field_marker(FieldCoordinate::new(5, 3)).is_none(), "Java :287");
         assert_eq!(game.field_model.player_state("hp3").unwrap().base(), PS_RESERVE, "Java :288-292");
+    }
+
+    /// NEVER_REACHED bb2020 dialog invalidSolidDefence. Java bb2020/StepApplyKickoffResult.java:
+    /// at the end of a Solid Defence (:277) the recorded players that left their square are
+    /// counted (:278-280); more than `nrOfPlayersAllowed` shows
+    /// `DialogInvalidSolidDefenceParameter(actingTeam, movedPlayers, nrOfPlayersAllowed)`
+    /// (:324-328). `validSolidDefence(..) && mechanic.checkSetup(..)` (:283) short-circuits: the
+    /// setup is not checked, so an illegal setup shows no setupError dialog on top of it.
+    /// fEndKickoff is cleared (:295), no next action: the step waits in SOLID_DEFENCE. With the
+    /// player back, the next end leaves (:284-286).
+    #[test]
+    fn more_moved_players_than_allowed_show_the_invalid_solid_defence_dialog() {
+        use ffb_model::dialog::dialog_id::DialogId;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::enums::{PS_STANDING, PlayerState};
+        use ffb_model::option::game_option_id;
+
+        let mut game = make_game();
+        game.rules = Rules::Bb2020;
+        game.home_playing = true;
+        for (id, y) in [("hp1", 3), ("hp2", 9)] {
+            game.team_home.players.push(make_min_player(id));
+            game.field_model.set_player_coordinate(id, FieldCoordinate::new(5, y));
+            game.field_model.set_player_state(id, PlayerState::new(PS_STANDING).change_active(true));
+        }
+        let built = crate::step::driver::make_step_for(StepId::ApplyKickoffResult, Rules::Bb2020);
+        assert!(built.type_name().contains("::bb2020::step_apply_kickoff_result::"), "{}", built.type_name());
+        let mut step = make_step();
+        step.kickoff_result = Some(KickoffResult::SolidDefence);
+        let mut rng = GameRng::new(0);
+        let out = step.start(&mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(rng.call_count, 1, "the d3 (:318)");
+        assert!((4..=6).contains(&step.nr_of_players_allowed));
+        // One player allowed for this test; both recorded players are set up elsewhere.
+        step.nr_of_players_allowed = 1;
+        for (id, y) in [("hp1", 4), ("hp2", 10)] {
+            step.handle_command(&Action::PlacePlayer { player_id: id.into(), coord: FieldCoordinate::new(6, y) },
+                &mut game, &mut rng);
+        }
+        assert_eq!(game.field_model.player_coordinate("hp1"), Some(FieldCoordinate::new(6, 4)));
+
+        // The default options make this two-player setup illegal as well (no line of scrimmage).
+        let shown = game.dialog_set_count;
+        let out = step.handle_command(&Action::EndTurn, &mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue);
+        match &game.dialog_parameter {
+            Some(DialogParameter::InvalidSolidDefence(d)) => {
+                assert_eq!(d.team_id.as_deref(), Some("home"));
+                assert_eq!(d.amount, 2);
+                assert_eq!(d.limit, 1);
+            }
+            other => panic!("no invalidSolidDefence dialog: {other:?}"),
+        }
+        assert_eq!(game.dialog_id, Some(DialogId::INVALID_SOLID_DEFENCE));
+        assert_eq!(game.dialog_set_count, shown + 1, ":283 `&&`: checkSetup is not reached, one dialog only");
+        assert!(!step.end_kickoff, ":295");
+        assert_eq!(game.turn_mode, TurnMode::SolidDefence);
+
+        // One of them back on its square: one moved, allowed; the options make the setup legal.
+        game.options.set(game_option_id::MAX_PLAYERS_ON_FIELD, "2");
+        game.options.set(game_option_id::MAX_PLAYERS_IN_WIDE_ZONE, "2");
+        game.options.set(game_option_id::MIN_PLAYERS_ON_LOS, "0");
+        step.handle_command(&Action::PlacePlayer { player_id: "hp2".into(), coord: FieldCoordinate::new(5, 9) },
+            &mut game, &mut rng);
+        let out = step.handle_command(&Action::EndTurn, &mut game, &mut rng);
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.turn_mode, TurnMode::Kickoff);
+        assert_eq!(rng.call_count, 1);
     }
 
     // ── SolidDefence: invalid setup must not end the sub-phase ────────────────

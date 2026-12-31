@@ -274,15 +274,12 @@ impl StepSteadyFooting {
             .is_on(ffb_model::model::server_revision::sw::STEADY_FOOTING_NOT_ON_GROUND)
             && player_state.is_prone_or_stunned();
         // §U1.5 STEADY_FOOTING_OWN_ACTIVATION (d2e1502ec, 12-09; head StepSteadyFooting.java:186):
-        //   ... || !isDuringActivation(game, player) (:264-270). The stalling rock (the only
-        //   InjuryResult-with-commands context, StallingExtension) bypasses Steady Footing at head
-        //   (StallingExtension publishes DROP_PLAYER_CONTEXT, "getting hit by the rock is not part
-        //   of the player's activation"); here it is dropped by fail() at once.
+        //   ... || !isDuringActivation(game, player) (:264-270). The rocks (the stalling rock,
+        //   StallingExtension.java:140-141, and the prayer's, StepThrowARock.java:127-128) bypass
+        //   this step at head by publishing DROP_PLAYER_CONTEXT themselves: no context reaches it.
         let own_activation = game.server_revision
             .is_on(ffb_model::model::server_revision::sw::STEADY_FOOTING_OWN_ACTIVATION);
-        let outside_activation = own_activation
-            && (!is_during_activation(game, &player_id)
-                || self.context.as_ref().is_some_and(|c| c.injury_result().is_some() && !c.deferred_commands.is_empty()));
+        let outside_activation = own_activation && !is_during_activation(game, &player_id);
         if self.skip
             || !has_steady_footing
             || outside_activation
@@ -1141,27 +1138,30 @@ mod tests {
         }
     }
 
-    /// d2e1502ec `RockBypassesSteadyFootingTest.stallingPlayerIsDroppedDirectly`: the stalling
-    /// rock's InjuryResult-with-DropPlayerCommand context fails at once from the switch on, even
-    /// for the acting player in his own turn (head StallingExtension.java:140-141).
+    /// Head `StepSteadyFooting.java:186` has no condition on the context's kind: a context that
+    /// reaches the step for the acting player in his own activation is offered the skill, whatever
+    /// it wraps. The rocks bypass the step by never publishing STEADY_FOOTING_CONTEXT (head
+    /// StallingExtension.java:140-141, `a_connecting_stalling_rock_bypasses_steady_footing_from_the_switch_on`
+    /// in step_stalling_player.rs), not by a check here: the DropPlayerContext of an own-activation
+    /// fall (HIT_PLAYER, the shape the rock had up to 1121) is still asked at head.
     #[test]
-    fn the_stalling_rock_bypasses_steady_footing_from_the_switch_on() {
+    fn a_hit_player_drop_context_in_the_own_activation_is_asked_at_head() {
         use ffb_model::enums::TurnMode;
         use ffb_model::model::server_revision::ServerRevision;
-        for (rev, asked) in [(ServerRevision::base(), true), (ServerRevision::at("d2e1502ec").unwrap(), false)] {
+        for rev in [ServerRevision::base(), ServerRevision::at("u14head").unwrap()] {
             let mut g = make_game();
             g.server_revision = rev;
             add_player_with_steady_footing(&mut g, "p1");
+            g.field_model.set_player_state("p1", PlayerState::new(PS_STANDING));
             g.turn_mode = TurnMode::Regular;
             g.acting_player.player_id = Some("p1".into());
             let mut ir = crate::injury::InjuryResult::new(ApothecaryMode::HitPlayer);
             ir.injury_context.defender_id = Some("p1".into());
-            let commands: Vec<std::sync::Arc<dyn crate::step::framework::DeferredCommand>> =
-                vec![std::sync::Arc::new(crate::step::bb2025::command::drop_player_command::DropPlayerCommand::new("p1".into(), ApothecaryMode::HitPlayer, true))];
+            let dpc = DropPlayerContext::with_injury(ir, "p1".into(), ApothecaryMode::HitPlayer, true);
             let mut s = StepSteadyFooting::new(String::new(), "ok_lbl".into());
-            s.context = Some(Box::new(SteadyFootingContext::from_injury_result_with_commands(ir, commands)));
+            s.context = Some(Box::new(SteadyFootingContext::from_drop_player(dpc)));
             let out = s.start(&mut g, &mut GameRng::new(1));
-            assert_eq!(out.prompt.is_some(), asked, "{rev:?}");
+            assert!(out.prompt.is_some(), "{rev:?}");
         }
     }
 }

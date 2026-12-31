@@ -129,17 +129,45 @@ impl StepPettyCash {
         // higher-TV team is asked first (home on a tie: the second test is a strict `>`); once one
         // has answered, the other is asked against the stored TeamResult values. The dialog is a
         // prompt here; the parity agents answer 0, as ParityRunner's PETTY_CASH case does.
-        let prompt_for = |home: bool, game: &Game| {
-            let team = if home { &game.team_home } else { &game.team_away };
-            AgentPrompt::PettyCash { team_id: team.id.clone(), amount: team.treasury }
+        // Java :137-157: `UtilServerDialog.showDialog(gameState, new DialogPettyCashParameter(
+        // teamId, teamValue, treasury, opponentTeamValue), false)`. The first question (:138-147)
+        // carries the TEAMS' values, the second (:148-157) the TeamResult values. The dialog on
+        // the game is what the server sends the Java client and what the decision log reads.
+        let ask = |home: bool, from_result: bool, game: &mut Game| {
+            let (team, other) = if home { (&game.team_home, &game.team_away) } else { (&game.team_away, &game.team_home) };
+            let (result, other_result) = if home {
+                (&game.game_result.home, &game.game_result.away)
+            } else {
+                (&game.game_result.away, &game.game_result.home)
+            };
+            let (team_value, opponent_team_value) = if from_result {
+                (result.team_value, other_result.team_value)
+            } else {
+                (team.team_value, other.team_value)
+            };
+            let team_id = team.id.clone();
+            let treasury = team.treasury;
+            crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                game,
+                ffb_model::dialog::dialog_parameter_factory::DialogParameter::PettyCash(
+                    ffb_model::dialog::dialog_petty_cash_parameter::DialogPettyCashParameter {
+                        team_id: Some(team_id.clone()),
+                        treasury,
+                        team_value,
+                        opponent_team_value,
+                    },
+                ),
+                false,
+            );
+            StepOutcome::cont().with_prompt(AgentPrompt::PettyCash { team_id, amount: treasury })
         };
         let mut out = if !self.petty_cash_selected_home && !self.petty_cash_selected_away {
             let home = game.team_home.team_value >= game.team_away.team_value;
-            StepOutcome::cont().with_prompt(prompt_for(home, game))
+            ask(home, false, game)
         } else if !self.petty_cash_selected_home {
-            StepOutcome::cont().with_prompt(prompt_for(true, game))
+            ask(true, true, game)
         } else if !self.petty_cash_selected_away {
-            StepOutcome::cont().with_prompt(prompt_for(false, game))
+            ask(false, true, game)
         } else {
             StepOutcome::next()
         };
@@ -367,6 +395,150 @@ mod tests {
         let mut step = StepPettyCash::new();
         step.start(&mut game, &mut GameRng::new(0));
         assert!(!game.report_list.has_report(ReportId::PETTY_CASH));
+    }
+
+    /// NEVER_REACHED bb2016 dialog pettyCash. Java bb2016/start/StepPettyCash.java: with
+    /// FORCE_TREASURY_TO_PETTY_CASH off (:95) and both treasuries at 50,000 or more (:109-118)
+    /// nobody is selected, so :137-142 show `DialogPettyCashParameter` to the team with the
+    /// higher (or equal) team value and the step waits (no next action, no report). The answer
+    /// CLIENT_PETTY_CASH (:57-68) stores the normalised amount (:80-82) and runs the step again:
+    /// :119-127 report the home transfer, :153-157 ask the away team; its answer reports the away
+    /// transfer (:128-136) and :159 NEXT_STEP.
+    #[test]
+    fn both_teams_with_treasury_are_asked_in_turn_and_their_answers_are_reported() {
+        use ffb_model::report::report_id::ReportId;
+        let mut game = make_game();
+        game.options.set(PETTY_CASH, "true");
+        game.options.set(FORCE_TREASURY_TO_PETTY_CASH, "false");
+        game.options.set(PETTY_CASH_AFFECTS_TV, "true");
+        game.team_home.treasury = 100_000;
+        game.team_away.treasury = 70_000;
+        game.team_home.team_value = 1_000_000;
+        game.team_away.team_value = 1_000_000;
+        let mut step = crate::step::driver::make_step_for(StepId::PettyCash, Rules::Bb2016);
+        assert!(step.type_name().contains("::bb2016::start::step_petty_cash::"));
+
+        // :137-142 home first on equal team values
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(out.prompt, Some(AgentPrompt::PettyCash { team_id: "home".into(), amount: 100_000 }));
+        assert!(!game.report_list.has_report(ReportId::PETTY_CASH));
+        assert_eq!(game.game_result.home.team_value, 1_000_000);
+
+        // :61-63 the home answer (above the treasury: normalised, :80-82), then :119-127, :153-157
+        let out = step.handle_command(&Action::PettyCash { home: true, amount: 150_000 }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.game_result.home.petty_cash_transferred, 100_000);
+        assert_eq!(game.game_result.home.team_value, 1_100_000, ":120-123 PETTY_CASH_AFFECTS_TV");
+        assert_eq!(game.report_list.size(), 1);
+        assert_eq!(out.events, vec![GameEvent::PettyCash { team_id: "home".into(), amount: 100_000 }]);
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(out.prompt, Some(AgentPrompt::PettyCash { team_id: "away".into(), amount: 70_000 }));
+
+        // :64-66 the away answer, :128-136, :159
+        let out = step.handle_command(&Action::PettyCash { home: false, amount: 20_000 }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.game_result.away.petty_cash_transferred, 20_000);
+        assert_eq!(game.game_result.away.team_value, 1_020_000);
+        assert_eq!(game.game_result.home.team_value, 1_100_000, "reported once (:119 fReportedHome)");
+        assert_eq!(game.report_list.size(), 2);
+        assert_eq!(out.events, vec![GameEvent::PettyCash { team_id: "away".into(), amount: 20_000 }]);
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.prompt.is_none());
+    }
+
+    /// Java bb2016/start/StepPettyCash.java:143-147: the away team is asked first when its team
+    /// value is higher. Its answer selects it; the home team is then selected without a dialog
+    /// when the team value gap exceeds its treasury (:109-113), and both are reported.
+    #[test]
+    fn the_higher_valued_away_team_is_asked_first() {
+        let mut game = make_game();
+        game.options.set(PETTY_CASH, "true");
+        game.options.set(FORCE_TREASURY_TO_PETTY_CASH, "false");
+        game.options.set(PETTY_CASH_AFFECTS_TV, "false");
+        game.team_home.treasury = 60_000;
+        game.team_away.treasury = 90_000;
+        game.team_home.team_value = 1_000_000;
+        game.team_away.team_value = 1_100_000;
+        let mut step = StepPettyCash::new();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(out.prompt, Some(AgentPrompt::PettyCash { team_id: "away".into(), amount: 90_000 }));
+
+        let out = step.handle_command(&Action::PettyCash { home: false, amount: -5 }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.game_result.away.petty_cash_transferred, 0, ":80-82 negative amounts are 0");
+        // :109-111 away selected and 100,000 gap > home treasury 60,000: home selected, no dialog
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.prompt.is_none());
+        assert_eq!(game.game_result.home.petty_cash_transferred, 0);
+        assert_eq!(out.events, vec![
+            GameEvent::PettyCash { team_id: "home".into(), amount: 0 },
+            GameEvent::PettyCash { team_id: "away".into(), amount: 0 },
+        ]);
+        assert_eq!(game.game_result.home.team_value, 1_000_000, "PETTY_CASH_AFFECTS_TV off");
+    }
+
+    fn petty_cash_dialog(game: &Game) -> (Option<String>, i32, i32, i32) {
+        match &game.dialog_parameter {
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::PettyCash(p)) =>
+                (p.team_id.clone(), p.team_value, p.treasury, p.opponent_team_value),
+            other => panic!("no pettyCash dialog: {other:?}"),
+        }
+    }
+
+    /// Java bb2016/start/StepPettyCash.java puts the question on the game with
+    /// `UtilServerDialog.showDialog(gameState, new DialogPettyCashParameter(teamId, teamValue,
+    /// treasury, opponentTeamValue), false)` (constructor order DialogPettyCashParameter.java:25):
+    /// nobody selected and home's team value not lower, :138-141 the home team with the TEAMS'
+    /// values; once home has answered, :153-157 the away team with the TeamResult values (which
+    /// hold home's transfer under PETTY_CASH_AFFECTS_TV, :120-123).
+    #[test]
+    fn the_petty_cash_dialog_is_on_the_game_for_each_team_asked() {
+        use ffb_model::dialog::dialog_id::DialogId;
+        let mut game = make_game();
+        game.options.set(PETTY_CASH, "true");
+        game.options.set(FORCE_TREASURY_TO_PETTY_CASH, "false");
+        game.options.set(PETTY_CASH_AFFECTS_TV, "true");
+        game.team_home.treasury = 100_000;
+        game.team_away.treasury = 70_000;
+        game.team_home.team_value = 1_000_000;
+        game.team_away.team_value = 1_000_000;
+        let mut step = StepPettyCash::new();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(game.dialog_id, Some(DialogId::PETTY_CASH));
+        assert_eq!(petty_cash_dialog(&game), (Some("home".into()), 1_000_000, 100_000, 1_000_000), ":139-141");
+        let shown = game.dialog_set_count;
+
+        step.handle_command(&Action::PettyCash { home: true, amount: 100_000 }, &mut game, &mut GameRng::new(0));
+        assert_eq!(petty_cash_dialog(&game), (Some("away".into()), 1_000_000, 70_000, 1_100_000), ":154-157");
+        assert_eq!(game.dialog_set_count, shown + 1, "one showDialog per executeStep");
+
+        // :159 both selected: NEXT_STEP, no further showDialog (the step never hides the dialog)
+        let out = step.handle_command(&Action::PettyCash { home: false, amount: 0 }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.dialog_set_count, shown + 1);
+    }
+
+    /// Java bb2016/start/StepPettyCash.java:143-147: the away team is asked first when its team
+    /// value is higher, with the teams' values; :148-152 the home team is then asked with the
+    /// TeamResult values when the gap does not exceed its treasury (:109-111).
+    #[test]
+    fn the_petty_cash_dialog_for_the_away_team_first_and_the_home_team_second() {
+        let mut game = make_game();
+        game.options.set(PETTY_CASH, "true");
+        game.options.set(FORCE_TREASURY_TO_PETTY_CASH, "false");
+        game.options.set(PETTY_CASH_AFFECTS_TV, "true");
+        game.team_home.treasury = 200_000;
+        game.team_away.treasury = 90_000;
+        game.team_home.team_value = 1_000_000;
+        game.team_away.team_value = 1_100_000;
+        let mut step = StepPettyCash::new();
+        step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(petty_cash_dialog(&game), (Some("away".into()), 1_100_000, 90_000, 1_000_000), ":144-146");
+
+        let out = step.handle_command(&Action::PettyCash { home: false, amount: 50_000 }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(out.prompt, Some(AgentPrompt::PettyCash { team_id: "home".into(), amount: 200_000 }));
+        assert_eq!(petty_cash_dialog(&game), (Some("home".into()), 1_000_000, 200_000, 1_150_000), ":149-152");
     }
 
     #[test]

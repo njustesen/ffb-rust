@@ -332,7 +332,14 @@ impl StepSelectBlitzTarget {
                 StepOutcome::goto(&self.goto_label_on_end)
             }
             Some(selected) => {
-                // Java: only an OPPOSING player is a legal target.
+                // Java :231 `!game.getActingTeam().hasPlayer(...)` is the target branch; its else
+                // (:259-262), a player of the acting team other than the acting player, puts the
+                // turn mode back and goes to NEXT_STEP with no target selection state.
+                if game.active_team().player(&selected).is_some() {
+                    if let Some(ltm) = game.last_turn_mode { game.set_turn_mode(ltm); }
+                    return StepOutcome::next();
+                }
+                // An id of neither team: Java's :234 throws on the null player; keep waiting.
                 if game.inactive_team().player(&selected).is_none() {
                     return StepOutcome::cont();
                 }
@@ -655,6 +662,36 @@ mod tests {
         assert!(step.confirmed);
         assert_eq!(out.goto_label.as_deref(), Some("end"));
         assert!(game.field_model.target_selection_state.as_ref().is_some_and(|t| t.is_canceled()));
+    }
+
+    /// Java bb2025/StepSelectBlitzTarget.java: CLIENT_TARGET_SELECTED (:94-97) naming a player
+    /// of the acting team who is not the acting player fails :223 and :231
+    /// (`!getActingTeam().hasPlayer(...)`), so the else at :259-262 runs: the turn mode goes back
+    /// to the last one (:260) and the step ends with NEXT_STEP (:261). No target selection state,
+    /// no report, no player marked.
+    #[test]
+    fn selecting_an_own_team_mate_restores_the_turn_mode_and_goes_on() {
+        use ffb_model::report::report_id::ReportId;
+        let built = crate::step::driver::make_step_for(StepId::SelectBlitzTarget, Rules::Bb2025);
+        assert!(built.type_name().contains("::bb2025::step_select_blitz_target::"), "{}", built.type_name());
+        let mut game = blitz_game(Rules::Bb2025, None);
+        game.team_home.players.push(blitz_test_player("h2"));
+        game.set_turn_mode(TurnMode::Regular);
+        let mut step = StepSelectBlitzTarget::new();
+        step.goto_label_on_end = "end".into();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(game.turn_mode, TurnMode::SelectBlitzTarget);
+
+        let out = step.handle_command(&Action::SelectPlayer { player_id: "h2".into() },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep, ":261 NEXT_STEP");
+        assert!(out.prompt.is_none());
+        assert_eq!(game.turn_mode, TurnMode::Regular, ":260 setTurnMode(getLastTurnMode())");
+        assert!(game.field_model.target_selection_state.is_none());
+        assert!(!game.report_list.has_report(ReportId::SELECT_BLITZ_TARGET));
+        assert!(!game.field_model.player_state("a1").unwrap().is_selected_blitz_target());
+        assert_eq!(game.folded_blitz_target, None);
     }
 
     /// Java bb2025 StepSelectBlitzTarget.executeStep (:231-246) sets the TargetSelectionState and

@@ -107,14 +107,16 @@ impl StepStallingPlayer {
 
         // Java: stallingExtension.handleStaller(this, player);
         let turn_nr = game.turn_data().turn_nr;
-        let (stalling_ev, steady_footing) =
+        let (stalling_ev, published) =
             self.stalling_extension.handle_staller(game, &player_id, turn_nr, rng);
 
-        // Java publishes STEADY_FOOTING_CONTEXT alongside the injury when the rock connects, which
-        // is what removes the player from the pitch.
+        // Java (StallingExtension.handleStaller, `step.publishParameter`) publishes
+        // STEADY_FOOTING_CONTEXT alongside the injury when the rock connects, which is what
+        // removes the player from the pitch; from STEADY_FOOTING_OWN_ACTIVATION on (head
+        // StallingExtension.java:141) it is DROP_PLAYER_CONTEXT, Steady Footing bypassed.
         let out = StepOutcome::next().with_event(stalling_ev);
-        match steady_footing {
-            Some(ctx) => out.publish(StepParameter::SteadyFootingContext(Box::new(ctx))),
+        match published {
+            Some(param) => out.publish(param),
             None => out,
         }
     }
@@ -262,6 +264,47 @@ mod tests {
         let mut step = StepStallingPlayer::new();
         step.start(&mut game, &mut GameRng::new(0));
         assert!(game.game_result.home.stalled, "the unset option is enabled: the staller is handled");
+    }
+
+    /// §U1.5 STEADY_FOOTING_OWN_ACTIVATION (upstream d2e1502ec), head
+    /// `bb2025/shared/StallingExtension.java:138-141` (called from `StepStallingPlayer.java:59`):
+    /// ```java
+    /// DropPlayerContext dropPlayerContext = new DropPlayerContext(injuryResult, false, true,
+    ///     null, player.getId(), ApothecaryMode.HIT_PLAYER, false);
+    /// // bypass Steady Footing, getting hit by the rock is not part of the player's activation
+    /// step.publishParameter(new StepParameter(StepParameterKey.DROP_PLAYER_CONTEXT, dropPlayerContext));
+    /// ```
+    /// so the staller, who IS the acting player in his own activation (isDuringActivation true),
+    /// gets no Steady Footing. Before the switch (0909 StallingExtension.java:100-103, 1121 the
+    /// same) the context goes out as STEADY_FOOTING_CONTEXT, and 3.2.0 (:101-103) likewise.
+    /// Soak game 16720 (bb2025 high_elf mirror, seed 1000016721): Rust offered Steady Footing.
+    #[test]
+    fn a_connecting_stalling_rock_bypasses_steady_footing_from_the_switch_on() {
+        use ffb_model::enums::ApothecaryMode;
+        use ffb_model::model::server_revision::ServerRevision;
+        for (rev, bypass) in [("base", false), ("0909", false), ("1121", false),
+                              ("d2e1502ec", true), ("u14head", true)] {
+            let mut game = make_game();
+            game.server_revision = ServerRevision::at(rev).unwrap();
+            let pos = FieldCoordinate::new(5, 5);
+            add_player_to_home(&mut game, "h1", pos, PS_STANDING);
+            game.acting_player.set_player("h1".into(), PlayerAction::Move);
+            game.stalling = true;
+            game.field_model.ball_in_play = true;
+            game.field_model.ball_coordinate = Some(pos);
+            // turn 1: `roll >= turnNr` holds for every d6, the rock connects
+            game.turn_data_mut().turn_nr = 1;
+            let out = StepStallingPlayer::new().start(&mut game, &mut GameRng::new(42));
+            assert_eq!(out.action, StepAction::NextStep);
+            let steady = out.published.iter().any(|p| matches!(p, StepParameter::SteadyFootingContext(_)));
+            let drop = out.published.iter().any(|p| matches!(p, StepParameter::DropPlayerContext(d)
+                if d.player_id.as_deref() == Some("h1")
+                    && d.apothecary_mode == Some(ApothecaryMode::HitPlayer)
+                    && d.injury_result.is_some()
+                    && !d.end_turn && d.eligible_for_safe_pair_of_hands && !d.already_dropped));
+            assert_eq!(steady, !bypass, "{rev}: STEADY_FOOTING_CONTEXT");
+            assert_eq!(drop, bypass, "{rev}: DROP_PLAYER_CONTEXT");
+        }
     }
 
     #[test]

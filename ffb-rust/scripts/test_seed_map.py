@@ -112,8 +112,26 @@ def test_view_cross_star():
     print("ok  view_cross / view_star: 4,012 + 4,012 games, own blocks, the other 19,986 unchanged")
 
 
+def test_soak_block():
+    """The soak (scripts/soak.py) is no suite: not in BLOCKS, so the map and the off-map check do
+    not see it; its seeds lie above every mapped seed and above the fresh counter's range."""
+    import seed_alloc
+    assert "soak" not in seed_map.BLOCKS
+    top = max(b for *_, b in build())
+    assert top < seed_alloc.FIRST <= seed_alloc.LAST == seed_map.SOAK_FIRST - 1
+    assert seed_map.soak_seed(0, "head") == 1_000_000_001 and seed_map.soak_seed(7, "head") == 1_000_000_008
+    assert seed_map.soak_seed(0, "base") == seed_map.soak_seed(seed_map.SOAK_SPAN - 1, "head") + 1
+    for bad in (-1, seed_map.SOAK_SPAN):
+        try:
+            seed_map.soak_seed(bad, "head")
+        except KeyError:
+            continue
+        raise AssertionError(f"no error for soak game {bad}")
+    print("ok  soak blocks: outside BLOCKS, above the map and the fresh range, head and base disjoint")
+
+
 if __name__ == "__main__":
     for t in (test_every_seed_once, test_stable, test_blocks, test_lookup_and_errors, test_line_cell,
-              test_view_cross_star):
+              test_view_cross_star, test_soak_block):
         t()
     print("all seed_map tests passed")

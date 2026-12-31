@@ -22,9 +22,9 @@ step-for-step between the Rust engine and the stock Java engine under the **heur
 | Missing verdicts | **0** |
 | Games compared | **33,300** |
 
-Per-gate verdicts: [`SWEEP_2026-09-10.txt`](SWEEP_2026-09-10.txt). Matrix and cell semantics:
-[`PARITY_COVERAGE_REQUIREMENTS.md`](PARITY_COVERAGE_REQUIREMENTS.md). Work log:
-[`BACKLOG.md`](BACKLOG.md) §§H.1–H.12.
+Per-gate verdicts: [`SWEEP_2026-09-10.txt`](../SWEEP_2026-09-10.txt). Matrix and cell semantics:
+[`PARITY_COVERAGE_REQUIREMENTS.md`](../PARITY_COVERAGE_REQUIREMENTS.md). Work log:
+[`BACKLOG.md`](../BACKLOG.md) §§H.1–H.12.
 
 ## What this does and does not claim
 

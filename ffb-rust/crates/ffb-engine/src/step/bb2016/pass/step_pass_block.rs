@@ -653,6 +653,69 @@ mod tests {
         assert!(out.pushes[0][0].params.iter().any(|p| matches!(p, StepParameter::PassBlockResume(_))));
     }
 
+    /// NEVER_REACHED bb2016 dialog passBlock. Java bb2016/pass/StepPassBlock.java:234-275: with an
+    /// available Pass Block player the window opens and :270 `game.setDialogParameter(new
+    /// DialogPassBlockParameter())` shows the pass-block notice (no report: :237 is the other
+    /// branch); :272-273 push the step again and the Select sequence, :279 NEXT_STEP. The dialog
+    /// has no answer of its own: the window ends with the blockers' END_TURN (:197-230), which
+    /// hands the turn back to the thrower.
+    #[test]
+    fn an_available_blocker_shows_the_pass_block_dialog() {
+        use ffb_model::dialog::dialog_id::DialogId;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        let mut game = game_with_on_the_ball_defender();
+        assert!(game.dialog_parameter.is_none());
+        let mut step = StepPassBlock::new();
+        step.set_parameter(&StepParameter::GotoLabelOnEnd("endPassing".into()));
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        // :270 the dialog
+        assert!(matches!(game.dialog_parameter, Some(DialogParameter::PassBlock(_))), "{:?}", game.dialog_parameter);
+        assert_eq!(game.dialog_id, Some(DialogId::PASS_BLOCK));
+        // :237 only when no blocker is available
+        assert!(!game.report_list.has_report(ReportId::PASS_BLOCK));
+        // :241-245, :272-273, :279
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.prompt.is_none(), "the dialog is a notice; the Select sequence asks");
+        assert_eq!(game.turn_mode, TurnMode::PassBlock);
+        assert!(!game.home_playing);
+        assert_eq!(out.pushes.len(), 2);
+        assert_eq!(out.pushes[0][0].step_id, StepId::PassBlock);
+        assert_eq!(out.pushes[1][0].step_id, StepId::InitSelecting);
+
+        // The window's end (:188-230; no acting player, so the end-square check :188 is skipped).
+        let resume = out.pushes[0][0].params.iter().find_map(|p| match p {
+            StepParameter::PassBlockResume(s) => Some(s.clone()),
+            _ => None,
+        }).expect("resume state");
+        let mut cont = StepPassBlock::new();
+        cont.set_parameter(&StepParameter::GotoLabelOnEnd("endPassing".into()));
+        cont.set_parameter(&StepParameter::PassBlockResume(resume));
+        cont.set_parameter(&StepParameter::EndTurn(true));
+        let out = cont.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.pushes.is_empty());
+        assert_eq!(game.turn_mode, TurnMode::Regular);
+        assert!(game.home_playing);
+        assert_eq!(game.acting_player.player_id.as_deref(), Some("p1"));
+        assert!(game.acting_player.has_passed);
+    }
+
+    /// Java bb2016/pass/StepPassBlock.java:234-237: a Pass Block player with tacklezones who
+    /// cannot reach a valid end square (bb2016 OnTheBallMechanic checks the reach) gets
+    /// `ReportPassBlock(opposingTeam, false)` and no dialog; :279 NEXT_STEP.
+    #[test]
+    fn a_blocker_out_of_reach_reports_no_pass_block_and_shows_no_dialog() {
+        use ffb_model::types::FieldCoordinate;
+        let mut game = game_with_on_the_ball_defender();
+        game.field_model.set_player_coordinate("otb1", FieldCoordinate::new(22, 13));
+        let mut step = StepPassBlock::new();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(game.report_list.has_report(ReportId::PASS_BLOCK));
+        assert!(game.dialog_parameter.is_none());
+        assert!(out.events.contains(&ffb_model::events::GameEvent::PassBlock { player_id: None }));
+    }
+
     /// Java: END_TURN in PASS_BLOCK mode → restore saved states, thrower becomes acting
     /// player again with hasPassed, turn mode + homePlaying restored.
     #[test]

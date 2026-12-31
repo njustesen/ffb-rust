@@ -4855,6 +4855,10 @@ impl HeuristicAgent {
             // bb2020 gaze target (BACKLOG §K): the declaration folded the victim through the
             // parity agent's `fold_gaze_target`, which kept it; answer from there, 0 draws.
             AgentPrompt::GazeTarget { .. } => self.parity.act(gs),
+            // The Pile Driver's useChainsaw question (mixed StepPileDriver.java:106) is not a
+            // SKILL_USE dialog in Java and has no heuristic class: the random contract answers
+            // it (always use, 0 draws), as ParityRunner's handleDialog would after `tryDialog`.
+            AgentPrompt::SkillUse { ref skill_name, .. } if skill_name == "Chainsaw" => self.parity.act(gs),
             // ── skill use (§6.16) ───────────────────────────────────────────
             AgentPrompt::SkillUse { skill_name, player_id, .. } => {
                 let skill_id = SkillId::from_class_name(&skill_name).unwrap_or(SkillId::Block);

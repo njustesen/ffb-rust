@@ -31,10 +31,14 @@ impl EndTurn {
         seq.add(StepId::ForgoneStalling, vec![
             StepParameter::CheckForgo(params.check_forgo),
         ]);
-        // 2 STEADY_FOOTING (HIT_PLAYER)
-        seq.add(StepId::SteadyFooting, vec![
-            StepParameter::ApothecaryMode(ApothecaryMode::HitPlayer),
-        ]);
+        // 2 STEADY_FOOTING (HIT_PLAYER) -- gone from STEADY_FOOTING_OWN_ACTIVATION (head
+        // generator/bb2025/EndTurn.java:24-25: FORGONE_STALLING, HANDLE_DROP_PLAYER_CONTEXT): the
+        // stalling rock bypasses Steady Footing (head StallingExtension.java:140-141).
+        if !params.server_revision.is_on(ffb_model::model::server_revision::sw::STEADY_FOOTING_OWN_ACTIVATION) {
+            seq.add(StepId::SteadyFooting, vec![
+                StepParameter::ApothecaryMode(ApothecaryMode::HitPlayer),
+            ]);
+        }
         // §U1.5 DWARFEN_GRIT, n126 (upstream 79a862196, PR #273; 0909 generator/bb2025/EndTurn.java:26):
         // HANDLE_DROP_PLAYER_CONTEXT for the stalling rock's DropPlayerContext.
         if params.server_revision.is_on(ffb_model::model::server_revision::sw::DWARFEN_GRIT) {
@@ -104,6 +108,27 @@ mod tests {
         let on = ids(ServerRevision::at("0909").unwrap());
         assert_eq!(on[2], StepId::HandleDropPlayerContext);
         assert_eq!(on[1], StepId::SteadyFooting);
+    }
+
+    /// §U1.5 STEADY_FOOTING_OWN_ACTIVATION: head generator/bb2025/EndTurn.java:24-29 is
+    /// FORGONE_STALLING, HANDLE_DROP_PLAYER_CONTEXT, PLACE_BALL, APOTHECARY(HIT_PLAYER),
+    /// CATCH_SCATTER_THROW_IN, END_TURN -- no STEADY_FOOTING: the stalling rock publishes
+    /// DROP_PLAYER_CONTEXT itself (head StallingExtension.java:140-141). Up to 1121 the
+    /// STEADY_FOOTING(HIT_PLAYER) step stands after FORGONE_STALLING.
+    #[test]
+    fn the_end_turn_sequence_has_no_steady_footing_from_own_activation_on() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let ids = |rev: &str| EndTurn::build_sequence(&EndTurnParams {
+            server_revision: ServerRevision::at(rev).unwrap(), ..Default::default() })
+            .iter().map(|s| s.step_id).collect::<Vec<_>>();
+        assert_eq!(ids("1121"), vec![StepId::ForgoneStalling, StepId::SteadyFooting,
+            StepId::HandleDropPlayerContext, StepId::PlaceBall, StepId::Apothecary,
+            StepId::CatchScatterThrowIn, StepId::EndTurn]);
+        for rev in ["d2e1502ec", "u14head"] {
+            assert_eq!(ids(rev), vec![StepId::ForgoneStalling,
+                StepId::HandleDropPlayerContext, StepId::PlaceBall, StepId::Apothecary,
+                StepId::CatchScatterThrowIn, StepId::EndTurn], "{rev}");
+        }
     }
 
 }

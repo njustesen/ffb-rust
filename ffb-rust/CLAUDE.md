@@ -57,7 +57,7 @@ ffb-model → ffb-protocol → ffb-client
 
 **`engine.rs` has been deleted (Phase ZR).** `driver.rs` is the live code path — `Box<dyn Step>` dispatch via `make_step()`, `DriverGameState` game loop, `GameState` type alias for backward compat. All 2,521 step/generator files are translated (100%), but not all are live: about 110 bb2020 / bb2016 edition step files are never dispatched, because `make_step_for` serves those editions from the bb2025 step behind edition gates. The 2026-12-02 decision is to dispatch each edition as Java does (`docs/FINISH_BACKLOG.md` §R4). Before reasoning about a step, grep `driver.rs` for the arm that builds it.
 
-**Live work queue:** `docs/FINISH_BACKLOG.md` (§R), worked with `/loop /finish-iter`.
+**Live work queue:** `docs/UPSTREAM_BACKLOG.md` §U9 (last gaps, cert41, clean-up, the first soak run). Next there: cert42, the full re-run owed for the two soak fixes of 2026-12-23 (U9.10), then the soak again. `docs/FINISH_BACKLOG.md` (§R) is closed but for R8.1, the user's human two-window game. `docs/README.md` is the index of the docs; closed backlogs and old status files are in `docs/archive/`.
 
 **Java step class → Rust:** `StepBlockRoll.java` → `step/bb2025/step_block_roll.rs` → `struct StepBlockRoll`
 
@@ -122,6 +122,12 @@ To refresh: `python scripts/download_rules.py`
   re-checked on their own seeds; when the fixed set is all green the testing round is done
   (commit, push, plan the next phase with the user). No fresh-seed exploration runs.
   `docs/TEST_STRATEGY.md` "How a test iteration works".
+- **The soak (user, 2026-12-22)** is the only place fresh seeds are played: `scripts/soak.py`
+  plays new games for ever in the background (the suites' cells in turn, game n on seed
+  1,000,000,001 + n at the head, Java through the cache; `D:/ffb_soak/<name>/`, stop with a `STOP`
+  file). It is not part of any suite or certificate and gates nothing. A soak red is fixed with a
+  Rust unit test from the Java class; its seed joins the fixed set only if no unit test can hold
+  the bug. `docs/TEST_STRATEGY.md` "The soak".
 - **Replay parity tests** (the 2,224 FUMBBL replays, `scripts/replay_parity_check.py`) are the
   third tool; they run at the same milestones.
 - **Never** start a seed sweep, a full suite or a cert chain to look for work. The suites run

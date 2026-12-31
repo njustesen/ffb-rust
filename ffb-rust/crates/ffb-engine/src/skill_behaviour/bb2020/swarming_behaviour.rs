@@ -319,6 +319,63 @@ mod tests {
         assert!(game.dialog_parameter.is_some());
     }
 
+    /// NEVER_REACHED bb2020 dialog swarmingError. Java skillbehaviour/bb2020/SwarmingBehaviour.java
+    /// :49-69: on the END_TURN of the swarming placement the active players of the team on the
+    /// pitch are counted (:53-60); more than `state.allowedAmount` shows
+    /// `DialogSwarmingErrorParameter(allowedAmount, placed)` (:62-64) and the step stays in
+    /// TurnMode SWARMING, endTurn cleared (:51), no leave. After the coach takes a player back
+    /// the next END_TURN is within the allowance and leaves (:67, :131-148): KICKOFF, the kicking
+    /// swarmers recorded (:145).
+    #[test]
+    fn more_swarmers_than_allowed_show_the_swarming_error_dialog() {
+        use ffb_model::dialog::dialog_id::DialogId;
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::enums::{PlayerState, Rules, PS_STANDING};
+        use ffb_model::model::player::Player;
+        use ffb_model::model::team::Team;
+        use ffb_model::prompts::AgentPrompt;
+        use ffb_model::types::FieldCoordinate;
+        use crate::step::framework::StepAction;
+        let mut home = Team { id: "home".into(), ..Default::default() };
+        for id in ["s1", "s2", "old"] {
+            home.players.push(Player { id: id.into(), name: id.into(), ..Default::default() });
+        }
+        let away = Team { id: "away".into(), ..Default::default() };
+        let mut game = Game::new(home, away, Rules::Bb2020);
+        game.home_playing = true;
+        game.turn_mode = TurnMode::Swarming;
+        // Two swarmers placed (active); a player fielded before the swarm was deactivated (:96-99).
+        for (id, y, active) in [("s1", 5, true), ("s2", 6, true), ("old", 7, false)] {
+            game.field_model.set_player_coordinate(id, FieldCoordinate::new(8, y));
+            game.field_model.set_player_state(id, PlayerState::new(PS_STANDING).change_active(active));
+        }
+        let mut state = crate::step::mixed::kickoff::step_swarming::StepSwarmingState::new();
+        state.team_id = Some("home".into());
+        state.allowed_amount = 1;
+        state.end_turn = true;
+
+        let out = state.execute_hook(&mut game, &mut GameRng::new(0), true);
+        match &game.dialog_parameter {
+            Some(DialogParameter::SwarmingError(p)) => assert_eq!((p.allowed, p.actual), (1, 2)),
+            other => panic!("no swarmingError dialog: {other:?}"),
+        }
+        assert_eq!(game.dialog_id, Some(DialogId::SWARMING_ERROR));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(out.prompt, Some(AgentPrompt::SwarmingPlacement { team_id: "home".into(), amount: 1 }));
+        assert_eq!(game.turn_mode, TurnMode::Swarming);
+        assert!(!state.end_turn);
+        assert_eq!(game.kicking_swarmers, 0);
+
+        // The coach takes s2 back to the reserve box and ends the placement again.
+        game.field_model.set_player_coordinate("s2", FieldCoordinate::new(-1, 0));
+        game.field_model.set_player_state("s2", PlayerState::new(PS_RESERVE));
+        state.end_turn = true;
+        let out = state.execute_hook(&mut game, &mut GameRng::new(0), true);
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.turn_mode, TurnMode::Kickoff);
+        assert_eq!(game.kicking_swarmers, 1);
+    }
+
     #[test]
     fn the_edition_registers_this_class() {
         let reg = crate::skill_behaviour::registry::registry_for(ffb_model::enums::Rules::Bb2020);

@@ -8,7 +8,7 @@ done-criterion; tick it only when that criterion is met and the change is commit
 `[!]` blocked (reason + what decision is needed).
 
 ## RESUME HERE
-**2026-12-02: superseded by [`FINISH_BACKLOG.md`](FINISH_BACKLOG.md) (§R).** A second port review
+**2026-12-02: superseded by [`FINISH_BACKLOG.md`](../FINISH_BACKLOG.md) (§R).** A second port review
 found more than §Q holds. Every open §Q item is owned by an R item (carry-over table at the end of
 that file); this file takes no new work once cert14 is tallied (R0.1). The loop is
 `/loop /finish-iter`.

@@ -836,6 +836,136 @@ mod tests {
         assert_eq!(game.field_model.player_coordinate("def"), Some(FieldCoordinate::new(13, 9)));
     }
 
+    // ── CLIENT_PUSHBACK at a chain push: the player the command names ───────
+
+    /// home_01 blocks away_01 at (7,7) east; all three squares behind him are occupied, so all
+    /// three are offered (UtilServerPushback). The coach answers `Pushback {away_01, (8,7)}`:
+    /// Java bb2025 StepPushback :91-98 stacks it, :136-148 locks the chosen square and finds it
+    /// occupied (doPush false), :151-161 makes away_02, the player standing there, `state.defender`
+    /// and adds his squares. Returns the step waiting for the chain push.
+    fn chain_push_waiting() -> (StepPushback, Game) {
+        let mut step = StepPushback::new();
+        let mut game = make_game();
+        game.acting_player.player_id = Some("home_01".into());
+        game.defender_id = Some("away_01".into());
+        game.home_playing = true;
+        for (id, x, y) in [("home_01", 6, 7), ("away_01", 7, 7), ("away_02", 8, 7), ("away_03", 8, 6), ("away_04", 8, 8)] {
+            game.field_model.set_player_coordinate(id, FieldCoordinate::new(x, y));
+            game.field_model.set_player_state(id, PlayerState::new(PS_STANDING).change_active(true));
+        }
+        step.starting_pushback_square = Some(PushbackSquare::new(FieldCoordinate::new(7, 7), Direction::East, true));
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::Pushback { ref defender_id, .. })
+            if defender_id == "away_01"), "{:?}", out.prompt);
+        let out = step.handle_command(
+            &Action::Pushback { player_id: "away_01".into(), coord: FieldCoordinate::new(8, 7) },
+            &mut game, &mut GameRng::new(0));
+        assert_chain_prompt(&out, &game);
+        assert_eq!(step.pushback_stack, vec![("away_01".to_string(), FieldCoordinate::new(8, 7))]);
+        (step, game)
+    }
+
+    /// The chain push is asked for away_02 with his three free squares; the first push's square
+    /// stays on the field, selected and locked (Java :141-144).
+    fn assert_chain_prompt(out: &StepOutcome, game: &Game) {
+        match &out.prompt {
+            Some(ffb_model::prompts::AgentPrompt::Pushback { defender_id, squares, .. }) => {
+                assert_eq!(defender_id, "away_02");
+                let mut squares = squares.clone();
+                squares.sort_by_key(|c| (c.x, c.y));
+                assert_eq!(squares, vec![FieldCoordinate::new(9, 6), FieldCoordinate::new(9, 7), FieldCoordinate::new(9, 8)]);
+            }
+            other => panic!("expected a Pushback prompt, got {other:?}"),
+        }
+        let locked: Vec<_> = game.field_model.pushback_squares.iter().filter(|sq| sq.locked).collect();
+        assert_eq!(locked.len(), 1);
+        assert!(locked[0].selected && locked[0].coordinate == FieldCoordinate::new(8, 7));
+        assert_eq!(game.field_model.pushback_squares.len(), 4);
+    }
+
+    fn entering(out: &StepOutcome) -> Vec<String> {
+        out.published.iter().filter_map(|p| match p {
+            StepParameter::PlayerEnteringSquare(id) => Some(id.clone()),
+            _ => None,
+        }).collect()
+    }
+
+    /// Java bb2025 StepPushback :210-218: with the chain push's square free, the stack is popped
+    /// last first and each Pushback's own player goes to its own square: the chain-pushed player
+    /// the command names moves on, then the first defender moves into the square he left.
+    #[test]
+    fn a_chain_pushback_naming_the_chain_pushed_player_moves_both() {
+        let (mut step, mut game) = chain_push_waiting();
+        let out = step.handle_command(
+            &Action::Pushback { player_id: "away_02".into(), coord: FieldCoordinate::new(9, 7) },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.field_model.player_coordinate("away_02"), Some(FieldCoordinate::new(9, 7)));
+        assert_eq!(game.field_model.player_coordinate("away_01"), Some(FieldCoordinate::new(8, 7)));
+        assert_eq!(entering(&out), vec!["away_02".to_string(), "away_01".to_string()]);
+        assert!(step.pushback_stack.is_empty());
+        assert!(game.field_model.pushback_squares.is_empty());
+    }
+
+    /// Java bb2025 StepPushback :214-216 `game.getPlayerById(pushback.getPlayerId())`: the player
+    /// pushed is the one the command names, not the one standing on the starting square. A chain
+    /// push that names the first defender again moves HIM to the chain square and then (the first
+    /// Pushback, popped second) back to the square he was pushed to; the player standing there
+    /// never moves and the two share the square.
+    #[test]
+    fn a_chain_pushback_naming_another_player_moves_that_player() {
+        let (mut step, mut game) = chain_push_waiting();
+        let out = step.handle_command(
+            &Action::Pushback { player_id: "away_01".into(), coord: FieldCoordinate::new(9, 7) },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(entering(&out), vec!["away_01".to_string(), "away_01".to_string()]);
+        assert_eq!(game.field_model.player_coordinate("away_01"), Some(FieldCoordinate::new(8, 7)));
+        assert_eq!(game.field_model.player_coordinate("away_02"), Some(FieldCoordinate::new(8, 7)),
+            "the chain-pushed player was not named and stays");
+        assert!(step.pushback_stack.is_empty());
+        assert!(game.field_model.pushback_squares.is_empty());
+    }
+
+    /// Java bb2025 StepPushback :137-148: a Pushback for the LOCKED square of the first push
+    /// selects nothing (locked squares are skipped), the square is occupied so doPush stays
+    /// false, and :151-161 asks the same chain push again; the Pushback stays on the stack (:135)
+    /// and is applied with the others once a free square is chosen (:213-217).
+    #[test]
+    fn a_pushback_for_the_locked_square_asks_the_chain_push_again() {
+        let (mut step, mut game) = chain_push_waiting();
+        let out = step.handle_command(
+            &Action::Pushback { player_id: "away_01".into(), coord: FieldCoordinate::new(8, 7) },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_chain_prompt(&out, &game);
+        assert_eq!(step.pushback_stack.len(), 2);
+        assert_eq!(game.field_model.player_coordinate("away_01"), Some(FieldCoordinate::new(7, 7)));
+
+        let out = step.handle_command(
+            &Action::Pushback { player_id: "away_02".into(), coord: FieldCoordinate::new(9, 7) },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(entering(&out), vec!["away_02".to_string(), "away_01".to_string(), "away_01".to_string()]);
+        assert_eq!(game.field_model.player_coordinate("away_02"), Some(FieldCoordinate::new(9, 7)));
+        assert_eq!(game.field_model.player_coordinate("away_01"), Some(FieldCoordinate::new(8, 7)));
+    }
+
+    /// The harness agents answer with `Action::PushTo` (a square only). The step files it under
+    /// `state.defender` (Java :154, the player on the starting square), which is the player
+    /// ParityRunner.sendPushback names (`getPlayer(pushOrigin(square))`): the same moves as the
+    /// Pushback that names the chain-pushed player.
+    #[test]
+    fn a_chain_push_to_moves_the_player_on_the_starting_square() {
+        let (mut step, mut game) = chain_push_waiting();
+        let out = step.handle_command(&Action::PushTo { coord: FieldCoordinate::new(9, 7) },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(entering(&out), vec!["away_02".to_string(), "away_01".to_string()]);
+        assert_eq!(game.field_model.player_coordinate("away_02"), Some(FieldCoordinate::new(9, 7)));
+        assert_eq!(game.field_model.player_coordinate("away_01"), Some(FieldCoordinate::new(8, 7)));
+    }
+
     // ── starting square → no adjacent free ── crowd push path ────────────────
 
     #[test]

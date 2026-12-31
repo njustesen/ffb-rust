@@ -4,12 +4,13 @@
 #   mirror   330 cells   (sweepjobs/w1-6.txt, sweep_worker.ps1)
 #   cross    4012 gates  (../crossjobs_cert2/w1-6.txt, cross_worker.ps1)
 #   star     4012 gates  (../starjobs_full/w1-3.txt, star_worker.ps1)
-#   starrest the 3023 star gates cert6 did not reach (../starjobs_cert6/rest_r1-3.txt, tags r1-r3)
+#   starrest the star gates a run did not reach (../runs/starjobs_<name>/rest_r1-3.txt, tags r1-r3;
+#            first used for cert6's 3023, whose job files are still in ../starjobs_cert6)
 #   skill    121 gates = 110 _sk + 6 _st squads + 5 seed hunts (scripts/sksweep.py, SKSWEEP_DIRS,
 #            star_hires.json, seed_hunts.json; resumable via results.txt)
 #   replay   docs/replay_suite.json (100 seeded-random BB2025 replays, scripts/replay_suite.py;
 #            needs D:/ffb_star/bin/tape_replay-<name>.exe frozen with the pair; U2.4)
-#   bias     330 cells   (the mirror job files with --coverage-bias 1; U5.2; logs ../bias_<name>)
+#   bias     330 cells   (the mirror job files with --coverage-bias 1; U5.2; logs ../runs/bias_<name>)
 #   options  107 cells x 10 = 1,070 games (scripts/options_gate.py, one game option per cell;
 #            R3.8; resumable via D:/ffb_options/<name>/summary.txt; not in the default list)
 # Low footprint: at most $maxRun workers at once (job files queued), JVM heap capped at 1 GB.
@@ -27,7 +28,7 @@
 # SEEDS (user, 2026-12-05, "One unique seed per run"): every cell draws never-played seeds from
 #   scripts/seed_alloc.py; each verdict line ends with the seeds it played.
 # -name certN selects the frozen pair D:/ffb_star/bin/ffb-parity-certN.exe + ffb-ai-certN.jar and
-# the output dirs ../mirror_certN, ../cross_certN, ../starjobs_certN (scratch + sweep logs),
+# the output dirs ../runs/mirror_certN, ../runs/cross_certN, ../runs/starjobs_certN (scratch + sweep logs),
 # D:/ffb_star/{mirror_certN,cross_certN,certN} (game roots) and D:/ffb_sksweep/certN (skill).
 # (cert6 itself ran with the mirror dirs named mirror_cert6b; that run is complete.)
 # -startHour / -endHour move the window (user, 2026-12-03: the machine is free 16:00-09:00 on
@@ -62,6 +63,10 @@ function FixedSeeds($suite) {
 $exe   = "D:/ffb_star/bin/ffb-parity-$name.exe"
 $repo  = "C:\Users\Admin\niels\ffb-rust\ffb-rust"
 $outer = "C:\Users\Admin\niels\ffb-rust"
+# U9.7: run output (the suites' scratch dirs and sweep logs) goes under runs/ (scripts/run_paths.py
+# RUNS, where cert_tally.py reads it); the job files stay in $outer. Send a launcher's chain log
+# there too ($runs\<name>_chain.log).
+$runs  = "$outer\runs"
 $mask  = 2047
 $env:JAVA_TOOL_OPTIONS = "-Xmx1g -XX:+UseSerialGC"
 # Freeze the Java harness too: runner.rs otherwise resolves the IN-REPO jar, so any `mvn package`
@@ -77,18 +82,18 @@ foreach ($suite in $suites) {
   if (-not (InWindow)) { "[" + (Get-Date) + "] outside ${startHour}:00-${endHour}:00, not starting $suite"; break }
   $jobs = @(); $tagp = "w"
   switch ($suite) {
-    "mirror" { $scratch = "$outer\mirror_$name\scratch"; $script = "sweep_worker.ps1"; $root = "D:/ffb_star/mirror_$name"
+    "mirror" { $scratch = "$runs\mirror_$name\scratch"; $script = "sweep_worker.ps1"; $root = "D:/ffb_star/mirror_$name"
       1..6 | ForEach-Object { $jobs += "$repo\sweepjobs\w$_.txt" } }
     # UPSTREAM_BACKLOG U5.2: the `bias` suite = the mirror schedule (330 cells x 2 fresh seeds,
-    # three editions) with --coverage-bias 1, same worker and verdict; logs ../bias_<name>.
-    "bias"   { $scratch = "$outer\bias_$name\scratch"; $script = "sweep_worker.ps1"; $root = "D:/ffb_star/bias_$name"
+    # three editions) with --coverage-bias 1, same worker and verdict; logs ../runs/bias_<name>.
+    "bias"   { $scratch = "$runs\bias_$name\scratch"; $script = "sweep_worker.ps1"; $root = "D:/ffb_star/bias_$name"
       1..6 | ForEach-Object { $jobs += "$repo\sweepjobs\w$_.txt" } }
-    "cross"  { $scratch = "$outer\cross_$name\scratch"; $script = "cross_worker.ps1"; $root = "D:/ffb_star/cross_$name"
+    "cross"  { $scratch = "$runs\cross_$name\scratch"; $script = "cross_worker.ps1"; $root = "D:/ffb_star/cross_$name"
       1..6 | ForEach-Object { $jobs += "$outer\crossjobs_cert2\w$_.txt" } }
-    "star"   { $scratch = "$outer\starjobs_$name\scratch"; $script = "star_worker.ps1"; $root = "D:/ffb_star/$name"
+    "star"   { $scratch = "$runs\starjobs_$name\scratch"; $script = "star_worker.ps1"; $root = "D:/ffb_star/$name"
       1..3 | ForEach-Object { $jobs += "$outer\starjobs_full\w$_.txt" } }
-    "starrest" { $scratch = "$outer\starjobs_$name\scratch"; $script = "star_worker.ps1"; $root = "D:/ffb_star/$name"; $tagp = "r"
-      1..3 | ForEach-Object { $jobs += "$outer\starjobs_$name\rest_r$_.txt" } }
+    "starrest" { $scratch = "$runs\starjobs_$name\scratch"; $script = "star_worker.ps1"; $root = "D:/ffb_star/$name"; $tagp = "r"
+      1..3 | ForEach-Object { $jobs += "$runs\starjobs_$name\rest_r$_.txt" } }
     "skill"  { $scratch = "D:\ffb_sksweep\$name" }
     # FINISH_BACKLOG R3.8: the options suite -- scripts/options_gate.py's 107 cells (one game
     # option, or set, per cell on a squad that fields its skill) x 10 fresh seeds, $maxRun cells at

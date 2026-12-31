@@ -2,7 +2,7 @@
 
 > ## 🏁 2026-09-10 — FULL MATRIX GREEN: 333/333 gates
 > 111 cells × 3 scales, **all `PARITY: 100/100 games match`**, 0 failures, 0 panics, 33,300 games
-> compared on one build with no `--reuse-java`. See **[MILESTONE_FULL_PARITY.md](MILESTONE_FULL_PARITY.md)**
+> compared on one build with no `--reuse-java`. See **[MILESTONE_FULL_PARITY.md](archive/MILESTONE_FULL_PARITY.md)**
 > (tag `parity-matrix-green-2026-09-10`) and per-gate verdicts in
 > [SWEEP_2026-09-10.txt](SWEEP_2026-09-10.txt).
 >

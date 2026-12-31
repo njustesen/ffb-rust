@@ -541,6 +541,69 @@ mod tests {
         assert_eq!(step.bribes_choice, Some(false));
     }
 
+    /// NEVER_REACHED bb2020 dialog briberyAndCorruptionReRoll. Java bb2020/foul/StepBribes.java
+    /// rollArgue :207-235: a natural 1 that a Biased Referee lifts to 2 (:209-212) fails without
+    /// banning the coach (`isCoachBanned(modifiedRoll)`, :218), so with a Bribery and Corruption
+    /// use left (:221-222) :226-228 show `DialogBriberyAndCorruptionParameter(actingTeam)` and
+    /// the step waits (:155-157). The answer is AbstractStepWithReRoll's CLIENT_USE_RE_ROLL:
+    /// source BRIBERY_AND_CORRUPTION spends the use, reports USED (:149-153, :237-242) and rolls
+    /// again; no source bans the coach and closes the bribes choice (:160-163), which ends the
+    /// step with the fouler sent off (:194-202).
+    /// (bb2025/foul/StepBribes.java:218 reads the natural roll, so there a natural 1 always takes
+    /// the automatic re-roll of :223-225 and :227 is not reached; bb2025's site is StepEndTurn.)
+    #[test]
+    fn a_natural_one_saved_by_a_biased_ref_asks_for_the_bribery_and_corruption_re_roll() {
+        use ffb_model::dialog::dialog_id::DialogId;
+        let built = crate::step::driver::make_step_for(StepId::Bribes, Rules::Bb2020);
+        assert!(built.type_name().contains("::bb2020::foul::step_bribes::"), "{}", built.type_name());
+        let seed = seed_with_d6s(&[1, 6]);
+        for accept in [true, false] {
+            let mut game = make_game();
+            game.turn_data_home.inducement_set.add_inducement(
+                InducementModel::new("briberyAndCorruption", 1, vec![Usage::REROLL_ARGUE]));
+            game.turn_data_home.inducement_set.add_inducement(
+                InducementModel::new("biasedRef", 1, vec![Usage::ADD_TO_ARGUE_ROLL]));
+            let mut step = StepBribes::new("end".into());
+            let mut rng = GameRng::new(seed);
+            step.start(&mut game, &mut rng);
+            let out = argue(&mut step, &mut game, &mut rng, true);
+
+            assert_eq!(out.action, StepAction::Continue);
+            assert_eq!(out.prompt, Some(AgentPrompt::BriberyAndCorruption { team_id: "home".into() }));
+            match &game.dialog_parameter {
+                Some(DialogParameter::BriberyAndCorruption(p)) => assert_eq!(p.team_id.as_deref(), Some("home")),
+                other => panic!("no briberyAndCorruptionReRoll dialog: {other:?}"),
+            }
+            assert_eq!(game.dialog_id, Some(DialogId::BRIBERY_AND_CORRUPTION_RE_ROLL));
+            assert_eq!(rng.call_count, 1, "one argue die, none for the question");
+            assert!(game.report_list.has_report(ReportId::ARGUE_THE_CALL));
+            assert!(!game.report_list.has_report(ReportId::BRIBERY_AND_CORRUPTION_RE_ROLL));
+            assert!(!game.turn_data().coach_banned);
+            assert!(game.turn_data_home.inducement_set.has_uses_left("briberyAndCorruption"));
+
+            let out = step.handle_command(&Action::UseReRoll { use_reroll: accept }, &mut game, &mut rng);
+            assert!(game.dialog_parameter.is_none(), ":128 hideDialog");
+            if accept {
+                // :149-153 the use, :155 the second roll: 6 (+1) succeeds, :198-199 GOTO.
+                assert_eq!(rng.call_count, 2);
+                assert!(!game.turn_data_home.inducement_set.has_uses_left("briberyAndCorruption"));
+                assert!(game.report_list.has_report(ReportId::BRIBERY_AND_CORRUPTION_RE_ROLL));
+                assert_eq!(out.action, StepAction::GotoLabel);
+                assert!(out.published.iter().any(|p| matches!(p, StepParameter::ArgueTheCallSuccessful(true))));
+                assert!(!game.turn_data().coach_banned);
+            } else {
+                // :160-163 no source: the coach is banned, no bribe question, :200-201 NEXT_STEP.
+                assert_eq!(rng.call_count, 1);
+                assert!(game.turn_data_home.inducement_set.has_uses_left("briberyAndCorruption"));
+                assert!(!game.report_list.has_report(ReportId::BRIBERY_AND_CORRUPTION_RE_ROLL));
+                assert!(game.turn_data().coach_banned);
+                assert_eq!(out.action, StepAction::NextStep);
+                assert!(out.published.iter().any(|p| matches!(p, StepParameter::ArgueTheCallSuccessful(false))));
+                assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
+            }
+        }
+    }
+
     #[test]
     fn an_unrelated_command_keeps_the_dialog_waiting() {
         let mut game = make_game();

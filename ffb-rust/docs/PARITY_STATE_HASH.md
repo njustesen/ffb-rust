@@ -26,7 +26,7 @@ GameEvent stream (R2.2, `EVENTS`) and the client view (`scripts/client_view_chec
 
 The rest of this file is the log of the widening up to 2026-08; the §Q1.3 additions (PlayerState
 id, PA, flags, results, apothecaries, bombs, temporary skills, inducement set, weather, turn mode)
-are logged in `HARDENING_BACKLOG.md`.
+are logged in `archive/HARDENING_BACKLOG.md`.
 
 The parity gate compares a per-step **state hash**. Anything that hash does not encode is a
 divergence both engines can carry forever while every matrix reports 30/30. This log records each

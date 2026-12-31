@@ -3558,6 +3558,36 @@ mod tests {
         assert!(dispatches(&out, PlayerAction::Treacherous), "{:?}", out.published);
     }
 
+    /// U9.3: u14head bb2025 StepInitSelecting.java:475-483: CLIENT_USE_SKILL with a
+    /// canCarryPartner skill (I'll Carry You) pushes a Select sequence (`SequenceParams(gameState,
+    /// true)`) and the IllCarryYou sequence (generator/bb2025/IllCarryYou.java:18-19) on top of it,
+    /// NEXT_STEP; :489-492 declining it publishes END_PLAYER_ACTION. 3.2.0 has no such arm.
+    #[test]
+    fn using_ill_carry_you_pushes_select_and_its_sequence_from_the_switch_on() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::server_revision::ServerRevision;
+        let (mut game, mut step, _) = declared(PlayerAction::Move);
+        game.server_revision = ServerRevision::at("u14head").unwrap();
+        let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::IllCarryYou, use_skill: true },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(out.pushes.len(), 2, "select + ill carry you sequences");
+        assert_eq!(out.pushes[0][0].step_id, StepId::InitSelecting, "Select is pushed first, so it runs after");
+        assert_eq!(out.pushes[1].len(), 1);
+        assert_eq!(out.pushes[1][0].step_id, StepId::IllCarryYou);
+
+        let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::IllCarryYou, use_skill: false },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.pushes.is_empty());
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
+
+        game.server_revision = ServerRevision::base();
+        let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::IllCarryYou, use_skill: true },
+            &mut game, &mut GameRng::new(0));
+        assert!(!out.pushes.iter().flatten().any(|s| s.step_id == StepId::IllCarryYou), "3.2.0 pushes nothing");
+    }
+
     /// Java :425-428: CLIENT_USE_TEAM_MATES_WISDOM dispatches WISDOM_OF_THE_WHITE_DWARF with
     /// forceGotoOnDispatch and does not change the declared action (here BLOCK).
     #[test]
