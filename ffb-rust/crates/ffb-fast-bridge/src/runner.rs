@@ -4109,8 +4109,10 @@ pub(crate) fn diff_game_core<S: EngineSide + ReportSide>(
         if let (Some(recs), Ok(())) = (recorded.as_ref(), &applied) {
             let engine = s.reports_since(mark)?;
             // A difference is the report comparison's own (`reports.txt`); the state comparison
-            // goes on.
-            let _ = crate::reports::compare(seed, d, recs, &engine, mp);
+            // goes on. A player the apply added (a mercenary bought in the pre-game, whom
+            // Intensive Training reports at once) is named by the map of the game after it.
+            let after = if s.covers(mp)? { None } else { s.slot_map()? };
+            let _ = crate::reports::compare(seed, d, recs, &engine, after.as_ref().unwrap_or(mp));
         }
         if let Err((e, prompt)) = applied {
             // The engine refused the agent's action: the game ends here, as its own category
