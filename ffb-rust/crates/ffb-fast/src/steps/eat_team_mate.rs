@@ -47,7 +47,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         fx.publish(ParamKey::EndTurn, 1);
         fx.publish(ParamKey::CatchScatterThrowInMode, catch_mode::SCATTER_BALL as i32 - 1);
     }
-    fx.publish(ParamKey::InjuryResult, eaten(thrown).pack());
+    let eaten = crate::injury::eaten_recorded(ctx, thrown);
+    fx.publish(ParamKey::InjuryResult, eaten.pack());
     fx.publish(ParamKey::ThrownPlayerCoordinate, Coord::NONE.pack() as i32);
     Flow::Next
 }

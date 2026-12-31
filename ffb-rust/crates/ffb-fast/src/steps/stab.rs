@@ -74,7 +74,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // (m37 round 11, class c) `None` only for the defender's unused Dwarfen Grit (category 9,
     // never gained in play; entry::player_gate) or a bb2016 card property; the modification
     // pairs are asserted in the helper.
-    let Some((mut injury, alternate)) = handle_stab_modified(ctx, slot, defender) else {
+    // (The report data is recorded under the kind the result gets below.)
+    let rec_kind = if furious { kind::FO_STAB } else { 0 };
+    let Some((mut injury, alternate)) = crate::injury::stab_modified(ctx, slot, defender, rec_kind) else {
         debug_assert!(false, "handle_stab_modified: Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)");
         return Flow::Unported;
     };

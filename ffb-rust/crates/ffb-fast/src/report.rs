@@ -86,10 +86,31 @@ pub mod ity {
     pub const KEG_HIT: u8 = 13;
     pub const TRAP_DOOR_FALL: u8 = 14;
     pub const TRAP_DOOR_FALL_FOR_SPP: u8 = 15;
+    pub const FIREBALL: u8 = 16;
+    pub const BOMB: u8 = 17;
+    pub const BOMB_FOR_SPP: u8 = 18;
+    pub const QUICK_BITE: u8 = 19;
+    pub const PROJECTILE_VOMIT: u8 = 20;
+    pub const BREATHE_FIRE: u8 = 21;
+    pub const BREATHE_FIRE_FOR_SPP: u8 = 22;
+    pub const STAB: u8 = 23;
+    pub const STAB_FOR_SPP: u8 = 24;
+    pub const THROW_A_ROCK: u8 = 25;
+    pub const BLOCK_PRONE: u8 = 26;
+    pub const BLOCK_STUNNED: u8 = 27;
+    pub const SABOTAGED: u8 = 28;
+    pub const SABOTEUR: u8 = 29;
+    pub const EAT_PLAYER: u8 = 30;
+    pub const KTM_FUMBLE_APO_KO: u8 = 31;
+    pub const CHAINSAW: u8 = 32;
+    pub const CHAINSAW_FOR_SPP: u8 = 33;
+    pub const BALL_AND_CHAIN: u8 = 34;
+    pub const BLOCK_PRONE_FOR_SPP: u8 = 35;
+    pub const BLOCK_STUNNED_FOR_SPP: u8 = 36;
 }
 
 /// The armour and injury modifier codes of a [`Rep::InjuryRolls`] (the names the engine's
-/// injury context lists; the bridge names them). A list holds up to four codes in the order the
+/// injury context lists; the bridge names them). A list holds up to eight codes in the order the
 /// engine added them ([`mods_add`]).
 pub mod imod {
     pub const CHAINSAW: u8 = 1;
@@ -106,19 +127,30 @@ pub mod imod {
     pub const DWARFEN_SCOURGE: u8 = 11;
     pub const DWARVEN_SCOURGE: u8 = 12;
     pub const BRUTAL_BLOCK: u8 = 13;
+    /// The Foul +1 of the options (`ARMOR_FOUL`).
+    pub const FOUL: u8 = 14;
+    pub const DIRTY_PLAYER: u8 = 15;
+    pub const A_SNEAKY_PAIR: u8 = 16;
+    /// The FIREBALL special effect (armour or injury).
+    pub const FIREBALL: u8 = 17;
+    pub const TOXIN_CONNOISSEUR: u8 = 18;
+    /// "N Offensive Assist(s)": `OFFENSIVE_ASSISTS + n`, n 1..=7.
+    pub const OFFENSIVE_ASSISTS: u8 = 20;
+    /// "N Defensive Assist(s)": `DEFENSIVE_ASSISTS + n`, n 1..=5.
+    pub const DEFENSIVE_ASSISTS: u8 = 30;
 }
 
 /// `list` with `code` appended (the engine's modifier set: a code already listed is not added
-/// again); at most four codes, the first in the low byte.
-pub const fn mods_add(list: u32, code: u8) -> u32 {
+/// again); at most eight codes, the first in the low byte.
+pub const fn mods_add(list: u64, code: u8) -> u64 {
     let mut i = 0;
-    while i < 4 {
+    while i < 8 {
         let c = (list >> (8 * i)) as u8;
         if c == code {
             return list;
         }
         if c == 0 {
-            return list | (code as u32) << (8 * i);
+            return list | (code as u64) << (8 * i);
         }
         i += 1;
     }
@@ -225,9 +257,9 @@ pub enum Rep {
         ty: u8,
         alt: u8,
         armour: u8,
-        armour_mods: u32,
+        armour_mods: u64,
         injury: u8,
-        injury_mods: u32,
+        injury_mods: u64,
         cas_d16: i8,
         cas_d6: i8,
         cas_mods: u8,

@@ -68,9 +68,12 @@ pub struct InjuryCarry {
 }
 
 impl InjuryCarry {
-    fn key(r: &Rep) -> Option<(ffb_fast::board::Slot, ffb_fast::enums::ApothecaryMode)> {
+    /// The context's key: the result's defender, apothecary mode and kind (a context of another
+    /// kind for the same player and mode, such as the Ball and Chain injury a dropped player
+    /// rolls while a bomb's result is the one reported, is another context).
+    fn key(r: &Rep) -> Option<(ffb_fast::board::Slot, ffb_fast::enums::ApothecaryMode, u8)> {
         match *r {
-            Rep::InjuryRolls { defender, mode, .. } => Some((defender, mode)),
+            Rep::InjuryRolls { defender, mode, kind, .. } => Some((defender, mode, kind)),
             _ => None,
         }
     }
@@ -200,8 +203,9 @@ impl<D: Dice + Clone> Dice for Rec<D> {
                 }
             }
             Rep::InjuryAlternate { defender, mode, used } => {
-                let key = Some((defender, mode));
-                if let Some(c) = self.carry.injuries.iter_mut().find(|c| InjuryCarry::key(&c.ctx) == key) {
+                // (The context of the player and mode that holds an alternate.)
+                let holds = |c: &InjuryCarry| matches!(c.ctx, Rep::InjuryRolls { defender: d, mode: m, .. } if d == defender && m == mode) && c.alt.is_some();
+                if let Some(c) = self.carry.injuries.iter_mut().rev().find(|c| holds(c)) {
                     if let Some(alt) = c.alt.take() {
                         if used {
                             if let Rep::InjuryRolls { alt: m, .. } = alt {
@@ -395,23 +399,60 @@ const INJURY_TYPES: &[(u8, &str)] = {
         (t::KEG_HIT, "kegHit"),
         (t::TRAP_DOOR_FALL, "trapdoorFall"),
         (t::TRAP_DOOR_FALL_FOR_SPP, "trapdoorFallForSpp"),
+        (t::FIREBALL, "fireball"),
+        (t::BOMB, "bomb"),
+        (t::BOMB_FOR_SPP, "bombForSpp"),
+        (t::QUICK_BITE, "quickBite"),
+        (t::PROJECTILE_VOMIT, "projectileVomit"),
+        (t::BREATHE_FIRE, "breatheFire"),
+        (t::BREATHE_FIRE_FOR_SPP, "breatheFireForSpp"),
+        (t::STAB, "stab"),
+        (t::STAB_FOR_SPP, "stabForSpp"),
+        (t::THROW_A_ROCK, "throwARock"),
+        (t::BLOCK_PRONE, "blockProne"),
+        (t::BLOCK_STUNNED, "blockStunned"),
+        (t::SABOTAGED, "sabotaged"),
+        (t::SABOTEUR, "saboteur"),
+        (t::EAT_PLAYER, "eatPlayer"),
+        (t::KTM_FUMBLE_APO_KO, "ktmFumbleApoKoInjury"),
+        (t::CHAINSAW, "chainsaw"),
+        (t::CHAINSAW_FOR_SPP, "chainsawForSpp"),
+        (t::BALL_AND_CHAIN, "ballAndChain"),
+        (t::BLOCK_PRONE_FOR_SPP, "blockProneForSpp"),
+        (t::BLOCK_STUNNED_FOR_SPP, "blockStunnedForSpp"),
     ]
 };
 
 /// The injury types whose reports the fast core makes at every site the engine does: the
 /// `injury` reports compared (the others are counted as `injury:<type>`).
-pub const PORTED_INJURY: &[&str] = &["block", "dropGfi", "dropDodge", "dropLeap", "crowdpush", "trapdoorFall", "trapdoorFallForSpp", "ttmLanding", "ttmHitPlayer", "kegHit"];
+pub const PORTED_INJURY: &[&str] = &["block", "dropGfi", "dropDodge", "dropLeap", "crowdpush", "trapdoorFall", "trapdoorFallForSpp", "ttmLanding", "ttmHitPlayer", "kegHit", "foul", "foulWithChainsaw", "foulForSpp", "fireball", "bomb", "bombForSpp", "dropDodgeForSpp", "quickBite", "projectileVomit", "breatheFire", "breatheFireForSpp", "stab", "stabForSpp", "throwARock", "blockProne", "blockStunned", "sabotaged", "saboteur", "eatPlayer", "ktmFumbleApoKoInjury", "chainsaw", "chainsawForSpp", "ballAndChain", "blockProneForSpp", "blockStunnedForSpp"];
 
 /// The names of an injury modifier list (`report::imod`, in order).
-fn injury_mod_names(list: u32) -> Result<Vec<String>, String> {
+fn injury_mod_names(list: u64) -> Result<Vec<String>, String> {
     use ffb_fast::report::imod as m;
     let mut out = Vec::new();
-    for i in 0..4 {
+    for i in 0..8 {
         let c = (list >> (8 * i)) as u8;
         if c == 0 {
             break;
         }
+        // The foul assists (`foul_assist_armor_modifier`).
+        if (m::OFFENSIVE_ASSISTS + 1..=m::OFFENSIVE_ASSISTS + 7).contains(&c) {
+            let n = c - m::OFFENSIVE_ASSISTS;
+            out.push(format!("{n} Offensive Assist{}", if n == 1 { "" } else { "s" }));
+            continue;
+        }
+        if (m::DEFENSIVE_ASSISTS + 1..=m::DEFENSIVE_ASSISTS + 5).contains(&c) {
+            let n = c - m::DEFENSIVE_ASSISTS;
+            out.push(format!("{n} Defensive Assist{}", if n == 1 { "" } else { "s" }));
+            continue;
+        }
         let name = match c {
+            m::FOUL => "Foul",
+            m::DIRTY_PLAYER => "Dirty Player",
+            m::A_SNEAKY_PAIR => "A Sneaky Pair",
+            m::FIREBALL => "Fireball",
+            m::TOXIN_CONNOISSEUR => "Toxin Connoisseur",
             m::CHAINSAW => "Chainsaw",
             m::CLAWS => "Claws",
             m::MIGHTY_BLOW => "Mighty Blow",
@@ -1167,11 +1208,12 @@ mod tests {
     /// An engine injury report of a type not ported is counted under `injury:<type>`.
     #[test]
     fn unported_injury_types_are_counted_apart() {
-        let foul = ("injury".to_string(), Some(serde_json::json!({"injuryType": "foul"})));
+        // (Every type the bb2025 runs reach is ported; the wizard's lightning is not.)
+        let lightning = ("injury".to_string(), Some(serde_json::json!({"injuryType": "lightning"})));
         let block = ("injury".to_string(), Some(serde_json::json!({"injuryType": "block"})));
-        assert_eq!(sub_kind(&foul), "injury:foul");
+        assert_eq!(sub_kind(&lightning), "injury:lightning");
         assert_eq!(sub_kind(&block), "injury");
-        assert!(compare(1, 0, &[], &[foul], &map()).is_ok());
+        assert!(compare(1, 0, &[], &[lightning], &map()).is_ok());
     }
 
     /// The carry is the recorder's alone: the fast core's dice trait gives nothing back from a

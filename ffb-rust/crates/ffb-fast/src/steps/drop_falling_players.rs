@@ -247,7 +247,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         defender_falls && is_home_slot(attacker) == is_home_slot(defender) && e.p[OLD_DEFENDER_STATE] != 0 && !old_down;
     if defender_falls && pos.board.coord(defender) != Coord::NONE {
         let injury = if triggered_defender {
-            Some(saboteur(attacker, defender, ApothecaryMode::Defender))
+            Some(crate::injury::saboteur_recorded(ctx, attacker, defender, ApothecaryMode::Defender))
         } else if triggered_attacker {
             let Some(injury) = handle_sabotaged(ctx, attacker, defender, ApothecaryMode::Defender) else {
                 // handle_sabotaged refuses only an unused Dwarfen Grit (or a bb2016 card property).
@@ -337,7 +337,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             return Flow::Next;
         }
         let injury = if triggered_attacker {
-            Some(saboteur(defender, attacker, ApothecaryMode::Attacker))
+            Some(crate::injury::saboteur_recorded(ctx, defender, attacker, ApothecaryMode::Attacker))
         } else if triggered_defender {
             let Some(injury) = handle_sabotaged(ctx, defender, attacker, ApothecaryMode::Attacker) else {
                 // As the defender's sabotage above.
