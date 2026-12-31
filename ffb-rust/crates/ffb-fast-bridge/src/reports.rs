@@ -1363,6 +1363,8 @@ struct Tally {
     injury_mods: BTreeMap<String, u64>,
     /// Per need of [`MODEL_VIEW_NEEDS`]: the reports equal but for that data.
     model_view: BTreeMap<&'static str, u64>,
+    /// Per kind: the reports equal but for model-view data (`REPORTKIND .. modelview=`).
+    model_view_kinds: BTreeMap<String, u64>,
     /// Per message of the equal `event` reports: which of the event sites the runs reached.
     events: BTreeMap<String, u64>,
     examples: Vec<String>,
@@ -1511,6 +1513,7 @@ pub(crate) fn compare(seed: u64, d: usize, recs: &[Rep], engine: &[EngineReport]
                 }
                 (Some(e), Some(f)) if model_view_need(e, f).is_some() => {
                     *t.model_view.entry(model_view_need(e, f).unwrap_or_default()).or_default() += 1;
+                    *t.model_view_kinds.entry(e.0.clone()).or_default() += 1;
                     needs = true;
                 }
                 (e, f) => {
@@ -1567,7 +1570,8 @@ pub fn report() -> String {
     .unwrap();
     for k in PORTED {
         let v = t.ported.get(*k).copied().unwrap_or_default();
-        writeln!(s, "REPORTKIND {k} equal={} differences={}", v[0], v[1]).unwrap();
+        let mv = t.model_view_kinds.get(*k).copied().unwrap_or_default();
+        writeln!(s, "REPORTKIND {k} equal={} differences={} modelview={mv}", v[0], v[1]).unwrap();
     }
     for ty in PORTED_INJURY {
         writeln!(s, "REPORTINJURY {ty} equal={}", t.injury_types.get(*ty).copied().unwrap_or_default()).unwrap();

@@ -24,6 +24,10 @@ one with 0 compared reports across the runs is not done (a --check problem), unl
 report_dead.tsv states why bb2025 never makes it. A report_dead.tsv reason that starts with
 "unreachable" marks a type the engine makes, but only after a command no legal action offers (a
 GUI client's), so no harness run can compare it.
+
+A compared count lower than the one in the committed report_compared.tsv (git HEAD) is a silent
+loss of coverage: `--compared` refuses to write it and the ledger build fails, unless
+report_drops.tsv (key, reason) states why.
 """
 
 import os
@@ -38,6 +42,7 @@ GAPS = os.path.join(ROOT, "docs", "fast", "state_gaps.tsv")
 MODEL_VIEW = os.path.join(ROOT, "docs", "fast", "model_view_needs.tsv")
 COMPARED = os.path.join(ROOT, "docs", "fast", "report_compared.tsv")
 DEAD = os.path.join(ROOT, "docs", "fast", "report_dead.tsv")
+DROPS = os.path.join(ROOT, "docs", "fast", "report_drops.tsv")
 STEP_JSON = os.path.join(ROOT, "crates", "ffb-engine", "src", "step", "step_json.rs")
 BRIDGE = os.path.join(ROOT, "crates", "ffb-fast-bridge", "src", "reports.rs")
 FAST = os.path.join(ROOT, "crates", "ffb-fast", "src")
@@ -76,11 +81,46 @@ def compared_refresh(args):
                 totals[key] = totals.get(key, 0) + n
                 if n:
                     where.setdefault(key, []).append(name)
+                # The kind's reports equal but for model-view data (`modelview=`, since F17.1
+                # 12-31; older runs write none): counted as compared, in their own column.
+                mv = re.search(r" modelview=(\d+)", line) if m.group(1) == "REPORTKIND" else None
+                if mv:
+                    key = "kindmodelview:" + m.group(2)
+                    totals[key] = totals.get(key, 0) + int(mv.group(1))
+                    if int(mv.group(1)):
+                        where.setdefault(key, []).append(name)
+    dropped = compared_drops(totals)
+    if dropped:
+        for p in dropped:
+            print("FAIL " + p)
+        sys.exit("report_ledger: report_compared.tsv not rewritten: a count dropped against the committed one "
+                 "(add the runs that made it, or state the reason in report_drops.tsv)")
     rows = sorted(totals)
     text = "key\tcompared\tsets\n" + "".join(f"{k}\t{totals[k]}\t{','.join(where.get(k, [])) or '-'}\n" for k in rows)
     with open(COMPARED, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     print(f"report_ledger: wrote {COMPARED} ({len(rows)} keys from {len(args)} runs)")
+
+
+def committed_compared():
+    """report_compared.tsv as committed (HEAD); {} when git or the file is not there."""
+    import subprocess
+    rel = os.path.relpath(COMPARED, os.path.join(ROOT, "..")).replace("\\", "/")
+    try:
+        text = subprocess.run(["git", "-C", ROOT, "show", "HEAD:" + rel], capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return {}
+    rows = [l.split("\t") for l in text.splitlines()[1:] if l.strip()]
+    return {r[0]: int(r[1]) for r in rows if len(r) > 1}
+
+
+def compared_drops(totals):
+    """A compared count lower than the committed one is a silent loss of coverage (a run left
+    out, a scene played cached) unless report_drops.tsv (key, reason) states why."""
+    allowed = {r[0] for r in tsv_rows(DROPS)}
+    old = committed_compared()
+    return [f"compared count of {k} dropped: {n} committed, {totals.get(k, 0)} now"
+            for k, n in sorted(old.items()) if totals.get(k, 0) < n and k not in allowed]
 
 
 def tsv_rows(path):
@@ -172,15 +212,16 @@ def ledger_text():
     n_ported = n_partial = 0
     for k, n in kinds:
         where = sites(patterns.get(k, [])) if k in patterns else []
+        mv = compared.get("kindmodelview:" + k, 0)
         if k in ported:
-            status = "ported" if compared.get(k, 0) else "ported, 0 compared (not done)"
+            status = "ported" if compared.get(k, 0) + mv else "ported, 0 compared (not done)"
             n_ported += 1
         elif where:
             status = "partial"
             n_partial += 1
         else:
             status = "not yet"
-        rows.append(f"| {k} | {n} | {compared.get(k, 0)} | {', '.join(where) or '-'} | {status} |")
+        rows.append(f"| {k} | {n} | {compared.get(k, 0)} | {mv} | {', '.join(where) or '-'} | {status} |")
     out = [
         "# F17.1 report ledger",
         "",
@@ -194,12 +235,15 @@ def ledger_text():
         "- **not yet**: no record.",
         "",
         "*compared*: the reports compared equal over the runs of `docs/fast/report_compared.tsv`",
-        "(`--compared`); a ported kind with none is not done.",
+        "(`--compared`); *model view*: the reports equal but for roster data the model view holds",
+        "(`REPORTMODELVIEW`), compared too; a ported kind with neither is not done. A count lower",
+        "than the committed `report_compared.tsv` fails the build unless `docs/fast/report_drops.tsv`",
+        "states why.",
         "",
         f"**{n_ported} ported, {n_partial} partial, {len(kinds) - n_ported - n_partial} not yet, of {len(kinds)} kinds.**",
         "",
-        "| kind | engine count | compared | fast modules | status |",
-        "|---|---|---|---|---|",
+        "| kind | engine count | compared | model view | fast modules | status |",
+        "|---|---|---|---|---|---|",
     ]
     out += rows
     m = re.search(r"pub const PORTED_INJURY: &\[&str\] = &\[(.*?)\];", open(BRIDGE, encoding="utf-8").read(), re.S)
@@ -236,7 +280,9 @@ def ledger_text():
         else:
             status = "not yet"
         out.append(f"| {ty} | {n} | {status} |")
-    problems += [f"PORTED kind {k} has 0 compared reports" for k in ported if not compared.get(k, 0) and k not in dead]
+    problems += [f"PORTED kind {k} has 0 compared reports" for k in ported
+                 if not compared.get(k, 0) + compared.get("kindmodelview:" + k, 0) and k not in dead]
+    problems += compared_drops(compared)
     problems += [f"report_dead.tsv names {k}, not an engine injury type" for k in dead
                  if k.startswith("injury:") and k[7:] not in engine_injury_types()]
     gaps_code, gap_rows = state_gaps()

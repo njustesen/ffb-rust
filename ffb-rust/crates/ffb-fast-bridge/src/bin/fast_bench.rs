@@ -173,6 +173,13 @@ fn diff_run(
     };
     let jobs = diff_jobs(matchups, seeds, &agents);
     assert!(!jobs.is_empty(), "no games");
+    // A cached game is recorded without its constructed scene (constructed.rs), so a scene
+    // line under `--cache` would silently play the plain game: refuse the run.
+    if cache.is_some() {
+        if let Some(j) = jobs.iter().find(|j| ffb_fast_bridge::forced::constructed::scenes(&j.spec) != 0) {
+            panic!("a matchup line asks for a harness scene ({}), which plays live only: run it with --no-cache", j.spec.home.text());
+        }
+    }
     // The star catalogue of this checkout when a job hires a star or the hire gate is on
     // (cash and bias: the rosters offer the squad's stars); never for the plain matrix, whose
     // cache key reads the environment.
