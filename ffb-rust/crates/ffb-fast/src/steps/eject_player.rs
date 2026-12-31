@@ -59,7 +59,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         super::end_turn::put_player_into_box(pos, slot);
     }
     pos.board.refresh_boxes();
-    if !super::kickoff::update_player_state_dependent_properties(pos) {
+    if !super::kickoff::update_player_state_dependent_properties(pos, &mut ctx.dice) {
         debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
         return Flow::Unported;
     }

@@ -50,6 +50,20 @@ pub enum RollId {
     ThrowTeamMate,
     /// `ReportRightStuffRoll`, `rightStuffRoll`: the player is the thrown one ([`right_stuff_mod`]).
     RightStuff,
+    /// `ReportJumpRoll`, `leapRoll` ([`jump_mod`]).
+    Jump,
+}
+
+/// The modifier bits of a [`Rep::Roll`] of [`RollId::Jump`] (`JumpModifierSelectionService`
+/// bb2025: the tackle zones and Prehensile Tails counted, Very Long Legs, Leap, Diving Tackle).
+pub mod jump_mod {
+    pub const VERY_LONG_LEGS: u64 = 1 << 0;
+    pub const LEAP: u64 = 1 << 1;
+    pub const DIVING_TACKLE: u64 = 1 << 2;
+    pub const TZ_SHIFT: u32 = 8;
+    pub const TZ_MASK: u64 = 0xf << TZ_SHIFT;
+    pub const PT_SHIFT: u32 = 12;
+    pub const PT_MASK: u64 = 0xf << PT_SHIFT;
 }
 
 /// The modifier bits of a [`Rep::Roll`] of [`RollId::ThrowTeamMate`] (`PassModifierFactory` with
@@ -699,6 +713,33 @@ pub enum Rep {
     /// `ReportPlayerEvent(player, message)`: the message by [`player_event`] code; `skill` (a
     /// `SkillId` as its number, else 0) for the "gains <skill>" messages.
     PlayerEvent { slot: Slot, code: u8, skill: u8 },
+    /// `ReportMostValuablePlayers(home ids, away ids)`: bb2025 `StepMvp`, the end of the
+    /// awards; each team's MVPs in their order (`NO_SLOT` past the end).
+    MostValuablePlayers { home: [Slot; 2], away: [Slot; 2] },
+    /// `ReportLeader(team, leaderState)`: `StateMechanic::update_leader_re_rolls_for_team`, a
+    /// team (0 home, 1 away) whose Leader re-roll comes (`available`) or goes.
+    Leader { team: u8, available: bool },
+    /// bb2025 `ReportThrowAtPlayer(target, roll, successful)`: `StepThrowARock`.
+    ThrowAtPlayer { slot: Slot, roll: i8, ok: bool },
+    /// `ReportRaiseDead(raised, position, nurglesRot)`: `UtilServerInjury::raise_dead`, the
+    /// raised player (his slot after the raise). The position name is a model-view need.
+    RaiseDead { slot: Slot, nurgles_rot: bool },
+    /// `ReportThrownKeg(thrower, target, roll, success, fumble)`: `StepThrowKeg`; the target
+    /// `NO_SLOT` for none.
+    ThrownKeg { slot: Slot, target: Slot, roll: i8, ok: bool, fumble: bool },
+    /// bb2025 `ReportDwarfenWisdomRoll(team, roll, amount)`: `StepDwarfenWisdom`.
+    DwarfenWisdomRoll { team: u8, roll: i8, amount: i8 },
+    /// `ReportTrapDoor(player, roll, escaped)`: `StepTrapDoor`.
+    TrapDoor { slot: Slot, roll: i8, escaped: bool },
+    /// `ReportRaidingParty(acting, mover, direction)`: bb2025 `StepRaidingParty`; `dir` the
+    /// direction roll number ([`dir_code`]), 0 for none.
+    RaidingParty { slot: Slot, other: Slot, dir: i8 },
+    /// `ReportThenIStartedBlastin(player, target, roll, success, fumble)`: bb2025
+    /// `StepThenIStartedBlastin`; the target `NO_SLOT` for none.
+    ThenIStartedBlastin { slot: Slot, target: Slot, roll: i8, ok: bool, fumble: bool },
+    /// `ReportIndomitable(player, defender)`: the Dauntless step's Indomitable hook and
+    /// `StepDoubleStrength`; the defender `NO_SLOT` for none.
+    Indomitable { slot: Slot, defender: Slot },
 }
 
 /// The direction roll number (`Direction::for_roll`: 1 North, clockwise to 8 Northwest) of a
@@ -732,6 +773,17 @@ pub enum SkillRollId {
     Animosity,
     /// `ReportChainsawRoll`, `chainsawRoll` (with the defender).
     Chainsaw,
+    /// bb2025 `ReportChompRoll`, `chompRoll`: the chomper is the player, the chompee `other`
+    /// (`NO_SLOT`: the empty id).
+    Chomp,
+    /// `ReportBalefulHexRoll`, `balefulHex` (with the target).
+    BalefulHex,
+    /// `ReportCatchOfTheDayRoll`, `catchOfTheDay`.
+    CatchOfTheDay,
+    /// `ReportLookIntoMyEyesRoll`, `lookIntoMyEyesRoll`.
+    LookIntoMyEyes,
+    /// bb2025 `ReportSaboteurRoll`, `saboteurRoll`.
+    Saboteur,
 }
 
 /// The messages of a [`Rep::PlayerEvent`] (the engine's literal texts; the bridge writes them).

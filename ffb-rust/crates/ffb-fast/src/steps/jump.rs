@@ -410,6 +410,46 @@ fn minimum_with(pos: &Position, from: Coord, to: Coord, fo: bool, free: &[Option
 /// Diving Tackle's jump modifier (`JumpModifier("Diving Tackle", 2)`).
 const DT_VALUE: i16 = 2;
 
+/// The modifiers of the jump roll report (`find_declared`, then the accepted Diving Tackle), as
+/// [`crate::report::jump_mod`] bits: the tackle zones (`max(from, to)`, unless `pogo`), the
+/// Prehensile Tails next to `from` (unless `cancelled`), Very Long Legs (`vll`), Leap (`leap`,
+/// by the sum and the count with Diving Tackle's before them), Diving Tackle (`dt`).
+#[allow(clippy::too_many_arguments)]
+fn jump_mod_bits(pos: &Position, from: Coord, to: Coord, pogo: bool, vll: bool, leap: bool, cancelled: bool, dt: bool) -> u64 {
+    use crate::report::jump_mod as m;
+    let opp_home = !crate::board::is_home_slot(pos.acting.slot);
+    let (mut bits, mut sum, mut count) = (0u64, 0i16, dt as i16);
+    if !pogo {
+        let n = adjacent_with_tacklezones(pos, opp_home, from).max(adjacent_with_tacklezones(pos, opp_home, to)) as i16;
+        if n > 0 {
+            bits |= (n.min(15) as u64) << m::TZ_SHIFT;
+            sum += n;
+            count += 1;
+        }
+    }
+    if !cancelled {
+        let t = crate::moves::adjacent_with_tacklezones_and(pos, opp_home, from, prop::MAKES_JUMPING_HARDER, true);
+        if t > 0 {
+            bits |= (t.min(15) as u64) << m::PT_SHIFT;
+            sum += 1;
+            count += 1;
+        }
+    }
+    if vll {
+        bits |= m::VERY_LONG_LEGS;
+        sum -= 1;
+        count += 1;
+    }
+    let acc = if dt { DT_VALUE } else { 0 } + sum;
+    if leap && (acc > 1 || (acc > 0 && count > 1)) {
+        bits |= m::LEAP;
+    }
+    if dt {
+        bits |= m::DIVING_TACKLE;
+    }
+    bits
+}
+
 /// `find_declared`'s sum (`moves::jump_modifier_sum`, no Consummate Professional, nothing
 /// before it) with Prehensile Tail cancelled only when `cancelled`: the tackle zones
 /// (`max(from, to)`, unless `pogo`), Prehensile Tail (+1 for any number of opposing players
@@ -651,6 +691,36 @@ fn leap_body<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool, 
                 }
             }
         }
+    }
+    // `ReportJumpRoll(player, successful, roll, minimum, re_rolled, modifiers)` for a rolled die
+    // (not with the after-roll skill chosen: the engine returns before it).
+    if D::RECORDS && roll && !chosen {
+        let pos = &ctx.pos;
+        let p = &pos.players[slot as usize];
+        let mods = if ignore {
+            0
+        } else if fo {
+            let on = |i: usize| free[i].is_some() && selected & (1 << i) != 0;
+            let cancelled = p.has_prop(prop::CANCELS_MAKES_JUMPING_HARDER) && {
+                let cancel = reroll::only_skill_with(pos, slot, prop::CANCELS_MAKES_JUMPING_HARDER).flatten();
+                cancel.is_some() && (0..3).any(|i| free[i] == cancel && selected & (1 << i) != 0)
+            };
+            jump_mod_bits(pos, from, to, on(0), on(1), on(2), cancelled, dt_on)
+        } else {
+            let (pogo, vll, lp) = (p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_JUMPING), p.has_skill(SkillId::VeryLongLegs), p.has_skill(SkillId::Leap));
+            jump_mod_bits(pos, from, to, pogo, vll, lp, p.has_prop(prop::CANCELS_MAKES_JUMPING_HARDER), dt_on)
+        };
+        let r = (e.p[ROLL] & ROLL_MASK) as i32;
+        let re_rolled = reroll::action_of(e.p[RR], 0) == action::JUMP && reroll::source_of(e.p[RR], 0) != source::NONE;
+        ctx.dice.report(crate::report::Rep::Roll {
+            id: crate::report::RollId::Jump,
+            slot,
+            ok: reroll::skill_roll_successful(r, minimum),
+            roll: r as i8,
+            minimum: minimum as i8,
+            re_rolled,
+            mods,
+        });
     }
     let pos = &mut ctx.pos;
     if chosen || reroll::skill_roll_successful((e.p[ROLL] & ROLL_MASK) as i32, minimum) {

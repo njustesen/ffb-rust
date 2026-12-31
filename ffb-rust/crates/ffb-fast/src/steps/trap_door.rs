@@ -295,6 +295,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
     }
     let roll = ctx.dice.d6(RollKind::Other);
+    if D::RECORDS {
+        ctx.dice.report(crate::report::Rep::TrapDoor { slot, roll: roll as i8, escaped: roll != 1 });
+    }
     if roll != 1 {
         return Flow::Next;
     }

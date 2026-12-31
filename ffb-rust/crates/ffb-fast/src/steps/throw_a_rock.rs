@@ -82,6 +82,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let target = eligible[0];
     let roll = ctx.dice.d6(RollKind::Other);
     let _x = ctx.dice.die(26, RollKind::Other);
+    if D::RECORDS {
+        ctx.dice.report(crate::report::Rep::ThrowAtPlayer { slot: target, roll: roll as i8, ok: roll >= 4 });
+    }
     if roll < 4 {
         return Flow::Next;
     }

@@ -105,6 +105,9 @@ pub mod throw_keg {
         }
         let roll = ctx.dice.d6(RollKind::Other);
         e.p[ROLL] = roll as i16;
+        if D::RECORDS {
+            ctx.dice.report(crate::report::Rep::ThrownKeg { slot, target: target(e), roll: roll as i8, ok: roll >= MINIMUM_ROLL, fumble: roll == 1 });
+        }
         if roll >= MINIMUM_ROLL {
             let t = target(e);
             if t == NO_SLOT {

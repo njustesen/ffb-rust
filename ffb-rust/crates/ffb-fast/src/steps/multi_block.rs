@@ -605,6 +605,10 @@ pub mod double_strength {
             if actor != NO_SLOT && ctx.pos.players[actor as usize].has_skill(SkillId::Indomitable) {
                 reroll::mark_skill_used(&mut ctx.pos, actor, SkillId::Indomitable);
             }
+            // `ReportIndomitable(acting, the first player)`.
+            if D::RECORDS {
+                ctx.dice.report(crate::report::Rep::Indomitable { slot: actor, defender: target });
+            }
             fx.publish(ParamKey::DoubleTargetStrengthForPlayer, target as i32);
         }
         Flow::Next
@@ -1728,7 +1732,7 @@ pub mod apothecary_multiple {
             && ctx.pos.players[player as usize].has_prop(prop::CAN_ROLL_TO_SAVE_FROM_INJURY)
             && crate::steps::apothecary::regeneration_roll(ctx, player, true)
         {
-            if crate::injury::regenerate(&mut ctx.pos, player).is_err() {
+            if crate::injury::regenerate(&mut ctx.pos, &mut ctx.dice, player).is_err() {
                 return Err(());
             }
             remove(e, i);
@@ -1895,7 +1899,7 @@ pub mod apothecary_multiple {
             let g = can_regen as usize;
             if can_regen && r.is_casualty() {
                 if crate::steps::apothecary::regeneration_roll(ctx, r.defender, false) {
-                    if crate::injury::regenerate(&mut ctx.pos, r.defender).is_err() {
+                    if crate::injury::regenerate(&mut ctx.pos, &mut ctx.dice, r.defender).is_err() {
                         return false;
                     }
                     r.base = crate::pstate::RESERVE;
@@ -2279,7 +2283,7 @@ pub mod apothecary_multiple {
             let successful = (0..n).find(|&i| status_of(e, i) == status::USE_PASTRIES && result(e, i).is_some_and(|r| r.base == crate::pstate::RESERVE));
             if let (true, Some(k)) = (settled, successful) {
                 let Some(r) = result(e, k) else { return gap() };
-                if apply(&mut ctx.pos, r).is_err() {
+                if apply(&mut ctx.pos, &mut ctx.dice, r).is_err() {
                     debug_assert!(false, "ApothecaryMultiple: Two for One is refused at entry (entry::class_c)");
                     return Flow::Unported;
                 }
@@ -2319,17 +2323,17 @@ pub mod apothecary_multiple {
         // `injury::apply` refuses only the partner of Two for One (a bb2020 star skill).
         if !double {
             for r in &regenerated[..nr] {
-                if apply(pos, *r).is_err() {
+                if apply(pos, &mut ctx.dice, *r).is_err() {
                     debug_assert!(false, "ApothecaryMultiple: Two for One is refused at entry (entry::class_c)");
                     return Flow::Unported;
                 }
             }
-        } else if nl == 0 && nr > 0 && apply(pos, regenerated[0]).is_err() {
+        } else if nl == 0 && nr > 0 && apply(pos, &mut ctx.dice, regenerated[0]).is_err() {
             debug_assert!(false, "ApothecaryMultiple: Two for One is refused at entry (entry::class_c)");
             return Flow::Unported;
         }
         for (r, _) in list.iter().zip(applied).filter(|(_, a)| *a) {
-            if apply(pos, *r).is_err() {
+            if apply(pos, &mut ctx.dice, *r).is_err() {
                 debug_assert!(false, "ApothecaryMultiple: Two for One is refused at entry (entry::class_c)");
                 return Flow::Unported;
             }
@@ -2426,7 +2430,7 @@ pub mod apothecary_multiple {
             match r.n[raising] {
                 0 => {}
                 1 => {
-                    if !raise_player(pos, raising, 0) {
+                    if !raise_player(pos, &mut ctx.dice, raising, 0) {
                         // (m37 r12, class a) The table's candidate goes into the slot after the
                         // team's players, which stays free (as apothecary.rs).
                         debug_assert!(false, "ApothecaryMultiple: the raise slot is taken");
@@ -2482,7 +2486,7 @@ pub mod apothecary_multiple {
     fn position_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut W, a: &Action) -> Flow {
         let t = raising_team(&ctx.pos, e);
         let n = ctx.pos.players.raise().n[t] as i16;
-        if a.kind != act::POSITION_SELECTION || a.b != (t == 0) as i16 || !(0..n).contains(&a.a) || !raise_player(&mut ctx.pos, t, a.a as usize) {
+        if a.kind != act::POSITION_SELECTION || a.b != (t == 0) as i16 || !(0..n).contains(&a.a) || !raise_player(&mut ctx.pos, &mut ctx.dice, t, a.a as usize) {
             return Flow::Unported;
         }
         e.phase &= !PH_RAISE_ASKED;

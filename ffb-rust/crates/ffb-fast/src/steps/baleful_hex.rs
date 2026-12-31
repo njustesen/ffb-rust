@@ -209,6 +209,11 @@ fn execute<D: Dice>(pos: &mut Position, e: &mut Entry, dice: &mut D) -> Flow {
     pos.commit_target();
     let roll = dice.d6(RollKind::Other);
     e.p[ROLL] = roll as i16;
+    // `ReportBalefulHexRoll(acting, successful, roll, 2, re_rolled, target)`.
+    if D::RECORDS {
+        use crate::report::{Rep, SkillRollId};
+        dice.report(Rep::SkillRoll { id: SkillRollId::BalefulHex, slot: acting, ok: roll >= MINIMUM_ROLL, roll: roll as i8, minimum: MINIMUM_ROLL as i8, re_rolled: re_rolling, other: chosen(e) });
+    }
     if roll >= MINIMUM_ROLL {
         let target = chosen(e);
         if let Some(state) = pos.board.state(target) {

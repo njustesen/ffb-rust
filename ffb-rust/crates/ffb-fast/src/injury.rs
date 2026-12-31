@@ -4471,8 +4471,8 @@ fn state_dependent_properties_held(pos: &Position) -> bool {
 /// the Leader re-rolls of both teams and the single-use re-rolls. `Err` with a partner
 /// property ([`state_dependent_properties_held`], checked by the callers before they change
 /// anything).
-fn update_state_dependent_properties(pos: &mut Position) -> Result<(), Unported> {
-    if !crate::steps::kickoff::update_player_state_dependent_properties(pos) {
+fn update_state_dependent_properties<D: crate::dice::Dice>(pos: &mut Position, dice: &mut D) -> Result<(), Unported> {
+    if !crate::steps::kickoff::update_player_state_dependent_properties(pos, dice) {
         debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
         return Err(Unported("partner at a knock-out or casualty"));
     }
@@ -4495,7 +4495,7 @@ fn rank(base: u32) -> Option<usize> {
 
 /// `InjuryResult::apply_to`, the part `Position` holds (the player results, the team's
 /// suffered counters and the blood spots are not).
-pub fn apply(pos: &mut Position, injury: Injury) -> Result<(), Unported> {
+pub fn apply<D: crate::dice::Dice>(pos: &mut Position, dice: &mut D, injury: Injury) -> Result<(), Unported> {
     let slot = injury.defender;
     // First of all: a defender who is sent off at the end of the drive has used his secret
     // weapon.
@@ -4531,7 +4531,7 @@ pub fn apply(pos: &mut Position, injury: Injury) -> Result<(), Unported> {
     }
     if boxed {
         put_into_box(pos, slot);
-        update_state_dependent_properties(pos)?;
+        update_state_dependent_properties(pos, dice)?;
     }
     Ok(())
 }
@@ -4540,7 +4540,7 @@ pub fn apply(pos: &mut Position, injury: Injury) -> Result<(), Unported> {
 /// is the injury context's with that base, so no bit of his state on the pitch stays), in his
 /// box, every box is packed (`UtilBox::refresh_boxes`), and the state-dependent properties
 /// are redone. `Err`: as [`apply`] for a player who goes to a box.
-pub fn regenerate(pos: &mut Position, slot: Slot) -> Result<(), Unported> {
+pub fn regenerate<D: crate::dice::Dice>(pos: &mut Position, dice: &mut D, slot: Slot) -> Result<(), Unported> {
     if !state_dependent_properties_held(pos) {
         debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
         return Err(Unported("partner at a regeneration"));
@@ -4548,7 +4548,7 @@ pub fn regenerate(pos: &mut Position, slot: Slot) -> Result<(), Unported> {
     pos.board.set_state(slot, crate::pstate::PState(RESERVE));
     put_into_box(pos, slot);
     pos.board.refresh_boxes();
-    update_state_dependent_properties(pos)
+    update_state_dependent_properties(pos, dice)
 }
 
 /// `TurnMode::is_bomb_turn`.
@@ -6868,23 +6868,23 @@ mod tests {
         let inj = |base| Injury { defender: P, base, armor_broken: base != PRONE, ..Injury::FALL };
         let mut c = ctx(&[], 8);
         c.pos.board.set_state(P, PState(PRONE));
-        apply(&mut c.pos, inj(PRONE)).unwrap();
+        apply(&mut c.pos, &mut c.dice, inj(PRONE)).unwrap();
         assert_eq!(c.pos.board.state(P), Some(PState(PRONE)));
         c.pos.board.set_state(P, PState(PRONE | BIT_ACTIVE));
-        apply(&mut c.pos, inj(STUNNED)).unwrap();
+        apply(&mut c.pos, &mut c.dice, inj(STUNNED)).unwrap();
         assert_eq!(c.pos.board.state(P), Some(PState(STUNNED)));
-        apply(&mut c.pos, inj(PRONE)).unwrap();
+        apply(&mut c.pos, &mut c.dice, inj(PRONE)).unwrap();
         assert_eq!(c.pos.board.state(P), Some(PState(STUNNED)));
         // Not his team's turn: he stays active.
         let mut c = ctx(&[], 8);
         c.pos.g.home_playing = false;
         c.pos.board.set_state(P, PState(PRONE | BIT_ACTIVE));
-        apply(&mut c.pos, inj(STUNNED)).unwrap();
+        apply(&mut c.pos, &mut c.dice, inj(STUNNED)).unwrap();
         assert_eq!(c.pos.board.state(P), Some(PState(STUNNED | BIT_ACTIVE)));
         // A standing player takes any state.
         let mut c = ctx(&[], 8);
         c.pos.board.set_state(P, PState(STANDING | BIT_ACTIVE));
-        apply(&mut c.pos, inj(PRONE)).unwrap();
+        apply(&mut c.pos, &mut c.dice, inj(PRONE)).unwrap();
         assert_eq!(c.pos.board.state(P), Some(PState(PRONE | BIT_ACTIVE)));
         // The box.
         let mut c = ctx(&[], 8);
@@ -6892,7 +6892,7 @@ mod tests {
         c.pos.board.set_state(7, PState(KNOCKED_OUT));
         c.pos.board.set_state(P, PState(PRONE));
         c.pos.turn[0].single_use_rerolls = 2;
-        apply(&mut c.pos, inj(KNOCKED_OUT)).unwrap();
+        apply(&mut c.pos, &mut c.dice, inj(KNOCKED_OUT)).unwrap();
         assert_eq!(c.pos.board.state(P), Some(PState(KNOCKED_OUT)));
         assert_eq!(c.pos.board.coord(P), Coord::new(KO_HOME_X, 1));
         assert_eq!(c.pos.turn[0].single_use_rerolls, 0);
@@ -6907,7 +6907,7 @@ mod tests {
         with_skill(&mut c, SkillId::SecretWeapon);
         assert!(c.pos.players[P as usize].has_prop(prop::GETS_SENT_OFF_AT_END_OF_DRIVE));
         c.pos.board.set_state(P, PState(PRONE));
-        apply(&mut c.pos, Injury { defender: P, ..Injury::FALL }).unwrap();
+        apply(&mut c.pos, &mut c.dice, Injury { defender: P, ..Injury::FALL }).unwrap();
         let mut want = [0u32; 2];
         want[P as usize / TEAM_SLOTS] = 1 << (P as usize % TEAM_SLOTS);
         assert_eq!(c.pos.g.secret_weapon_used, want);
@@ -6915,7 +6915,7 @@ mod tests {
         for (base, x) in [(BADLY_HURT, BH_HOME_X), (SERIOUS_INJURY, SI_HOME_X), (RIP, RIP_HOME_X), (RESERVE, RSV_HOME_X)] {
             let mut c = ctx(&[], 8);
             c.pos.board.set_state(P, PState(PRONE));
-            apply(&mut c.pos, Injury { defender: P, base, armor_broken: true, ..Injury::FALL }).unwrap();
+            apply(&mut c.pos, &mut c.dice, Injury { defender: P, base, armor_broken: true, ..Injury::FALL }).unwrap();
             assert_eq!((c.pos.board.state(P), c.pos.board.coord(P)), (Some(PState(base)), Coord::new(x, 0)));
             assert_eq!(c.pos.g.secret_weapon_used, [0, 0]);
         }
@@ -6938,14 +6938,14 @@ mod tests {
             c.pos.turn[t].leader_state = LeaderState::Available;
             c.pos.turn[t].rerolls = 2;
         }
-        apply(&mut c.pos, inj).unwrap();
+        apply(&mut c.pos, &mut c.dice, inj).unwrap();
         assert_eq!((c.pos.turn[0].leader_state, c.pos.turn[0].rerolls), (LeaderState::None, 1));
         assert_eq!((c.pos.turn[1].leader_state, c.pos.turn[1].rerolls), (LeaderState::Available, 2));
         let mut c = ctx(&[], 8);
         c.pos.g.leaders = [1 << P, 0];
         c.pos.turn[0].leader_state = LeaderState::Used;
         c.pos.turn[0].rerolls = 2;
-        apply(&mut c.pos, inj).unwrap();
+        apply(&mut c.pos, &mut c.dice, inj).unwrap();
         assert_eq!((c.pos.turn[0].leader_state, c.pos.turn[0].rerolls), (LeaderState::Used, 2));
     }
 

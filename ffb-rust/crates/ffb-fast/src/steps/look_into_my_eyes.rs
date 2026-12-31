@@ -172,6 +172,11 @@ pub mod look_into_my_eyes {
             dice.report(crate::report::Rep::SkillUse { slot: acting, skill, used: true, use_: crate::report::su::LOOK_INTO_MY_EYES, null_skill: false });
         }
         let roll = dice.d6(RollKind::Other);
+        // `ReportLookIntoMyEyesRoll(acting, successful, roll, 2, re_rolled)`.
+        if D::RECORDS {
+            use crate::report::{Rep, SkillRollId};
+            dice.report(Rep::SkillRoll { id: SkillRollId::LookIntoMyEyes, slot: acting, ok: roll >= MINIMUM_ROLL, roll: roll as i8, minimum: MINIMUM_ROLL as i8, re_rolled: re_rolling, other: NO_SLOT });
+        }
         if roll >= MINIMUM_ROLL {
             // `set_ball_coordinate(player_coord)` (a player with no square leaves the ball).
             if at.is_some() {

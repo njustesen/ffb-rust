@@ -32,6 +32,7 @@
 //! | 19 | that inducement sequence, then EndTurn (KICKOFF mode) | - | the play goes to R, REGULAR mode, the turn starts; pushes the START_OF_OWN_TURN inducement sequence, then Select: InitSelecting waits |
 
 use crate::board::{Slot, SLOTS, TEAM_SLOTS};
+use crate::dice::Dice;
 use crate::enums::{LeaderState, SkillId};
 use crate::props::{prop, skill_props, Prop};
 use crate::pstate::BANNED;
@@ -58,7 +59,8 @@ pub fn has_leader(pos: &Position, home: bool) -> bool {
 }
 
 /// bb2025 `StateMechanic::update_leader_re_rolls_for_team`.
-fn update_leader_re_rolls(pos: &mut Position, home: bool) {
+/// A change reports `ReportLeader(team, the new state)`.
+fn update_leader_re_rolls<D: Dice>(pos: &mut Position, dice: &mut D, home: bool) {
     let has = has_leader(pos, home);
     let t = &mut pos.turn[!home as usize];
     if t.leader_state == LeaderState::Used {
@@ -68,10 +70,16 @@ fn update_leader_re_rolls(pos: &mut Position, home: bool) {
         if t.leader_state == LeaderState::None {
             t.leader_state = LeaderState::Available;
             t.rerolls += 1;
+            if D::RECORDS {
+                dice.report(crate::report::Rep::Leader { team: !home as u8, available: true });
+            }
         }
     } else if t.leader_state == LeaderState::Available {
         t.leader_state = LeaderState::None;
         t.rerolls = if t.rerolls > 1 { t.rerolls - 1 } else { 0 };
+        if D::RECORDS {
+            dice.report(crate::report::Rep::Leader { team: !home as u8, available: false });
+        }
     }
 }
 
@@ -87,12 +95,12 @@ fn anyone_has(pos: &Position, p: Prop) -> bool {
 /// enhancement of `check_for_missing_partners` is not held. (No bb2025 skill registers the
 /// property.)
 #[must_use]
-pub fn update_player_state_dependent_properties(pos: &mut Position) -> bool {
+pub fn update_player_state_dependent_properties<D: Dice>(pos: &mut Position, dice: &mut D) -> bool {
     if anyone_has(pos, prop::REDUCES_LONER_ROLL_IF_PARTNER_IS_HURT) {
         return false;
     }
-    update_leader_re_rolls(pos, true);
-    update_leader_re_rolls(pos, false);
+    update_leader_re_rolls(pos, dice, true);
+    update_leader_re_rolls(pos, dice, false);
     for home in [true, false] {
         let mut count = 0;
         for s in team_slots(home) {
@@ -338,6 +346,9 @@ pub mod dwarfen_wisdom {
         e.p[STATE] = (e.p[STATE] & !(7 << ROLL_SHIFT | 7 << ALLOWED_SHIFT))
             | (roll as i16 & 7) << ROLL_SHIFT
             | (allowed as i16 & 7) << ALLOWED_SHIFT;
+        if D::RECORDS {
+            ctx.dice.report(crate::report::Rep::DwarfenWisdomRoll { team: !home as u8, roll: roll as i8, amount: allowed as i8 });
+        }
         // The DWARFEN_WISDOM player choice.
         Flow::Continue
     }
@@ -688,7 +699,7 @@ pub mod kick {
             set_turn_mode(pos, TurnMode::Kickoff);
             return Flow::Continue;
         }
-        if !update_player_state_dependent_properties(pos) {
+        if !update_player_state_dependent_properties(pos, &mut ctx.dice) {
             debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
             return Flow::Unported;
         }
@@ -2048,7 +2059,7 @@ pub mod apply_kickoff_result {
                 if !held {
                     return Flow::Unported;
                 }
-                if !super::update_player_state_dependent_properties(&mut ctx.pos) {
+                if !super::update_player_state_dependent_properties(&mut ctx.pos, &mut ctx.dice) {
                     debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
                     return Flow::Unported;
                 }

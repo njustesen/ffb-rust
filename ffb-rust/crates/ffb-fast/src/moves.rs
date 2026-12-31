@@ -191,7 +191,7 @@ fn every_turn(s: SkillId) -> bool {
 
 /// Players of the home (or away) team with tackle zones next to `coord` that hold (`want`) or
 /// lack (`!want`) the property.
-fn adjacent_with_tacklezones_and(pos: &Position, home_team: bool, coord: Coord, p: Prop, want: bool) -> i16 {
+pub(crate) fn adjacent_with_tacklezones_and(pos: &Position, home_team: bool, coord: Coord, p: Prop, want: bool) -> i16 {
     // No player of the team with tackle zones next to the square: none with the property.
     if coord.is_on_pitch() && crate::board::Board::next_to(pos.board.tacklezone_squares(home_team), coord) == [0; 3] {
         return 0;

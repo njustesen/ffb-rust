@@ -117,6 +117,15 @@ fn execute<D: Dice>(pos: &mut Position, e: &mut Entry, dice: &mut D) -> Flow {
     }
     if pos.g.ball_moving && (at.x - ball.x).abs().max((at.y - ball.y).abs()) <= RANGE {
         let roll = dice.d6(RollKind::Other);
+        // `ReportCatchOfTheDayRoll(acting, success, roll, 3, re_rolled)`, written after the offer
+        // (a failed first roll that raises it reports a re-roll).
+        let report = |dice: &mut D, re_rolled: bool| {
+            if D::RECORDS {
+                use crate::report::{Rep, SkillRollId};
+                let ok = roll >= MINIMUM_ROLL;
+                dice.report(Rep::SkillRoll { id: SkillRollId::CatchOfTheDay, slot: acting, ok, roll: roll as i8, minimum: MINIMUM_ROLL as i8, re_rolled, other: NO_SLOT });
+            }
+        };
         if roll >= MINIMUM_ROLL {
             pos.g.ball = at;
             pos.g.ball_moving = false;
@@ -125,12 +134,14 @@ fn execute<D: Dice>(pos: &mut Position, e: &mut Entry, dice: &mut D) -> Flow {
                 Offer::Asked => {
                     reroll::set_action(&mut e.p[RR], 0, CATCH_OF_THE_DAY);
                     reroll::set_source(&mut e.p[RR], 0, reroll::source::TEAM);
+                    report(dice, true);
                     return Flow::Continue;
                 }
                 // (a): Unknown is never produced since m37 (every offer is decided).
                 o @ (Offer::None | Offer::Unknown) => debug_assert!(o != Offer::Unknown, "an undecided offer"),
             }
         }
+        report(dice, re_rolling);
     }
     Flow::Next
 }

@@ -296,6 +296,7 @@ pub mod mvp {
                     e.p[choices] += 1;
                 }
             }
+            report(ctx, e);
             return Flow::Next;
         }
         if let Some(a) = nominated {
@@ -331,7 +332,16 @@ pub mod mvp {
                 return Flow::Continue;
             }
         }
+        report(ctx, e);
         Flow::Next
+    }
+
+    /// `ReportMostValuablePlayers(home MVPs, away MVPs)`, the step's last act.
+    fn report<D: Dice>(ctx: &mut Ctx<D>, e: &Entry) {
+        if D::RECORDS {
+            let slots = |w: i16| [0, 1].map(|i| match pair_at(w, i) { 0 => crate::board::NO_SLOT, s => (s - 1) as crate::board::Slot });
+            ctx.dice.report(crate::report::Rep::MostValuablePlayers { home: slots(e.p[HOME_MVP]), away: slots(e.p[AWAY_MVP]) });
+        }
     }
 
     pub fn set_param(_e: &mut Entry, _p: &Param) -> Recv {

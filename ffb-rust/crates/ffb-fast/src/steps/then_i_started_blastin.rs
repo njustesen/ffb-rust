@@ -132,6 +132,11 @@ pub mod blastin {
         }
         let roll = ctx.dice.d6(RollKind::Other);
         e.p[ROLL] = roll as i16;
+        // `ReportThenIStartedBlastin(acting, defender, roll, roll >= 3, roll == 1)`.
+        if D::RECORDS {
+            let target = ctx.pos.g.defender;
+            ctx.dice.report(crate::report::Rep::ThenIStartedBlastin { slot, target, roll: roll as i8, ok: roll >= MINIMUM_ROLL, fumble: roll == 1 });
+        }
         if roll >= MINIMUM_ROLL {
             let d = ctx.pos.g.defender;
             if d == NO_SLOT {
@@ -266,7 +271,13 @@ pub mod blastin {
                     return execute(ctx, e, fx);
                 }
                 ctx.pos.g.home_playing = !ctx.pos.g.home_playing;
-                hit_player(ctx, e, fx, a.a as Slot)
+                let flow = hit_player(ctx, e, fx, a.a as Slot);
+                // `ReportThenIStartedBlastin(acting, the opponent's pick, 0, true, false)`, after
+                // the hit.
+                if D::RECORDS && flow != Flow::Unported {
+                    ctx.dice.report(crate::report::Rep::ThenIStartedBlastin { slot: acting, target: a.a as Slot, roll: 0, ok: true, fumble: false });
+                }
+                flow
             }
             act::END_TURN => {
                 restore(&mut ctx.pos, e);

@@ -1328,7 +1328,7 @@ fn finish<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, s: &mut State, 
         remove_rerolls_lasting_for_drive(pos, &mut ctx.dice, false, new_half);
         prepare_for_setup(pos, true);
         prepare_for_setup(pos, false);
-        if new_half && pos.g.half <= 1 && !super::kickoff::update_player_state_dependent_properties(pos) {
+        if new_half && pos.g.half <= 1 && !super::kickoff::update_player_state_dependent_properties(pos, &mut ctx.dice) {
             debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
             return Flow::Unported;
         }

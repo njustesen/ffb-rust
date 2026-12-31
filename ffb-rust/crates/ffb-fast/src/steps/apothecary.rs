@@ -250,7 +250,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             || e.phase & PH_RAISE_ASKED == 0
             || a.b != (t == 0) as i16
             || !(0..n).contains(&a.a)
-            || !raise_player(&mut ctx.pos, t, a.a as usize)
+            || !raise_player(&mut ctx.pos, &mut ctx.dice, t, a.a as usize)
         {
             return Flow::Unported;
         }
@@ -321,7 +321,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             Some(false) => {}
             Some(true) => {
                 if regeneration_roll(ctx, injury.defender, true) {
-                    if regenerate(&mut ctx.pos, injury.defender).is_err() {
+                    if regenerate(&mut ctx.pos, &mut ctx.dice, injury.defender).is_err() {
                         return Flow::Unported;
                     }
                     injury.base = RESERVE;
@@ -428,7 +428,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         {
             // `handle_regeneration_with_state`: one D6, 4 or more saves the player.
             if regeneration_roll(ctx, defender, false) {
-                if regenerate(&mut ctx.pos, defender).is_err() {
+                if regenerate(&mut ctx.pos, &mut ctx.dice, defender).is_err() {
                     debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
                     return Flow::Unported;
                 }
@@ -572,7 +572,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     // DO_NOT_USE_APOTHECARY, RESULT_CHOICE and the statuses above that go on:
     // `InjuryResult::apply_to`.
-    if apply(&mut ctx.pos, injury).is_err() {
+    if apply(&mut ctx.pos, &mut ctx.dice, injury).is_err() {
         debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
         return Flow::Unported;
     }
@@ -608,7 +608,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         // chooses (SELECT_POSITION, RAISE_DEAD); the step waits with its result as it is.
         Tail::Raise(t) => {
             if ctx.pos.players.raise().n[t] == 1 {
-                if !raise_player(&mut ctx.pos, t, 0) {
+                if !raise_player(&mut ctx.pos, &mut ctx.dice, t, 0) {
                     // (m37 r12, class a) The candidates are held (`tail`), so the table has the
                     // candidate and the slot after the team's players, which stays free: a team
                     // raises once and gains no other player during the drive.
@@ -766,7 +766,7 @@ fn igor_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, mut injury:
                 td.inducements &= !ind::REGENERATION;
             }
             if regeneration_roll(ctx, defender, true) {
-                if regenerate(&mut ctx.pos, defender).is_err() {
+                if regenerate(&mut ctx.pos, &mut ctx.dice, defender).is_err() {
                     debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
                     return Flow::Unported;
                 }
@@ -861,7 +861,7 @@ pub(crate) fn can_raise_infected(pos: &Position, t: usize, attacker: Slot, dead:
 /// candidate's data: `Players::add`), his state (RESERVE, or MISSING for a Thrall) and his box
 /// (`put_player_into_box`, a new arrival stamp). `false`: the candidate or the slot is not the
 /// table's (nothing changed).
-pub(crate) fn raise_player(pos: &mut Position, team: usize, choice: usize) -> bool {
+pub(crate) fn raise_player<D: Dice>(pos: &mut Position, dice: &mut D, team: usize, choice: usize) -> bool {
     // (m37 r18 step 7) The raise slot is the position's (a hire or a rookie moved it).
     let (slot, missing) = (pos.players.raise_slot(team), pos.players.raise().missing[team]);
     if team * TEAM_SLOTS + pos.g.team_players[team] as usize != slot as usize
@@ -877,6 +877,11 @@ pub(crate) fn raise_player(pos: &mut Position, team: usize, choice: usize) -> bo
     pos.g.team_players[team] += 1;
     pos.board.set_state(slot, PState(if missing { MISSING } else { RESERVE }));
     put_into_box(pos, slot);
+    // `ReportRaiseDead(raised, position, raise type == ROTTER)`: neither Masters of Undeath
+    // (ZOMBIE) nor a Vampire Lord (THRALL, the raise that goes MISSING).
+    if D::RECORDS {
+        dice.report(crate::report::Rep::RaiseDead { slot, nurgles_rot: !pos.g.masters_of_undeath[team] && !missing });
+    }
     true
 }
 

@@ -274,6 +274,11 @@ fn execute<D: Dice>(pos: &mut Position, e: &mut Entry, fx: &mut Fx, dice: &mut D
     }
     let dest = Coord::unpack(e.p[COORD] - 1);
     let from = pos.board.coord(mover);
+    // `ReportRaidingParty(acting, mover, from.direction_to(dest))` before the move.
+    if D::RECORDS {
+        let dir = if from.is_some() && from != dest { crate::report::dir_code((dest.x - from.x) as i32, (dest.y - from.y) as i32) } else { 0 };
+        dice.report(crate::report::Rep::RaidingParty { slot: acting, other: mover, dir });
+    }
     if !pos.g.ball_moving && from.is_some() && from == pos.g.ball {
         pos.g.ball = dest;
     }

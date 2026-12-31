@@ -72,6 +72,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         return Flow::Unported;
     }
     let roll = ctx.dice.d6(RollKind::Other);
+    // `ReportChompRoll(attacker, successful, roll, 3, re_rolled, attacker, defender or "")`.
+    if D::RECORDS {
+        use crate::report::{Rep, SkillRollId};
+        ctx.dice.report(Rep::SkillRoll { id: SkillRollId::Chomp, slot, ok: roll >= MINIMUM_ROLL, roll: roll as i8, minimum: MINIMUM_ROLL as i8, re_rolled, other: defender });
+    }
     if roll >= MINIMUM_ROLL {
         if defender != NO_SLOT {
             ctx.pos.board.add_chomp(slot, defender);

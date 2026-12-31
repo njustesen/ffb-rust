@@ -223,6 +223,11 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             reroll::mark_skill_used(pos, slot, SkillId::Indomitable);
         }
         fx.publish(ParamKey::DoubleTargetStrength, 1);
+        // `ReportIndomitable(acting, defender)`.
+        if D::RECORDS {
+            let defender = ctx.pos.g.defender;
+            ctx.dice.report(crate::report::Rep::Indomitable { slot, defender });
+        }
         return Flow::Next;
     }
     // A step that was waiting when it ran again goes on (the Dauntless hook's outcome stands).

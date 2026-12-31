@@ -169,7 +169,13 @@ fn saboteur_hook<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry) -> bool {
         match using(e.p[SABOTEUR], S_USING_ATTACKER) {
             None => return true,
             Some(true) => {
-                if ctx.dice.d6(RollKind::Other) >= 4 {
+                let roll = ctx.dice.d6(RollKind::Other);
+                // `ReportSaboteurRoll(attacker, success, roll, 4, false)`.
+                if D::RECORDS {
+                    use crate::report::{Rep, SkillRollId};
+                    ctx.dice.report(Rep::SkillRoll { id: SkillRollId::Saboteur, slot: attacker, ok: roll >= 4, roll: roll as i8, minimum: 4, re_rolled: false, other: NO_SLOT });
+                }
+                if roll >= 4 {
                     e.p[SABOTEUR] |= S_TRIGGERED_ATTACKER;
                     if let Some(s) = defender_state {
                         if s.base() != FALLING {
@@ -185,7 +191,13 @@ fn saboteur_hook<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry) -> bool {
         match using(e.p[SABOTEUR], S_USING_DEFENDER) {
             None => return true,
             Some(true) => {
-                if ctx.dice.d6(RollKind::Other) >= 4 {
+                let roll = ctx.dice.d6(RollKind::Other);
+                // `ReportSaboteurRoll(defender, success, roll, 4, false)`.
+                if D::RECORDS {
+                    use crate::report::{Rep, SkillRollId};
+                    ctx.dice.report(Rep::SkillRoll { id: SkillRollId::Saboteur, slot: defender, ok: roll >= 4, roll: roll as i8, minimum: 4, re_rolled: false, other: NO_SLOT });
+                }
+                if roll >= 4 {
                     e.p[SABOTEUR] |= S_TRIGGERED_DEFENDER;
                     if let Some(s) = attacker_state {
                         if s.base() != FALLING {
