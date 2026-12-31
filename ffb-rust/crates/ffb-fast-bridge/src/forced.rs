@@ -124,14 +124,14 @@
 //! - `stall` (12-31): the stalling rule on purpose. At the activation prompt, when the agent
 //!   activates a player or ends the turn and a player of the acting team holds the ball, the
 //!   turn number (of the acting team) picks: 5k ends the turn with the carrier not activated
-//!   (CHECK_FORGO: StepForgoneStalling), 5k+1 activates him to move, 5k+2 to pass (PASS_MOVE),
+//!   (CHECK_FORGO: StepForgoneStalling), 5k+1 and 5k+2 activate him to move (no PASS_MOVE: see `stall`),
 //!   5k+3 to hand off (HAND_OVER_MOVE), each the first of them offered, else to move; 5k+4 keeps
 //!   the agent's choice. At the carrier's move prompt, while he holds the ball and the stalling
 //!   flag is up (`StepInitSelecting::check_for_staller` found him unmarked with an open path),
 //!   he steps to the first square offered outside the end zones (an action ended before the
 //!   first step is a deselection, and the carrier is offered again) and the action ends (except
 //!   in 5k+4), so StepStallingPlayer throws its rock (turns 1 to 6), at a Steady Footing staller
-//!   too (asked in his own activation). A new name, so
+//!   too (at head the rock bypasses Steady Footing). A new name, so
 //!   [`VERSION`] stays.
 //!
 //! This file is not part of the cache keys: the games it changes are named by their option,
@@ -307,7 +307,10 @@ fn stall(gs: &GameState, a: &EngineAction) -> Option<EngineAction> {
             let wanted = match turn % 5 {
                 0 => return Some(EngineAction::EndTurn),
                 1 => PlayerActionChoice::Move,
-                2 if offered.contains(&PA::Pass) || offered.contains(&PA::PassMove) => PlayerActionChoice::PassMove,
+                // (12-31) No PassMove: a pass-move ended at once parks StepInitPassing with a
+                // BombRethrow prompt the heuristic agent answers with a pass the step ignores
+                // (seeds 9905137 / 9905158 stopped on "no progress"); the action kind is covered
+                // by `stalling_tests.rs`.
                 3 if offered.contains(&PA::HandOver) || offered.contains(&PA::HandOverMove) => PlayerActionChoice::HandOffMove,
                 4 => return None,
                 _ => PlayerActionChoice::Move,
