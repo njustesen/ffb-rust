@@ -10,138 +10,141 @@ sites), and its status:
 - **not yet**: no record.
 
 *compared*: the reports compared equal over the runs of `docs/fast/report_compared.tsv`
-(`--compared`); a ported kind with none is not done.
+(`--compared`); *model view*: the reports equal but for roster data the model view holds
+(`REPORTMODELVIEW`), compared too; a ported kind with neither is not done. A count lower
+than the committed `report_compared.tsv` fails the build unless `docs/fast/report_drops.tsv`
+states why.
 
-**21 ported, 0 partial, 105 not yet, of 126 kinds.**
+**82 ported, 0 partial, 44 not yet, of 126 kinds.**
 
-| kind | engine count | compared | fast modules | status |
-|---|---|---|---|---|
-| playerAction | 4961956 | 9864692 | select.rs | ported |
-| injury | 1093545 | 2413613 | injury.rs, steps/apothecary.rs, steps/handle_drop_player_context.rs, steps/multi_block.rs | ported |
-| turnEnd | 827603 | 1733579 | steps/buy_inducements.rs, steps/end_turn.rs | ported |
-| goForItRoll | 533480 | 1064464 | steps/go_for_it.rs | ported |
-| confusionRoll | 410233 | 527357 | steps/animal_savagery.rs, steps/bone_head.rs, steps/really_stupid.rs, steps/take_root.rs, steps/unchannelled_fury.rs | ported |
-| blockRoll | 405769 | 844743 | steps/block_roll.rs | ported |
-| block | 403092 | 834424 | steps/block_roll.rs | ported |
-| blockChoice | 370554 | 763779 | steps/block_choice.rs, steps/block_roll.rs, steps/multi_block.rs | ported |
-| dodgeRoll | 355346 | 759164 | steps/move_dodge.rs | ported |
-| selectBlitzTarget | 211516 | 265074 | steps/select_blitz_target.rs | ported |
-| reRoll | 136531 | 183402 | reroll.rs, steps/dauntless.rs, steps/multi_block.rs, steps/pro.rs | ported |
-| scatterBall | 128588 | 325242 | steps/bomb_steps.rs, steps/catch_scatter_throw_in.rs, steps/kickoff.rs, steps/pass_steps.rs | ported |
-| apothecaryRoll | 73236 | 0 | - | not yet |
-| foul | 69818 | 0 | - | not yet |
-| referee | 69818 | 0 | - | not yet |
-| skillUse | 59552 | 71323 | init_selecting.rs, steps/animal_savagery.rs, steps/auto_gaze_zoat.rs, steps/baleful_hex.rs, steps/black_ink.rs, steps/block_chainsaw.rs, steps/block_choice.rs, steps/block_dodge.rs, steps/bomb_steps.rs, steps/catch_of_the_day.rs, steps/diving_tackle.rs, steps/dump_off.rs, steps/end_turn.rs, steps/followup.rs, steps/go_for_it.rs, steps/handle_drop_player_context.rs, steps/hit_and_run.rs, steps/horns.rs, steps/init_scatter_player.rs, steps/juggernaut.rs, steps/jump.rs, steps/kickoff.rs, steps/look_into_my_eyes.rs, steps/move_.rs, steps/pass_steps.rs, steps/place_ball.rs, steps/pushback.rs, steps/quick_bite.rs, steps/raiding_party.rs, steps/right_stuff.rs, steps/select_blitz_target.rs, steps/steady_footing.rs, steps/swoop.rs, steps/treacherous.rs, steps/unchannelled_fury.rs, steps/wisdom_of_the_white_dwarf.rs, steps/wrestle.rs | ported |
-| kickoffResult | 53336 | 0 | - | not yet |
-| kickoffScatter | 53336 | 0 | - | not yet |
-| pickUpRoll | 52163 | 155410 | steps/pick_up.rs | ported |
-| fanFactor | 49012 | 0 | - | not yet |
-| startHalf | 48942 | 0 | - | not yet |
-| passRoll | 41492 | 139232 | steps/pass_steps.rs | ported |
-| catchRoll | 40016 | 125814 | steps/catch_scatter_throw_in.rs | ported |
-| prayersAndInducementsBought | 36772 | 0 | - | not yet |
-| weather | 31857 | 0 | - | not yet |
-| pushback | 28037 | 0 | - | not yet |
-| bloodLustRoll | 27483 | 0 | - | not yet |
-| scatterPlayer | 25250 | 0 | - | not yet |
-| coinThrow | 24596 | 0 | - | not yet |
-| receiveChoice | 24596 | 0 | - | not yet |
-| dedicatedFans | 24196 | 0 | - | not yet |
-| mostValuablePlayers | 24196 | 0 | - | not yet |
-| winnings | 24196 | 0 | - | not yet |
-| argueTheCall | 20847 | 0 | - | not yet |
-| throwTeamMateRoll | 19389 | 0 | - | not yet |
-| spellEffectRoll | 19360 | 0 | - | not yet |
-| playerEvent | 19090 | 0 | - | not yet |
-| freePettyCash | 17886 | 0 | - | not yet |
-| rightStuffRoll | 17714 | 0 | - | not yet |
-| animalSavagery | 15694 | 0 | - | not yet |
-| handOver | 13488 | 41611 | steps/pass_steps.rs | ported |
-| extraReRoll | 9122 | 0 | - | not yet |
-| foulAppearanceRoll | 9115 | 0 | - | not yet |
-| briberyAndCorruptionReRoll | 8817 | 0 | - | not yet |
-| event | 8647 | 0 | - | not yet |
-| tentaclesShadowingRoll | 8347 | 0 | - | not yet |
-| gettingEvenRoll | 8084 | 0 | - | not yet |
-| alwaysHungryRoll | 7422 | 0 | - | not yet |
-| cheeringFans | 7350 | 0 | - | not yet |
-| inducement | 6795 | 0 | - | not yet |
-| standUpRoll | 6440 | 0 | - | not yet |
-| pickMeUp | 6279 | 0 | - | not yet |
-| secretWeaponBan | 6266 | 0 | - | not yet |
-| brilliantCoachingReRoll | 5988 | 0 | - | not yet |
-| quickSnapRoll | 5933 | 0 | - | not yet |
-| masterChefRoll | 4952 | 0 | - | not yet |
-| interceptionRoll | 4819 | 15178 | steps/pass_steps.rs | ported |
-| mascotUsed | 4728 | 15932 | reroll.rs | ported |
-| regenerationRoll | 4668 | 0 | - | not yet |
-| solidDefenceRoll | 4501 | 0 | - | not yet |
-| blitzRoll | 4315 | 0 | - | not yet |
-| steadyFootingRoll | 4115 | 0 | - | not yet |
-| apothecaryChoice | 3782 | 0 | - | not yet |
-| projectileVomit | 3598 | 0 | - | not yet |
-| dodgySnackRoll | 3389 | 0 | - | not yet |
-| kickoffSequenceActivationsCount | 3024 | 0 | - | not yet |
-| prayerRoll | 2940 | 0 | - | not yet |
-| kickoffTimeout | 2928 | 0 | - | not yet |
-| kickoffDodgySnack | 2898 | 0 | - | not yet |
-| biasedRef | 2860 | 0 | - | not yet |
-| weatherMageResult | 2816 | 0 | - | not yet |
-| weatherMageRoll | 2816 | 0 | - | not yet |
-| stallerDetected | 2578 | 0 | - | not yet |
-| wizardUse | 2492 | 0 | - | not yet |
-| animosityRoll | 2295 | 0 | - | not yet |
-| swarmingPlayersRoll | 2266 | 0 | - | not yet |
-| jumpUpRoll | 2127 | 0 | - | not yet |
-| dauntlessRoll | 2076 | 0 | - | not yet |
-| hitAndRun | 1972 | 0 | - | not yet |
-| bribesRoll | 1597 | 0 | - | not yet |
-| kickoffPitchInvasion | 1482 | 0 | - | not yet |
-| throwIn | 1284 | 3777 | steps/catch_scatter_throw_in.rs | ported |
-| escapeRoll | 1215 | 0 | - | not yet |
-| hypnoticGazeRoll | 1125 | 0 | - | not yet |
-| kickoffSequenceActivationsExhausted | 597 | 0 | - | not yet |
-| breatheFire | 596 | 0 | - | not yet |
-| blockReRoll | 504 | 1320 | steps/block_roll.rs | ported |
-| penaltyShootout | 503 | 0 | - | not yet |
-| leader | 489 | 0 | - | not yet |
-| chainsawRoll | 429 | 0 | - | not yet |
-| riotousRookies | 340 | 0 | - | not yet |
-| leapRoll | 339 | 0 | - | not yet |
-| throwAtPlayer | 324 | 0 | - | not yet |
-| bombOutOfBounds | 273 | 0 | - | not yet |
-| raiseDead | 272 | 0 | - | not yet |
-| kickTeamMateFumble | 205 | 0 | - | not yet |
-| thrownKeg | 195 | 0 | - | not yet |
-| chompRoll | 174 | 0 | - | not yet |
-| dwarfenWisdomRoll | 160 | 0 | - | not yet |
-| trapDoor | 155 | 0 | - | not yet |
-| puntDistanceRoll | 120 | 0 | - | not yet |
-| chompRemoved | 117 | 0 | - | not yet |
-| puntDirectionRoll | 117 | 0 | - | not yet |
-| raidingParty | 100 | 0 | - | not yet |
-| saboteurRoll | 70 | 0 | - | not yet |
-| balefulHex | 62 | 0 | - | not yet |
-| swoopDirectionRoll | 62 | 0 | - | not yet |
-| swoopPlayer | 60 | 0 | - | not yet |
-| fumblerooskie | 55 | 0 | - | not yet |
-| thenIStartedBlastin | 54 | 0 | - | not yet |
-| doubleHiredStarPlayer | 40 | 0 | - | not yet |
-| throwAtStallingPlayer | 40 | 0 | - | not yet |
-| placedBallDirection | 33 | 0 | - | not yet |
-| bretonnianPastriesRoll | 30 | 0 | - | not yet |
-| allYouCanEat | 21 | 0 | - | not yet |
-| doubleHiredStaff | 20 | 0 | - | not yet |
-| prayerAmount | 20 | 0 | - | not yet |
-| indomitable | 15 | 0 | - | not yet |
-| pumpUpTheCrowdReRoll | 13 | 0 | - | not yet |
-| catchOfTheDay | 8 | 0 | - | not yet |
-| modifiedPassResult | 6 | 0 | - | not yet |
-| lookIntoMyEyesRoll | 4 | 0 | - | not yet |
-| prayerWasted | 4 | 0 | - | not yet |
-| pumpUpTheCrowdReRollLost | 4 | 0 | - | not yet |
-| oldPro | 3 | 0 | - | not yet |
-| showStarReRoll | 1 | 0 | - | not yet |
+| kind | engine count | compared | model view | fast modules | status |
+|---|---|---|---|---|---|
+| playerAction | 4961956 | 10738286 | 0 | select.rs | ported |
+| injury | 1093545 | 2618081 | 0 | injury.rs, steps/apothecary.rs, steps/handle_drop_player_context.rs, steps/multi_block.rs | ported |
+| turnEnd | 827603 | 1886343 | 71 | steps/buy_inducements.rs, steps/end_turn.rs | ported |
+| goForItRoll | 533480 | 1165346 | 0 | steps/go_for_it.rs | ported |
+| confusionRoll | 410233 | 815758 | 0 | steps/animal_savagery.rs, steps/bone_head.rs, steps/really_stupid.rs, steps/take_root.rs, steps/unchannelled_fury.rs | ported |
+| blockRoll | 405769 | 917562 | 0 | steps/block_roll.rs | ported |
+| block | 403092 | 906644 | 0 | steps/block_roll.rs | ported |
+| blockChoice | 370554 | 830194 | 0 | steps/block_choice.rs, steps/block_roll.rs, steps/multi_block.rs | ported |
+| dodgeRoll | 355346 | 825823 | 0 | steps/move_dodge.rs | ported |
+| selectBlitzTarget | 211516 | 475157 | 0 | steps/select_blitz_target.rs | ported |
+| reRoll | 136531 | 390178 | 0 | reroll.rs, steps/dauntless.rs, steps/multi_block.rs, steps/pro.rs | ported |
+| scatterBall | 128588 | 352611 | 0 | steps/bomb_steps.rs, steps/catch_scatter_throw_in.rs, steps/kickoff.rs, steps/pass_steps.rs | ported |
+| apothecaryRoll | 73236 | 106329 | 0 | steps/apothecary.rs | ported |
+| foul | 69818 | 163520 | 0 | steps/foul.rs | ported |
+| referee | 69818 | 163520 | 0 | steps/referee.rs | ported |
+| skillUse | 59552 | 127495 | 0 | init_selecting.rs, steps/animal_savagery.rs, steps/auto_gaze_zoat.rs, steps/baleful_hex.rs, steps/black_ink.rs, steps/block_chainsaw.rs, steps/block_choice.rs, steps/block_dodge.rs, steps/bomb_steps.rs, steps/catch_of_the_day.rs, steps/diving_tackle.rs, steps/dump_off.rs, steps/end_turn.rs, steps/followup.rs, steps/go_for_it.rs, steps/handle_drop_player_context.rs, steps/hit_and_run.rs, steps/horns.rs, steps/init_scatter_player.rs, steps/juggernaut.rs, steps/jump.rs, steps/kickoff.rs, steps/look_into_my_eyes.rs, steps/move_.rs, steps/pass_steps.rs, steps/place_ball.rs, steps/pushback.rs, steps/quick_bite.rs, steps/raiding_party.rs, steps/right_stuff.rs, steps/select_blitz_target.rs, steps/steady_footing.rs, steps/swoop.rs, steps/treacherous.rs, steps/unchannelled_fury.rs, steps/wisdom_of_the_white_dwarf.rs, steps/wrestle.rs | ported |
+| kickoffResult | 53336 | 120574 | 0 | steps/kickoff.rs | ported |
+| kickoffScatter | 53336 | 120574 | 0 | steps/kickoff.rs | ported |
+| pickUpRoll | 52163 | 167867 | 0 | steps/pick_up.rs | ported |
+| fanFactor | 49012 | 0 | 0 | - | not yet |
+| startHalf | 48942 | 110546 | 0 | steps/end_turn.rs, steps/kickoff.rs | ported |
+| passRoll | 41492 | 149503 | 0 | steps/pass_steps.rs | ported |
+| catchRoll | 40016 | 135118 | 0 | steps/catch_scatter_throw_in.rs | ported |
+| prayersAndInducementsBought | 36772 | 0 | 0 | - | not yet |
+| weather | 31857 | 16556 | 0 | steps/kickoff.rs, steps/weather.rs | ported |
+| pushback | 28037 | 54503 | 0 | steps/pushback.rs | ported |
+| bloodLustRoll | 27483 | 40450 | 0 | steps/blood_lust.rs | ported |
+| scatterPlayer | 25250 | 6482 | 0 | steps/init_scatter_player.rs, steps/move_ball_and_chain.rs | ported |
+| coinThrow | 24596 | 0 | 54864 | steps/coin_choice.rs | ported |
+| receiveChoice | 24596 | 55564 | 0 | steps/receive_choice.rs | ported |
+| dedicatedFans | 24196 | 0 | 0 | - | not yet |
+| mostValuablePlayers | 24196 | 0 | 0 | - | not yet |
+| winnings | 24196 | 0 | 0 | - | not yet |
+| argueTheCall | 20847 | 28841 | 0 | steps/bribes.rs, steps/end_turn.rs | ported |
+| throwTeamMateRoll | 19389 | 5636 | 0 | steps/throw_team_mate.rs | ported |
+| spellEffectRoll | 19360 | 124319 | 0 | steps/special_effect.rs | ported |
+| playerEvent | 19090 | 113835 | 0 | steps/end_moving.rs, steps/forgone_stalling.rs, steps/init_feeding.rs, steps/init_scatter_player.rs, steps/prayer.rs, steps/stalling_player.rs, steps/wisdom_of_the_white_dwarf.rs | ported |
+| freePettyCash | 17886 | 0 | 0 | - | not yet |
+| rightStuffRoll | 17714 | 4834 | 0 | steps/right_stuff.rs | ported |
+| animalSavagery | 15694 | 39480 | 0 | steps/animal_savagery.rs | ported |
+| handOver | 13488 | 44443 | 0 | steps/pass_steps.rs | ported |
+| extraReRoll | 9122 | 20357 | 0 | steps/kickoff.rs | ported |
+| foulAppearanceRoll | 9115 | 13702 | 0 | steps/foul_appearance.rs, steps/multi_block.rs | ported |
+| briberyAndCorruptionReRoll | 8817 | 22966 | 0 | steps/bribes.rs, steps/buy_inducements.rs, steps/end_turn.rs | ported |
+| event | 8647 | 20294 | 0 | steps/kickoff.rs, steps/pass_steps.rs, steps/pushback.rs | ported |
+| tentaclesShadowingRoll | 8347 | 29420 | 0 | steps/shadowing.rs, steps/tentacles.rs | ported |
+| gettingEvenRoll | 8084 | 14846 | 381 | steps/getting_even.rs | ported |
+| alwaysHungryRoll | 7422 | 1415 | 0 | steps/always_hungry.rs | ported |
+| cheeringFans | 7350 | 16585 | 0 | steps/kickoff.rs | ported |
+| inducement | 6795 | 0 | 0 | - | not yet |
+| standUpRoll | 6440 | 8318 | 0 | steps/stand_up.rs | ported |
+| pickMeUp | 6279 | 587 | 0 | steps/pick_me_up.rs | ported |
+| secretWeaponBan | 6266 | 33953 | 0 | steps/end_turn.rs | ported |
+| brilliantCoachingReRoll | 5988 | 13434 | 0 | steps/end_turn.rs | ported |
+| quickSnapRoll | 5933 | 13447 | 0 | steps/kickoff.rs | ported |
+| masterChefRoll | 4952 | 0 | 0 | - | not yet |
+| interceptionRoll | 4819 | 16240 | 0 | steps/pass_steps.rs | ported |
+| mascotUsed | 4728 | 96327 | 0 | reroll.rs | ported |
+| regenerationRoll | 4668 | 6590 | 0 | steps/apothecary.rs | ported |
+| solidDefenceRoll | 4501 | 10163 | 0 | steps/kickoff.rs | ported |
+| blitzRoll | 4315 | 10123 | 0 | steps/kickoff.rs | ported |
+| steadyFootingRoll | 4115 | 509 | 0 | steps/steady_footing.rs | ported |
+| apothecaryChoice | 3782 | 57624 | 0 | steps/apothecary.rs, steps/multi_block.rs | ported |
+| projectileVomit | 3598 | 2809 | 0 | steps/projectile_vomit.rs | ported |
+| dodgySnackRoll | 3389 | 7768 | 0 | steps/kickoff.rs | ported |
+| kickoffSequenceActivationsCount | 3024 | 0 | 0 | - | not yet |
+| prayerRoll | 2940 | 0 | 0 | - | not yet |
+| kickoffTimeout | 2928 | 6713 | 0 | steps/kickoff.rs | ported |
+| kickoffDodgySnack | 2898 | 6615 | 0 | steps/kickoff.rs | ported |
+| biasedRef | 2860 | 0 | 0 | - | not yet |
+| weatherMageResult | 2816 | 0 | 0 | - | not yet |
+| weatherMageRoll | 2816 | 0 | 0 | - | not yet |
+| stallerDetected | 2578 | 2827 | 0 | select.rs | ported |
+| wizardUse | 2492 | 0 | 0 | - | not yet |
+| animosityRoll | 2295 | 162 | 0 | steps/pass_steps.rs | ported |
+| swarmingPlayersRoll | 2266 | 791 | 0 | steps/kickoff.rs | ported |
+| jumpUpRoll | 2127 | 3486 | 0 | steps/jump_up.rs | ported |
+| dauntlessRoll | 2076 | 8908 | 0 | steps/dauntless.rs, steps/multi_block.rs | ported |
+| hitAndRun | 1972 | 81 | 0 | steps/hit_and_run.rs | ported |
+| bribesRoll | 1597 | 27762 | 0 | steps/bribes.rs, steps/end_turn.rs | ported |
+| kickoffPitchInvasion | 1482 | 3309 | 0 | steps/kickoff.rs | ported |
+| throwIn | 1284 | 4074 | 0 | steps/catch_scatter_throw_in.rs | ported |
+| escapeRoll | 1215 | 223 | 0 | steps/always_hungry.rs | ported |
+| hypnoticGazeRoll | 1125 | 115 | 0 | steps/hypnotic_gaze.rs | ported |
+| kickoffSequenceActivationsExhausted | 597 | 0 | 0 | - | not yet |
+| breatheFire | 596 | 20 | 0 | steps/breathe_fire.rs | ported |
+| blockReRoll | 504 | 1409 | 0 | steps/block_roll.rs | ported |
+| penaltyShootout | 503 | 0 | 0 | - | not yet |
+| leader | 489 | 0 | 0 | - | not yet |
+| chainsawRoll | 429 | 36 | 0 | steps/block_chainsaw.rs, steps/foul_chainsaw.rs | ported |
+| riotousRookies | 340 | 0 | 0 | - | not yet |
+| leapRoll | 339 | 0 | 0 | - | not yet |
+| throwAtPlayer | 324 | 0 | 0 | - | not yet |
+| bombOutOfBounds | 273 | 396 | 0 | steps/bomb_steps.rs | ported |
+| raiseDead | 272 | 0 | 0 | - | not yet |
+| kickTeamMateFumble | 205 | 93 | 0 | steps/dispatch_scatter_player.rs | ported |
+| thrownKeg | 195 | 0 | 0 | - | not yet |
+| chompRoll | 174 | 0 | 0 | - | not yet |
+| dwarfenWisdomRoll | 160 | 0 | 0 | - | not yet |
+| trapDoor | 155 | 0 | 0 | - | not yet |
+| puntDistanceRoll | 120 | 4 | 0 | steps/punt_steps.rs | ported |
+| chompRemoved | 117 | 0 | 0 | - | not yet |
+| puntDirectionRoll | 117 | 5 | 0 | steps/punt_steps.rs | ported |
+| raidingParty | 100 | 0 | 0 | - | not yet |
+| saboteurRoll | 70 | 0 | 0 | - | not yet |
+| balefulHex | 62 | 0 | 0 | - | not yet |
+| swoopDirectionRoll | 62 | 6 | 0 | steps/swoop.rs | ported |
+| swoopPlayer | 60 | 4 | 0 | steps/init_scatter_player.rs | ported |
+| fumblerooskie | 55 | 1 | 0 | steps/init_moving.rs, steps/reset_fumblerooskie.rs | ported |
+| thenIStartedBlastin | 54 | 0 | 0 | - | not yet |
+| doubleHiredStarPlayer | 40 | 0 | 0 | - | not yet |
+| throwAtStallingPlayer | 40 | 114 | 0 | steps/stalling_player.rs | ported |
+| placedBallDirection | 33 | 10 | 0 | steps/place_ball.rs | ported |
+| bretonnianPastriesRoll | 30 | 0 | 0 | - | not yet |
+| allYouCanEat | 21 | 0 | 0 | - | not yet |
+| doubleHiredStaff | 20 | 0 | 0 | - | not yet |
+| prayerAmount | 20 | 0 | 0 | - | not yet |
+| indomitable | 15 | 0 | 0 | - | not yet |
+| pumpUpTheCrowdReRoll | 13 | 0 | 0 | - | not yet |
+| catchOfTheDay | 8 | 0 | 0 | - | not yet |
+| modifiedPassResult | 6 | 0 | 0 | - | not yet |
+| lookIntoMyEyesRoll | 4 | 0 | 0 | - | not yet |
+| prayerWasted | 4 | 0 | 0 | - | not yet |
+| pumpUpTheCrowdReRollLost | 4 | 0 | 0 | - | not yet |
+| oldPro | 3 | 0 | 0 | - | not yet |
+| showStarReRoll | 1 | 0 | 0 | - | not yet |
 
 `injury` is compared for the injury types of `reports::PORTED_INJURY`: block, dropGfi, dropDodge, dropLeap, crowdpush, trapdoorFall, trapdoorFallForSpp, ttmLanding, ttmHitPlayer, kegHit, foul, foulWithChainsaw, foulForSpp, fireball, bomb, bombForSpp, dropDodgeForSpp, quickBite, projectileVomit, breatheFire, breatheFireForSpp, stab, stabForSpp, throwARock, blockProne, blockStunned, sabotaged, saboteur, eatPlayer, ktmFumbleApoKoInjury, chainsaw, chainsawForSpp, ballAndChain, blockProneForSpp, blockStunnedForSpp, crowdpushForSpp, ttmHitPlayerForSpp, bitten, startedBlastin. The engine's injury reports of the other types are counted as `injury:<type>`.
 
@@ -152,52 +155,52 @@ over the runs, and its status; *dead in bb2025* comes from `docs/fast/report_dea
 
 | injury type | compared | status |
 |---|---|---|
-| ballAndChain | 28 | ported |
+| ballAndChain | 32 | ported |
 | bitten | 2030 | ported |
-| block | 1117858 | ported |
-| blockProne | 88 | ported |
+| block | 1211739 | ported |
+| blockProne | 106 | ported |
 | blockProneForSpp | 18 | ported |
-| blockStunned | 2 | ported |
+| blockStunned | 4 | ported |
 | blockStunnedForSpp | 2 | ported |
-| bomb | 62090 | ported |
-| bombForSpp | 855 | ported |
-| breatheFire | 592 | ported |
+| bomb | 67453 | ported |
+| bombForSpp | 1015 | ported |
+| breatheFire | 612 | ported |
 | breatheFireForSpp | 130 | ported |
-| chainsaw | 2004 | ported |
+| chainsaw | 2184 | ported |
 | chainsawForSpp | 328 | ported |
-| crowdpush | 1870 | ported |
-| crowdpushForSpp | 158 | ported |
-| dropDodge | 423422 | ported |
-| dropDodgeForSpp | 17788 | ported |
-| dropGfi | 275627 | ported |
+| crowdpush | 2047 | ported |
+| crowdpushForSpp | 160 | ported |
+| dropDodge | 462024 | ported |
+| dropDodgeForSpp | 18164 | ported |
+| dropGfi | 300498 | ported |
 | dropLeap | 452 | ported |
-| eatPlayer | 476 | ported |
-| fireball | 115481 | ported |
-| foul | 278523 | ported |
-| foulForSpp | 25263 | ported |
+| eatPlayer | 530 | ported |
+| fireball | 121290 | ported |
+| foul | 303922 | ported |
+| foulForSpp | 25667 | ported |
 | foulWithChainsaw | 0 | ported, unreachable through the legal-action API: only StepInitFouling's CLIENT_FOUL with usingChainsaw (Action::FoulWithChainsaw, the GUI client's command) sets USING_CHAINSAW for a foul; legal_actions never lists it (client_block_alternative returns None for bb2025) and no agent sends it; the fast InitFouling refuses the command |
-| kegHit | 6011 | ported |
+| kegHit | 6025 | ported |
 | ktmCrowd | 0 | dead in bb2025: only bb2016 StepInitScatterPlayer and bb2016 StepKickTeamMateDoubleRolled build InjuryTypeKTMCrowd; bb2025 StepInitScatterPlayer always uses CrowdPush (use_ktm_crowd = false) |
-| ktmFumbleApoKoInjury | 526 | ported |
+| ktmFumbleApoKoInjury | 716 | ported |
 | ktmFumbleInjury | 0 | dead in bb2025: InjuryTypeFumbledKtm is named only by bb2020 StepRightStuff; the bb2025 fumbled kick is ktmFumbleApoKoInjury |
 | ktmInjury | 0 | dead in bb2025: no step builds InjuryTypeKTMInjury (only the by-name table of ffb-engine injury.rs, which no bb2025 step asks for it) |
 | lightning | 0 | dead in bb2025: only bb2016 StepSpecialEffect injures with InjuryTypeLightning; no bb2025 spell carries it (fast special_effect.rs refuses it) |
 | pilingOnArmor | 0 | dead in bb2025: bb2025 has no Piling On skill or hook (bb2025 StepDropFallingPlayers never offers it) |
 | pilingOnInjury | 0 | dead in bb2025: bb2025 has no Piling On skill or hook (bb2025 StepDropFallingPlayers never offers it) |
 | pilingOnKnockedOut | 0 | dead in bb2025: bb2025 has no Piling On skill or hook (bb2025 StepDropFallingPlayers never offers it) |
-| projectileVomit | 13666 | ported |
+| projectileVomit | 14643 | ported |
 | quickBite | 2 | ported |
-| sabotaged | 2326 | ported |
-| saboteur | 2330 | ported |
-| stab | 12923 | ported |
-| stabForSpp | 5432 | ported |
-| startedBlastin | 148 | ported |
-| throwARock | 8675 | ported |
-| trapdoorFall | 1795 | ported |
+| sabotaged | 2518 | ported |
+| saboteur | 2524 | ported |
+| stab | 13331 | ported |
+| stabForSpp | 5546 | ported |
+| startedBlastin | 166 | ported |
+| throwARock | 8880 | ported |
+| trapdoorFall | 1827 | ported |
 | trapdoorFallForSpp | 828 | ported |
-| ttmHitPlayer | 6786 | ported |
-| ttmHitPlayerForSpp | 38 | ported |
-| ttmLanding | 27042 | ported |
+| ttmHitPlayer | 8188 | ported |
+| ttmHitPlayerForSpp | 62 | ported |
+| ttmLanding | 32418 | ported |
 
 ## State gaps: carried in the recorder
 
@@ -225,3 +228,5 @@ fault (`REPORTFAIL`, the run fails).
 | need | kinds | what the report needs | where the model view has it |
 |---|---|---|---|
 | unzapPlayers | turnEnd | each unzapped player written whole (unzapArray: the Player JSON of the frog given back, roster data) | the game's team rosters (fixed per game, loaded at game start); the fast records name only how many players were given back |
+| customKeywordSpelling | gettingEvenRoll | a custom keyword (Keyword::CUSTOM) in the roster's spelling (the report's keyword) | the game's team rosters (the players' keywords as written); the fast core and the slot map hold a custom keyword by its key (trimmed, lower case) |
+| coachName | coinThrow | the name of the coach of the team that plays at the coin throw (the report's coach) | the game's teams (Team::coach, fixed per game, loaded at game start); the fast records name only the team |

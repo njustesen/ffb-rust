@@ -164,6 +164,11 @@ def bridge_tables():
         rid = re.search(r"RollId::(\w+)", pat)
         needle = f"RollId::{rid.group(1)}" if rid else re.match(r"Rep::\w+", pat).group(0)
         patterns.setdefault(kind, []).append(needle)
+    # The kinds of a shared record told apart by an id (`Rep::SkillRoll { id: SkillRollId::X }`):
+    # the site names the id.
+    for sub, kind in re.findall(r"\b(\w+Id::\w+) => \"(\w+)\"", body):
+        if not sub.startswith("RollId::"):
+            patterns.setdefault(kind, []).append(sub)
     return ported, patterns
 
 
