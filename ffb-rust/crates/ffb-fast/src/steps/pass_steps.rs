@@ -776,6 +776,45 @@ pub mod pass {
         evaluate_pass(pa, p.has_prop(prop::DONT_DROP_FUMBLES), roll, d, modifiers - unused_strength(pos, thrower)) != current
     }
 
+    /// The `report::pass_mod` result code of a pass result.
+    pub(crate) fn outcome_code(r: PassOutcome) -> u64 {
+        use crate::report::pass_mod::result as c;
+        match r {
+            PassOutcome::Accurate => c::ACCURATE,
+            PassOutcome::Inaccurate => c::INACCURATE,
+            PassOutcome::Fumble => c::FUMBLE,
+            PassOutcome::SavedFumble => c::SAVED_FUMBLE,
+        }
+    }
+
+    /// `ReportPassRoll` (bb2025 `StepPass::execute_step`): the thrower, the roll and minimum
+    /// roll the step holds, re-rolled while a re-rolled action and its source are set, the
+    /// modifiers over the distance (none out of range), the result code, the bomb, the Strong
+    /// Passing Game ST added (0 for none).
+    #[allow(clippy::too_many_arguments)]
+    fn report_roll<D: Dice>(pos: &crate::state::Position, dice: &mut D, e: &Entry, thrower: crate::board::Slot, distance: Option<i32>, result: u64, bomb: bool, stat: i32) {
+        use crate::report::pass_mod as m;
+        let mut mods = match distance {
+            Some(d) => crate::passing::pass_modifier_bits(pos, thrower, d) | (d as u64 + 1) << m::DIST_SHIFT,
+            None => 0,
+        };
+        mods |= result << m::RESULT_SHIFT;
+        if bomb {
+            mods |= m::BOMB;
+        }
+        mods |= (stat.clamp(0, 15) as u64) << m::STAT_SHIFT;
+        let re_rolled = reroll::action_of(e.p[RR], 0) != action::NONE && reroll::source_of(e.p[RR], 0) != source::NONE;
+        dice.report(crate::report::Rep::Roll {
+            id: crate::report::RollId::Pass,
+            slot: thrower,
+            ok: result == m::result::ACCURATE,
+            roll: e.p[ROLL] as i8,
+            minimum: e.p[MINIMUM_ROLL] as i8,
+            re_rolled,
+            mods,
+        });
+    }
+
     /// `start`: the interception state of the pass is new (Java builds the pass state with the
     /// step), then the step runs.
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
@@ -898,6 +937,16 @@ pub mod pass {
             e.p[ROLL] = if minimum > 0 { ctx.dice.d6(RollKind::Pass) as i16 } else { 0 };
         }
         let Some(d) = distance else {
+            // `ReportPassRoll` of the pass out of range: no distance, no modifiers, the result
+            // the pass state holds or FUMBLE.
+            if D::RECORDS && !stands {
+                let code = match stored_result(pos.g.pass_result) {
+                    Some(Some(r)) if mod_state != SAFE_USED => outcome_code(r),
+                    _ => crate::report::pass_mod::result::FUMBLE,
+                };
+                let stat = if mod_state == SAFE_USED { unused_strength(pos, thrower) } else { 0 };
+                report_roll(pos, &mut ctx.dice, e, thrower, None, code, bomb, stat);
+            }
             // Out of range: never thrown. The ball (the bomb) stays with the thrower, the drive
             // turns over.
             if from.is_some() {
@@ -922,6 +971,8 @@ pub mod pass {
         // result from the game's pass state and evaluates the roll only when none is held: a
         // result an earlier pass left there stands, though the die is rolled (a second StepPass
         // after a pass blocker's own pass).
+        // The report's Strong Passing Game ST (`statBasedRollModifier`), before it is marked used.
+        let stat_added = if D::RECORDS && mod_state == SAFE_USED { unused_strength(pos, thrower) } else { 0 };
         let mut result = if mod_state == SAFE_USED {
             let strength = unused_strength(pos, thrower);
             let r = evaluate_pass(pa, p.has_prop(prop::DONT_DROP_FUMBLES), e.p[ROLL] as i32, d, modifiers - strength);
@@ -951,6 +1002,11 @@ pub mod pass {
             PassOutcome::Fumble => pass_result::FUMBLE,
             PassOutcome::SavedFumble => pass_result::SAVED_FUMBLE,
         };
+        // `ReportPassRoll`: on every run but one the engine's `executeStep` returns from before it
+        // (a declined or unspendable re-roll: `stands`).
+        if D::RECORDS && !stands {
+            report_roll(pos, &mut ctx.dice, e, thrower, Some(d), outcome_code(result), bomb, stat_added);
+        }
         let flow = match result {
             PassOutcome::Accurate => {
                 if pos.g.pass_coordinate.is_some() {
@@ -1284,6 +1340,30 @@ pub mod hail_mary_pass {
                 PassOutcome::Fumble => pass_result::FUMBLE,
                 PassOutcome::SavedFumble => pass_result::SAVED_FUMBLE,
             };
+            // `ReportPassRoll` of the Hail Mary pass (PassBehaviour: under `doRoll`, before the
+            // re-roll cascade): a long bomb, the result with ACCURATE made INACCURATE, successful
+            // unless a fumble.
+            if D::RECORDS {
+                use crate::report::pass_mod as m;
+                let code = match raw {
+                    PassOutcome::Accurate | PassOutcome::Inaccurate => m::result::INACCURATE,
+                    PassOutcome::Fumble => m::result::FUMBLE,
+                    PassOutcome::SavedFumble => m::result::SAVED_FUMBLE,
+                };
+                let mods = crate::passing::pass_modifier_bits(pos, thrower, LONG_BOMB)
+                    | (LONG_BOMB as u64 + 1) << m::DIST_SHIFT
+                    | code << m::RESULT_SHIFT
+                    | m::HAIL_MARY;
+                ctx.dice.report(crate::report::Rep::Roll {
+                    id: crate::report::RollId::Pass,
+                    slot: thrower,
+                    ok: code == m::result::INACCURATE,
+                    roll: e.p[ROLL] as i8,
+                    minimum: e.p[MINIMUM_ROLL] as i8,
+                    re_rolled: reroll::action_of(e.p[RR], 0) != action::NONE && reroll::source_of(e.p[RR], 0) != source::NONE,
+                    mods,
+                });
+            }
         }
         // The fumble re-roll cascade, once: the re-rolled action is PASS from here on.
         if is_fumble && reroll::action_of(e.p[RR], 0) == action::NONE {
@@ -1516,8 +1596,22 @@ pub mod missed_pass {
                     e.p[LAST_VALID] = at;
                     e.p[FLAGS] |= RE_ROLLING;
                     pos.move_squares.clear();
+                    // `reportDirectionRoll`: the square rolled, before the dialog.
+                    if D::RECORDS {
+                        let roll = (e.p[FLAGS] >> ROLL_SHIFT & 15) as i8;
+                        ctx.dice.report(crate::report::Rep::ScatterBall { rolls: [roll, 0, 0], n: 1, gust: false, carried: false });
+                    }
                     return Flow::Continue;
                 }
+            }
+            if D::RECORDS {
+                let roll = (e.p[FLAGS] >> ROLL_SHIFT & 15) as i8;
+                // `reportDirectionRoll` of the square rolled again after the dialog.
+                if re_rolling && e.p[FLAGS] & DO_ROLL != 0 {
+                    ctx.dice.report(crate::report::Rep::ScatterBall { rolls: [roll, 0, 0], n: 1, gust: false, carried: false });
+                }
+                // The roll joins `rollList` (the recorder carries it to the report).
+                ctx.dice.report(crate::report::Rep::ScatterRoll { roll });
             }
             let n = (e.p[FLAGS] & ROLLS_MASK) + 1;
             e.p[FLAGS] = e.p[FLAGS] & !(ROLLS_MASK | 3 << DIRECTIONS_SHIFT | RE_ROLLING) | n | n << DIRECTIONS_SHIFT | DO_ROLL;
@@ -1529,6 +1623,10 @@ pub mod missed_pass {
             // (a) The loop rolls at least once from the target on the pitch.
             debug_assert!(false, "a missed pass that never scattered");
             return Flow::Unported;
+        }
+        // `ReportScatterBall` of `rollList`, which the recorder carries.
+        if D::RECORDS {
+            ctx.dice.report(crate::report::Rep::ScatterBall { rolls: [0; 3], n: 0, gust: false, carried: true });
         }
         pos.g.pass_coordinate = last_valid;
         pos.g.out_of_bounds = last_valid != end;
@@ -1723,6 +1821,38 @@ pub mod intercept {
         sum
     }
 
+    /// The modifiers of [`modifiers`] as the bits of an interception report
+    /// (`report::intercept_mod`), with the Nerves of Steel marker (a 0 the sum leaves out).
+    pub fn modifier_bits(pos: &Position, interceptor: Slot) -> u64 {
+        use crate::report::intercept_mod as m;
+        let p = &pos.players[interceptor as usize];
+        let mut bits = (disturbing_presences(pos, interceptor) as u64) << m::DP_SHIFT;
+        if pos.g.weather == Weather::PouringRain {
+            bits |= m::RAIN;
+        }
+        bits |= match pos.g.pass_result {
+            pass_result::ACCURATE => m::ACCURATE_PASS,
+            pass_result::INACCURATE => m::INACCURATE_PASS,
+            _ => 0,
+        };
+        if !p.has_prop(prop::IGNORE_TACKLEZONES_WHEN_CATCHING) {
+            let n = find_tacklezones(pos, interceptor) as u64;
+            if n <= 8 {
+                bits |= n << m::TZ_SHIFT;
+            }
+        }
+        if p.has_skill(SkillId::ExtraArms) {
+            bits |= m::EXTRA_ARMS;
+        }
+        if p.has_skill(SkillId::VeryLongLegs) {
+            bits |= m::VERY_LONG_LEGS;
+        }
+        if p.has_skill(SkillId::NervesOfSteel) {
+            bits |= m::NERVES_OF_STEEL;
+        }
+        bits
+    }
+
     /// `restore_turn_mode`: the turn mode the interception question replaced, if it was asked.
     fn restore_turn_mode(pos: &mut Position) {
         if let Some(m) = pos.g.pass_old_turn_mode {
@@ -1848,8 +1978,27 @@ pub mod intercept {
         // modifiers and no modifier options.
         let easy = easy_skill(pos, e, interceptor).is_some();
         let minimum = if easy { 2 } else { (p.stats[stat::AG] as i32 + modifiers(pos, interceptor)).max(2) };
-        if e.p[ROLL] == 0 {
+        let do_roll = e.p[ROLL] == 0;
+        if do_roll {
             e.p[ROLL] = ctx.dice.d6(RollKind::Interception) as i16;
+        }
+        // `ReportInterceptionRoll` (`intercept_1121`: only for a die rolled here; an easy
+        // interception lists no modifiers).
+        if D::RECORDS && do_roll {
+            use crate::report::intercept_mod as m;
+            let mut mods = if easy { m::EASY } else { modifier_bits(&ctx.pos, interceptor) };
+            if ctx.pos.g.thrower_action == Some(PlayerAction::ThrowBomb) {
+                mods |= m::BOMB;
+            }
+            ctx.dice.report(crate::report::Rep::Roll {
+                id: crate::report::RollId::Interception,
+                slot: interceptor,
+                ok: reroll::skill_roll_successful(e.p[ROLL] as i32, minimum),
+                roll: e.p[ROLL] as i8,
+                minimum: minimum as i8,
+                re_rolled: e.p[STATE] & USED != 0,
+                mods,
+            });
         }
         if reroll::skill_roll_successful(e.p[ROLL] as i32, minimum) {
             return Some(true);
@@ -2209,6 +2358,9 @@ pub mod hand_over {
             let (from, to) = (pos.board.coord(thrower), pos.board.coord(catcher));
             if from.is_some() && to.is_some() && from.is_adjacent(to) {
                 pos.g.ball = to;
+                if D::RECORDS {
+                    ctx.dice.report(crate::report::Rep::HandOver { catcher });
+                }
                 fx.publish(ParamKey::CatchScatterThrowInMode, (mode::CATCH_HAND_OFF - 1) as i32);
             }
         }

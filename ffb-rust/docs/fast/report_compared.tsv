@@ -3,9 +3,11 @@ block	251857	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,indu
 blockChoice	231443	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,inducement_same,options,options2,star,feed,cov_armbar,cov_ttm,cov_vi
 blockReRoll	316	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,inducement_same,options,options2,star,cov_vi
 blockRoll	254226	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,inducement_same,options,options2,star,feed,cov_armbar,cov_ttm,cov_vi
+catchRoll	30627	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,inducement_same,options,options2,star,feed,cov_armbar,cov_ttm,cov_vi
 dodgeRoll	225482	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,inducement_same,options,options2,star,feed,cov_armbar,cov_ttm,cov_vi
 goForItRoll	330187	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,inducement_same,options,options2,star,feed,cov_armbar,cov_ttm,cov_vi
-injury	702137	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,inducement_same,options,options2,star,feed,cov_armbar,cov_ttm,cov_vi
+handOver	10119	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,inducement_same,options,options2,star,feed,cov_armbar,cov_ttm,cov_vi
+injury	702181	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,inducement_same,options,options2,star,feed,cov_armbar,cov_ttm,cov_vi
 injury:ballAndChain	20	skill_dir_ind,forced2,inducement,options,options2,star,cov_vi
 injury:bitten	2030	feed
 injury:block	339496	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,inducement_same,options,options2,star,feed,cov_armbar,cov_ttm,cov_vi
@@ -36,7 +38,7 @@ injury:projectileVomit	4797	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,
 injury:quickBite	2	forced2
 injury:sabotaged	284	skill_dir,skill_dir_ind,forced2,inducement,options,options2,star,cov_ttm,cov_vi
 injury:saboteur	288	skill_dir,skill_dir_ind,forced2,inducement,options,options2,star,cov_ttm,cov_vi
-injury:stab	2966	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,inducement_same,options,options2,star,cov_vi
+injury:stab	3010	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,inducement_same,options,options2,star,cov_vi
 injury:stabForSpp	1056	skill_dir,skill_dir_ind,inducement,options,cov_vi
 injury:startedBlastin	148	skill_dir_ind,inducement,star
 injury:throwARock	539	skill_dir_ind,forced,forced2,forced3,inducement,options2,star,feed,cov_armbar
@@ -45,7 +47,11 @@ injury:trapdoorFallForSpp	0	-
 injury:ttmHitPlayer	3603	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,options,options2,star,cov_ttm,cov_vi
 injury:ttmHitPlayerForSpp	38	options,star,cov_ttm
 injury:ttmLanding	14702	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,inducement_same,options,options2,star,feed,cov_ttm,cov_vi
+interceptionRoll	3703	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,inducement_same,options,options2,star,feed,cov_armbar,cov_ttm,cov_vi
 modelview:unzapPlayers	71	forced2
+passRoll	33891	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,inducement_same,options,options2,star,feed,cov_armbar,cov_ttm,cov_vi
 pickUpRoll	38830	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,inducement_same,options,options2,star,feed,cov_armbar,cov_ttm,cov_vi
 playerAction	3063089	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,inducement_same,options,options2,star,feed,cov_armbar,cov_ttm,cov_vi
-turnEnd	522444	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,inducement_same,options,options2,star,feed,cov_armbar,cov_ttm,cov_vi
+scatterBall	90065	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,inducement_same,options,options2,star,feed,cov_armbar,cov_ttm,cov_vi
+throwIn	944	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,inducement_same,options,options2,star,feed,cov_armbar,cov_ttm,cov_vi
+turnEnd	522461	skill_dir,skill_dir_ind,forced,forced2,forced3,bias,inducement,inducement_same,options,options2,star,feed,cov_armbar,cov_ttm,cov_vi

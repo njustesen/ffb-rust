@@ -12,13 +12,13 @@ sites), and its status:
 *compared*: the reports compared equal over the runs of `docs/fast/report_compared.tsv`
 (`--compared`); a ported kind with none is not done.
 
-**10 ported, 0 partial, 116 not yet, of 126 kinds.**
+**16 ported, 0 partial, 110 not yet, of 126 kinds.**
 
 | kind | engine count | compared | fast modules | status |
 |---|---|---|---|---|
 | playerAction | 4961956 | 3063089 | select.rs | ported |
-| injury | 1093545 | 702137 | injury.rs, steps/apothecary.rs, steps/handle_drop_player_context.rs, steps/multi_block.rs | ported |
-| turnEnd | 827603 | 522444 | steps/buy_inducements.rs, steps/end_turn.rs | ported |
+| injury | 1093545 | 702181 | injury.rs, steps/apothecary.rs, steps/handle_drop_player_context.rs, steps/multi_block.rs | ported |
+| turnEnd | 827603 | 522461 | steps/buy_inducements.rs, steps/end_turn.rs | ported |
 | goForItRoll | 533480 | 330187 | steps/go_for_it.rs | ported |
 | confusionRoll | 410233 | 0 | - | not yet |
 | blockRoll | 405769 | 254226 | steps/block_roll.rs | ported |
@@ -27,7 +27,7 @@ sites), and its status:
 | dodgeRoll | 355346 | 225482 | steps/move_dodge.rs | ported |
 | selectBlitzTarget | 211516 | 0 | - | not yet |
 | reRoll | 136531 | 0 | - | not yet |
-| scatterBall | 128588 | 0 | - | not yet |
+| scatterBall | 128588 | 90065 | steps/bomb_steps.rs, steps/catch_scatter_throw_in.rs, steps/kickoff.rs, steps/pass_steps.rs | ported |
 | apothecaryRoll | 73236 | 0 | - | not yet |
 | foul | 69818 | 0 | - | not yet |
 | referee | 69818 | 0 | - | not yet |
@@ -37,8 +37,8 @@ sites), and its status:
 | pickUpRoll | 52163 | 38830 | steps/pick_up.rs | ported |
 | fanFactor | 49012 | 0 | - | not yet |
 | startHalf | 48942 | 0 | - | not yet |
-| passRoll | 41492 | 0 | - | not yet |
-| catchRoll | 40016 | 0 | - | not yet |
+| passRoll | 41492 | 33891 | steps/pass_steps.rs | ported |
+| catchRoll | 40016 | 30627 | steps/catch_scatter_throw_in.rs | ported |
 | prayersAndInducementsBought | 36772 | 0 | - | not yet |
 | weather | 31857 | 0 | - | not yet |
 | pushback | 28037 | 0 | - | not yet |
@@ -56,7 +56,7 @@ sites), and its status:
 | freePettyCash | 17886 | 0 | - | not yet |
 | rightStuffRoll | 17714 | 0 | - | not yet |
 | animalSavagery | 15694 | 0 | - | not yet |
-| handOver | 13488 | 0 | - | not yet |
+| handOver | 13488 | 10119 | steps/pass_steps.rs | ported |
 | extraReRoll | 9122 | 0 | - | not yet |
 | foulAppearanceRoll | 9115 | 0 | - | not yet |
 | briberyAndCorruptionReRoll | 8817 | 0 | - | not yet |
@@ -72,7 +72,7 @@ sites), and its status:
 | brilliantCoachingReRoll | 5988 | 0 | - | not yet |
 | quickSnapRoll | 5933 | 0 | - | not yet |
 | masterChefRoll | 4952 | 0 | - | not yet |
-| interceptionRoll | 4819 | 0 | - | not yet |
+| interceptionRoll | 4819 | 3703 | steps/pass_steps.rs | ported |
 | mascotUsed | 4728 | 0 | - | not yet |
 | regenerationRoll | 4668 | 0 | - | not yet |
 | solidDefenceRoll | 4501 | 0 | - | not yet |
@@ -97,7 +97,7 @@ sites), and its status:
 | hitAndRun | 1972 | 0 | - | not yet |
 | bribesRoll | 1597 | 0 | - | not yet |
 | kickoffPitchInvasion | 1482 | 0 | - | not yet |
-| throwIn | 1284 | 0 | - | not yet |
+| throwIn | 1284 | 944 | steps/catch_scatter_throw_in.rs | ported |
 | escapeRoll | 1215 | 0 | - | not yet |
 | hypnoticGazeRoll | 1125 | 0 | - | not yet |
 | kickoffSequenceActivationsExhausted | 597 | 0 | - | not yet |
@@ -189,7 +189,7 @@ over the runs, and its status; *dead in bb2025* comes from `docs/fast/report_dea
 | quickBite | 2 | ported |
 | sabotaged | 284 | ported |
 | saboteur | 288 | ported |
-| stab | 2966 | ported |
+| stab | 3010 | ported |
 | stabForSpp | 1056 | ported |
 | startedBlastin | 148 | ported |
 | throwARock | 539 | ported |
@@ -212,6 +212,7 @@ and the replacement's model view must keep it. Nothing is added to `Position` fo
 | koBonusSplit | turnEnd | per knock-out recovery the team's Bloodweiser Babes and Bugman's XXXXXX values apart (bloodweiserBabes, bugmansXXXXXXModifier) | one sum per team (ko_recovery_bonus, convert::turn_data) | KoBonusBugmans records where the bonus grows (a bought Bugman's XXXXXX, the Josef Bugman grant at the leave of Buy Inducements) add to RecCarry::bugmans; the recorder writes the split into each TurnEndKo |
 | blockChoiceDice | blockChoice | the block dice of the choice (blockRoll) | not in the BlockChoice entry (its six payload words are taken); BlockRoll and the multiple block publish them | the BlockChoiceDice item goes into RecCarry::choice_dice (first first) and comes out right before its BlockChoice, in the same apply or a later one |
 | injuryContexts | injury | the armour, injury and casualty dice of each injury context and the modified context, their modifier names, the serious injury (casualty dice and the stats it could reduce), and the result's alreadyReported (armorRoll, armorModifiers, injuryRoll, injuryModifiers, casualtyRoll, casualtyModifiers, seriousInjury, seriousInjuryOld, skipInjuryParts) | the injury result only (Injury: defender, mode, injury, armour broken, attacker, request, kind; 27 bits), no dice, no modifiers, no reported flag | the InjuryRolls item of each context (and of its alternate) goes into RecCarry::injuries by defender and apothecary mode; InjuryAlternate swaps or drops the alternate; each Injury record decides there, as StateMechanic::report_injury does, whether a report is made and its skipInjuryParts, and the recorder puts the context item right before it, in the same apply or a later one |
+| missedPassRolls | scatterBall | the rolls of StepMissedPass's rollList (rolls, directionArray) for the report at the end of the scatter | their number only (the missed-pass payload's rolls count), the values not: across the Blast It dialog the earlier rolls are gone | each roll that joins rollList is a ScatterRoll item into RecCarry::scatter_rolls; the carried ScatterBall at the end of the scatter takes them, in the same apply or a later one |
 
 ## Needs the model view (F17.2)
 
