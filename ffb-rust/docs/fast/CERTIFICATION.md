@@ -7,19 +7,20 @@ covered, and how fast the fast core is. The machine-readable record is
 sections below it) and [SPEED.md](SPEED.md) ("State at m38"). m38 replaces the m37 certificate
 of 12-29; what changed since m37 is in section 6.
 
-> **Known defect in the m38 certificate (found 12-31, after sign-off).** The certified exe
-> `m38b.exe` differs from the engine on seed **9904092** (`dwarf_sk nurgle_sk 9904092-9904092`,
-> `--agent random --coverage-bias 1 --inducement-cash 2000000`, decision 121). The stalling rock
-> on a ball carrier with Steady Footing at the end of his own activation: the engine asks Steady
-> Footing, the fast core dropped him without the question (`steady_footing.rs` bypassed every
-> THROW_A_ROCK context; the engine bypasses only an injury result with deferred commands, which
-> the rock is not since DWARFEN_GRIT). No certified set made that combination (a stalling carrier
-> with Steady Footing who is still the acting player when his action ends); the m38 sets were all
-> green on the same rules code, so none reached it. The F17 mascot set reached it by chance. Fixed in
-> commit `84f7de847` (fast core only, with per-input tests in `ffb-fast-bridge/src/stalling_tests.rs`);
-> the cert script gains the set `f17_stall` (`docs/fast/matchups/f17_stall.txt`, harness force
-> `stall`). Note: cert13 `0764211c5` makes the engine bypass Steady Footing for the rock, as head
-> Java does; when this branch's engine takes it, the fast core follows back.
+> **Known oracle gap in the m38 certificate (found 12-31, after sign-off; not a fast-core
+> defect).** On seed **9904092** (`dwarf_sk nurgle_sk 9904092-9904092`, `--agent random
+> --coverage-bias 1 --inducement-cash 2000000`, decision 121) the certified exe `m38b.exe`
+> differs from the oracle: the stalling rock on a Steady Footing ball carrier at the end of his own
+> activation. The fast core drops him without asking Steady Footing, which is head Java
+> (StallingExtension.java:138-141 publishes DROP_PLAYER_CONTEXT; EndPlayerAction / EndTurn have no
+> STEADY_FOOTING step). The oracle on this branch predates cert13 `0764211c5` ("bb2025 head:
+> the stalling rock bypasses Steady Footing") and still asks. So m38's behaviour is right; the
+> oracle is stale there. No certified set combined a stalling carrier with Steady Footing who is
+> still the acting player when his action ends, so the gap did not show. The alignment to the stale oracle
+> (`84f7de847`) is NOT taken into fast-core; after the oracle is
+> re-based to cert13 the fast core keeps the head behaviour. The cert script gains the set
+> `f17_stall` (`docs/fast/matchups/f17_stall.txt`, harness force `stall`) and the bridge tests
+> `ffb-fast-bridge/src/stalling_tests.rs`, which prove the head behaviour once the oracle has it.
 
 **Source certified:** commit `9f89c0b37` (branch `fast-core-start`; both lanes' m38 work merged,
 fast-core-legal through the strict player-table split). Nothing after it is in the certificate.
