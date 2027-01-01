@@ -81,6 +81,11 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[SPELL] != 0 && !target.is_none() && pos.g.turn_mode == TurnMode::Wizard {
         let home_team = e.p[HOME_TEAM] != 0;
         let spell = (e.p[SPELL] - 1) as i32;
+        if D::RECORDS {
+            // `ReportWizardUse(teamId, spell)`, whatever the set holds.
+            ctx.dice.report(crate::report::Rep::WizardUse { team: !home_team as u8, spell: e.p[SPELL] as u8 });
+        }
+        let pos = &mut ctx.pos;
         // The "wizard" casts FIREBALL and ZAP; without it in the set, or for Lightning, nothing.
         if pos.turn[!home_team as usize].wizards < 0 || !(spell == special_effect_key::FIREBALL || spell == special_effect_key::ZAP) {
             return Flow::Next;

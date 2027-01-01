@@ -5,8 +5,8 @@
 //! when its value is lower, the away team when it is higher; nothing with equal values. No die,
 //! nothing published. Next step.
 //!
-//! Not carried: the free petty cash report, `game_result.*.team_value` (no step of the fast
-//! core reads it).
+//! Not carried: `game_result.*.team_value` (no step of the fast core reads it). (F17.1) The free
+//! petty cash report is a record (`Rep::FreePettyCash`), on recording dice only.
 //!
 //! Payload: none.
 
@@ -23,10 +23,22 @@ pub const UNSET: &[&str] = &[];
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
     let pg = &mut ctx.pos.g.pregame;
     let available = pg.team_value[0].wrapping_sub(pg.team_value[1]);
-    if available < 0 {
+    let underdog = if available < 0 {
         pg.petty_cash_from_tv_diff[0] = available.unsigned_abs() as i32;
+        Some(0u8)
     } else if available > 0 {
         pg.petty_cash_from_tv_diff[1] = available;
+        Some(1)
+    } else {
+        None
+    };
+    if D::RECORDS {
+        // `ReportFreePettyCash(underdog, pettyCashFromTvDiff)`, only without
+        // INDUCEMENTS_ALWAYS_USE_TREASURY.
+        if let Some(t) = underdog.filter(|_| pg.flags & crate::state::pg::ALWAYS_USE_TREASURY == 0) {
+            let gold = pg.petty_cash_from_tv_diff[t as usize];
+            ctx.dice.report(crate::report::Rep::FreePettyCash { team: t, gold });
+        }
     }
     Flow::Next
 }

@@ -9,7 +9,8 @@
 //! for the acknowledgement. The weather choice sets the weather it names, the acknowledgement
 //! goes on; any other command keeps the step waiting.
 //!
-//! Not carried: the roll and result reports, the dialogs.
+//! Not carried: the dialogs. (F17.1) The roll and result reports are records
+//! (`Rep::WeatherMageRoll`, `Rep::WeatherMageResult`), on recording dice only.
 //!
 //! Payload: [`SUM`], the rolled sum as the engine's dialog shows it ([`kept_sum`]: 2..12, the
 //! sums 6, 7 and 8 of the one-option information dialog kept as 7), for the legal list (the
@@ -41,6 +42,11 @@ pub const fn kept_sum(sum: i32) -> i16 {
         sum as i16
     }
 }
+
+/// `WeatherMageEffect` of `Rep::WeatherMageResult`: CHANGED, NO_CHANGE, NO_CHOICE.
+pub const WM_CHANGED: u8 = 0;
+pub const WM_NO_CHANGE: u8 = 1;
+pub const WM_NO_CHOICE: u8 = 2;
 
 /// "Not offered" in [`weather_options`].
 pub const NOT_OFFERED: i8 = i8::MIN;
@@ -132,12 +138,23 @@ pub fn options(sum: i32) -> (usize, Weather) {
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     use_mage(&mut ctx.pos);
-    let sum = ctx.dice.d6(RollKind::Weather) + ctx.dice.d6(RollKind::Weather);
+    let (d1, d2) = (ctx.dice.d6(RollKind::Weather), ctx.dice.d6(RollKind::Weather));
+    let sum = d1 + d2;
     e.p[SUM] = kept_sum(sum);
     let (n, first) = options(sum);
+    if D::RECORDS {
+        // `ReportWeatherMageRoll([d1, d2])`.
+        ctx.dice.report(crate::report::Rep::WeatherMageRoll { d1: d1 as u8, d2: d2 as u8 });
+    }
     if n == 1 {
+        let old = ctx.pos.g.weather;
         // `replace_weather_with_report` when it differs (WEATHER_MAGE_STAYS: set directly).
         ctx.pos.g.weather = first;
+        if D::RECORDS {
+            // `ReportWeatherMageResult(0, new, NO_CHOICE or NO_CHANGE, old)`.
+            let effect = if first != old { WM_NO_CHOICE } else { WM_NO_CHANGE };
+            ctx.dice.report(crate::report::Rep::WeatherMageResult { modifier: 0, new: first as u8, effect, old: old as u8 });
+        }
     }
     // The weather dialog, or the information dialog.
     Flow::Continue
@@ -145,13 +162,23 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
 
 /// `handle_command`: SELECT_WEATHER sets its weather; the acknowledgement goes on; any other
 /// command keeps the step waiting.
-pub fn command<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, a: &Action, _fx: &mut Fx) -> Flow {
+pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, _fx: &mut Fx) -> Flow {
     match a.kind {
         act::SELECT_WEATHER => {
             if a.a < 0 || a.a as usize >= Weather::COUNT {
                 return Flow::Unported;
             }
+            let old = ctx.pos.g.weather;
             ctx.pos.g.weather = Weather::ALL[a.a as usize];
+            if D::RECORDS {
+                // `ReportWeatherMageResult(modifier, new, CHANGED, old)`: the modifier the
+                // weather dialog lists for the weather (0 when not listed, or with the
+                // information dialog, whose sums keep 7: Nice alone at 0).
+                let sum = e.p[SUM] as i32;
+                let m = if (2..=12).contains(&sum) { weather_options(sum)[a.a as usize] } else { 0 };
+                let modifier = if m == NOT_OFFERED { 0 } else { m };
+                ctx.dice.report(crate::report::Rep::WeatherMageResult { modifier, new: a.a as u8, effect: WM_CHANGED, old: old as u8 });
+            }
             Flow::Next
         }
         act::ACKNOWLEDGE => Flow::Next,

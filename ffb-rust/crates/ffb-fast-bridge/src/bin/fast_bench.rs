@@ -190,6 +190,12 @@ fn diff_run(
     {
         std::env::set_var("FFB_STARS_DIR", ffb_fast_bridge::jobs::root().join("data/star_players"));
     }
+    // (F17.1) The pregame window reads the teams without the engine (`start_run::pregame_inputs`):
+    // the team directory fixed before any thread (`jobs::side_team` changes it for a moment).
+    if ffb_fast_bridge::reports::pregame_on() {
+        assert!(ffb_fast_bridge::reports::on(), "--pregame-reports is an option of --diff --reports");
+        ffb_fast_bridge::start_run::pin_teams_dir();
+    }
     // `--cache DIR`: recordings of the engine's side (made on a miss, used on a hit); its key
     // reads the environment, so it is made after the team directory is set.
     let cache = cache.map(|(dir, only, confirm)| {
@@ -243,12 +249,19 @@ fn diff_run(
             let mut l = Ledger::default();
             let t0 = Instant::now();
             let before = (part.cache.hits, part.cache.recorded, part.cache.failed, part.cache.reconverted);
-            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match cache {
-                _ if ffb_fast_bridge::legal_bridge::on() => ffb_fast_bridge::legal_bridge::bridge_game(job.seed, &job.spec, job.kind, &mut l),
-                Some(c) if ledger_mode => c.diff_game_ledger(job.seed, &job.spec, job.kind, &mut l, &mut part.cov, &mut part.cache),
-                None if ledger_mode => diff_game_ledger(job.seed, &job.spec, job.kind, &mut l, &mut part.cov),
-                Some(c) => c.diff_game_spec(job.seed, &job.spec, job.kind, &mut l, &mut part.cache),
-                None => ffb_fast_bridge::forced::diff_game_spec(job.seed, &job.spec, job.kind, &mut l),
+            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                // (F17.1) The pregame report window of the job (`--pregame-reports`): its own
+                // live engine start, whatever the cache does (`reports::compare_pregame`).
+                if ffb_fast_bridge::reports::pregame_on() {
+                    ffb_fast_bridge::reports::compare_pregame(job.seed, &job.spec);
+                }
+                match cache {
+                    _ if ffb_fast_bridge::legal_bridge::on() => ffb_fast_bridge::legal_bridge::bridge_game(job.seed, &job.spec, job.kind, &mut l),
+                    Some(c) if ledger_mode => c.diff_game_ledger(job.seed, &job.spec, job.kind, &mut l, &mut part.cov, &mut part.cache),
+                    None if ledger_mode => diff_game_ledger(job.seed, &job.spec, job.kind, &mut l, &mut part.cov),
+                    Some(c) => c.diff_game_spec(job.seed, &job.spec, job.kind, &mut l, &mut part.cache),
+                    None => ffb_fast_bridge::forced::diff_game_spec(job.seed, &job.spec, job.kind, &mut l),
+                }
             }));
             let ms = t0.elapsed().as_millis();
             // The cache's part in the game: a hit, converted again, played live (and recorded),
@@ -492,7 +505,7 @@ fn diff_run(
     if ffb_fast_bridge::reports::on() {
         let r = ffb_fast_bridge::reports::report();
         std::fs::write(format!("{out_dir}/reports.txt"), &r).expect("write reports.txt");
-        let kept = ["REPORTS ", "REPORTKIND ", "REPORTMODELVIEW ", "REPORTFAIL "];
+        let kept = ["REPORTS ", "REPORTKIND ", "REPORTMODELVIEW ", "REPORTFAIL ", "REPORTPREGAME ", "REPORTPREGAMEKIND "];
         for line in r.lines().filter(|l| kept.iter().any(|k| l.starts_with(k))) {
             writeln!(text, "{line}").unwrap();
         }
@@ -801,6 +814,14 @@ fn main() {
             // its report is `reports.txt` under `--out`.
             "--reports" => {
                 ffb_fast_bridge::reports::enable();
+                i += 1;
+                continue;
+            }
+            // (F17.1) With `--reports`: also the pregame window per job, the engine's reports
+            // from the game's creation to its first decision against the fast start's records
+            // (`reports::compare_pregame`; `REPORTPREGAME*` lines in reports.txt). Off by default.
+            "--pregame-reports" => {
+                ffb_fast_bridge::reports::enable_pregame();
                 i += 1;
                 continue;
             }

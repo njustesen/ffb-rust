@@ -53,11 +53,13 @@
 //! refuses those sets too), of a Josef Bugman with Bugman's XXXXXX or Dwarfen Wisdom, or of more than 15 prayers; a set the
 //! held words cannot count.
 //!
-//! Not carried: the dialogs, the reports, the treasury and petty-cash bookkeeping of the game
-//! result (`set_under_dog_cash_values`: not held, no rule of the game reads it), the STAR,
-//! LONER and STAFF inducements (only the purchase report counts them; so a double hire's
+//! Not carried: the dialogs, the treasury and petty-cash bookkeeping of the game result
+//! (`set_under_dog_cash_values`: not held, no rule of the game reads it), the STAR, LONER and
+//! STAFF inducements (only the purchase report counts them; so a double hire's
 //! `remove_duplicate_player_inducements` changes nothing held), the hired players' ids, names
-//! and shirt numbers, the double-hire reports, the added and removed player commands.
+//! and shirt numbers, the added and removed player commands. (F17.1) The purchase report and the
+//! double-hire reports are records on recording dice only (`report_purchase`): the counts the
+//! purchase report reads of the sets go through the recorder's carry (`inducementsBought`).
 //!
 //! Payload: the phase (index of [`PHASE_NAMES`]), the available gold of the home and of the
 //! away team in thousands (`PH_GOLD_HOME` / `PH_GOLD_AWAY` say a value is set), the parallel
@@ -229,8 +231,12 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     // Every check before the first change.
     let mut next = *e;
     let mut pos = ctx.pos;
-    if a.kind == act::BUY_INDUCEMENTS && !apply_purchase(&mut pos, &mut next, a) {
-        return Flow::Unported;
+    let mut doubles = [0u8; 2];
+    if a.kind == act::BUY_INDUCEMENTS {
+        match apply_purchase_counting(&mut pos, &mut next, a) {
+            Some(d) => doubles = d,
+            None => return Flow::Unported,
+        }
     }
     if !swap_team(&pos, &mut next) {
         return Flow::Unported;
@@ -245,6 +251,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             ctx.dice.report(crate::report::Rep::KoBonusBugmans { team: (e.p[PHASE] != HOME) as u8, n: n as i8 });
         }
     }
+    if D::RECORDS {
+        report_purchase(&mut ctx.dice, &pos, e, &next, a, doubles);
+    }
     *e = next;
     ctx.pos = pos;
     if e.p[PHASE] == DONE {
@@ -252,6 +261,51 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
     // The other team's dialog.
     Flow::Continue
+}
+
+/// (F17.1) The records of a team's answer (`before` the step at the command, `after` it with the
+/// purchase applied): the purchase's counts as `generate_report` reads the team's set
+/// (`Rep::InducementsBoughtSet`, into the recorder's carry), the double hires
+/// (`ReportDoubleHiredStarPlayer` / `ReportDoubleHiredStaff`, each taking one off both teams'
+/// STAR or STAFF inducement in the carry), then, not parallel, the team's
+/// `ReportPrayersAndInducementsBought` (parallel: at the leave, `leave_step`).
+fn report_purchase<D: Dice>(dice: &mut D, pos: &Position, before: &Entry, after: &Entry, a: &Action, doubles: [u8; 2]) {
+    use crate::report::Rep;
+    let (team, counts) = if a.kind == act::BUY_INDUCEMENTS {
+        (if a.b != 0 { 0u8 } else { 1 }, purchase_counts(a).unwrap_or([-1; ity::N]))
+    } else {
+        (if before.p[PHASE] == HOME { 0 } else { 1 }, [-1; ity::N])
+    };
+    let mut other = 0i16;
+    for (k, &n) in counts.iter().enumerate() {
+        if n > 0 && !matches!(k, ity::STAR_PLAYERS | ity::MERCENARIES | ity::INFAMOUS_STAFF) {
+            other += n;
+        }
+    }
+    dice.report(Rep::InducementsBoughtSet {
+        team,
+        other,
+        staff: counts[ity::INFAMOUS_STAFF],
+        stars: counts[ity::STAR_PLAYERS],
+        mercs: counts[ity::MERCENARIES].max(0),
+    });
+    for _ in 0..doubles[0] {
+        dice.report(Rep::DoubleHiredStarPlayer);
+    }
+    for _ in 0..doubles[1] {
+        dice.report(Rep::DoubleHiredStaff);
+    }
+    if after.p[PARALLEL] & 1 == 0 {
+        report_bought(dice, pos, after, team);
+    }
+}
+
+/// `ReportPrayersAndInducementsBought(team, inducements, stars, mercenaries, usedGold, teamValue
+/// + usedGold)` (the counts the recorder's carry holds: `Rep::InducementsBoughtSet`).
+fn report_bought<D: Dice>(dice: &mut D, pos: &Position, e: &Entry, team: u8) {
+    let used = e.p[if team == 0 { USED_HOME } else { USED_AWAY }] as i32 * 1000;
+    let new_tv = pos.g.pregame.team_value[team as usize & 1] + used;
+    dice.report(crate::report::Rep::PrayersAndInducementsBought { team, inducements: 0, stars: 0, mercs: 0, gold: used, new_tv });
 }
 
 /// The counts of a purchase by type (`ity`), -1 for a type it does not name; the last of a
@@ -348,9 +402,10 @@ const HIRES_CAP: usize = crate::geom::Path::CAP / 2;
 pub use crate::players::merc_skill;
 
 /// `add_star_players`, `add_staff`, `add_mercenaries` (in that order, each kind's double hires
-/// removed at its end) for team `t` on copies: the gold in thousands. `None`: a hire the fast
-/// core does not play.
-fn hire_players(pos: &mut Position, t: usize, n: usize, hires: &[Hire; HIRES_CAP]) -> Option<i32> {
+/// removed at its end) for team `t` on copies: the gold in thousands, and the double hires of
+/// stars and of staff (the players removed from the other team). `None`: a hire the fast core
+/// does not play.
+fn hire_players(pos: &mut Position, t: usize, n: usize, hires: &[Hire; HIRES_CAP]) -> Option<(i32, [u8; 2])> {
     use crate::board::{Slot, TEAM_SLOTS};
     use crate::players::origin;
     // (m37 r18 step 7) The table stays: a hired player is the position's (`Players::hire`), a
@@ -358,6 +413,7 @@ fn hire_players(pos: &mut Position, t: usize, n: usize, hires: &[Hire; HIRES_CAP
     let raise = *pos.players.raise();
     let o = 1 - t;
     let mut gold = 0i32;
+    let mut doubles = [0u8; 2];
     for kind in [hire::STAR, hire::STAFF, hire::MERCENARY] {
         // The other team's players of the kind by name, as the maps of the engine take them
         // before the kind's hires (the last of a name wins).
@@ -414,13 +470,16 @@ fn hire_players(pos: &mut Position, t: usize, n: usize, hires: &[Hire; HIRES_CAP
         }
         // The double hires leave the other team, from the highest slot down (the slots of the
         // players after one move down as the list closes up).
+        if kind != hire::MERCENARY {
+            doubles[(kind == hire::STAFF) as usize] = n_removed as u8;
+        }
         removed[..n_removed].sort_unstable();
         for &s in removed[..n_removed].iter().rev() {
             remove_player(pos, o, s)?;
         }
     }
     set_raise_slots(pos)?;
-    Some(gold)
+    Some((gold, doubles))
 }
 
 /// (12-30) The hires of the purchase `a` for team `t` (0 home, 1 away) on `pos`: [`hire_players`]
@@ -429,9 +488,14 @@ fn hire_players(pos: &mut Position, t: usize, n: usize, hires: &[Hire; HIRES_CAP
 /// nothing changed. The command (`apply_purchase`) and the game start (`game_start`, checking
 /// a purchase input on the pre-game position) take this one path.
 pub fn buy(pos: &mut Position, t: usize, a: &Action) -> Option<i32> {
+    buy_counting(pos, t, a).map(|(g, _)| g)
+}
+
+/// [`buy`], with the double hires of stars and of staff.
+fn buy_counting(pos: &mut Position, t: usize, a: &Action) -> Option<(i32, [u8; 2])> {
     let (n, hires) = hires_of(a)?;
     if n == 0 {
-        return Some(0);
+        return Some((0, [0; 2]));
     }
     hire_players(pos, t, n, &hires)
 }
@@ -536,9 +600,16 @@ fn remove_player(pos: &mut Position, o: usize, s: crate::board::Slot) -> Option<
 /// `apply_purchase` for the team of `a.b`, on copies; `false`: a purchase the fast core does
 /// not play (nothing is to be kept).
 fn apply_purchase(pos: &mut Position, e: &mut Entry, a: &Action) -> bool {
+    apply_purchase_counting(pos, e, a).is_some()
+}
+
+/// [`apply_purchase`], with the double hires of stars and of staff (`None`: not played).
+fn apply_purchase_counting(pos: &mut Position, e: &mut Entry, a: &Action) -> Option<[u8; 2]> {
     let home = a.b != 0;
     let t = !home as usize;
-    let Some(counts) = purchase_counts(a) else { return false };
+    let counts = purchase_counts(a)?;
+    let mut doubles = [0u8; 2];
+    let ok = (|| {
     // `inducementCosts(team, set)`: value × the cost of the type (prayers included).
     let mut cost: i32 = 0;
     for (k, &n) in counts.iter().enumerate() {
@@ -564,8 +635,11 @@ fn apply_purchase(pos: &mut Position, e: &mut Entry, a: &Action) -> bool {
         return false;
     }
     // `starCost + staffCost + mercCost`.
-    match buy(pos, t, a) {
-        Some(g) => cost += g,
+    match buy_counting(pos, t, a) {
+        Some((g, d)) => {
+            cost += g;
+            doubles = d;
+        }
         None => return false,
     }
     if cost > i16::MAX as i32 {
@@ -584,6 +658,8 @@ fn apply_purchase(pos: &mut Position, e: &mut Entry, a: &Action) -> bool {
         | if counts[ity::JOSEF_BUGMAN] > 0 { josef } else { 0 };
     e.p[if home { USED_HOME } else { USED_AWAY }] = cost as i16;
     true
+    })();
+    ok.then_some(doubles)
 }
 
 /// `turnData.getInducementSet().add(set)` on an empty set, as the fast core holds the set: the
@@ -752,6 +828,11 @@ pub fn available_gold(pos: &Position, home: bool, unlimited: bool, other_used: i
 fn leave_step<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, fx: &mut Fx) -> Flow {
     let new_tv_home = pos.g.pregame.team_value[0] + e.p[USED_HOME] as i32 * 1000;
     let new_tv_away = pos.g.pregame.team_value[1] + e.p[USED_AWAY] as i32 * 1000;
+    if D::RECORDS && e.p[PARALLEL] & 1 != 0 {
+        // Parallel: `ReportPrayersAndInducementsBought` of the home team, then of the away team.
+        report_bought(dice, pos, e, 0);
+        report_bought(dice, pos, e, 1);
+    }
     // The opening kick-off (`opening_kickoff_sequence_for`, `apply_ask_for_kick_after_roll`,
     // `apply_dwarfen_wisdom`).
     crate::seqs::kickoff(fx, true, pos.g.options & opt::ASK_FOR_KICK_AFTER_ROLL != 0);

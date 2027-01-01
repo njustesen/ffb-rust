@@ -1337,22 +1337,53 @@ fn finish<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, s: &mut State, 
     // Granted just before `start_turn`, or after the half that starts below (whose start
     // resets the re-rolls).
     let half_starts = new_half && !end_game;
+    // `ReportShowStarReRoll(touchdownPlayerId)` with each grant (F17.1).
+    let star_scorer = if touchdown { s.scorer } else { NO_SLOT };
     if star && !half_starts {
         grant(pos);
+        if D::RECORDS {
+            ctx.dice.report(crate::report::Rep::ShowStarReRoll { scorer: star_scorer });
+        }
     }
+    let pos = &mut ctx.pos;
     start_turn(pos);
     if half_starts {
         start_half(pos, pos.g.half + 1);
         if star {
             grant(pos);
         }
-        // `ReportStartHalf(half)` of `start_half` (the Star of the Show report after it is not
-        // carried).
+        // `ReportStartHalf(half)` of `start_half` and its inducement reports, then the Star of
+        // the Show report.
         if D::RECORDS {
             ctx.dice.report(crate::report::Rep::StartHalf { half: ctx.pos.g.half });
+            if ctx.pos.g.half <= 2 {
+                report_half_inducements(&ctx.pos, &mut ctx.dice, false);
+            }
+            if star {
+                ctx.dice.report(crate::report::Rep::ShowStarReRoll { scorer: star_scorer });
+            }
         }
     }
     Flow::Next
+}
+
+/// (F17.1) The `ReportInducement(team, type, value)` reports of `StateMechanic::start_half`: with
+/// `apothecaries` (half 1) `add_apothecaries` home then away (a wandering apothecary bought), then
+/// `add_re_rolls` home then away (an extra team training bought).
+pub fn report_half_inducements<D: Dice>(pos: &Position, dice: &mut D, apothecaries: bool) {
+    use crate::state::ity;
+    if apothecaries {
+        for t in 0..2 {
+            if pos.g.extra_apothecaries[t] > 0 {
+                dice.report(crate::report::Rep::Inducement { team: t as u8, kind: ity::WANDERING_APOTHECARIES as u8, value: pos.g.extra_apothecaries[t] });
+            }
+        }
+    }
+    for t in 0..2 {
+        if pos.g.extra_rerolls[t] > 0 {
+            dice.report(crate::report::Rep::Inducement { team: t as u8, kind: ity::EXTRA_TEAM_TRAINING as u8, value: pos.g.extra_rerolls[t] });
+        }
+    }
 }
 
 /// The usage type ONCE_PER_DRIVE of BB2025 (`SkillFactory::usage_type_in`).
@@ -1657,10 +1688,20 @@ fn remove_rerolls_lasting_for_drive<D: Dice>(pos: &mut Position, dice: &mut D, h
     if sum <= 0 {
         return;
     }
-    // `ReportBrilliantCoachingReRollsLost(team, amount)` (the reports follow the changes; the
-    // other two sources' reports are not carried).
-    if D::RECORDS && t.rerolls_brilliant_coaching_one_drive > 0 {
-        dice.report(crate::report::Rep::BrilliantCoachingLost { team: !home as u8, amount: t.rerolls_brilliant_coaching_one_drive as i8 });
+    // `ReportBrilliantCoachingReRollsLost(team, amount)`, then (F17.1)
+    // `ReportPumpUpTheCrowdReRollsLost` and `ReportShowStarReRollsLost` (the reports follow the
+    // changes, each source with re-rolls, in this order).
+    if D::RECORDS {
+        let team = !home as u8;
+        if t.rerolls_brilliant_coaching_one_drive > 0 {
+            dice.report(crate::report::Rep::BrilliantCoachingLost { team, amount: t.rerolls_brilliant_coaching_one_drive as i8 });
+        }
+        if t.rerolls_pump_up_the_crowd_one_drive > 0 {
+            dice.report(crate::report::Rep::PumpUpTheCrowdLost { team, amount: t.rerolls_pump_up_the_crowd_one_drive as i8 });
+        }
+        if t.reroll_show_star_one_drive > 0 {
+            dice.report(crate::report::Rep::ShowStarLost { team, amount: t.reroll_show_star_one_drive as i8 });
+        }
     }
     t.rerolls_brilliant_coaching_one_drive = 0;
     t.rerolls_pump_up_the_crowd_one_drive = 0;

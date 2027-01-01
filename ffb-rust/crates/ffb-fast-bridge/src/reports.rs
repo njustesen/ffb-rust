@@ -25,7 +25,7 @@ use std::sync::Mutex;
 /// The report kinds (engine `ReportId` names) the fast core makes at every site the engine
 /// does: the kinds compared. `docs/fast/tools/report_ledger.py` reads this list.
 /// `injury` is compared for the types of [`PORTED_INJURY`].
-pub const PORTED: &[&str] = &["goForItRoll", "pickUpRoll", "dodgeRoll", "playerAction", "turnEnd", "block", "blockRoll", "blockReRoll", "blockChoice", "injury", "passRoll", "catchRoll", "scatterBall", "handOver", "throwIn", "interceptionRoll", "confusionRoll", "selectBlitzTarget", "reRoll", "mascotUsed", "skillUse", "apothecaryRoll", "apothecaryChoice", "regenerationRoll", "pushback", "dauntlessRoll", "foulAppearanceRoll", "standUpRoll", "jumpUpRoll", "bloodLustRoll", "gettingEvenRoll", "tentaclesShadowingRoll", "animalSavagery", "foul", "referee", "argueTheCall", "briberyAndCorruptionReRoll", "secretWeaponBan", "kickoffResult", "kickoffScatter", "startHalf", "coinThrow", "receiveChoice", "weather", "cheeringFans", "extraReRoll", "brilliantCoachingReRoll", "blitzRoll", "quickSnapRoll", "solidDefenceRoll", "kickoffDodgySnack", "dodgySnackRoll", "kickoffTimeout", "kickoffPitchInvasion", "event", "scatterPlayer", "throwTeamMateRoll", "rightStuffRoll", "swoopPlayer", "swoopDirectionRoll", "alwaysHungryRoll", "escapeRoll", "kickTeamMateFumble", "bombOutOfBounds", "playerEvent", "pickMeUp", "projectileVomit", "steadyFootingRoll", "stallerDetected", "throwAtStallingPlayer", "swarmingPlayersRoll", "hitAndRun", "hypnoticGazeRoll", "animosityRoll", "chainsawRoll", "breatheFire", "spellEffectRoll", "fumblerooskie", "puntDirectionRoll", "puntDistanceRoll", "placedBallDirection", "bribesRoll", "mostValuablePlayers", "leader", "leapRoll", "throwAtPlayer", "raiseDead", "thrownKeg", "chompRoll", "dwarfenWisdomRoll", "trapDoor", "raidingParty", "saboteurRoll", "balefulHex", "thenIStartedBlastin", "indomitable", "catchOfTheDay", "lookIntoMyEyesRoll"];
+pub const PORTED: &[&str] = &["goForItRoll", "pickUpRoll", "dodgeRoll", "playerAction", "turnEnd", "block", "blockRoll", "blockReRoll", "blockChoice", "injury", "passRoll", "catchRoll", "scatterBall", "handOver", "throwIn", "interceptionRoll", "confusionRoll", "selectBlitzTarget", "reRoll", "mascotUsed", "skillUse", "apothecaryRoll", "apothecaryChoice", "regenerationRoll", "pushback", "dauntlessRoll", "foulAppearanceRoll", "standUpRoll", "jumpUpRoll", "bloodLustRoll", "gettingEvenRoll", "tentaclesShadowingRoll", "animalSavagery", "foul", "referee", "argueTheCall", "briberyAndCorruptionReRoll", "secretWeaponBan", "kickoffResult", "kickoffScatter", "startHalf", "coinThrow", "receiveChoice", "weather", "cheeringFans", "extraReRoll", "brilliantCoachingReRoll", "blitzRoll", "quickSnapRoll", "solidDefenceRoll", "kickoffDodgySnack", "dodgySnackRoll", "kickoffTimeout", "kickoffPitchInvasion", "event", "scatterPlayer", "throwTeamMateRoll", "rightStuffRoll", "swoopPlayer", "swoopDirectionRoll", "alwaysHungryRoll", "escapeRoll", "kickTeamMateFumble", "bombOutOfBounds", "playerEvent", "pickMeUp", "projectileVomit", "steadyFootingRoll", "stallerDetected", "throwAtStallingPlayer", "swarmingPlayersRoll", "hitAndRun", "hypnoticGazeRoll", "animosityRoll", "chainsawRoll", "breatheFire", "spellEffectRoll", "fumblerooskie", "puntDirectionRoll", "puntDistanceRoll", "placedBallDirection", "bribesRoll", "mostValuablePlayers", "leader", "leapRoll", "throwAtPlayer", "raiseDead", "thrownKeg", "chompRoll", "dwarfenWisdomRoll", "trapDoor", "raidingParty", "saboteurRoll", "balefulHex", "thenIStartedBlastin", "indomitable", "catchOfTheDay", "lookIntoMyEyesRoll", "fanFactor", "freePettyCash", "prayerAmount", "prayerRoll", "prayerWasted", "prayersAndInducementsBought", "doubleHiredStarPlayer", "doubleHiredStaff", "masterChefRoll", "riotousRookies", "penaltyShootout", "winnings", "dedicatedFans", "kickoffSequenceActivationsCount", "kickoffSequenceActivationsExhausted", "biasedRef", "wizardUse", "weatherMageRoll", "weatherMageResult", "inducement", "bretonnianPastriesRoll", "pumpUpTheCrowdReRollLost", "showStarReRollLost", "pumpUpTheCrowdReRoll", "showStarReRoll", "allYouCanEat"];
 
 /// Dice that record: `D` with every report record kept in order, and the carry.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,6 +51,13 @@ pub struct RecCarry {
     pub injuries: Vec<InjuryCarry>,
     /// `missedPassRolls`: the rolls of the missed pass in its `rollList` so far.
     pub scatter_rolls: Vec<i8>,
+    /// `inducementsBought`: per team its purchase as `generate_report` reads the set (other,
+    /// staff, stars, mercenaries: `Rep::InducementsBoughtSet`), from its answer to the purchase
+    /// report (the leave's in parallel mode, a later apply). None: an empty set.
+    pub bought: [Option<[i16; 4]>; 2],
+    /// `stalledTeams`: the teams a stalling player was thrown at (bit 0 home, bit 1 away), as
+    /// `game_result.*.stalled`; read by the winnings report at the end of the game.
+    pub stalled: u8,
 }
 
 /// One injury context of the carry (`injuryContexts`): its dice and modifiers
@@ -215,6 +222,32 @@ impl<D: Dice + Clone> Dice for Rec<D> {
             Rep::KoBonusBugmans { team, n } => {
                 let b = &mut self.carry.bugmans[team as usize & 1];
                 *b = b.saturating_add(n);
+            }
+            Rep::InducementsBoughtSet { team, other, staff, stars, mercs } => {
+                self.carry.bought[team as usize & 1] = Some([other, staff, stars, mercs]);
+            }
+            Rep::DoubleHiredStarPlayer | Rep::DoubleHiredStaff => {
+                // `remove_duplicate_player_inducements` on both teams: one off the type's value,
+                // the type gone at 0 or below.
+                let k = if r == Rep::DoubleHiredStaff { 1 } else { 2 };
+                for b in self.carry.bought.iter_mut().flatten() {
+                    if b[k] > 0 {
+                        b[k] -= 1;
+                    }
+                }
+                self.recs.push(r);
+            }
+            Rep::ThrowAtStallingPlayer { slot, .. } => {
+                // `stalledTeams`: the staller's team stalled (`game_result.*.stalled`).
+                self.carry.stalled |= 1 << (!ffb_fast::board::is_home_slot(slot) as u8);
+                self.recs.push(r);
+            }
+            Rep::Winnings { score, attendance, .. } => {
+                self.recs.push(Rep::Winnings { score, attendance, stalled: self.carry.stalled });
+            }
+            Rep::PrayersAndInducementsBought { team, gold, new_tv, .. } => {
+                let [other, staff, stars, mercs] = self.carry.bought[team as usize & 1].unwrap_or([0, -1, -1, 0]);
+                self.recs.push(Rep::PrayersAndInducementsBought { team, inducements: other + staff.max(0), stars: stars.max(0), mercs, gold, new_tv });
             }
             Rep::TurnEndKo { slot, recovered, roll, bonus, .. } => {
                 let bugmans = self.carry.bugmans[!ffb_fast::board::is_home_slot(slot) as usize];
@@ -587,6 +620,33 @@ pub fn kind(r: &Rep) -> &'static str {
             ffb_fast::report::SkillRollId::Saboteur => "saboteurRoll",
         },
         Rep::PlayerEvent { .. } => "playerEvent",
+        Rep::FanFactor { .. } => "fanFactor",
+        Rep::FreePettyCash { .. } => "freePettyCash",
+        Rep::PrayerAmount { .. } => "prayerAmount",
+        Rep::PrayerRoll { .. } => "prayerRoll",
+        Rep::PrayerWasted { .. } => "prayerWasted",
+        Rep::InducementsBoughtSet { .. } => "prayersAndInducementsBought",
+        Rep::DoubleHiredStarPlayer => "doubleHiredStarPlayer",
+        Rep::DoubleHiredStaff => "doubleHiredStaff",
+        Rep::PrayersAndInducementsBought { .. } => "prayersAndInducementsBought",
+        Rep::MasterChefRoll { .. } => "masterChefRoll",
+        Rep::RiotousRookies { .. } => "riotousRookies",
+        Rep::PenaltyShootout { .. } => "penaltyShootout",
+        Rep::Winnings { .. } => "winnings",
+        Rep::DedicatedFans { .. } => "dedicatedFans",
+        Rep::KickoffActivationsCount { .. } => "kickoffSequenceActivationsCount",
+        Rep::KickoffActivationsExhausted { .. } => "kickoffSequenceActivationsExhausted",
+        Rep::BiasedRef { .. } => "biasedRef",
+        Rep::WizardUse { .. } => "wizardUse",
+        Rep::WeatherMageRoll { .. } => "weatherMageRoll",
+        Rep::WeatherMageResult { .. } => "weatherMageResult",
+        Rep::Inducement { .. } => "inducement",
+        Rep::BretonnianPastriesRoll { .. } => "bretonnianPastriesRoll",
+        Rep::PumpUpTheCrowdLost { .. } => "pumpUpTheCrowdReRollLost",
+        Rep::ShowStarLost { .. } => "showStarReRollLost",
+        Rep::PumpUpTheCrowdReRoll { .. } => "pumpUpTheCrowdReRoll",
+        Rep::ShowStarReRoll { .. } => "showStarReRoll",
+        Rep::AllYouCanEatRoll { .. } => "allYouCanEat",
     }
 }
 
@@ -971,7 +1031,7 @@ pub fn engine_json(recs: &[Rep], map: &SlotMap) -> Result<Vec<EngineReport>, Str
                 continue;
             }
             // (RecCarry only: the recorder keeps none in its records.)
-            Rep::KoBonusBugmans { .. } | Rep::InjuryAlternate { .. } => continue,
+            Rep::KoBonusBugmans { .. } | Rep::InjuryAlternate { .. } | Rep::InducementsBoughtSet { .. } => continue,
             Rep::InjuryRolls { .. } => {
                 injury_ctx = Some(*r);
                 continue;
@@ -1349,6 +1409,19 @@ pub fn engine_json(recs: &[Rep], map: &SlotMap) -> Result<Vec<EngineReport>, Str
                     amount as i32,
                 ),
             ),
+            Rep::PumpUpTheCrowdLost { team, amount } => Box::new(
+                ffb_model::report::mixed::report_pump_up_the_crowd_re_rolls_lost::ReportPumpUpTheCrowdReRollsLost::new(Some(map.teams[team as usize & 1].clone()), amount as i32),
+            ),
+            Rep::ShowStarLost { team, amount } => Box::new(
+                ffb_model::report::mixed::report_show_star_re_rolls_lost::ReportShowStarReRollsLost::new(Some(map.teams[team as usize & 1].clone()), amount as i32),
+            ),
+            Rep::PumpUpTheCrowdReRoll { attacker } => Box::new(
+                ffb_model::report::mixed::report_pump_up_the_crowd_re_roll::ReportPumpUpTheCrowdReRoll::new(Some(player_id(map, attacker).unwrap_or_default())),
+            ),
+            Rep::ShowStarReRoll { scorer } => Box::new(ffb_model::report::mixed::report_show_star_re_roll::ReportShowStarReRoll::new(player_id(map, scorer))),
+            Rep::AllYouCanEatRoll { slot, roll, re_rolled } => Box::new(
+                ffb_model::report::mixed::report_all_you_can_eat_roll::ReportAllYouCanEatRoll::new(player_id(map, slot), roll >= 4, roll as i32, 4, re_rolled),
+            ),
             Rep::BlitzRoll { team, roll, amount } => Box::new(ffb_model::report::mixed::report_blitz_roll::ReportBlitzRoll::new(
                 Some(map.teams[team as usize & 1].clone()),
                 amount as i32,
@@ -1629,6 +1702,168 @@ pub fn engine_json(recs: &[Rep], map: &SlotMap) -> Result<Vec<EngineReport>, Str
                 let text = ffb_fast::report::event::TEXTS.get(code as usize).filter(|_| code != 0).ok_or_else(|| format!("event: code {code}"))?;
                 Box::new(ffb_model::report::mixed::report_event::ReportEvent::new(Some(text.to_string())))
             }
+            Rep::FanFactor { team, roll, dedicated } => Box::new(ffb_model::report::mixed::report_fan_factor::ReportFanFactor::new(
+                roll as i32,
+                dedicated as i32,
+                Some(map.teams[team as usize & 1].clone()),
+            )),
+            Rep::FreePettyCash { team, gold } => Box::new(ffb_model::report::mixed::report_free_petty_cash::ReportFreePettyCash::new(
+                Some(map.teams[team as usize & 1].clone()),
+                gold,
+            )),
+            Rep::PrayerAmount { tv_home, tv_away, amount, home } => Box::new(
+                ffb_model::report::mixed::report_prayer_amount::ReportPrayerAmount::new(tv_home, tv_away, amount as i32, home),
+            ),
+            Rep::PrayerRoll { roll, home } => {
+                // `teamName` ([`MODEL_VIEW_NEEDS`]): the team's name is roster data the records do
+                // not hold; a placeholder, compared by [`model_view_need`].
+                let report = ffb_model::report::bb2025::report_prayer_roll::ReportPrayerRoll::new(String::new(), roll as i32, home);
+                let mut json = report.to_json();
+                if let Some(v) = json.as_mut() {
+                    v["teamName"] = serde_json::json!({ MODEL_VIEW_KEY: "teamName" });
+                }
+                out.push((report.get_id().get_name().to_string(), json));
+                continue;
+            }
+            Rep::PrayerWasted { roll, blessing, slot } => {
+                use ffb_model::inducement::bb2025::prayer::Prayer;
+                let p = if blessing && roll == 8 {
+                    Prayer::BLESSING_OF_NUFFLE
+                } else {
+                    *Prayer::VALUES.get((roll as usize).wrapping_sub(1)).ok_or_else(|| format!("prayerWasted: roll {roll}"))?
+                };
+                let player = if slot == ffb_fast::board::NO_SLOT { None } else { Some(player_id(map, slot).ok_or("prayerWasted: no player")?) };
+                Box::new(ffb_model::report::mixed::report_prayer_wasted::ReportPrayerWasted::new(Some(p.get_name().to_string()), player))
+            }
+            Rep::PrayersAndInducementsBought { team, inducements, stars, mercs, gold, new_tv } => Box::new(
+                ffb_model::report::bb2025::report_prayers_and_inducements_bought::ReportPrayersAndInducementsBought::new(
+                    map.teams[team as usize & 1].clone(),
+                    inducements as i32,
+                    stars as i32,
+                    mercs as i32,
+                    gold,
+                    new_tv,
+                ),
+            ),
+            Rep::MasterChefRoll { team, dice, stolen } => Box::new(ffb_model::report::report_master_chef_roll::ReportMasterChefRoll::new(
+                map.teams[team as usize & 1].clone(),
+                dice.iter().map(|&d| d as i32).collect(),
+                stolen as i32,
+            )),
+            Rep::RiotousRookies { team, d1, d2 } => Box::new(ffb_model::report::report_riotous_rookies::ReportRiotousRookies::new(
+                vec![d1 as i32, d2 as i32],
+                d1 as i32 + d2 as i32 + 1,
+                map.teams[team as usize & 1].clone(),
+            )),
+            Rep::PenaltyShootout { roll_home, roll_away, home, away } => {
+                let won = if roll_away > roll_home { Some(false) } else if roll_away < roll_home { Some(true) } else { None };
+                let round = (home + away) as i32 + if won.is_some() { 0 } else { 1 };
+                let ordinal = match round {
+                    1 => "1st".to_string(),
+                    2 => "2nd".to_string(),
+                    3 => "3rd".to_string(),
+                    n => format!("{n}th"),
+                };
+                let winner = (won.is_some() && home + away == 5).then(|| map.teams[(away > home) as usize].clone());
+                Box::new(ffb_model::report::mixed::report_penalty_shootout::ReportPenaltyShootout::new(
+                    roll_home as i32,
+                    home as i32,
+                    roll_away as i32,
+                    away as i32,
+                    won,
+                    Some(ordinal),
+                    winner,
+                ))
+            }
+            Rep::Winnings { score, attendance, stalled } => {
+                // bb2025 `StepWinnings` without a concession (refused at entry).
+                let att = attendance as f64;
+                let w = |t: usize| ((score[t] as f64 + if stalled >> t & 1 == 0 { 1.0 } else { 0.0 } + att / 2.0) * 10_000.0) as i32;
+                Box::new(ffb_model::report::mixed::report_winnings::ReportWinnings::new(w(0), w(1)))
+            }
+            Rep::DedicatedFans { rolls, winner } => {
+                let report = if winner == 0 {
+                    ffb_model::report::mixed::report_dedicated_fans::ReportDedicatedFans::new(0, 0, 0, 0, None, false)
+                } else {
+                    ffb_model::report::mixed::report_dedicated_fans::ReportDedicatedFans::new(rolls[0] as i32, 0, rolls[1] as i32, 0, None, false)
+                };
+                let mut json = report.to_json();
+                if winner != 0 {
+                    // `dedicatedFans` ([`MODEL_VIEW_NEEDS`]): the modifiers compare the rolls with
+                    // the teams' dedicated fans, roster data the records do not hold.
+                    if let Some(v) = json.as_mut() {
+                        v["dedicatedFansModifierHome"] = serde_json::json!({ MODEL_VIEW_KEY: "dedicatedFans" });
+                        v["dedicatedFansModifierAway"] = serde_json::json!({ MODEL_VIEW_KEY: "dedicatedFans" });
+                    }
+                }
+                out.push((report.get_id().get_name().to_string(), json));
+                continue;
+            }
+            Rep::KickoffActivationsCount { amount, available, limit } => Box::new(
+                ffb_model::report::mixed::report_kickoff_sequence_activations_count::ReportKickoffSequenceActivationsCount::new(
+                    amount as i32,
+                    available as i32,
+                    limit as i32,
+                ),
+            ),
+            Rep::KickoffActivationsExhausted { limit_reached } => Box::new(
+                ffb_model::report::mixed::report_kickoff_sequence_activations_exhausted::ReportKickoffSequenceActivationsExhausted::new(limit_reached),
+            ),
+            Rep::BiasedRef { spotted, roll } => Box::new(ffb_model::report::mixed::report_biased_ref::ReportBiasedRef::new(spotted, roll as i32)),
+            Rep::Inducement { team, kind, value } => {
+                let name = ffb_fast::state::ity::NAMES.get(kind as usize).ok_or_else(|| format!("inducement: type {kind}"))?;
+                Box::new(ffb_model::report::report_inducement::ReportInducement::new(map.teams[team as usize & 1].clone(), name.to_string(), value as i32))
+            }
+            Rep::BretonnianPastriesRoll { slot, roll } => Box::new(
+                ffb_model::report::bb2025::report_bretonnian_pastries_roll::ReportBretonnianPastriesRoll::new(
+                    Some(map.teams[!ffb_fast::board::is_home_slot(slot) as usize].clone()),
+                    player_id(map, slot),
+                    roll as i32,
+                    roll >= 2,
+                ),
+            ),
+            Rep::WeatherMageRoll { d1, d2 } => Box::new(ffb_model::report::mixed::report_weather_mage_roll::ReportWeatherMageRoll::new(vec![d1 as i32, d2 as i32])),
+            Rep::WeatherMageResult { modifier, new, effect, old } => {
+                use ffb_model::report::mixed::report_weather_mage_result::{ReportWeatherMageResult, WeatherMageEffect};
+                // A fast `Weather` index as the engine's weather (by its roll).
+                let weather = |w: u8| -> Result<String, String> {
+                    let roll = match w {
+                        0 => 2,
+                        1 => 3,
+                        2 => 7,
+                        3 => 11,
+                        4 => 12,
+                        _ => return Err(format!("weatherMageResult: weather {w}")),
+                    };
+                    Ok(ffb_model::enums::Weather::for_roll(roll).name().to_string())
+                };
+                let effect = match effect {
+                    0 => WeatherMageEffect::CHANGED,
+                    1 => WeatherMageEffect::NO_CHANGE,
+                    _ => WeatherMageEffect::NO_CHOICE,
+                };
+                Box::new(ReportWeatherMageResult::new(modifier as i32, Some(weather(new)?), Some(effect), Some(weather(old)?)))
+            }
+            Rep::WizardUse { team, spell } => {
+                let name = (spell as usize).checked_sub(1).and_then(|i| ffb_fast::seqs::special_effect_key::NAMES.get(i)).ok_or_else(|| format!("wizardUse: spell {spell}"))?;
+                let effect = ffb_model::model::special_effect::SpecialEffect::for_name(name).ok_or_else(|| format!("wizardUse: spell {name}"))?;
+                Box::new(ffb_model::report::report_wizard_use::ReportWizardUse::new(map.teams[team as usize & 1].clone(), effect))
+            }
+            Rep::DoubleHiredStarPlayer | Rep::DoubleHiredStaff => {
+                // `hireName` ([`MODEL_VIEW_NEEDS`]): the hired player's name is roster data the
+                // records do not hold; a placeholder, compared by [`model_view_need`].
+                let (report, field): (Box<dyn IReport>, &str) = if *r == Rep::DoubleHiredStaff {
+                    (Box::new(ffb_model::report::mixed::report_double_hired_staff::ReportDoubleHiredStaff::new(Some(String::new()))), "name")
+                } else {
+                    (Box::new(ffb_model::report::report_double_hired_star_player::ReportDoubleHiredStarPlayer::new(String::new())), "starPlayerName")
+                };
+                let mut json = report.to_json();
+                if let Some(v) = json.as_mut() {
+                    v[field] = serde_json::json!({ MODEL_VIEW_KEY: "hireName" });
+                }
+                out.push((report.get_id().get_name().to_string(), json));
+                continue;
+            }
         };
         out.push((report.get_id().get_name().to_string(), report.to_json()));
     }
@@ -1655,6 +1890,78 @@ pub fn enable() {
 #[inline]
 pub fn on() -> bool {
     ON.load(Ordering::Relaxed)
+}
+
+static PREGAME_ON: AtomicBool = AtomicBool::new(false);
+
+/// The window name of the pregame comparison (`compare_at`).
+const PREGAME: &str = "pregame";
+
+/// (`fast-bench --diff --reports --pregame-reports`) Turns the pregame window on, before any
+/// game: per job, [`compare_pregame`].
+pub fn enable_pregame() {
+    PREGAME_ON.store(true, Ordering::Relaxed);
+}
+
+#[inline]
+pub fn pregame_on() -> bool {
+    PREGAME_ON.load(Ordering::Relaxed)
+}
+
+/// (F17.1) The pregame window of a job: the reports the engine makes from the game's creation to
+/// its first decision (`GameState::new_full_pregame`: the bb2025 start sequence, InitStartGame,
+/// Spectators, Weather, PettyCash, BuyInducements and what it runs before a dialog), which the
+/// in-game comparison never sees (it enters the fast core at the first decision), against the
+/// records of the fast core's own start of the same job (`ffb_fast_start::start_in_with` on
+/// recording dice). The engine's side is always the live engine's start of the job (built here,
+/// whatever `--cache` does: a recording keeps no interval before the first decision, so the
+/// window never depends on one). The recording start must end where the plain start
+/// (`start_in`, the search's dice) does: position, machine, dice. A job whose start the fast core
+/// refuses, or whose recording start differs, is counted as refused with its reason, and any
+/// refusal fails the run (`REPORTFAIL`): never a window silently not compared.
+pub fn compare_pregame(seed: u64, spec: &crate::jobs::GameSpec) {
+    let refuse = |why: String| {
+        let key: String = why.chars().filter(|c| !c.is_ascii_digit()).take(160).collect();
+        with_tally(|t| {
+            t.pregame[2] += 1;
+            *t.pregame_refusals.entry(key).or_default() += 1;
+            if t.examples.len() < EXAMPLES {
+                t.examples.push(format!("seed {seed} {PREGAME}: refused: {why}"));
+            }
+        });
+    };
+    let g = crate::jobs::new_oracle_game_with(seed, spec, &[]);
+    let engine = live_reports_since(&g, 0);
+    let map = match SlotMap::of(&g.game) {
+        Ok(m) => m,
+        Err(e) => return refuse(format!("no slot map: {e}")),
+    };
+    let (home, away, options) = match crate::start_run::pregame_inputs(spec) {
+        Ok(x) => x,
+        Err(e) => return refuse(format!("the job's teams: {e}")),
+    };
+    let pairs: Vec<(&str, &str)> = options.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let mut fx = Box::new(Fx::new());
+    let recorded = ffb_fast_start::start_in_with(&home, &away, &pairs, Rec::new(SeededDice::new(seed)), &mut fx);
+    let plain = ffb_fast_start::start_in(&home, &away, &pairs, seed, &mut fx);
+    let ((rm, rctx, _), p) = match (recorded, plain) {
+        (Ok(r), Ok(p)) => (r, p),
+        (Err(e), _) | (_, Err(e)) => return refuse(format!("the fast start: {e}")),
+    };
+    let differs = if !ffb_fast::fastpath::same_position(&p.ctx.pos, &rctx.pos) {
+        Some("position")
+    } else if !ffb_fast::fastpath::same_machine(&p.m, &rm) {
+        Some("machine")
+    } else if p.ctx.dice != rctx.dice.d {
+        Some("dice")
+    } else {
+        None
+    };
+    if let Some(what) = differs {
+        with_tally(|t| t.copy_differs += 1);
+        return refuse(format!("the recording start differs from the plain start: {what}"));
+    }
+    let _ = compare_at(seed, PREGAME, &rctx.dice.recs, &engine, &map);
 }
 
 #[derive(Default)]
@@ -1684,6 +1991,13 @@ struct Tally {
     model_view_kinds: BTreeMap<String, u64>,
     /// Per message of the equal `event` reports: which of the event sites the runs reached.
     events: BTreeMap<String, u64>,
+    /// (`--pregame-reports`) The pregame windows: compared, equal, refused (no comparison).
+    pregame: [u64; 3],
+    /// Per kind of the pregame windows: the engine's reports, the equal ones, the equal ones but
+    /// for model-view data.
+    pregame_kinds: BTreeMap<String, [u64; 3]>,
+    /// Why a pregame window was not compared, with its count.
+    pregame_refusals: BTreeMap<String, u64>,
     examples: Vec<String>,
 }
 
@@ -1710,14 +2024,14 @@ pub(crate) fn note_copy_difference(seed: u64, d: usize, what: &str) {
 /// needs that `Position` does not keep from the apply that knows it to the apply that reports
 /// it, carried by the recorder ([`RecCarry`]). Save/resume and the replacement's model view must
 /// keep it.
-pub const STATE_GAPS: &[&str] = &["koBonusSplit", "blockChoiceDice", "injuryContexts", "missedPassRolls"];
+pub const STATE_GAPS: &[&str] = &["koBonusSplit", "blockChoiceDice", "injuryContexts", "missedPassRolls", "inducementsBought", "stalledTeams"];
 
 /// Data reports need that the replacement's model view holds (roster data, fixed per game) and
 /// the records do not: F17.2. A report equal to the engine's but for such data is counted under
 /// its name (`REPORTMODELVIEW`), apart from the equal ones; anything else that does not rebuild or
 /// differs is a fault (`REPORTFAIL`). Listed in `docs/fast/REPORT_LEDGER.md`
 /// (`docs/fast/model_view_needs.tsv`).
-pub const MODEL_VIEW_NEEDS: &[&str] = &["unzapPlayers", "customKeywordSpelling", "coachName", "raisePositionName"];
+pub const MODEL_VIEW_NEEDS: &[&str] = &["unzapPlayers", "customKeywordSpelling", "coachName", "raisePositionName", "teamName", "hireName", "dedicatedFans"];
 
 /// The key of a model-view placeholder in a rebuilt report.
 const MODEL_VIEW_KEY: &str = "modelViewNeed";
@@ -1765,6 +2079,21 @@ fn model_view_need(e: &EngineReport, f: &EngineReport) -> Option<&'static str> {
         fixed["keyword"] = Value::String(ek.to_string());
         return (*ev == fixed).then_some("customKeywordSpelling");
     }
+    // (F17.1) The pregame and postgame needs: top-level fields of a placeholder each (the
+    // engine's value present), equal once the engine's values stand in them.
+    if e.0 == f.0 && e.0 != "turnEnd" {
+        let (Some(ev), Some(fv)) = (e.1.as_ref(), f.1.as_ref()) else { return None };
+        let (Some(eo), Some(fo)) = (ev.as_object(), fv.as_object()) else { return None };
+        let mut need = None;
+        let mut fixed = fv.clone();
+        for (k, v) in fo {
+            let Some(n) = v.get(MODEL_VIEW_KEY).and_then(|n| n.as_str()) else { continue };
+            let n = MODEL_VIEW_NEEDS.iter().copied().find(|x| *x == n)?;
+            fixed[k.as_str()] = eo.get(k)?.clone();
+            need = Some(n);
+        }
+        return need.filter(|_| *ev == fixed);
+    }
     if e.0 != "turnEnd" || f.0 != "turnEnd" {
         return None;
     }
@@ -1799,12 +2128,25 @@ fn sub_kind(r: &EngineReport) -> String {
 /// Compares the fast records of one apply with the engine's reports of it. `Err`: the first
 /// difference (also tallied).
 pub(crate) fn compare(seed: u64, d: usize, recs: &[Rep], engine: &[EngineReport], map: &SlotMap) -> Result<(), String> {
+    compare_at(seed, &format!("decision {d}"), recs, engine, map)
+}
+
+/// [`compare`] of the reports of a window named `at` (`"decision D"`, `"pregame"`).
+fn compare_at(seed: u64, at: &str, recs: &[Rep], engine: &[EngineReport], map: &SlotMap) -> Result<(), String> {
     let fast = engine_json(recs, map);
     let is_ported = |r: &EngineReport| PORTED.contains(&sub_kind(r).as_str());
     let engine_p: Vec<&EngineReport> = engine.iter().filter(|r| is_ported(r)).collect();
     let mut verdict = Ok(());
+    let pregame = at == PREGAME;
     with_tally(|t| {
-        t.decisions += 1;
+        if pregame {
+            t.pregame[0] += 1;
+            for r in engine {
+                t.pregame_kinds.entry(sub_kind(r)).or_default()[0] += 1;
+            }
+        } else {
+            t.decisions += 1;
+        }
         for r in engine.iter().filter(|r| !is_ported(r)) {
             *t.todo.entry(sub_kind(r)).or_default() += 1;
         }
@@ -1826,6 +2168,9 @@ pub(crate) fn compare(seed: u64, d: usize, recs: &[Rep], engine: &[EngineReport]
             match (engine_p.get(i), fast_p.get(i)) {
                 (Some(e), Some(f)) if e == f => {
                     t.ported.entry(e.0.clone()).or_default()[0] += 1;
+                    if pregame {
+                        t.pregame_kinds.entry(e.0.clone()).or_default()[1] += 1;
+                    }
                     if e.0 == "event" {
                         let m = e.1.as_ref().and_then(|v| v["message"].as_str()).unwrap_or("?");
                         *t.events.entry(m.to_string()).or_default() += 1;
@@ -1844,6 +2189,9 @@ pub(crate) fn compare(seed: u64, d: usize, recs: &[Rep], engine: &[EngineReport]
                 (Some(e), Some(f)) if model_view_need(e, f).is_some() => {
                     *t.model_view.entry(model_view_need(e, f).unwrap_or_default()).or_default() += 1;
                     *t.model_view_kinds.entry(e.0.clone()).or_default() += 1;
+                    if pregame {
+                        t.pregame_kinds.entry(e.0.clone()).or_default()[2] += 1;
+                    }
                     needs = true;
                 }
                 (e, f) => {
@@ -1859,17 +2207,19 @@ pub(crate) fn compare(seed: u64, d: usize, recs: &[Rep], engine: &[EngineReport]
                 }
             }
         }
-        if !needs {
+        if pregame {
+            t.pregame[1] += 1;
+        } else if !needs {
             t.equal += 1;
         }
     });
     if let Err(e) = &verdict {
         if std::env::var_os("FFB_FAST_REPORT_RECS").is_some() {
-            eprintln!("REPORTRECS seed {seed} decision {d}: {recs:?}");
+            eprintln!("REPORTRECS seed {seed} {at}: {recs:?}");
         }
         with_tally(|t| {
             if t.examples.len() < EXAMPLES {
-                t.examples.push(format!("seed {seed} decision {d}: {e}"));
+                t.examples.push(format!("seed {seed} {at}: {e}"));
             }
         });
     }
@@ -1915,8 +2265,22 @@ pub fn report() -> String {
     for text in &ffb_fast::report::event::TEXTS[1..] {
         writeln!(s, "REPORTEVENT {text}\tequal={}", t.events.get(*text).copied().unwrap_or_default()).unwrap();
     }
-    if differences + t.rebuild_failures + t.copy_differs > 0 {
-        writeln!(s, "REPORTFAIL differences={differences} rebuild_failures={} copy_differs={}", t.rebuild_failures, t.copy_differs).unwrap();
+    // (`--pregame-reports`) The pregame windows: a refused window, or a run that compared none,
+    // fails the run.
+    let pregame_fail = pregame_on() && (t.pregame[2] > 0 || t.pregame[0] == 0);
+    if pregame_on() {
+        writeln!(s, "REPORTPREGAME windows={} equal={} refused={}", t.pregame[0], t.pregame[1], t.pregame[2]).unwrap();
+        for (k, v) in &t.pregame_kinds {
+            let ported = PORTED.contains(&k.as_str());
+            writeln!(s, "REPORTPREGAMEKIND {k} engine={} equal={} modelview={} {}", v[0], v[1], v[2], if ported { "ported" } else { "todo" }).unwrap();
+        }
+        for (why, n) in &t.pregame_refusals {
+            writeln!(s, "REPORTPREGAMEREFUSED {n} {why}").unwrap();
+        }
+    }
+    if differences + t.rebuild_failures + t.copy_differs > 0 || pregame_fail {
+        let extra = if pregame_on() { format!(" pregame_refused={} pregame_windows={}", t.pregame[2], t.pregame[0]) } else { String::new() };
+        writeln!(s, "REPORTFAIL differences={differences} rebuild_failures={} copy_differs={}{extra}", t.rebuild_failures, t.copy_differs).unwrap();
     }
     for (k, n) in &t.partial {
         writeln!(s, "REPORTPARTIAL {k} records={n}").unwrap();
@@ -2108,6 +2472,54 @@ mod tests {
             panic!("{:?}", c.dice.recs);
         };
         assert_eq!(weather::for_roll(d1 as i32 + d2 as i32), c.pos.g.weather);
+    }
+
+    /// (F17.1) The pregame and end-game steps record on recording dice: the fan factors (home,
+    /// then away), the half's inducements (apothecaries at the first half only), the winnings and
+    /// the dedicated fans (no rolls on a draw).
+    #[test]
+    fn the_pregame_and_end_game_steps_record_on_recording_dice() {
+        use ffb_fast::enums::StepId;
+        use ffb_fast::machine::Fx;
+        use ffb_fast::rules::Ctx;
+        use ffb_fast::stack::Entry;
+        use ffb_fast::state::ity;
+        use ffb_fast::steps::{end_game, spectators};
+        let ctx = || Ctx { pos: ffb_fast::state::Position::blank(), dice: Rec::new(SeededDice::new(7)), path: ffb_fast::geom::Path::EMPTY };
+        let mut fx = Box::new(Fx::new());
+        let mut c = ctx();
+        let mut e = Entry::new(StepId::Spectators);
+        e.p[spectators::DEDICATED_HOME] = 3;
+        e.p[spectators::DEDICATED_AWAY] = 1;
+        spectators::start(&mut c, &mut e, &mut fx);
+        let [Rep::FanFactor { team: 0, roll: rh, dedicated: 3 }, Rep::FanFactor { team: 1, roll: ra, dedicated: 1 }] = c.dice.recs[..] else {
+            panic!("{:?}", c.dice.recs);
+        };
+        assert_eq!((c.pos.g.fan_factor[0] as i32, c.pos.g.fan_factor[1] as i32), (3 + rh as i32, 1 + ra as i32));
+
+        let mut c = ctx();
+        c.pos.g.extra_apothecaries = [0, 1];
+        c.pos.g.extra_rerolls = [2, 0];
+        ffb_fast::steps::end_turn::report_half_inducements(&c.pos, &mut c.dice, true);
+        ffb_fast::steps::end_turn::report_half_inducements(&c.pos, &mut c.dice, false);
+        let i = |team, kind: usize, value| Rep::Inducement { team, kind: kind as u8, value };
+        assert_eq!(
+            c.dice.recs,
+            vec![i(1, ity::WANDERING_APOTHECARIES, 1), i(0, ity::EXTRA_TEAM_TRAINING, 2), i(0, ity::EXTRA_TEAM_TRAINING, 2)]
+        );
+
+        let mut c = ctx();
+        c.pos.g.score = [2, 1];
+        c.pos.g.fan_factor = [5, 4];
+        end_game::winnings::start(&mut c, &mut Entry::new(StepId::Winnings), &mut fx);
+        end_game::dedicated_fans::start(&mut c, &mut Entry::new(StepId::DedicatedFans), &mut fx);
+        let [Rep::Winnings { score: [2, 1], attendance: 9, stalled: 0 }, Rep::DedicatedFans { rolls: [h, a], winner: 1 }] = c.dice.recs[..] else {
+            panic!("{:?}", c.dice.recs);
+        };
+        assert!((1..=6).contains(&h) && (1..=6).contains(&a));
+        let mut c = ctx();
+        end_game::dedicated_fans::start(&mut c, &mut Entry::new(StepId::DedicatedFans), &mut fx);
+        assert_eq!(c.dice.recs, vec![Rep::DedicatedFans { rolls: [0, 0], winner: 0 }]);
     }
 
     /// The staller's rock records its roll right after the die (none after turn 6, roll 0), and
@@ -2967,6 +3379,135 @@ mod tests {
             assert_eq!(kind(rec), name, "{rec:?}");
             assert!(PORTED.contains(&kind(rec)), "{rec:?}");
         }
+    }
+
+    /// (F17.1 pregame/postgame window) The pregame, inducement and end-game records are the
+    /// engine's reports.
+    #[test]
+    fn the_pregame_and_postgame_records_are_the_engines_reports() {
+        use ffb_fast::state::ity;
+        use ffb_model::report as r;
+        let p = |s: &str| Some(s.to_string());
+        let recs = [
+            Rep::FanFactor { team: 0, roll: 4, dedicated: 3 },
+            Rep::FreePettyCash { team: 1, gold: 120_000 },
+            Rep::PrayerAmount { tv_home: 1_000, tv_away: 1_250, amount: 1, home: true },
+            Rep::PrayerWasted { roll: 3, blessing: false, slot: NO_SLOT },
+            Rep::MasterChefRoll { team: 1, dice: [4, 2, 6], stolen: 2 },
+            Rep::RiotousRookies { team: 0, d1: 2, d2: 3 },
+            Rep::PenaltyShootout { roll_home: 5, roll_away: 3, home: 1, away: 0 },
+            Rep::PenaltyShootout { roll_home: 2, roll_away: 2, home: 1, away: 0 },
+            Rep::PenaltyShootout { roll_home: 1, roll_away: 4, home: 2, away: 3 },
+            Rep::Winnings { score: [2, 1], attendance: 10, stalled: 0b10 },
+            Rep::KickoffActivationsCount { amount: 2, available: 5, limit: 3 },
+            Rep::KickoffActivationsExhausted { limit_reached: true },
+            Rep::BiasedRef { spotted: true, roll: 5 },
+            Rep::Inducement { team: 0, kind: ity::WANDERING_APOTHECARIES as u8, value: 1 },
+            Rep::Inducement { team: 1, kind: ity::EXTRA_TEAM_TRAINING as u8, value: 2 },
+            Rep::Inducement { team: 1, kind: ity::BRETONNIAN_PASTRIES as u8, value: 1 },
+            Rep::BretonnianPastriesRoll { slot: 40, roll: 1 },
+            Rep::WeatherMageRoll { d1: 3, d2: 5 },
+            Rep::WeatherMageResult { modifier: 2, new: 2, effect: 0, old: 0 },
+            Rep::WeatherMageResult { modifier: 0, new: 4, effect: 2, old: 4 },
+            Rep::PumpUpTheCrowdLost { team: 0, amount: 1 },
+            Rep::ShowStarLost { team: 1, amount: 1 },
+            Rep::PumpUpTheCrowdReRoll { attacker: 0 },
+            Rep::ShowStarReRoll { scorer: 40 },
+            Rep::ShowStarReRoll { scorer: NO_SLOT },
+            Rep::AllYouCanEatRoll { slot: 0, roll: 3, re_rolled: true },
+        ];
+        let out = engine_json(&recs, &map()).unwrap();
+        // Fast weather 0 / 2 / 4: the engine's weathers of rolls 2 / 7 / 12.
+        let w = |roll: i32| p(ffb_model::enums::Weather::for_roll(roll).name());
+        use r::mixed::report_weather_mage_result::{ReportWeatherMageResult, WeatherMageEffect};
+        let engine = vec![
+            json(&r::mixed::report_fan_factor::ReportFanFactor::new(4, 3, p("teamHome"))),
+            json(&r::mixed::report_free_petty_cash::ReportFreePettyCash::new(p("teamAway"), 120_000)),
+            json(&r::mixed::report_prayer_amount::ReportPrayerAmount::new(1_000, 1_250, 1, true)),
+            json(&r::mixed::report_prayer_wasted::ReportPrayerWasted::new(p(ffb_model::inducement::bb2025::prayer::Prayer::VALUES[2].get_name()), None)),
+            json(&r::report_master_chef_roll::ReportMasterChefRoll::new("teamAway".into(), vec![4, 2, 6], 2)),
+            json(&r::report_riotous_rookies::ReportRiotousRookies::new(vec![2, 3], 6, "teamHome".into())),
+            json(&r::mixed::report_penalty_shootout::ReportPenaltyShootout::new(5, 1, 3, 0, Some(true), p("1st"), None)),
+            json(&r::mixed::report_penalty_shootout::ReportPenaltyShootout::new(2, 1, 2, 0, None, p("2nd"), None)),
+            json(&r::mixed::report_penalty_shootout::ReportPenaltyShootout::new(1, 2, 4, 3, Some(false), p("5th"), p("teamAway"))),
+            // (2 + 1 + 5) and (1 + 0 + 5) times 10,000: the away team stalled.
+            json(&r::mixed::report_winnings::ReportWinnings::new(80_000, 60_000)),
+            json(&r::mixed::report_kickoff_sequence_activations_count::ReportKickoffSequenceActivationsCount::new(2, 5, 3)),
+            json(&r::mixed::report_kickoff_sequence_activations_exhausted::ReportKickoffSequenceActivationsExhausted::new(true)),
+            json(&r::mixed::report_biased_ref::ReportBiasedRef::new(true, 5)),
+            json(&r::report_inducement::ReportInducement::new("teamHome".into(), "wanderingApothecaries".into(), 1)),
+            json(&r::report_inducement::ReportInducement::new("teamAway".into(), "extraTeamTraining".into(), 2)),
+            json(&r::report_inducement::ReportInducement::new("teamAway".into(), "bretonnianPastries".into(), 1)),
+            json(&r::bb2025::report_bretonnian_pastries_roll::ReportBretonnianPastriesRoll::new(p("teamAway"), p("away_01"), 1, false)),
+            json(&r::mixed::report_weather_mage_roll::ReportWeatherMageRoll::new(vec![3, 5])),
+            json(&ReportWeatherMageResult::new(2, w(7), Some(WeatherMageEffect::CHANGED), w(2))),
+            json(&ReportWeatherMageResult::new(0, w(12), Some(WeatherMageEffect::NO_CHOICE), w(12))),
+            json(&r::mixed::report_pump_up_the_crowd_re_rolls_lost::ReportPumpUpTheCrowdReRollsLost::new(p("teamHome"), 1)),
+            json(&r::mixed::report_show_star_re_rolls_lost::ReportShowStarReRollsLost::new(p("teamAway"), 1)),
+            json(&r::mixed::report_pump_up_the_crowd_re_roll::ReportPumpUpTheCrowdReRoll::new(p("home_01"))),
+            json(&r::mixed::report_show_star_re_roll::ReportShowStarReRoll::new(p("away_01"))),
+            json(&r::mixed::report_show_star_re_roll::ReportShowStarReRoll::new(None)),
+            json(&r::mixed::report_all_you_can_eat_roll::ReportAllYouCanEatRoll::new(p("home_01"), false, 3, 4, true)),
+        ];
+        assert_eq!(out, engine);
+        for (rec, (name, _)) in recs.iter().zip(&out) {
+            assert_eq!(kind(rec), name, "{rec:?}");
+            assert!(PORTED.contains(&kind(rec)), "{rec:?}");
+        }
+    }
+
+    /// The roster data of the pregame records (the team's name, the hired player's name, the
+    /// dedicated fans) are model-view needs: the placeholder matches whatever the engine says,
+    /// and any other field that differs is a difference.
+    #[test]
+    fn the_pregame_roster_fields_are_model_view_needs() {
+        use ffb_model::report as r;
+        for need in ["teamName", "hireName", "dedicatedFans"] {
+            assert!(MODEL_VIEW_NEEDS.contains(&need), "{need}");
+        }
+        let fast = engine_json(&[Rep::PrayerRoll { roll: 5, home: false }], &map()).unwrap();
+        let engine = json(&r::bb2025::report_prayer_roll::ReportPrayerRoll::new("Away Team".into(), 5, false));
+        assert_eq!(model_view_need(&engine, &fast[0]), Some("teamName"));
+        let other = json(&r::bb2025::report_prayer_roll::ReportPrayerRoll::new("Away Team".into(), 4, false));
+        assert_eq!(model_view_need(&other, &fast[0]), None);
+        let fast = engine_json(&[Rep::DoubleHiredStarPlayer, Rep::DoubleHiredStaff], &map()).unwrap();
+        let star = json(&r::report_double_hired_star_player::ReportDoubleHiredStarPlayer::new("Griff Oberwald".into()));
+        let staff = json(&r::mixed::report_double_hired_staff::ReportDoubleHiredStaff::new(Some("Ayleen Andar".into())));
+        assert_eq!((model_view_need(&star, &fast[0]), model_view_need(&staff, &fast[1])), (Some("hireName"), Some("hireName")));
+        let fast = engine_json(&[Rep::DedicatedFans { rolls: [4, 2], winner: 1 }], &map()).unwrap();
+        let fans = json(&r::mixed::report_dedicated_fans::ReportDedicatedFans::new(4, 1, 2, -1, None, false));
+        assert_eq!(model_view_need(&fans, &fast[0]), Some("dedicatedFans"));
+        let wrong = json(&r::mixed::report_dedicated_fans::ReportDedicatedFans::new(3, 1, 2, -1, None, false));
+        assert_eq!(model_view_need(&wrong, &fast[0]), None);
+        // A draw: no rolls, nothing from the roster.
+        let draw = engine_json(&[Rep::DedicatedFans { rolls: [0, 0], winner: 0 }], &map()).unwrap();
+        assert_eq!(draw[0], json(&r::mixed::report_dedicated_fans::ReportDedicatedFans::new(0, 0, 0, 0, None, false)));
+    }
+
+    /// The carry: the counts of a purchase join the bought report (a double hire takes one off
+    /// both teams' stars or staff), and a stalling throw marks the staller's team in the winnings.
+    #[test]
+    fn the_carry_fills_the_bought_and_winnings_reports() {
+        let mut d = Rec::new(SeededDice::new(1));
+        d.report(Rep::InducementsBoughtSet { team: 0, other: 2, staff: 1, stars: 1, mercs: 0 });
+        d.report(Rep::InducementsBoughtSet { team: 1, other: 0, staff: -1, stars: 2, mercs: 1 });
+        d.report(Rep::DoubleHiredStarPlayer);
+        let bought = |team| Rep::PrayersAndInducementsBought { team, inducements: 0, stars: 0, mercs: 0, gold: 50_000, new_tv: 1_100 };
+        d.report(bought(0));
+        d.report(bought(1));
+        d.report(Rep::ThrowAtStallingPlayer { slot: 40, roll: 6, ok: true });
+        d.report(Rep::Winnings { score: [1, 1], attendance: 8, stalled: 0 });
+        assert_eq!(
+            d.recs,
+            vec![
+                Rep::DoubleHiredStarPlayer,
+                Rep::PrayersAndInducementsBought { team: 0, inducements: 3, stars: 0, mercs: 0, gold: 50_000, new_tv: 1_100 },
+                Rep::PrayersAndInducementsBought { team: 1, inducements: 0, stars: 1, mercs: 1, gold: 50_000, new_tv: 1_100 },
+                Rep::ThrowAtStallingPlayer { slot: 40, roll: 6, ok: true },
+                Rep::Winnings { score: [1, 1], attendance: 8, stalled: 0b10 },
+            ]
+        );
+        assert!(STATE_GAPS.contains(&"inducementsBought") && STATE_GAPS.contains(&"stalledTeams"));
     }
 
     /// The raised player's position name is roster data: the placeholder is the

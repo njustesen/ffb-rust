@@ -1788,7 +1788,15 @@ pub mod apothecary_multiple {
         let do_roll = if a.a == ty::NONE {
             crate::reroll::use_team_held(&mut ctx.pos, &mut ctx.dice, player)
         } else {
-            use_regeneration_inducement(&mut ctx.pos, !is_home_slot(player) as usize, a.a)
+            let t = !is_home_slot(player) as usize;
+            let used = use_regeneration_inducement(&mut ctx.pos, t, a.a);
+            if D::RECORDS && used {
+                // `ReportInducement(the player's team, type, 1)`.
+                use crate::state::ity;
+                let kind = if a.a == ty::MORTUARY_ASSISTANT { ity::MORTUARY_ASSISTANT } else { ity::PLAGUE_DOCTOR };
+                ctx.dice.report(crate::report::Rep::Inducement { team: t as u8, kind: kind as u8, value: 1 });
+            }
+            used
         };
         if re_roll(ctx, e, player, do_roll).is_err() {
             debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
@@ -2027,13 +2035,21 @@ pub mod apothecary_multiple {
         reset_offers(e, None);
         // (`answered` found a result there.)
         let Some(mut r) = result(e, i) else { return gap() };
-        let td = &mut ctx.pos.turn[!is_home_slot(player) as usize];
+        let team = !is_home_slot(player) as usize;
+        let td = &mut ctx.pos.turn[team];
         if td.inducements & crate::state::ind::KNOCKOUT_RESERVE != 0 {
             td.pastries_left = (td.pastries_left - 1).max(0);
             if td.pastries_left == 0 {
                 td.inducements &= !crate::state::ind::KNOCKOUT_RESERVE;
             }
-            if ctx.dice.d6(RollKind::Other) >= 2 {
+            if D::RECORDS {
+                ctx.dice.report(crate::report::Rep::Inducement { team: team as u8, kind: crate::state::ity::BRETONNIAN_PASTRIES as u8, value: 1 });
+            }
+            let roll = ctx.dice.d6(RollKind::Other);
+            if D::RECORDS {
+                ctx.dice.report(crate::report::Rep::BretonnianPastriesRoll { slot: player, roll: roll as i8 });
+            }
+            if roll >= 2 {
                 r.base = crate::pstate::RESERVE;
                 r.request = false;
                 put(e, i, r, status::USE_PASTRIES);

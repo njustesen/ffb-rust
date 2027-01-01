@@ -597,6 +597,10 @@ pub mod all_you_can_eat {
             Answered::First => false,
         };
         let roll = ctx.dice.d6(RollKind::Other);
+        if D::RECORDS {
+            // (F17.1) `ReportAllYouCanEatRoll(player, success, roll, 4, reRolled)`.
+            ctx.dice.report(crate::report::Rep::AllYouCanEatRoll { slot: player, roll: roll as i8, re_rolled });
+        }
         if roll >= MINIMUM_ROLL {
             return Flow::Next;
         }

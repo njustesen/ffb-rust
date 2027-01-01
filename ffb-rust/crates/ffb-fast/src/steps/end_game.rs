@@ -91,7 +91,8 @@ pub mod assign_touchdowns {
 /// waiting. The headless engine names no commanding coach (`command_from_home` is `None`), so
 /// the first confirmation is the home coach's and the second the away coach's.
 ///
-/// Not carried: the reports, the dialog and its sounds.
+/// Not carried: the dialog and its sounds. (F17.1) The reports are records
+/// (`Rep::PenaltyShootout`), on recording dice only.
 ///
 /// Payload: the home and the away confirmation.
 pub mod penalty_shootout {
@@ -126,6 +127,11 @@ pub mod penalty_shootout {
                 away += 1;
             } else if roll_away < roll_home {
                 home += 1;
+            }
+            if D::RECORDS {
+                // `ReportPenaltyShootout(rollHome, scoreHome, rollAway, scoreAway, homeWon, round,
+                // winner)`, each pair.
+                ctx.dice.report(crate::report::Rep::PenaltyShootout { roll_home: roll_home as u8, roll_away: roll_away as u8, home, away });
             }
         }
         ctx.pos.g.penalty_score = [home, away];
@@ -351,13 +357,21 @@ pub mod mvp {
 
 /// bb2025 `StepWinnings`: `ffb-engine/src/step/bb2025/end/step_winnings.rs`. The winnings are
 /// computed, not rolled, and are part of the game result, which is not held: nothing to do.
+/// (F17.1) On recording dice the report (`Rep::Winnings`: the scores and the attendance, the
+/// two teams' fan factors; whether a team stalled is the recorder's carry, `stalledTeams`).
 pub mod winnings {
     use super::*;
 
     pub const FIELDS: &[Field] = &[];
     pub const UNSET: &[&str] = &[];
 
-    pub fn start<D: Dice>(_ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
+    pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
+        if D::RECORDS {
+            let g = &ctx.pos.g;
+            // (A concession is refused at entry: `end_unheld`.)
+            let attendance = g.fan_factor[0] as i16 + g.fan_factor[1] as i16;
+            ctx.dice.report(crate::report::Rep::Winnings { score: [g.score[0], g.score[1]], attendance, stalled: 0 });
+        }
         Flow::Next
     }
 
@@ -385,9 +399,17 @@ pub mod dedicated_fans {
         }
         let home_total = g.score[0] + g.penalty_score[0] as i16;
         let away_total = g.score[1] + g.penalty_score[1] as i16;
+        let mut rolls = [0u8; 2];
         if home_total != away_total {
-            ctx.dice.die(6, RollKind::Other);
-            ctx.dice.die(6, RollKind::Other);
+            rolls[0] = ctx.dice.die(6, RollKind::Other) as u8;
+            rolls[1] = ctx.dice.die(6, RollKind::Other) as u8;
+        }
+        if D::RECORDS {
+            // `ReportDedicatedFans(rollHome, modifierHome, rollAway, modifierAway, conceded, ..)`
+            // (a draw: all 0); the modifiers read the teams' dedicated fans (`dedicatedFans` of
+            // the bridge's model-view needs).
+            let winner = if home_total > away_total { 1 } else if away_total > home_total { 2 } else { 0 };
+            ctx.dice.report(crate::report::Rep::DedicatedFans { rolls, winner });
         }
         Flow::Next
     }

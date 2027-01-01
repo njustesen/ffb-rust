@@ -61,6 +61,12 @@ pub fn standalone_team(spec: &GameSpec, side: &Side, which: &str) -> Result<Team
     if crate::jobs::inducement_cash().is_some() && bias {
         return Err("the hire gate (stars offered at the buy prompt: purchases are not ported)".into());
     }
+    team_of(spec, side, which)
+}
+
+/// [`standalone_team`] without the hire-gate refusal: the team file (or drafted roster) of the
+/// side as the engine's game reads it.
+fn team_of(spec: &GameSpec, side: &Side, which: &str) -> Result<TeamSpec, String> {
     let plain = spec.is_plain() && spec.options().is_empty();
     let dirs: Vec<std::path::PathBuf> = match side.team_dir().filter(|_| !plain) {
         Some(d) => vec![d],
@@ -83,6 +89,15 @@ pub fn standalone_options(spec: &GameSpec) -> Vec<(String, String)> {
 /// The teams and options of a job, ready for `start`.
 pub fn standalone_inputs(spec: &GameSpec) -> Result<(TeamSpec, TeamSpec, Vec<(String, String)>), String> {
     Ok((standalone_team(spec, &spec.home, "home")?, standalone_team(spec, &spec.away, "away")?, standalone_options(spec)))
+}
+
+/// (F17.1) The teams and options of a job for the pregame report window
+/// (`reports::compare_pregame`): [`standalone_inputs`] without the hire-gate refusal. The hire
+/// gate adds the squad's stars to what the buy prompt offers, which the start's purchase dialog
+/// shows; the reports up to that first decision do not read them, and the window holds the
+/// recording start to the plain one and every report to the engine's.
+pub fn pregame_inputs(spec: &GameSpec) -> Result<(TeamSpec, TeamSpec, Vec<(String, String)>), String> {
+    Ok((team_of(spec, &spec.home, "home")?, team_of(spec, &spec.away, "away")?, standalone_options(spec)))
 }
 
 fn pairs(o: &[(String, String)]) -> Vec<(&str, &str)> {

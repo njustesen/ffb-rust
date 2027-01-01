@@ -8,7 +8,8 @@
 //! stream and its first element (roll 8 between the §U1.5 commits, `pg::PRAYER_ROLL_8`).
 //! Unported: a team value that is no whole thousand or does not fit the payload word.
 //!
-//! Not carried: the prayer amount report and its event.
+//! Not carried: the prayer amount event. (F17.1) The prayer amount report is a record
+//! (`Rep::PrayerAmount`), on recording dice only.
 //!
 //! Payload: the home and the away team value in thousands, the prayers bought by the home and
 //! by the away team, and [`UNHELD`] set when a published team value did not fit.
@@ -53,6 +54,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if pg.flags & pg::PRAYERS_FOR_UNDERDOG != 0 && additional > 0 {
         let already = if home_receives { bought_home } else { bought_away };
         let additional = additional.min(PRAYER_ROLLS - already);
+        if D::RECORDS {
+            // `ReportPrayerAmount(tvHome, tvAway, additionalPrayerAmount, homeReceives)`.
+            ctx.dice.report(crate::report::Rep::PrayerAmount { tv_home, tv_away, amount: additional as i16, home: home_receives });
+        }
         if home_receives {
             total_home += additional;
         } else {

@@ -43,11 +43,12 @@
 //! is read as one without (no player of a pre-game has one); temporaries the position cannot
 //! hold (a tracked skill enhancement, a raised player: none in a pre-game).
 //!
-//! Not carried: the prayer roll report and its event, the animation, the prayer added to the
-//! team's inducement set (`add_prayer`: read at the end of the game only), the prayer
-//! enhancements of the field model and the enhancement sources of the players (the BB2025
-//! prayers last for the game: nothing removes them), the reports of a wasted prayer and of the
-//! players' events, the player markings update.
+//! Not carried: the prayer roll event, the animation, the prayer added to the team's inducement
+//! set (`add_prayer`: read at the end of the game only), the prayer enhancements of the field
+//! model and the enhancement sources of the players (the BB2025 prayers last for the game:
+//! nothing removes them), the player markings update. (F17.1) The prayer roll, the wasted prayer
+//! and the players' events are records (`Rep::PrayerRoll`, `Rep::PrayerWasted`,
+//! `Rep::PlayerEvent`), on recording dice only.
 //!
 //! Payload: the roll, the team (0 none, 1 away, 2 home), 1 while it is the first run, the chosen
 //! player (slot + 1, 0 none) and the chosen skill (`SkillId` + 1, 0 none).
@@ -131,6 +132,17 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     }
     let t = (e.p[TEAM] == 1) as usize;
     let blessing = ctx.pos.g.pregame.flags & pg::BLESSING_OF_NUFFLE != 0;
+    if D::RECORDS {
+        // `ReportPrayerRoll(teamName, roll, homeTeam)`, before the handler.
+        ctx.dice.report(crate::report::Rep::PrayerRoll { roll: e.p[ROLL] as u8, home: t == 0 });
+    }
+    // `ReportPrayerWasted(prayer name, player)`.
+    let r = e.p[ROLL] as u8;
+    let wasted = move |dice: &mut D, slot: Slot| {
+        if D::RECORDS {
+            dice.report(crate::report::Rep::PrayerWasted { roll: r, blessing, slot });
+        }
+    };
     match e.p[ROLL] {
         // `RandomSelectionPrayerHandler`: the players drawn get the enhancement, NEXT_STEP.
         roll::STILETTO | roll::GREASY_CLEATS | roll::BAD_HABITS => {
@@ -146,6 +158,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
                 debug_assert!(false, "a drawn prayer the fast core cannot apply");
                 return Flow::Unported;
             }
+            if k == 0 {
+                wasted(&mut ctx.dice, crate::board::NO_SLOT);
+            }
             report_events(&mut ctx.dice, &picked[..k], e.p[ROLL]);
         }
         roll::BLESSED_STATUE_OF_NUFFLE if blessing => {
@@ -153,6 +168,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
             if !enhance_all(&mut ctx.pos, &picked[..k], e.p[ROLL]) {
                 debug_assert!(false, "a drawn prayer the fast core cannot apply");
                 return Flow::Unported;
+            }
+            if k == 0 {
+                wasted(&mut ctx.dice, crate::board::NO_SLOT);
             }
             report_events(&mut ctx.dice, &picked[..k], e.p[ROLL]);
         }
@@ -166,6 +184,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
                 }
                 s += 1;
             }
+            wasted(&mut ctx.dice, crate::board::NO_SLOT);
             return Flow::Next;
         }
         roll::INTENSIVE_TRAINING => {
@@ -213,9 +232,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
                     e.p[PLAYER] = picked[0] as i16 + 1;
                     return Flow::Continue;
                 }
-                // Nothing to learn: wasted (below).
+                // Nothing to learn: wasted, naming him.
+                wasted(&mut ctx.dice, picked[0]);
+            } else {
+                // Nobody drawn: wasted.
+                wasted(&mut ctx.dice, crate::board::NO_SLOT);
             }
-            // Nobody drawn, or nothing to learn: wasted.
         }
         _ => return flag_prayer(ctx, e, t),
     }

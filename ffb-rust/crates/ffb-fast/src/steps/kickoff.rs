@@ -619,12 +619,18 @@ pub mod master_chef {
         let mut chef = 0;
         while chef < ctx.pos.turn[!home as usize].chefs {
             chef += 1;
-            let mut die = 0;
-            while die < 3 {
-                die += 1;
-                if ctx.dice.d6(RollKind::Kickoff) > 3 {
-                    stolen += 1;
+            let mut dice = [0u8; 3];
+            let mut n = 0;
+            for d in dice.iter_mut() {
+                *d = ctx.dice.d6(RollKind::Kickoff) as u8;
+                if *d > 3 {
+                    n += 1;
                 }
+            }
+            stolen += n;
+            if D::RECORDS {
+                // `ReportMasterChefRoll(teamId, [d1, d2, d3], reRollsStolen)`, one per chef.
+                ctx.dice.report(crate::report::Rep::MasterChefRoll { team: !home as u8, dice, stolen: n });
             }
         }
         stolen
@@ -758,6 +764,10 @@ pub mod init_kickoff {
             // in `start_game` are not carried).
             if D::RECORDS {
                 ctx.dice.report(crate::report::Rep::StartHalf { half: 1 });
+                // `add_apothecaries` (home, away), then `add_re_rolls` (home, away): a
+                // `ReportInducement(team, type, value)` for a wandering apothecary / an extra
+                // team training bought.
+                crate::steps::end_turn::report_half_inducements(&ctx.pos, &mut ctx.dice, true);
             }
         }
         let home = ctx.pos.g.home_playing;
@@ -1916,8 +1926,17 @@ pub mod apply_kickoff_result {
                         let n = moved(e) + 1;
                         e.p[STATE] = (e.p[STATE] & !(15 << MOVED_SHIFT)) | ((n as i16 & 15) << MOVED_SHIFT);
                         crate::steps::setup::setup_player(pos, slot, to);
-                        if n == allowed(e) || active_on_field(pos) == 0 {
+                        let active = active_on_field(pos);
+                        if D::RECORDS {
+                            // `ReportKickoffSequenceActivationsCount(moved, activeOnField, allowed)`.
+                            ctx.dice.report(crate::report::Rep::KickoffActivationsCount { amount: n as i8, available: active as i8, limit: allowed(e) as i8 });
+                        }
+                        if n == allowed(e) || active == 0 {
                             e.p[STATE] |= S_END_KICKOFF;
+                            if D::RECORDS {
+                                // `ReportKickoffSequenceActivationsExhausted(limitReached)`.
+                                ctx.dice.report(crate::report::Rep::KickoffActivationsExhausted { limit_reached: n == allowed(e) });
+                            }
                         }
                         // This step goes back on the stack under TRAP_DOOR and
                         // APOTHECARY(TRAP_DOOR), PLAYER_ENTERING_SQUARE = the moved player.
@@ -1961,6 +1980,11 @@ pub mod apply_kickoff_result {
                 if any_active {
                     return Flow::Continue;
                 }
+                if D::RECORDS {
+                    // `ReportKickoffSequenceActivationsExhausted(false)`.
+                    ctx.dice.report(crate::report::Rep::KickoffActivationsExhausted { limit_reached: false });
+                }
+                let pos = &mut ctx.pos;
                 e.p[STATE] |= S_END_KICKOFF;
                 pos.g.home_playing = home;
                 set_turn_mode(pos, TurnMode::Kickoff);

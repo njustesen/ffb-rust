@@ -740,6 +740,87 @@ pub enum Rep {
     /// `ReportIndomitable(player, defender)`: the Dauntless step's Indomitable hook and
     /// `StepDoubleStrength`; the defender `NO_SLOT` for none.
     Indomitable { slot: Slot, defender: Slot },
+    /// `ReportFanFactor(roll, dedicatedFans, teamId)`: mixed `StepSpectators`, the home team's then
+    /// the away team's; the dedicated fans are the step's payload (the team's, which the position
+    /// does not hold).
+    FanFactor { team: u8, roll: i8, dedicated: i16 },
+    /// `ReportFreePettyCash(teamId, gold)`: mixed `StepPettyCash`, the underdog's petty cash, made
+    /// only without INDUCEMENTS_ALWAYS_USE_TREASURY.
+    FreePettyCash { team: u8, gold: i32 },
+    /// `ReportPrayerAmount(tvHome, tvAway, prayerAmount, homeTeamReceivesPrayers)`: bb2025
+    /// `StepPrayers`, the underdog's additional prayers.
+    PrayerAmount { tv_home: i32, tv_away: i32, amount: i16, home: bool },
+    /// `ReportPrayerRoll(teamName, roll, homeTeam)`: bb2025 `StepPrayer`'s first run (the team's
+    /// name is roster data: `teamName` of the bridge's model-view needs).
+    PrayerRoll { roll: u8, home: bool },
+    /// `ReportPrayerWasted(prayerName, playerId)`: a bb2025 prayer handler without a player to
+    /// enhance (`slot` NO_SLOT for none; Intensive Training names the drawn player who has nothing
+    /// to learn). `blessing`: roll 8 is Blessing of Nuffle (`pg::BLESSING_OF_NUFFLE`).
+    PrayerWasted { roll: u8, blessing: bool, slot: Slot },
+    /// (The recorder's carry, `inducementsBought` of the bridge's state gaps; no report) A team's
+    /// purchase as bb2025 `generate_report` reads its set: the values of the types that are no
+    /// star, mercenary or staff type plus the prayers bought (`other`), the staff, star (-1: not
+    /// in the set) and mercenary values.
+    InducementsBoughtSet { team: u8, other: i16, staff: i16, stars: i16, mercs: i16 },
+    /// `ReportDoubleHiredStarPlayer(name)`: a star both teams hired, removed from the other team
+    /// (the name is roster data: `hireName`); one star off both teams' STAR inducement.
+    DoubleHiredStarPlayer,
+    /// `ReportDoubleHiredStaff(name)`: as [`Rep::DoubleHiredStarPlayer`] for the infamous staff.
+    DoubleHiredStaff,
+    /// `ReportPrayersAndInducementsBought(teamId, inducements, stars, mercenaries, gold, newTv)`:
+    /// bb2025 `StepBuyInducements` (the counts come from the recorder's carry: a step reports
+    /// them 0).
+    PrayersAndInducementsBought { team: u8, inducements: i16, stars: i16, mercs: i16, gold: i32, new_tv: i32 },
+    /// `ReportMasterChefRoll(teamId, [d1, d2, d3], reRollsStolen)`: bb2025 `StepMasterChef`, one
+    /// per chef, home's chefs first.
+    MasterChefRoll { team: u8, dice: [u8; 3], stolen: i8 },
+    /// `ReportRiotousRookies([d1, d2], d1 + d2 + 1, teamId)`: `StepRiotousRookies`, a batch of a
+    /// team with a rookie position.
+    RiotousRookies { team: u8, d1: u8, d2: u8 },
+    /// `ReportPenaltyShootout(rollHome, scoreHome, rollAway, scoreAway, homeTeamWon, round,
+    /// winner)`: mixed `StepPenaltyShootout`, each pair of d6, with the penalty scores after it.
+    PenaltyShootout { roll_home: u8, roll_away: u8, home: i8, away: i8 },
+    /// `ReportWinnings(home, away)`: bb2025 `StepWinnings`, the scores and the attendance (the
+    /// two fan factors); `stalled` (bit 0 home, bit 1 away) is the recorder's (`stalledTeams`:
+    /// a step reports 0).
+    Winnings { score: [i16; 2], attendance: i16, stalled: u8 },
+    /// `ReportDedicatedFans(rollHome, modifierHome, rollAway, modifierAway, null, false)`: mixed
+    /// `StepDedicatedFans` without a concession; `winner` 0 a draw (no rolls), 1 home, 2 away.
+    DedicatedFans { rolls: [u8; 2], winner: u8 },
+    /// `ReportKickoffSequenceActivationsCount(amount, available, limit)`: bb2025
+    /// `StepApplyKickoffResult::handle_quick_snap`, a player moved.
+    KickoffActivationsCount { amount: i8, available: i8, limit: i8 },
+    /// `ReportKickoffSequenceActivationsExhausted(limitReached)`: the Quick Snap ends.
+    KickoffActivationsExhausted { limit_reached: bool },
+    /// `ReportBiasedRef(spotted, roll)`: a Biased Referee's d6 after an unspotted foul
+    /// (bb2025 `sneaky_git_behaviour`).
+    BiasedRef { spotted: bool, roll: i8 },
+    /// `ReportWizardUse(teamId, spell)`: mixed `StepWizard`, a spell cast at a square (`spell`:
+    /// `seqs::special_effect_key` + 1).
+    WizardUse { team: u8, spell: u8 },
+    /// `ReportWeatherMageRoll([d1, d2])`: `StepWeatherMage`.
+    WeatherMageRoll { d1: u8, d2: u8 },
+    /// `ReportWeatherMageResult(modifier, newWeather, effect, oldWeather)`: the weathers as
+    /// `Weather` indices, `effect` `steps::weather_mage::WM_*`.
+    WeatherMageResult { modifier: i8, new: u8, effect: u8, old: u8 },
+    /// `ReportInducement(teamId, type, value)`: `kind` the type (`state::ity`). Made by
+    /// `StateMechanic::start_half` (wandering apothecaries, extra team training), the apothecary
+    /// steps and the knock-out reserve (a use: value 1).
+    Inducement { team: u8, kind: u8, value: i8 },
+    /// `ReportBretonnianPastriesRoll(teamId, playerId, roll, roll >= 2)`:
+    /// `knockout_reserve_service::use_inducement` (the injured player's team).
+    BretonnianPastriesRoll { slot: Slot, roll: i8 },
+    /// `ReportPumpUpTheCrowdReRollsLost(team, amount)`: `remove_rerolls_lasting_for_drive`.
+    PumpUpTheCrowdLost { team: u8, amount: i8 },
+    /// `ReportShowStarReRollsLost(team, amount)`: `remove_rerolls_lasting_for_drive`.
+    ShowStarLost { team: u8, amount: i8 },
+    /// `ReportPumpUpTheCrowdReRoll(attacker)`: `handle_pump_up` of `StepApothecary`.
+    PumpUpTheCrowdReRoll { attacker: Slot },
+    /// `ReportShowStarReRoll(touchdownPlayerId)`: the Star of the Show grant of `StepEndTurn`
+    /// (`scorer` `NO_SLOT` when the drive ended without a touchdown).
+    ShowStarReRoll { scorer: Slot },
+    /// `ReportAllYouCanEatRoll(player, roll >= 4, roll, 4, reRolled)`: `StepAllYouCanEat`.
+    AllYouCanEatRoll { slot: Slot, roll: i8, re_rolled: bool },
 }
 
 /// The direction roll number (`Direction::for_roll`: 1 North, clockwise to 8 Northwest) of a

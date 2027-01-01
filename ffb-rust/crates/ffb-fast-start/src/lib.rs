@@ -24,6 +24,6 @@ pub mod options;
 pub mod tables;
 pub mod team;
 
-pub use game_start::{build, start, start_game, start_game_bought, start_in, Built, Slots, Started};
+pub use game_start::{build, start, start_game, start_game_bought, start_in, start_in_with, Built, Slots, Started};
 pub use options::Options;
 pub use team::{PlayerSpec, Pos, TeamSpec};

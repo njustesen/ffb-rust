@@ -84,7 +84,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     if !spotted {
         let count = ctx.pos.turn[ctx.pos.g.home_playing as usize].biased_refs;
         for _ in 0..count {
-            spotted = ctx.dice.d6(RollKind::Other) > 4;
+            let roll = ctx.dice.d6(RollKind::Other);
+            spotted = roll > 4;
+            if D::RECORDS {
+                // `ReportBiasedRef(spotted, roll)`, each referee's roll.
+                ctx.dice.report(crate::report::Rep::BiasedRef { spotted, roll: roll as i8 });
+            }
             if spotted {
                 break;
             }

@@ -4,7 +4,8 @@
 //! each team's fan factor (`game_result.*.fan_factor`, `Scalars::fan_factor`) is its dedicated
 //! fans plus its roll. Next step.
 //!
-//! Not carried: the two fan-factor reports, the database update.
+//! Not carried: the database update. (F17.1) The two fan-factor reports are records
+//! (`Rep::FanFactor`), on recording dice only.
 //!
 //! Payload: the dedicated fans of the home and of the away team (`team.dedicated_fans`, which
 //! the position does not hold), given by the sequence (`init_start_game::sequence`). The engine
@@ -32,6 +33,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         return Flow::Unported;
     }
     ctx.pos.g.fan_factor = [fan_home as _, fan_away as _];
+    if D::RECORDS {
+        // `ReportFanFactor(roll, dedicatedFans, teamId)`, home then away (after both rolls).
+        ctx.dice.report(crate::report::Rep::FanFactor { team: 0, roll: home as i8, dedicated: e.p[DEDICATED_HOME] });
+        ctx.dice.report(crate::report::Rep::FanFactor { team: 1, roll: away as i8, dedicated: e.p[DEDICATED_AWAY] });
+    }
     Flow::Next
 }
 

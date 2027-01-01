@@ -977,6 +977,22 @@ pub fn start(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed: u
 
 /// [`start`] with the caller's effect buffer (the one its game goes on with).
 pub fn start_in(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed: u64, fx: &mut Fx) -> Result<Started, String> {
+    let (m, ctx, slots) = start_in_with(home, away, options, SeededDice::new(seed), fx)?;
+    Ok(Started { m, ctx, slots })
+}
+
+/// (F17.1) [`start_in`] on the caller's dice `dice` (any [`ffb_fast::dice::Dice`]: the bridge's
+/// recording dice, which keep every report the start sequence makes): the machine, the context
+/// (its dice as the start left them) and the slots at the first decision. With
+/// `SeededDice::new(seed)` this is [`start_in`] itself (which calls it): the same position,
+/// machine, dice stream and slots.
+pub fn start_in_with<D: ffb_fast::dice::Dice>(
+    home: &TeamSpec,
+    away: &TeamSpec,
+    options: &[(&str, &str)],
+    dice: D,
+    fx: &mut Fx,
+) -> Result<(Machine<Action>, Ctx<D>, Slots), String> {
     let o = Options::new(options);
     let b = build(home, away, &o)?;
     // (m37) The single refusal at entry for class (c): rules no bb2025 game fields.
@@ -987,9 +1003,9 @@ pub fn start_in(home: &TeamSpec, away: &TeamSpec, options: &[(&str, &str)], seed
     if !m.stack.push_sequence(&init_start_game::sequence(b.dedicated_fans, b.induce)) {
         return Err("stack overflow".into());
     }
-    let mut ctx = Ctx { pos: b.pos, dice: SeededDice::new(seed), path: Path::EMPTY };
-    match m.run::<Bb25<SeededDice>>(&mut ctx, fx) {
-        Halt::Decision => Ok(Started { m, ctx, slots: b.slots }),
+    let mut ctx = Ctx { pos: b.pos, dice, path: Path::EMPTY };
+    match m.run::<Bb25<D>>(&mut ctx, fx) {
+        Halt::Decision => Ok((m, ctx, b.slots)),
         other => Err(format!("the start sequence stopped before the first decision: {other:?}")),
     }
 }

@@ -13,8 +13,8 @@
 //! Unported: a value above 3 (`pg::ADD_LINEMEN_BEYOND_*`), a team whose rookies are not
 //! held, rookies beyond the team's slots, a rookie the position cannot hold.
 //!
-//! Not carried: the rookies' ids, names, numbers, genders and status, the report, the added
-//! player commands.
+//! Not carried: the rookies' ids, names, numbers, genders and status, the added player commands.
+//! (F17.1) The report is a record (`Rep::RiotousRookies`), on recording dice only.
 //!
 //! Payload: none.
 
@@ -58,7 +58,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
     };
     for t in 0..2 {
         for _ in 0..batches[t] {
-            let rookies = ctx.dice.d3(RollKind::Other) + ctx.dice.d3(RollKind::Other) + 1;
+            let (d1, d2) = (ctx.dice.d3(RollKind::Other), ctx.dice.d3(RollKind::Other));
+            let rookies = d1 + d2 + 1;
             let n = hires.rookie_n[t] as usize;
             if n == 0 {
                 continue;
@@ -73,6 +74,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
                 if add_player(&mut pos, t, origin::rookie(t, c), &hires.rookie[t][c]).is_none() {
                     return unported(&mut ctx.dice);
                 }
+            }
+            if D::RECORDS {
+                // `ReportRiotousRookies([d1, d2], rookies, teamId)`, after the batch's rookies.
+                ctx.dice.report(crate::report::Rep::RiotousRookies { team: t as u8, d1: d1 as u8, d2: d2 as u8 });
             }
         }
     }

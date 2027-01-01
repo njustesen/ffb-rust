@@ -133,6 +133,13 @@
 //!   in 5k+4), so StepStallingPlayer throws its rock (turns 1 to 6), at a Steady Footing staller
 //!   too (at head the rock bypasses Steady Footing). A new name, so
 //!   [`VERSION`] stays.
+//! - `doublehire` (F17.1 pregame window): each team's purchase hires the cheapest star player
+//!   and the cheapest infamous staff it is offered (cost, then id) in place of the agent's hires
+//!   (bought inducements given back, last first, while the gold is short; the STAR / STAFF count
+//!   one), so two teams of one roster hire the same ones (`ReportDoubleHiredStarPlayer` /
+//!   `ReportDoubleHiredStaff`). A new name, so [`VERSION`] stays.
+//! - `nospend` (F17.1 pregame window): both purchases are empty (nothing bought or hired), so
+//!   the team values still differ at StepPrayers. A new name, so [`VERSION`] stays.
 //!
 //! This file is not part of the cache keys: the games it changes are named by their option,
 //! whose [`VERSION`] moves when a rewrite changes.
@@ -199,6 +206,14 @@ pub mod force {
     pub const MASCOT: u64 = 1 << 32;
     /// (12-31) `stall`: the ball carrier activated and stopped at once (see the module doc).
     pub const STALL: u64 = 1 << 33;
+    /// (F17.1 pregame window) `doublehire`: each team hires the cheapest star player and the
+    /// cheapest infamous staff it is offered (lowest cost, then id) in place of the agent's
+    /// hires, so two teams of one roster hire the same ones (the double hire reports).
+    pub const DOUBLE_HIRE: u64 = 1 << 34;
+    /// (F17.1 pregame window) `nospend`: both teams buy and hire nothing, so the underdog's
+    /// petty cash is left and the team values still differ at the prayers (the underdog's
+    /// prayer amount).
+    pub const NO_SPEND: u64 = 1 << 35;
 }
 
 /// The version of the rewrites, written after the names (`harnessForce=zap+bugman@2`). This
@@ -255,6 +270,8 @@ pub fn forces(spec: &GameSpec) -> u64 {
                 "leaparmbar" => force::LEAP_ARM_BAR,
                 "mascot" => force::MASCOT,
                 "stall" => force::STALL,
+                "doublehire" => force::DOUBLE_HIRE,
+                "nospend" => force::NO_SPEND,
                 other => panic!("{KEY}: unknown forced action {other:?}"),
             };
         }
@@ -652,13 +669,21 @@ pub fn apply(f: u64, gs: &GameState, a: EngineAction) -> EngineAction {
         {
             EngineAction::ActivatePlayer { player_id, player_action: PlayerActionChoice::PassMove, block_defender_id: None }
         }
+        EngineAction::BuyInducements { home, .. } if f & force::NO_SPEND != 0 => EngineAction::BuyInducements {
+            home,
+            purchases: Vec::new(),
+            star_player_position_ids: Vec::new(),
+            mercenary_position_ids: Vec::new(),
+            mercenary_skills: Vec::new(),
+            staff_position_ids: Vec::new(),
+        },
         EngineAction::BuyInducements {
             home,
             mut purchases,
-            star_player_position_ids,
+            mut star_player_position_ids,
             mut mercenary_position_ids,
             mut mercenary_skills,
-            staff_position_ids,
+            mut staff_position_ids,
         } => {
             let offer = match gs.current_prompt() {
                 Some(AgentPrompt::BuyInducements { available, budget, star_players, mercenaries, staff, mercenary_skill_cost, .. }) => {
@@ -685,6 +710,34 @@ pub fn apply(f: u64, gs: &GameState, a: EngineAction) -> EngineAction {
                     - hired(mercs, &mercenary_position_ids)
                     - mercenary_skills.iter().filter(|s| s.is_some()).count() as i32 * skill_cost
                     - hired(staff, &staff_position_ids);
+                // (F17.1) `doublehire`: the cheapest star and staff (then by id) replace the
+                // agent's hires when the gold pays for them.
+                // Bought inducements are given back, last first, while the hire is short of gold;
+                // the purchase's STAR / STAFF count (the client's `getSelectedInducements`) is one.
+                if f & force::DOUBLE_HIRE != 0 {
+                    for (list, ids, usage) in [(stars, &mut star_player_position_ids, "starPlayers"), (staff, &mut staff_position_ids, "infamousStaff")] {
+                        let Some((id, c)) = list.iter().min_by(|a, b| (a.1, &a.0).cmp(&(b.1, &b.0))) else { continue };
+                        let freed = hired(list, &*ids);
+                        let mut k = purchases.len();
+                        while *c > left + freed && k > 0 {
+                            k -= 1;
+                            let Some(each) = cost(&purchases[k].id) else { continue };
+                            while purchases[k].count > 0 && *c > left + freed {
+                                purchases[k].count -= 1;
+                                left += each;
+                            }
+                        }
+                        purchases.retain(|p| p.count > 0);
+                        if *c <= left + freed {
+                            left += freed - *c;
+                            *ids = vec![id.clone()];
+                            match purchases.iter_mut().find(|p| p.id == usage) {
+                                Some(p) => p.count = 1,
+                                None => purchases.push(InducementPurchase { id: usage.to_string(), count: 1 }),
+                            }
+                        }
+                    }
+                }
                 // (m37 r13) `regenreroll`: the home team only buys a Mortuary Assistant (the away
                 // team's failed Regenerations are offered the team re-roll).
                 for (bit, id, want) in [

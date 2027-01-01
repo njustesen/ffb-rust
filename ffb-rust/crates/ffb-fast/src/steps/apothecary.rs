@@ -580,8 +580,12 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // here, before them (the engine runs it after the raise, before the step waits for any
     // choice).
     let tail_kind = tail(&ctx.pos, injury);
-    if !matches!(tail_kind, Tail::Unheld) {
-        pump_up(&mut ctx.pos, injury);
+    let pumped = !matches!(tail_kind, Tail::Unheld) && pump_up(&mut ctx.pos, injury);
+    // (F17.1) `ReportPumpUpTheCrowdReRoll(attacker)`: after the raise (`handle_rip_raise` runs
+    // first; a raise of one position reports there), so here unless that raise follows.
+    let raise_now = matches!(tail_kind, Tail::Raise(t) if ctx.pos.players.raise().n[t] == 1);
+    if D::RECORDS && pumped && !raise_now {
+        ctx.dice.report(crate::report::Rep::PumpUpTheCrowdReRoll { attacker: injury.attacker });
     }
     match tail_kind {
         Tail::Unheld => {
@@ -614,6 +618,9 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                     // raises once and gains no other player during the drive.
                     debug_assert!(false, "Apothecary: a held raise whose slot is not free");
                     return Flow::Unported;
+                }
+                if D::RECORDS && pumped {
+                    ctx.dice.report(crate::report::Rep::PumpUpTheCrowdReRoll { attacker: injury.attacker });
                 }
             } else {
                 e.phase |= PH_RAISE_ASKED;
@@ -706,14 +713,24 @@ fn pastries_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, mut inj
     // `reset_offer`: the status `handle_injury` left (DO_REQUEST / NO_APOTHECARY).
     injury.request = e.p[STATE] & ST_STATUS == status::WAIT_FOR_APOTHECARY_USE;
     set_status(e, status::FRESH);
-    let td = &mut ctx.pos.turn[!is_home_slot(defender) as usize];
+    let team = !is_home_slot(defender) as usize;
+    let td = &mut ctx.pos.turn[team];
     if td.inducements & ind::KNOCKOUT_RESERVE != 0 {
         // A use spent (`TurnData::pastries_left`); the bit goes with the last.
         td.pastries_left = (td.pastries_left - 1).max(0);
         if td.pastries_left == 0 {
             td.inducements &= !ind::KNOCKOUT_RESERVE;
         }
-        if ctx.dice.d6(RollKind::Other) >= 2 {
+        if D::RECORDS {
+            // `ReportInducement(team, bretonnianPastries, 1)`.
+            ctx.dice.report(crate::report::Rep::Inducement { team: team as u8, kind: crate::state::ity::BRETONNIAN_PASTRIES as u8, value: 1 });
+        }
+        let roll = ctx.dice.d6(RollKind::Other);
+        if D::RECORDS {
+            // `ReportBretonnianPastriesRoll(team, player, roll, roll >= 2)`.
+            ctx.dice.report(crate::report::Rep::BretonnianPastriesRoll { slot: defender, roll: roll as i8 });
+        }
+        if roll >= 2 {
             injury.base = RESERVE;
             injury.request = false;
             set_status(e, status::USE_PASTRIES);
@@ -764,6 +781,12 @@ fn igor_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, mut injury:
             }
             if td.mortuary_left <= 0 && td.plague_regen_left <= 0 {
                 td.inducements &= !ind::REGENERATION;
+            }
+            if D::RECORDS {
+                // `ReportInducement(team, type, 1)`: the use, before the roll.
+                use crate::state::ity;
+                let kind = if named == ty::MORTUARY_ASSISTANT { ity::MORTUARY_ASSISTANT } else { ity::PLAGUE_DOCTOR };
+                ctx.dice.report(crate::report::Rep::Inducement { team: t as u8, kind: kind as u8, value: 1 });
             }
             if regeneration_roll(ctx, defender, true) {
                 if regenerate(&mut ctx.pos, &mut ctx.dice, defender).is_err() {
