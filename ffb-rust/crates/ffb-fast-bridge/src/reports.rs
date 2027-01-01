@@ -98,6 +98,32 @@ fn take_chomp_queue() -> Vec<Rep> {
 }
 
 impl RecCarry {
+    /// The carry of a fast game entered from the engine: `stalledTeams` from what the engine did
+    /// before the entry (`engine_stalled`, [`stalled_teams`] over the game so far), as the
+    /// position comes from the engine there; from the entry on only the fast game's own
+    /// `Rep::ThrowAtStallingPlayer` adds to it.
+    pub fn entered(engine_stalled: u8) -> RecCarry {
+        RecCarry { stalled: engine_stalled, ..RecCarry::default() }
+    }
+}
+
+/// The teams (bit 0 home, bit 1 away) a stalling player was thrown at in the engine's reports
+/// `engine`: the engine's `game_result.*.stalled`, set by every `throwAtStallingPlayer`.
+pub fn stalled_teams(engine: &[EngineReport], map: &crate::convert::SlotMap) -> u8 {
+    let mut bits = 0u8;
+    for (id, json) in engine {
+        if id != "throwAtStallingPlayer" {
+            continue;
+        }
+        let slot = json.as_ref().and_then(|j| j.get("playerId")).and_then(Value::as_str).and_then(|p| map.slot(p));
+        if let Some(slot) = slot {
+            bits |= 1 << (!ffb_fast::board::is_home_slot(slot) as u8);
+        }
+    }
+    bits
+}
+
+impl RecCarry {
     /// A `ChompRemoved` record: its chompees put in the order of the chomper's list (the ones
     /// the carry does not know after, in their order; the released player of `release_all`
     /// last), the chomps it ended taken off the carry.
@@ -3785,6 +3811,29 @@ mod tests {
             ]
         );
         assert!(STATE_GAPS.contains(&"inducementsBought") && STATE_GAPS.contains(&"stalledTeams"));
+    }
+
+    /// (m39 t_bncrush) A fast game entered again: a rock the engine threw before the entry is
+    /// carried into the winnings (the engine's reports seed the carry at the entry only), and a
+    /// rock the fast game throws itself sets its team without help.
+    #[test]
+    fn a_stall_before_an_entry_is_carried_and_a_native_one_needs_no_help() {
+        let engine = vec![
+            ("turnEnd".to_string(), None),
+            json(&ffb_model::report::mixed::report_throw_at_stalling_player::ReportThrowAtStallingPlayer::new(Some("away_01".into()), 0, false)),
+        ];
+        assert_eq!(stalled_teams(&engine, &map()), 0b10);
+        assert_eq!(stalled_teams(&engine[..1], &map()), 0);
+        let winnings = Rep::Winnings { score: [1, 1], attendance: 8, stalled: 0 };
+        // Before the entry: the away team stalled in the engine.
+        let mut d = Rec::with_carry(SeededDice::new(1), RecCarry::entered(stalled_teams(&engine, &map())));
+        d.report(winnings);
+        assert_eq!(d.recs, vec![Rep::Winnings { score: [1, 1], attendance: 8, stalled: 0b10 }]);
+        // Natively: an entry with nothing from the engine, the fast game's own throw at home.
+        let mut d = Rec::with_carry(SeededDice::new(1), RecCarry::entered(0));
+        d.report(Rep::ThrowAtStallingPlayer { slot: 0, roll: 1, ok: false });
+        d.report(winnings);
+        assert_eq!(d.recs[1], Rep::Winnings { score: [1, 1], attendance: 8, stalled: 0b01 });
     }
 
     /// The raised player's position name is roster data: the placeholder is the

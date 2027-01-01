@@ -3867,6 +3867,11 @@ pub(crate) fn diff_game_core<S: EngineSide + ReportSide>(
     // The recorder's carry from one recorded apply to the next (`reports::RecCarry`); a new fast
     // game starts a new one.
     let mut rec_carry = crate::reports::RecCarry::default();
+    // `stalledTeams` over the whole game, from the engine's own reports: a fast game entered
+    // again starts its carry from what the engine did before the entry (as its position comes
+    // from the engine there); from the entry on only the fast game's own rock throws set it
+    // (m39 t_bncrush).
+    let mut engine_stalled: u8 = 0;
     let standalone = first.is_some();
     if standalone {
         ledger.entered += 1;
@@ -3967,7 +3972,7 @@ pub(crate) fn diff_game_core<S: EngineSide + ReportSide>(
                 Ok(f) => {
                     ledger.entered += 1;
                     fast = Some(f);
-                    rec_carry = crate::reports::RecCarry::default();
+                    rec_carry = crate::reports::RecCarry::entered(engine_stalled);
                 }
                 Err(why) => {
                     // `FFB_FAST_OUT_DETAIL`: where the refused FallDown step lies and what it holds.
@@ -4106,13 +4111,18 @@ pub(crate) fn diff_game_core<S: EngineSide + ReportSide>(
         }
         let mark = if reports_on { s.report_mark() } else { 0 };
         let applied = s.apply(side, action)?;
-        if let (Some(recs), Ok(())) = (recorded.as_ref(), &applied) {
+        if reports_on && applied.is_ok() {
             let engine = s.reports_since(mark)?;
-            // A difference is the report comparison's own (`reports.txt`); the state comparison
-            // goes on. A player the apply added (a mercenary bought in the pre-game, whom
-            // Intensive Training reports at once) is named by the map of the game after it.
-            let after = if s.covers(mp)? { None } else { s.slot_map()? };
-            let _ = crate::reports::compare(seed, d, recs, &engine, after.as_ref().unwrap_or(mp));
+            // Read at the next entry only: the carry of a fast game in play is never set from it.
+            engine_stalled |= crate::reports::stalled_teams(&engine, mp);
+            if let Some(recs) = recorded.as_ref() {
+                // A difference is the report comparison's own (`reports.txt`); the state
+                // comparison goes on. A player the apply added (a mercenary bought in the
+                // pre-game, whom Intensive Training reports at once) is named by the map of the
+                // game after it.
+                let after = if s.covers(mp)? { None } else { s.slot_map()? };
+                let _ = crate::reports::compare(seed, d, recs, &engine, after.as_ref().unwrap_or(mp));
+            }
         }
         if let Err((e, prompt)) = applied {
             // The engine refused the agent's action: the game ends here, as its own category
