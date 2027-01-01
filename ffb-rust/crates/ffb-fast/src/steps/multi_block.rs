@@ -2385,6 +2385,25 @@ pub mod apothecary_multiple {
             }
         }
         record_done(&mut ctx.dice);
+        // The engine's double-attacker branch (step_apothecary_multiple.rs:623-657: PRONE, the
+        // serious injury reset, the failed regenerations applied again) runs when exactly two
+        // results are left unapplied, both of one player, AND `regenerationFailedResults` is not
+        // empty. The live engine step empties that list on its first call (:402 drains the
+        // results, :446 fills the list, :451-452 swaps it with the empty results; no other
+        // write but `init_json_fields` :999), and the entry refuses a step JSON that holds one
+        // (`ApothecaryMultiple.injuryResultsRegenerationFailed is set`): the branch cannot run
+        // here (`docs/fast/F17_2_MODEL_VIEW.md` 8.1). Its first two conditions are counted.
+        if D::RECORDS {
+            let mut left = [NO_SLOT; MAX];
+            let mut nleft = 0;
+            for (r, _) in list.iter().zip(applied).filter(|(_, a)| !*a) {
+                left[nleft] = r.defender;
+                nleft += 1;
+            }
+            let pair_left = nleft == 2 && left[0] == left[1];
+            let regen = list.iter().chain(&regenerated[..nr]).any(|r| pos.players[r.defender as usize].has_prop(prop::CAN_ROLL_TO_SAVE_FROM_INJURY));
+            ctx.dice.report(crate::report::Rep::Res(crate::report::Res::MultipleEnd { double, regen, pair_left }));
+        }
         // Getting Even: a serious injury by an attacker whose position carries keywords the
         // defender can get even with.
         let mut even = [(NO_SLOT, 0u64, NO_SLOT); MAX];

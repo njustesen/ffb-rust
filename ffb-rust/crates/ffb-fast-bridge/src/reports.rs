@@ -472,6 +472,9 @@ impl<D: Dice + Clone> Dice for Rec<D> {
                 self.carry.rolled.push(injury);
             }
             Rep::Res(ffb_fast::report::Res::RolledDone) => self.carry.rolled.clear(),
+            Rep::Res(ffb_fast::report::Res::MultipleEnd { double, regen, pair_left }) => {
+                crate::host::carry::count_multiple_end(double, regen, pair_left);
+            }
             Rep::Res(ffb_fast::report::Res::InjuryTurn { turn, half }) => {
                 // The context its `Rep::InjuryRolls` just pushed.
                 if let Some(c) = self.carry.injuries.last_mut() {

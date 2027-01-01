@@ -920,6 +920,12 @@ pub enum Res {
     /// Right after a context's `Rep::InjuryRolls` (not an alternate's): the send-to-box turn and
     /// half of `evaluate_injury_context`, the roll's, which its result's apply writes.
     InjuryTurn { turn: i16, half: i8 },
+    /// StepApothecaryMultiple's main apply is done (no host-carry change, a reach count for the
+    /// engine's double-attacker branch, step_apothecary_multiple.rs:623-657): `double` two
+    /// results of the acting team, `regen` a result's player can roll to save from injury,
+    /// `pair_left` exactly two results left unapplied and both of one player (the branch's
+    /// first two conditions; its third, failed regenerations left, never holds: section 8.1).
+    MultipleEnd { double: bool, regen: bool, pair_left: bool },
 }
 
 /// The send-to-box reasons of [`Res::SendToBox`] (0: none).

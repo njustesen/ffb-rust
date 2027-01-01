@@ -203,7 +203,9 @@ impl HostCarry {
                 self.add(slot, stat::SPP_GAINED, MVP_SPP);
             }
             // The recorder turns these into `apply_injury` (they need its injury contexts).
-            Res::Injury { .. } | Res::ApothecarySecond { .. } | Res::Rolled { .. } | Res::RolledDone | Res::InjuryTurn { .. } => debug_assert!(false, "{r:?} reached HostCarry::apply"),
+            Res::Injury { .. } | Res::ApothecarySecond { .. } | Res::Rolled { .. } | Res::RolledDone | Res::InjuryTurn { .. } | Res::MultipleEnd { .. } => {
+                debug_assert!(false, "{r:?} reached HostCarry::apply")
+            }
             Res::Regenerated { slot } => {
                 let b = self.boxes.entry(slot).or_default();
                 b.serious = None;
@@ -628,6 +630,20 @@ struct Tally {
     multiple_changed: u64,
     /// The team-result records applied, by [`TEAM_SITES`] kind.
     team_sites: [u64; 5],
+    /// StepApothecaryMultiple's main applies (`Res::MultipleEnd`): double attacker downs, those
+    /// with a player who can regenerate, and those that left exactly two results of one player
+    /// unapplied (the first two conditions of the engine's double-attacker branch).
+    multiple_ends: [u64; 4],
+}
+
+/// Counts a `Res::MultipleEnd` (the recorder).
+pub(crate) fn count_multiple_end(double: bool, regen: bool, pair_left: bool) {
+    let mut t = TALLY.lock().unwrap_or_else(|e| e.into_inner());
+    let m = &mut t.get_or_insert_with(Tally::default).multiple_ends;
+    m[0] += 1;
+    m[1] += double as u64;
+    m[2] += (double && regen) as u64;
+    m[3] += pair_left as u64;
 }
 
 static TALLY: Mutex<Option<Tally>> = Mutex::new(None);
@@ -719,6 +735,8 @@ fn render(t: &Tally) -> String {
     let mut s = String::new();
     writeln!(s, "RESULTS decisions={} equal={}", t.decisions, t.equal).unwrap();
     writeln!(s, "RESULTSITE apothecaryMultiple applies={} changed={}", t.multiple_applies, t.multiple_changed).unwrap();
+    let m = t.multiple_ends;
+    writeln!(s, "RESULTSITE apothecaryMultipleEnd steps={} doubleAttackerDown={} withRegeneration={} pairLeft={}", m[0], m[1], m[2], m[3]).unwrap();
     write!(s, "RESULTSITE team").unwrap();
     for (name, n) in TEAM_SITES.iter().zip(t.team_sites) {
         write!(s, " {name}={n}").unwrap();

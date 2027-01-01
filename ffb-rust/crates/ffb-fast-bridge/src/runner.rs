@@ -5168,6 +5168,24 @@ mod tests {
         assert!(!resolve_pass_unloadable(&pos, &resolve, &empty));
     }
 
+    /// (F17.2 W2) The engine's double-attacker branch of StepApothecaryMultiple
+    /// (step_apothecary_multiple.rs:623-657) needs `regenerationFailedResults` not empty, which
+    /// the live step never holds after its first call (it swaps the list into its results) and
+    /// writes as an empty list; only a step read from a JSON that holds one could take the
+    /// branch. The entry refuses such a step (an OUT, never a silent difference):
+    /// `docs/fast/F17_2_MODEL_VIEW.md` 8.1.
+    #[test]
+    fn a_multiple_apothecary_holding_failed_regenerations_is_refused() {
+        let g = new_oracle_game(1, "lineman", "lineman");
+        let map = SlotMap::of(g.game()).unwrap();
+        let ld = |json| load_payload(&OracleStep { entry: Entry::new(StepId::ApothecaryMultiple), json }, &map);
+        let done = ld(serde_json::json!({"injuryResultsRegenerationFailed": [], "injuryResults": []})).unwrap();
+        assert_ne!(done.phase & ffb_fast::steps::multi_block::apothecary_multiple::PH_REGEN_DONE, 0);
+        let held = serde_json::json!({"injuryResultsRegenerationFailed": [{"defenderId": "home_01"}], "injuryResults": []});
+        let why = ld(held).unwrap_err();
+        assert!(why.contains("ApothecaryMultiple.injuryResultsRegenerationFailed is set"), "{why}");
+    }
+
     /// The Apothecary step's `injuryResult` and the Steady Footing step's context load into
     /// the packed forms of the fast core; what the fast core does not make is refused.
     #[test]

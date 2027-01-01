@@ -711,7 +711,7 @@ marked "refused".
 | `step/util_server_injury.rs:382` `handle_regeneration_with_state` | `pr.serious_injury = None`, decay | `injury.rs` `regenerate` | `Res::Regenerated` |
 | `bb2025/shared/step_apothecary.rs` | SI cleared on a healed player | `steps/apothecary.rs` | in `Res::Injury` (a healed result has no SERIOUS INJURY base) |
 | `bb2025/mutliblock/step_apothecary_multiple.rs:568-617` (every `apply_to_with_stats`: the pastries' double attacker down, the regenerated results, the final statuses) | all of `apply_to` | `steps/multi_block.rs` `execute` (`record_apply` before each `injury::apply`) | `Res::Injury` with `multi` (stats on: APOTHECARY_MULTIPLE_UPDATES_STATS at the newest revision); the state each result rolled from `Res::Rolled` at the regeneration, the apothecary (RESERVE or STUNNED) and the pastries |
-| `bb2025/mutliblock/step_apothecary_multiple.rs:623-657` (double attacker down with two results left after the apply: PRONE, SI reset, the failed regenerations applied again) | `serious_injury`, `_decay` = None, then `apply_to` | not ported: the fast core's step has no such branch; a game that reached it would differ in state (the PRONE player) and the state diff would show it before the host check | none |
+| `bb2025/mutliblock/step_apothecary_multiple.rs:623-657` (double attacker down with two results left after the apply: PRONE, SI reset, the failed regenerations applied again) | `serious_injury`, `_decay` = None, then `apply_to` | cannot run on a step the fast core holds: the entry refuses it (an OUT); argument below (8.1.1) | none (`RESULTSITE apothecaryMultipleEnd` counts the branch's first two conditions) |
 | `bb2025/shared/step_apothecary.rs:1015-1026`, `:1096-1106` (a re-rolled or induced Regeneration) | the result's state RESERVE, RESULT_CHOICE, before `apply_to` on the same call | `steps/apothecary.rs` `command`, `igor_answer` | `Res::Rolled` (the casualty rolled: `suffered_injury`, the attacker's casualty) |
 | `step/util_server_injury.rs:853-855` `raise_player` | raised player's `send_to_box_*` | `steps/apothecary.rs` (raise) | `Res::SendToBox` (RAISED, RAISED_BY_NURGLE, none for a Thrall) |
 | `skill_behaviour/bb2025/sneaky_git_behaviour.rs:121-133` | `send_to_box_*` (ejection) | `steps/eject_player.rs` | `Res::SendToBox` (FOUL_BAN, OFFICIOUS_REF, THREW_TWO_BOMBS) |
@@ -722,6 +722,51 @@ marked "refused".
 
 `deflections`, `current_spps`, `gained_hatred` (in `PlayerResult`), `fame`, `spectators`,
 `petty_cash_transferred`, `spiralling_expenses`: no bb2025 write site (they stay as loaded).
+
+#### 8.1.1 The double-attacker branch of StepApothecaryMultiple (623-657): why it cannot run
+
+All lines are `crates/ffb-engine/src/step/bb2025/mutliblock/step_apothecary_multiple.rs`. The
+branch runs when, after the apply, exactly two results are left in `injury_results` for one
+defender AND `!self.regeneration_failed_results.is_empty()` (:625-631). The third condition
+never holds on a step the engine runs live:
+
+1. `regeneration_failed_results` is written at three places only: :446 (assigned), :452
+   (`std::mem::swap` with `injury_results`) and :999 (`init_json_fields`, a step read from a
+   JSON). Nothing else pushes to it (:127, :166, :918 are the declaration and constructors).
+2. The first call (`regeneration_done` false, :388-390) drains `injury_results` (:402); the
+   loop :403-439 puts every result into `regenerated_results`, `results_to_keep` or
+   `regeneration_group`, never back into `injury_results`; :446 assigns the list; at :451
+   `injury_results` is empty, so :452 swaps: `regeneration_failed_results` is the empty vector
+   from then on.
+3. A later call does not pass :390; :452 swaps only when `injury_results` is empty, exchanging
+   two empty vectors (by 2). So at :631 the list is empty on every call, and :633-657 (and the
+   Pump Up the Crowd loop :661-671 over the same list) do nothing.
+4. The step writes the list as it holds it (:951-953, an empty array after the first call), so
+   only a JSON from elsewhere (a save written by another program, a hand-made scene) can give
+   :999 a non-empty list. The fast core's entry refuses exactly that step:
+   `runner.rs` `load_apothecary_multiple` accepts `injuryResults` (and `availableKeywordsMap`)
+   only (:1641-1643 via `only`, :1597-1607), so a non-empty `injuryResultsRegenerationFailed`
+   is the error `ApothecaryMultiple.injuryResultsRegenerationFailed is set`, an OUT (unit test
+   `a_multiple_apothecary_holding_failed_regenerations_is_refused`).
+
+The engine's own unit test of the branch (:1673-1690) reaches it only by setting
+`regeneration_done` and pushing into `regeneration_failed_results` by hand, the state of 4.
+A port was not made: it would be code behind a condition that is false for every step the
+fast core can hold. The fast step instead records the branch's first two conditions
+(`Res::MultipleEnd`, `RESULTSITE apothecaryMultipleEnd ... pairLeft=`), so a run shows how
+often a game came that close; with the state comparison on, any PRONE the engine set there
+would also be a state difference.
+
+The constructed scenes: the `multi_full.txt` set (the m37s lane S forced multiple blocks of
+the Multiple Block teams with Regeneration players, undead, khemri and nippon, with Bretonnian
+Pastries, Getting Even and the Regeneration re-roll dialog; release, `--no-cache
+--inducement-cash 2000000`, both agents; `D:/ffb_fast/f17_2_w2/t6_m4/`): 761,413 decisions,
+0 state differences, 0 report differences, 0 OUTs, host carry all equal;
+`RESULTSITE apothecaryMultipleEnd steps=1962 doubleAttackerDown=139 withRegeneration=48
+pairLeft=0`: 139 double attacker downs, 48 of them with a player who can regenerate, and never
+two results left unapplied for one player (the branch's first two conditions), let alone the
+third. The r13 lines with `--coverage-bias 1` (`t6_r13bias/`, 223,555 decisions) reached 69
+StepApothecaryMultiple applies and no double attacker down.
 
 ### 8.2 Team results
 
@@ -759,7 +804,8 @@ marked "refused".
   `RolledDone`, `ApothecarySecond { slot }`,
   `Regenerated { slot }`, `SendToBox { slot, reason, turn, half, clear_by }` (`box_reason`
   codes), `RaisedDead { home }`; since the team results also `Stalled`, `Winnings`,
-  `DedicatedFans`, `Treasury`, `TeamValue`, `InjuryTurn`. Emitted only inside `if D::RECORDS {}`, like the F17.1
+  `DedicatedFans`, `Treasury`, `TeamValue`, `InjuryTurn`, and `MultipleEnd` (a reach count
+  only, 8.1.1). Emitted only inside `if D::RECORDS {}`, like the F17.1
   records; the recorder routes them into `RecCarry::host` and never into its records
   (`engine_json` skips them). `report.rs`, `injury.rs` and the step files are outside the
   conversion closure.
