@@ -926,6 +926,11 @@ pub enum Res {
     /// `pair_left` exactly two results left unapplied and both of one player (the branch's
     /// first two conditions; its third, failed regenerations left, never holds: section 8.1).
     MultipleEnd { double: bool, regen: bool, pair_left: bool },
+    /// bb2025 StepPrayer, Perfect Passing (`catches` false: `add_get_additional_completion_spp`)
+    /// or Dazzling Catching (`catches` true: `add_get_additional_catches_spp`) for the team. The
+    /// bb2025 prayers last for the game (`UntilEndOfGame`): nothing of the engine removes a team
+    /// from these sets, so no record clears them.
+    PrayerSpp { home: bool, catches: bool },
 }
 
 /// The send-to-box reasons of [`Res::SendToBox`] (0: none).

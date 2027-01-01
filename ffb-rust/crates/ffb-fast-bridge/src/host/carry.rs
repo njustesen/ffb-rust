@@ -252,6 +252,12 @@ impl HostCarry {
                     self.team[t][TEAM_VALUE] = self.team[t][TEAM_VALUE].max(tv[t]);
                 }
             }
+            // bb2025 StepPrayer: the handler's `add_get_additional_*_spp(team)`. Nothing removes
+            // a team (the bb2025 prayers last for the game).
+            Res::PrayerSpp { home, catches } => {
+                let set = if catches { CATCH_TEAMS } else { COMPLETION_TEAMS };
+                self.spp_teams[set] |= 1 << (!home as u8);
+            }
         }
     }
 
@@ -286,6 +292,7 @@ impl HostCarry {
             if attacker != ffb_fast::board::NO_SLOT && PState(a.rolled).is_casualty() && a.worth_spp && is_home_slot(attacker) != is_home_slot(defender) {
                 self.add(attacker, stat::CASUALTIES, 1);
                 if self.in_set(CAS_TEAMS, attacker) {
+                    count_casualty_in_set();
                     self.add(attacker, stat::CASUALTIES_WITH_ADDITIONAL_SPP, 1);
                 }
             }
@@ -634,6 +641,32 @@ struct Tally {
     /// with a player who can regenerate, and those that left exactly two results of one player
     /// unapplied (the first two conditions of the engine's double-attacker branch).
     multiple_ends: [u64; 4],
+    /// The prayer-set records and the records they change, by [`PRAYER_SITES`] kind.
+    prayer_sites: [u64; 5],
+}
+
+/// The prayer sites, as [`count_prayer_site`] counts them (`RESULTSITE prayer`): the two
+/// prayers' records, the completions and catches of a team in its set (the extra SPP written
+/// or not), the casualties of a team in the casualty set (none in bb2025).
+pub const PRAYER_SITES: [&str; 5] = ["perfectPassing", "dazzlingCatching", "completionInSet", "catchInSet", "casualtyInSet"];
+
+/// Counts a record of the prayer sites (the recorder, before it applies `r` to `h`).
+pub(crate) fn count_prayer_site(r: &Res, h: &HostCarry) {
+    let i = match *r {
+        Res::PrayerSpp { catches: false, .. } => 0,
+        Res::PrayerSpp { catches: true, .. } => 1,
+        Res::Completion { slot, .. } if h.in_set(COMPLETION_TEAMS, slot) => 2,
+        Res::Catch { slot } if h.in_set(CATCH_TEAMS, slot) => 3,
+        _ => return,
+    };
+    let mut t = TALLY.lock().unwrap_or_else(|e| e.into_inner());
+    t.get_or_insert_with(Tally::default).prayer_sites[i] += 1;
+}
+
+/// Counts a casualty of a team in the casualty set (`apply_injury`).
+fn count_casualty_in_set() {
+    let mut t = TALLY.lock().unwrap_or_else(|e| e.into_inner());
+    t.get_or_insert_with(Tally::default).prayer_sites[4] += 1;
 }
 
 /// Counts a `Res::MultipleEnd` (the recorder).
@@ -684,17 +717,9 @@ pub(crate) fn count_team_site(r: &Res) {
 /// 8.5): a difference on one of them is counted only. A difference on any other field is a
 /// `RESULTFAIL` line, which fails the `fast-bench` run. The commit that finishes a field takes
 /// it out of this list.
-pub const OPEN_FIELDS: &[&str] = &[
-    // The prayer sets' records (`add_get_additional_*_spp` at the prayer, removed at its end) are
-    // not written yet, and the counters they feed follow them (W2 part 3, item 2).
-    "additionalCompletionSppTeams",
-    "additionalCatchSppTeams",
-    "additionalCasSppTeams",
-    "completionsWithAdditionalSpp",
-    "catchesWithAdditionalSpp",
-    "casualtiesWithAdditionalSpp",
-    "sppGained",
-];
+/// Empty since item 2 (the prayer sets' records, `Res::PrayerSpp`), which closed the seven
+/// prayer fields.
+pub const OPEN_FIELDS: &[&str] = &[];
 
 const EXAMPLES: usize = 40;
 
@@ -727,10 +752,11 @@ pub(crate) fn compare(seed: u64, d: usize, h: &HostCarry, game: &Game, map: &Slo
 /// differed, the first differences (`RESULTDIFF`).
 pub fn report() -> String {
     let t = TALLY.lock().unwrap_or_else(|e| e.into_inner());
-    render(t.as_ref().unwrap_or(&Tally::default()))
+    render(t.as_ref().unwrap_or(&Tally::default()), OPEN_FIELDS)
 }
 
-fn render(t: &Tally) -> String {
+/// The lines of `t`, with `open_fields` the open ones ([`OPEN_FIELDS`]).
+fn render(t: &Tally, open_fields: &[&str]) -> String {
     use std::fmt::Write as _;
     let mut s = String::new();
     writeln!(s, "RESULTS decisions={} equal={}", t.decisions, t.equal).unwrap();
@@ -742,10 +768,15 @@ fn render(t: &Tally) -> String {
         write!(s, " {name}={n}").unwrap();
     }
     writeln!(s).unwrap();
+    write!(s, "RESULTSITE prayer").unwrap();
+    for (name, n) in PRAYER_SITES.iter().zip(t.prayer_sites) {
+        write!(s, " {name}={n}").unwrap();
+    }
+    writeln!(s).unwrap();
     let mut fails = Vec::new();
     for name in compared_names() {
         let v = t.fields.get(name).copied().unwrap_or_default();
-        let open = OPEN_FIELDS.contains(&name);
+        let open = open_fields.contains(&name);
         writeln!(s, "RESULTFIELD {name} equal={} differences={}{}", v[0], v[1], if open { " open" } else { "" }).unwrap();
         if v[1] > 0 && !open {
             fails.push((name, v[1]));
@@ -777,16 +808,19 @@ mod tests {
         let finished = compared_names().find(|n| !OPEN_FIELDS.contains(n)).unwrap();
         let mut t = Tally { decisions: 3, equal: 2, ..Tally::default() };
         t.fields.insert(finished, [2, 1]);
-        let r = render(&t);
+        let r = render(&t, OPEN_FIELDS);
         assert!(r.lines().any(|l| l.starts_with(&format!("RESULTFAIL {finished} differences=1"))), "{r}");
-        if let Some(open) = OPEN_FIELDS.first() {
-            let mut t = Tally { decisions: 3, equal: 2, ..Tally::default() };
-            t.fields.insert(open, [2, 1]);
-            let r = render(&t);
-            assert!(!r.contains("RESULTFAIL"), "{r}");
-            assert!(r.contains(&format!("RESULTFIELD {open} equal=2 differences=1 open")), "{r}");
-        }
-        assert!(!render(&Tally::default()).contains("RESULTFAIL"));
+        // An open field (the list's first, or any compared field when the list is empty): counted.
+        let open = OPEN_FIELDS.first().copied().unwrap_or(finished);
+        let open_list = [open];
+        let mut t = Tally { decisions: 3, equal: 2, ..Tally::default() };
+        t.fields.insert(open, [2, 1]);
+        let r = render(&t, &open_list);
+        assert!(!r.contains("RESULTFAIL"), "{r}");
+        assert!(r.contains(&format!("RESULTFIELD {open} equal=2 differences=1 open")), "{r}");
+        assert!(!render(&Tally::default(), OPEN_FIELDS).contains("RESULTFAIL"));
+        let t = Tally { prayer_sites: [1, 2, 3, 4, 0], ..Tally::default() };
+        assert!(render(&t, OPEN_FIELDS).contains("RESULTSITE prayer perfectPassing=1 dazzlingCatching=2 completionInSet=3 catchInSet=4 casualtyInSet=0\n"));
     }
 
     fn map() -> SlotMap {
@@ -978,6 +1012,43 @@ mod tests {
         assert_eq!(h.counters(4)[stat::CATCHES_WITH_ADDITIONAL_SPP as usize], 1);
         assert_eq!(h.counters(40), [0; stat::COUNT]);
         assert_eq!(HostCarry::from_json(&h.to_json()).unwrap(), h);
+    }
+
+    /// bb2025 StepPrayer's Perfect Passing and Dazzling Catching put the praying team into the
+    /// completion / catch set (`add_get_additional_*_spp`), as the engine's prayer state holds it;
+    /// a second prayer of the kind changes nothing, and nothing takes a team out.
+    #[test]
+    fn the_spp_prayers_fill_the_prayer_sets() {
+        let m = map();
+        let mut h = HostCarry::default();
+        let mut p = PrayerState::default();
+        h.apply(Res::PrayerSpp { home: false, catches: false });
+        p.add_get_additional_completion_spp("teamAway");
+        assert_eq!(h.spp_teams, [2, 0, 0]);
+        h.apply(Res::PrayerSpp { home: true, catches: true });
+        p.add_get_additional_catches_spp("teamHome");
+        h.apply(Res::PrayerSpp { home: true, catches: true });
+        assert_eq!(h.spp_teams, [2, 1, 0]);
+        assert_eq!(h.spp_teams, engine_spp_teams(&p, &m));
+        assert!(h.differences(&GameResult::default(), &p, &m).is_empty());
+        // The sets' counters follow: a home catch is counted, an away completion gets its SPP.
+        h.apply(Res::Catch { slot: 4 });
+        h.apply(Res::Completion { slot: 40, prayer_spp: true });
+        assert_eq!(h.counters(4)[stat::CATCHES_WITH_ADDITIONAL_SPP as usize], 1);
+        assert_eq!(h.counters(40)[stat::SPP_GAINED as usize], 2);
+    }
+
+    /// The fast StepPrayer on recording dice writes the prayer sets into the recorder's carry:
+    /// Perfect Passing for the away team, Dazzling Catching for the home team; a roll without a
+    /// prayer writes nothing.
+    #[test]
+    fn the_fast_prayer_step_records_the_prayer_sets() {
+        use ffb_fast::steps::prayer::{entry, roll, start};
+        let mut c = ffb_fast::rules::Ctx { pos: ffb_fast::state::Position::blank(), dice: Rec::new(SeededDice::new(0)), path: ffb_fast::geom::Path::EMPTY };
+        for (r, home) in [(roll::PERFECT_PASSING, false), (roll::DAZZLING_CATCHING, true), (17, true)] {
+            assert_eq!(start(&mut c, &mut entry(r, home), &mut ffb_fast::machine::Fx::new()), ffb_fast::machine::Flow::Next);
+        }
+        assert_eq!(c.dice.carry.host.spp_teams, [2, 1, 0]);
     }
 
     /// The recorder keeps a `Res` record in its carry, not in its records.

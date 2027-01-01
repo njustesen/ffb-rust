@@ -792,7 +792,7 @@ StepApothecaryMultiple applies and no double attacker down.
 | `util/util_server_inducement_use.rs:60` `use_inducement_in_set`, `InducementSet::use_one_of` / `use_one_for_usage` (`step_bribes.rs:318,334`, `step_end_turn.rs:632,708`, `step_wizard.rs:111`, `step_apothecary.rs:383`, `step_apothecary_multiple.rs:1204`) | one use spent | `steps/bribes.rs`, `steps/end_turn.rs`, `steps/wizard.rs`, `steps/apothecary.rs`, `steps/multi_block.rs` | todo |
 | `bb2025/kickoff/step_apply_kickoff_result.rs:457` `handle_get_the_ref`, `mechanic/bb2025/state_mechanic.rs:199`, `mixed/inducements/step_weather_mage.rs:153`, `inducements/bb2025/prayers/throw_a_rock_handler.rs:39` | an inducement added or its value changed | `steps/kickoff.rs`, `steps/end_turn.rs`, `steps/weather_mage.rs`, `steps/prayer.rs` | todo |
 | `bb2025/step_prayer.rs:155` | `add_prayer` | `steps/prayer.rs` | todo |
-| the Perfect Passing / Fan Interaction / Blessed Statue prayer handlers (`prayer_state` additional SPP team sets) | `add_get_additional_*_spp`, removed at the prayer's end | `steps/prayer.rs`, `steps/end_turn.rs` | carried (`HostCarry::spp_teams`, seeded at entry); records todo |
+| `inducements/bb2025/prayers/perfect_passing_handler.rs` (via `mixed/prayers/perfect_passing_handler.rs:6`), `dazzling_catching_handler.rs:25` (`prayer_state` additional SPP team sets) | `add_get_additional_completion_spp` / `_catches_spp` for the praying team; never removed in bb2025 (every bb2025 prayer is `UntilEndOfGame`, `deactivate_prayers_for_duration` is called for the other durations only, and Dazzling Catching's `remove_effect_internal` is empty); the casualty set is bb2020's Necessary Violence only | `steps/prayer.rs` | `Res::PrayerSpp { home, catches }` (item 2) |
 | `bb2025/inducements/step_throw_a_rock.rs:93`, `factory/mixed/prayer_handler_factory.rs:181` | `remove_prayer` | `steps/throw_a_rock.rs`, `steps/end_turn.rs` (prayer end) | todo |
 | `step/game/start/util_inducement_catalog.rs:90` | catalog purchase (agents and the start) | `ffb-fast-start` | todo (the start's path) |
 
@@ -805,7 +805,7 @@ StepApothecaryMultiple applies and no double attacker down.
   `Regenerated { slot }`, `SendToBox { slot, reason, turn, half, clear_by }` (`box_reason`
   codes), `RaisedDead { home }`; since the team results also `Stalled`, `Winnings`,
   `DedicatedFans`, `Treasury`, `TeamValue`, `InjuryTurn`, and `MultipleEnd` (a reach count
-  only, 8.1.1). Emitted only inside `if D::RECORDS {}`, like the F17.1
+  only, 8.1.1); since item 2 `PrayerSpp { home, catches }`. Emitted only inside `if D::RECORDS {}`, like the F17.1
   records; the recorder routes them into `RecCarry::host` and never into its records
   (`engine_json` skips them). `report.rs`, `injury.rs` and the step files are outside the
   conversion closure.
@@ -894,6 +894,19 @@ engine's `evaluate_injury_context`), not the apply's: a wizard's fireball at the
 | `docs/fast/matchups/f17_stall.txt` with `--pregame-reports` (`t4_stall/`) | 225,209 | 162,156 | stalled=39 winnings=322 dedicatedFans=36 treasury=644 teamValue=322 | 0 | none (the same) |
 | `multi_full.txt` (the `m4` set above, no coverage bias, no pregame window; `t5_m4/`) | 761,413 | 761,413 | stalled=8 winnings=1039 dedicatedFans=174 treasury=2080 teamValue=0 | 0 | none (StepApothecaryMultiple applies 2,682, changed 83, as in `m4`) |
 
+The prayer sets (item 2): bb2025 StepPrayer records `Res::PrayerSpp` for Perfect Passing and
+Dazzling Catching; `HostCarry::apply` puts the team into its set. Nothing removes a team (8.3),
+so no clearing record exists. `RESULTSITE prayer` counts the two prayers' records, the
+completions and catches of a team already in its set (the records that read the sets), and the
+casualties of a team in the casualty set (none can happen in bb2025). The seven prayer fields
+are closed in this commit (8.5: the list is empty).
+
+| set (release, `--no-cache --pregame-reports --coverage-bias 1 --inducement-cash 2000000`, both agents) | decisions | all equal | RESULTSITE prayer | RESULTFAIL |
+|---|---|---|---|---|
+| `m37s_r17e_inducement.txt` (`t7_ind/`) | 137,167 | 137,167 | perfectPassing=30 dazzlingCatching=28 completionInSet=18 catchInSet=16 casualtyInSet=0 | none |
+| `docs/fast/matchups/f17_stall.txt` (`t7_stall/`) | 225,209 | 225,209 | perfectPassing=46 dazzlingCatching=54 completionInSet=16 catchInSet=3 casualtyInSet=0 | none |
+| `D:/ffb_fast/f17_2_w2/prayer_heavy.txt`: the `itpick` lines of `f17/m_cov_rare.txt` (three prayers a team; `t7_prayer/`) | 831,042 | 831,042 | perfectPassing=472 dazzlingCatching=458 completionInSet=142 catchInSet=309 casualtyInSet=0 | none |
+
 ### 8.5 Open fields (kept in step with `host::carry::OPEN_FIELDS`)
 
 A difference on a field in this list is counted only (`RESULTFIELD ... open`). A difference
@@ -903,16 +916,16 @@ out of both lists.
 
 | open field | waits for |
 |---|---|
-| `additionalCompletionSppTeams`, `additionalCatchSppTeams`, `additionalCasSppTeams` | the prayer-set records (`add_get_additional_*_spp` at the prayer, removed at its end: 8.3, W2 part 3 item 2) |
-| `completionsWithAdditionalSpp`, `catchesWithAdditionalSpp`, `casualtiesWithAdditionalSpp`, `sppGained` | the same: they count by the prayer sets (`Res::Completion`, `Res::Catch`, the casualty) |
+| (none) | |
 
-Finished (hard fail): the other 29 of the 37 compared fields: the 13 other counters, `mvp`,
-the six injury fields (`seriousInjury`, `seriousInjuryDecay`, `sendToBoxReason`,
-`sendToBoxTurn`, `sendToBoxHalf`, `sendToBoxByPlayerId`), the three suffered counters,
-`raisedDead`, and the team results `winnings`, `dedicatedFans` (`dedicated_fans_modifier`),
+Finished (hard fail): all 37 compared fields: the 16 counters, `mvp`, the six injury fields
+(`seriousInjury`, `seriousInjuryDecay`, `sendToBoxReason`, `sendToBoxTurn`, `sendToBoxHalf`,
+`sendToBoxByPlayerId`), the three prayer sets, the three suffered counters, `raisedDead`, and
+the team results `winnings`, `dedicatedFans` (`dedicated_fans_modifier`),
 `treasuryUsedOnInducements` (`treasury_spent_on_inducements`), `pettyCashUsed`, `teamValue`,
 `stalling`. The eleven fields StepApothecaryMultiple writes were open from 69a41ac42 until
-the commit that records it. The prayer sets and the four counters were listed as finished
-until the team-results commit: no set before it reached a prayer (the inducement and stalling
-sets with `--inducement-cash 2000000` do, and showed them failing); they are open again until
-the prayer records.
+the commit that records it. The prayer sets and the four counters that read them
+(`completionsWithAdditionalSpp`, `catchesWithAdditionalSpp`, `casualtiesWithAdditionalSpp`,
+`sppGained`) were listed as finished until the team-results commit: no set before it reached a
+prayer (the inducement and stalling sets with `--inducement-cash 2000000` do, and showed them
+failing); they were open again from 4573672ad until the prayer records (item 2) closed them.

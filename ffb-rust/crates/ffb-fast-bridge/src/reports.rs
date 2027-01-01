@@ -491,6 +491,7 @@ impl<D: Dice + Clone> Dice for Rec<D> {
             }
             Rep::Res(x) => {
                 crate::host::carry::count_team_site(&x);
+                crate::host::carry::count_prayer_site(&x, &self.carry.host);
                 self.carry.host.apply(x);
             }
             Rep::ApothecaryRoll { slot, .. } => {

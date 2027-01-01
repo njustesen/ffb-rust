@@ -8,8 +8,8 @@
 //! - 2 Friends with the Ref (`g.friends_with_ref` of the team);
 //! - 9 Moles under the Pitch (`g.moles` of the team);
 //! - 10 Perfect Passing and 11 Dazzling Catching: the team's additional completion / catch
-//!   SPP, which no ported rule reads and `Position` does not hold (the bridge does not hold
-//!   them either: entering never reads them);
+//!   SPP, which no ported rule reads and `Position` does not hold (entering never reads them);
+//!   on recording dice a `Res::PrayerSpp` record for the bridge's host carry (F17.2 item 2);
 //! - 12 Fan Interaction (`g.fan_interaction` of the team);
 //! - 13 Fouling Frenzy (`g.fouling_frenzy` of the team);
 //! - 14 Throw a Rock: the team's `throwARock` inducement one value more (`TurnData::rocks`,
@@ -505,8 +505,14 @@ fn flag_prayer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, t: usize) -> Flow {
         roll::TREACHEROUS_TRAPDOOR => g.trap_doors = true,
         roll::FRIENDS_WITH_THE_REF => g.friends_with_ref[t] = true,
         roll::MOLES_UNDER_THE_PITCH => g.moles[t] = true,
-        // The team's additional completion / catch SPP: not held (see the module doc).
-        roll::PERFECT_PASSING | roll::DAZZLING_CATCHING => {}
+        // The team's additional completion / catch SPP: not held (see the module doc); on
+        // recording dice a record for the host carry's prayer sets.
+        roll::PERFECT_PASSING | roll::DAZZLING_CATCHING => {
+            if D::RECORDS {
+                let catches = e.p[ROLL] == roll::DAZZLING_CATCHING;
+                ctx.dice.report(crate::report::Rep::Res(crate::report::Res::PrayerSpp { home: t == 0, catches }));
+            }
+        }
         roll::FAN_INTERACTION => g.fan_interaction[t] = true,
         roll::FOULING_FRENZY => g.fouling_frenzy[t] = true,
         roll::THROW_A_ROCK => {
