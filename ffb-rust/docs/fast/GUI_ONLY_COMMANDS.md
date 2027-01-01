@@ -21,6 +21,47 @@ How it was found:
 
 Nothing was run; every row comes from reading the code.
 
+## Settlement (01-01)
+
+Each row was settled against the Java client source: does a bb2025 client ever send the command in
+that situation, from which class, under which conditions. "Real" means fast-core work; "settled"
+means none. Rows 4a, 4b and 7 depend on the client version: the 3.2.0 tree has no
+CLIENT_RE_ROLL_MODIFIER_CHOICE and sends the bare Pro block re-roll
+(`DialogBlockRollPropertiesHandler` :102), while the 1121 client, whose server flow the fast
+follows (MoveDodge, §U1.5 re-roll sources), sends both. They are counted as real.
+
+Roster frequency: the bb2025 positions in `data/rosters/bb2025` (36 rosters) and the stars in
+`data/star_players/bb2025.json` that carry the trigger. "Developed" means only a player who took
+the skill as an advance. The table is in frequency order, most common first.
+
+| order | row | command | state | client evidence (bb2025) | who triggers it | work | days |
+|---|---|---|---|---|---|---|---|
+| 1 | 11a | FORGO declaration | real: accepted, not listed | bb2025 `SelectLogicModule` :365-368 offers it when the option `enableStallingCheck` is on (default true, `GameOptionFactory` :280-281) and the player is not prone or stunned; the send is :237-238 | every roster | list it in DECLARABLE, a trial against the engine | 0.25-0.5 |
+| 2 | 11b | STAND_UP declaration ("Stand Up & End Move") | real: accepted, not listed | `SelectLogicModule` :359-361 when `LogicModule.isStandUpActionAvailable` (:478-483: prone, active, no preventStandUpAction); the send is :142-143. The engine lister leaves it out to match the Java AI's ParityRunner, not the client (`legal_actions/mod.rs` :73-76) | every roster (any prone player) | list it, check it plays as the engine does (stand up, end) | 0.25-0.5 |
+| 3 | 11c | REMOVE_CONFUSION declaration ("Recover & End Move") | real: accepted, not listed | `SelectLogicModule` :350-353 when confused, hypnotized or eye-gouged and not prone (`LogicModule` :485-498, :669-674); the send is :168-169 | Bone Head / Really Stupid: black orc, chaos, chaos pact, goblin, human, imperial nobility, lizardman, nurgle, ogre, old world alliance, orc, renegades, slann, snotling, underworld (15 rosters); victims of Hypnotic Gaze (vampire; stars) and Eye Gouge (necromantic, undead) | list it, trial | 0.25-0.5 |
+| 4 | 2a | Block kinds at a blitz (`BlockKind`) | real | bb2025 `ClientStateBlitz` :17-23 drives `BlitzLogicModule` :53-54, `BlockLogicExtension.playerInteraction` :179-199 opens `blockActionContext` :86-114 when the blitzer has an unused providesBlockAlternative skill; CHOMP from `plugin/bb2025/BlockLogicExtensionPlugin` :49-56; the send is `block` :169-171 | Projectile Vomit (black orc, chaos, goblin, orc, renegades, snotling, underworld); Stab (chaos dwarf, dark elf, dark elf fumbbl, skaven, underworld); Breathe Fire (chaos dwarf); Chainsaw (goblin): 11 rosters. Stars: Stab (Dribl and Drull, Rashnak, Skitter Stab-Stab, Swiftvine, The Black Gobbo), Chainsaw (Helmut Wulf, Max Spleenripper, Nobbla Blackwart), Putrid Regurgitation (Bilerot), Monstrous Mouth (Guffle Pusmaw) | act code with kind flags, `init_moving` and `init_blocking` publish, lister | 2-3 |
+| 5 | 11d | STAND_UP_BLITZ declaration | real: accepted, not listed | `SelectLogicModule` :354-358: prone, a skill with enableStandUpAndEndBlitzAction (Animal Savagery, Bloodlust, Unchannelled Fury), blitz unused; the send is :145-146 | Unchannelled Fury (chaos, chaos dwarf, khorne, norse, renegades), Animal Savagery (renegades, skaven, underworld), Bloodlust (vampire): 8 rosters; stars Glotl Stop, Grashnak Blackhoof, Scyla Anfingrimm, Count Luthor | list it, trial | 0.25-0.5 |
+| 6 | 9 | `ChangePlayerAction` | real | (a) BLITZ to BLITZ_MOVE: bb2025 `BlockLogicModule` :38-41 when the action is BLITZ and the player clicks himself; BLITZ puts the client in BLOCK (`ClientStateFactory` :121-128), which happens after a failed Take Root in a blitz move (bb2025 `StepTakeRoot` :81-83). (b) Blood Lust to MOVE: `BlockLogicModule` :116-117, `BlitzLogicModule` :109-112. (c) HAIL_MARY_BOMB back to THROW_BOMB: `bb2025/BombLogicModule` :110-111, only with row 3 | Take Root (gnome, halfling, old world alliance, wood elf treemen), Bloodlust (vampire; Count Luthor): 5 rosters | act code, five step arms | 2-3 |
+| 7 | 4a | Re-roll modifier choice at a dodge | real (1121 client) | 1121 `DialogReRollModifierChoiceHandler` :58-60 sends it from the dialog that 1121 `StepMoveDodge` :464-481, :520-531 shows when `DodgeModifierSelectionService` :51-62 finds an optional dodge skill: Break Tackle (1121 bb2025 `BreakTackle` :27-41, optional), Consummate Professional (1121 `ConsummateProfessional` :38, optional), or a skill ignoring every modifier (Swift As The Breeze) | Break Tackle: dwarf, orc (2 rosters), stars Grombrindal, H'thark; developed (Strength). Consummate Professional: Griff Oberwald. Swift As The Breeze: Jordell Freshbreeze | the combined re-roll and modifier dialog, its command, the three used flags | 3-5 |
+| 8 | 7 | Named Pro re-roll for a block die | real (1121 client) | 1121 `DialogBlockRollPropertiesHandler` :102-105 always sends `sendUseProReRollForBlock(index, source)`; `AbstractReRollDialogHandler.selectTeamReRoll` :33-57 asks for the fallback when team re-rolls are left, and `ReRollSourceComposer.compose` :46-53 yields PRO, PRO_TRR, PRO_DRIVE_BONUS, PRO_MASCOT and their mixes, so the source is never absent | Pro: imperial nobility (2 positions, 1 roster), star Helmut Wulf; developed (General) | source on the act code (or accept the plain PRO source as today's code), lister | 1-2 |
+| 9 | 1 | Chainsaw foul | real | bb2025 `ClientStateFoul` :30-36 uses bb2025 `FoulLogicModule`; :65-66 opens `foulActionContext` (:194-201, CHAINSAW when providesChainsawFoulingAlternative) for a Chainsaw player (bb2025 `Chainsaw` :44-45); CHAINSAW :127-128 sends `sendFoul(.., true)` at :78 | Chainsaw: goblin (1 roster); stars Helmut Wulf, Max Spleenripper, Nobbla Blackwart | act code, `init_moving` / `init_fouling` arms, USING_CHAINSAW publish, lister | 1-2 |
+| 10 | 5 | Ball and Chain re-roll setting on a move | real, narrow | `MoveLogicModule` :282-286 sends the property with every move. Checked: the GUI default (property unset, menu shows Always, `GamePlayMenu` :126-130) plays as UNSET, since null and ALWAYS both fall to the `default` arm of `StepMoveBallAndChain` :196-214. The other three values (NEVER, TEAM_MATE, NO_OPPONENT) are one click away in the game menu and in the Whirling Dervish dialog itself (`DialogSkillUse` :21/:26 passes the property to `Dialog.addMenuPanel` :137-158) | the question is asked only with a B&C re-roll source: Whirling Dervish (star Fungus the Loon), or a team re-roll when `allowBallAndChainReRoll` is on (default false, `GameOptionFactory` :284-286; goblin Fanatic, Kreek Rustgouger) | carry the four-valued setting on MOVE, the three skip branches | 0.5-1 |
+| 11 | 4b | The modifier choice at PickUp, Intercept, CatchScatterThrowIn, RightStuff, JumpUp | real (1121 client) | the same handler; the dialogs are 1121 `StepPickUp` :342, `StepIntercept` :364, `StepCatchScatterThrowIn` :789, `StepRightStuff` :359, `JumpUpBehaviour` :77; the optional modifiers are only Consummate Professional's (1121 `ConsummateProfessional` :44-68) | star Griff Oberwald only | five steps' arms | 2-4 |
+| 12 | 6 | Blast It! "never use" | real | `DialogSkillUse.create` :32-35 adds "Not for this action" when showNeverUse; `DialogSkillUseHandler` :66-72 sends useNever; bb2025 `StepMissedPass` :140-148 shows it while usingBlastIt is unset, :98-99 stores false. Declining keeps usingBlastIt unset and asks again at the next of the three scatters; never-use stops asking. The rolls are the same | star Barik Farblast only (Blast It! with Hail Mary Pass) | a never-use answer in `pass_steps.rs`, `using_blast_it` tri-state | 0.5-1 |
+| 13 | 10 | End Turn at the Black Ink / Zoat gaze choice | real (the tsv was wrong, corrected) | see row 10 below; END_TURN is sent from the MOVE, BLITZ, FOUL and BLOCK states, not from BOMB (`BombLogicModule` has no `endTurn`; `LogicModule.endTurn` :83-84 is empty) | stars Kiroth Krakeneye (Black Ink), Zolcath the Zoat | list END_TURN at both waits; ignore the CLIENT_ACTING_PLAYER(null) sent just before it, as the Java steps do | 0.5-1 |
+| 14 | 11e | KICK_EM_BLITZ declaration | real: accepted, not listed | `SelectLogicModule` :338-340 when `LogicModule.isKickEmAvailable` (:517-528: Kick 'em while they're down! and Chainsaw, blitz unused, a downed opponent); the send is :217-220 | star Nobbla Blackwart only | list it, trial | 0.25-0.5 |
+| 15 | 3 | Hail Mary bomb declaration | real, developed teams only | bb2025 `BombLogicModule` :57-62 offers it when `isHailMaryPassActionAvailable` (`LogicModule` :634-639: Hail Mary Pass, no blizzard); the send is :108-116 | no position or star has Bombardier and Hail Mary Pass; only a goblin Bomma or snotling Fungus Flinga who took Hail Mary Pass (Passing is a primary category for both) | declaration, the pass-step arm | 1-2 |
+| - | 2b | SELECT_BLOCK_KIND after Ball and Chain | **settled: no bb2025 situation** | needs the option `allowSpecialBlocksWithBallAndChain` (default false, `GameOptionFactory` :294-296) and a B&C player with a providesBlockAlternative skill (bb2025 `StepEndMoving` :233-247). No B&C player has one: goblin Fanatic, Fungus the Loon and Kreek Rustgouger carry none, and every block alternative is a Trait or Mutation, outside the Fanatic's Devious / Strength / Agility / General access | nobody | none | 0 |
+| - | 8 | Indomitable at a multiple block | **settled: no bb2025 situation** | the client would send it (`DialogSkillUseHandler` :75, `DialogPlayerChoiceHandler` :68-69), but the only Indomitable player is the star Karla von Kill (Block, Dauntless, Dodge, Jump Up, Loner, Indomitable), a multiple block needs canBlockMoreThanOnce or canBlockTwoAtOnce (Multiple Block, Ball and Chain; `LogicModule.isMultiBlockActionAvailable` :300-310), and stars take no advances | nobody | none | 0 |
+
+**New total: 14.75-26.5 days** (was 16-29.5). Rows 12 (folded encodings) and 13 (agreed
+client_never_sends rows) stay settled at 0.
+
+Side finding: `docs/fast/ACCEPTED_CODES.md`'s note (written by `accepted_codes.py` NOTES) says no
+roster or star holds Swift as the Breeze. The star Jordell Freshbreeze holds it
+(`data/star_players/bb2025.json` :1602, spelled "Swift As The Breeze"). The note is in the tool,
+which this survey did not edit.
+
 ## Commands
 
 ### 1. Chainsaw foul
@@ -76,6 +117,10 @@ Nothing was run; every row comes from reading the code.
   - Java: bb2025 `StepEndMoving.java` :233-247 and `StepInitBlocking.java` :189-206.
   - Client: `ClientStateSelectBlockKind` (bb2025) :24-29 and `BlockKindLogicModule.java` :35-77.
   - Fast: `steps/init_blocking.rs` :4-7 ports the wait, but only a plain BLOCK can answer it.
+  - **Settled (01-01): no bb2025 situation.** The option is off by default (`GameOptionFactory`
+    :294-296), and `StepEndMoving` :239 also needs the B&C player to have a providesBlockAlternative
+    skill. No goblin Fanatic, Fungus the Loon or Kreek Rustgouger has one, and the block
+    alternatives are Traits or a Mutation, outside the Fanatic's skill access.
 
 ### 3. Hail Mary bomb declaration
 - **Command:** CLIENT_ACTING_PLAYER(HAIL_MARY_BOMB), i.e. `PlayerActionChoice::HailMaryBombDeclare`
@@ -138,7 +183,13 @@ Nothing was run; every row comes from reading the code.
 - **Engine:** `shared/step_init_moving.rs` :120 and `shared/step_init_selecting.rs` :1214.
 - **Fast:** No code. `steps/init_moving.rs` :12 and :47 keep ballAndChainReRollSetting UNSET.
   `steps/move_ball_and_chain.rs` :9-11 says "Unported: a re-roll setting".
-- **Note:** The GUI's default setting may behave like UNSET. That was not checked.
+- **Note (checked 01-01):** The GUI's default does behave like UNSET. The property starts unset
+  (the menu merely shows Always selected, `GamePlayMenu` :126-130), and null and ALWAYS both take
+  the `default` arm of `StepMoveBallAndChain` :196-214 and ask. NEVER, TEAM_MATE and NO_OPPONENT
+  change play. They can be set from the game menu and from the Whirling Dervish dialog's own menu
+  panel (`DialogSkillUse` :21/:26, `Dialog.addMenuPanel` :137-158). The question arises only with
+  a re-roll source: Whirling Dervish (Fungus the Loon), or a team re-roll under the non-default
+  option `allowBallAndChainReRoll` (`GameOptionFactory` :284-286).
 
 ### 6. Blast It! "never use"
 - **Command:** CLIENT_USE_SKILL with `neverUse` true, i.e. `Action::UseSkillNeverUse`
@@ -184,12 +235,20 @@ Nothing was run; every row comes from reading the code.
 - **Fast:** Never listed. `steps/multi_block.rs` :548-592: the list offers nothing at that wait,
   and IndomitableChoice has no fast kind (:553-556). See also `docs/fast/COVERAGE_STATUS.md`
   :1193-1196.
+- **Settled (01-01): no bb2025 situation.** Only the star Karla von Kill has Indomitable
+  (`data/star_players/bb2025.json` :1691-1701), and she has no skill that allows a multiple block
+  (canBlockMoreThanOnce or canBlockTwoAtOnce: Multiple Block, Ball and Chain;
+  `LogicModule.isMultiBlockActionAvailable` :300-310). Stars take no advances.
 
 ### 9. Change of action during an activation (`ChangePlayerAction`)
 - **Command:** CLIENT_ACTING_PLAYER naming the same player with a new action, i.e.
   `Action::ChangePlayerAction` (`action/mod.rs` :66).
 - **Situations:**
-  - A BLOCK player clicks himself and the client sends BLITZ_MOVE.
+  - (Corrected 01-01) A player whose action is BLITZ clicks himself and the client sends
+    BLITZ_MOVE. The check is `PlayerAction.BLITZ` at `BlockLogicModule` :38, not BLOCK. BLITZ
+    puts the client in the BLOCK state (`ClientStateFactory` :121-128). The server leaves a
+    waiting player on BLITZ after a failed Take Root in a blitz move (bb2025 `StepTakeRoot`
+    :81-83).
   - Under Blood Lust a BLOCK or BLITZ player switches to MOVE.
   - A HAIL_MARY_BOMB player switches back to THROW_BOMB.
 - **Java client:**
@@ -224,10 +283,27 @@ Nothing was run; every row comes from reading the code.
   - `MoveLogicModule.endTurn` (:203-208) then calls `sendEndTurn`.
 - **Java server:** `StepBlackInk.java` :101-105 and `StepAutoGazeZoat.java` :101 take
   CLIENT_END_TURN.
-- **Fast:** Accepted but never listed. `docs/fast/tools/accepted_unlisted.tsv` :11-12 class it as
-  client_never_sends. See the next section: that claim looks wrong.
+- **Fast:** Accepted but never listed. `docs/fast/tools/accepted_unlisted.tsv` :11-12 classed it
+  as client_never_sends.
+- **Settled (01-01): the client sends it, so the work is real.**
+  - The server shows the dialog without stopping the turn timer (`UtilServerDialog` :13-19 sets
+    waitingForOpponent only when stopTurnTimer is true). So `TurnDiceStatusComponent` :157-187
+    draws End Turn, and :425-437 passes the click when `DialogManager.isEndTurnAllowed` holds.
+  - END_TURN goes out from the MOVE, BLITZ and FOUL states (`MoveLogicModule.endTurn` :203-208)
+    and from BLOCK (`AbstractBlockLogicModule.endTurn` :21-26). Both first perform END_MOVE, which
+    sends CLIENT_ACTING_PLAYER(null) (`MoveLogicModule` :77-79). The Java steps have no arm for that
+    command, so it changes nothing, and the CLIENT_END_TURN that follows is taken. The BOMB state
+    sends nothing: `BombLogicModule` has no `endTurn`, and `LogicModule.endTurn` :83-84 is empty.
+  - The two tsv rows are now `client_sends_to_list`, marked as open holes. The lister fix is later
+    code work: list END_TURN at StepBlackInk and StepAutoGazeZoat, and have the adapter drop the
+    CLIENT_ACTING_PLAYER(null) that comes just before it, as Java does.
 
-### Declarations the fast lister never names (not settled)
+### Declarations the fast lister never names (settled 01-01: all five are real)
+The bb2025 client's select menu (`ClientStateSelect` :60-87, labels :289-312) offers each one.
+The conditions, the senders and who triggers each are in rows 11a-11e of the settlement table
+above. FORGO and STAND_UP come up for every roster. The fast takes all five, so the work is to
+list them and to run a trial of each against the engine.
+
 These declarations are sent by bb2025 `SelectLogicModule.java`:
 - STAND_UP (:143);
 - STAND_UP_BLITZ (:146);
@@ -240,14 +316,12 @@ The fast lists ACTIVATE only from DECLARABLE (`legal.rs` :2928-2967, used at :22
 KickEmBlitz to act::ACTIVATE (`runner.rs` :1954-1970), and `init_selecting.rs` :1350 handles
 RemoveConfusion. So the fast takes them but does not list them.
 
-Not checked:
-- whether the client's menu really offers each of them in bb2025 (the action-context builder was
-  not read);
-- whether each one plays differently from a listed declaration (for example STAND_UP against
-  MOVE followed by END_PLAYER_ACTION).
+Checked 01-01: the action-context builder (`SelectLogicModule.actionContext` :253-376) offers each
+one under the conditions in the table. Still open for the code work: whether each one plays as
+the engine does. That check is what listing it and running the trial will show.
 
-The engine lister also leaves out StandUp and StandUpBlitz on purpose
-(`legal_actions/mod.rs` :75, :118).
+The engine lister leaves out StandUp and StandUpBlitz on purpose (`legal_actions/mod.rs` :73-76,
+:115-119), to match the Java AI's ParityRunner. The GUI client does offer them.
 
 ### Folded encodings (not GUI-only)
 These engine variants differ from a fast code only in how they are encoded, and a folded fast code
@@ -269,6 +343,6 @@ These are the client_never_sends rows of `docs/fast/tools/accepted_unlisted.tsv`
 | accepted_unlisted :3 Followup PUSH_TO | follow-up dialog, choice only | **Agree.** `DialogFollowupChoiceHandler.java` :35. |
 | accepted_unlisted :6 RightStuff USE_SKILL | no Swoop button in the re-roll dialog | **Agree.** bb2025 `StepRightStuff.java` :238-247: Swoop is used automatically at :240-243, and the dialog at :245-246 names no skill. The options come from bb2025 `RollMechanic.java` :598-604. |
 | accepted_unlisted :10 RaidingParty END_TURN | no end-turn path | **Agree.** Both waits run in TurnMode.RAIDING_PARTY (`StepRaidingParty.java` :188-191, :255-258), so the client state is RAIDING_PARTY. `RaidingPartyLogicModule` (mixed, :18) does not override `endTurn`, and the base `LogicModule.endTurn` is empty (:83-84). The button is drawn, but clicking it sends nothing. |
-| accepted_unlisted :11 AutoGazeZoat END_TURN | "a modal dialog whose handler sends the choice only" | **Looks wrong.** The dialog is a non-modal `JInternalFrame`, and End Turn stays allowed. The client stays in its MOVE state, whose `endTurn` sends CLIENT_END_TURN (row 10 above), and `StepAutoGazeZoat.java` :101 takes it. |
-| accepted_unlisted :12 BlackInk END_TURN | handler sends the choice only | **Looks wrong** for the same reason. The handler does send only the choice, but End Turn comes from the side-bar button, not the dialog (`StepBlackInk.java` :101-105). |
+| accepted_unlisted :11 AutoGazeZoat END_TURN | "a modal dialog whose handler sends the choice only" | **Wrong (confirmed 01-01; the row is now `client_sends_to_list`).** The dialog is a non-modal `JInternalFrame`, and End Turn stays allowed. The client stays in its MOVE, BLITZ, FOUL or BLOCK state, whose `endTurn` sends CLIENT_END_TURN (row 10 above), and `StepAutoGazeZoat.java` :101 takes it. |
+| accepted_unlisted :12 BlackInk END_TURN | handler sends the choice only | **Wrong for the same reason (confirmed 01-01; now `client_sends_to_list`).** The handler does send only the choice, but End Turn comes from the side-bar button, not the dialog (`StepBlackInk.java` :101-105). |
 | unported_classes :378 dump-off by the active team | the client blocks opponents only | **Agree.** `BlockLogicExtension.isValidBlitzTarget` :210-219 requires `game.getTeamAway().hasPlayer(player)`, and in each client's own model the away team is the opponent. |

@@ -446,24 +446,35 @@ only `USE_PRO_BLOCK` :170 and `RE_ROLL_MODIFIER_CHOICE` :276 of the relevant one
 only for Jump). These rows belong to F17.3 / F17.7, but they block the GUI check (F17.10).
 "Settled" means no fast-core work.
 
-| # | command | state | work | days |
-|---|---|---|---|---|
-| 1 | Chainsaw foul (`FoulWithChainsaw`) | unsettled: no act code, Unported in `init_fouling.rs` | act code, `init_moving` / `init_fouling` arms, USING_CHAINSAW publish, lister | 1-2 |
-| 2a | Block kinds at a blitz (`BlockKind`: Stab, Chainsaw, Projectile Vomit, Breathe Fire, Chomp) | unsettled: plain block only | act code with kind flags, `init_moving` and `init_blocking` publish, lister | 2-3 |
-| 2b | SELECT_BLOCK_KIND after Ball and Chain (option `allowSpecialBlocksWithBallAndChain`) | unsettled: wait ported, only BLOCK answers | the kind answers at the wait | 0.5-1 |
-| 3 | Hail Mary bomb declaration | unsettled: `Flow::Unported` in `end_selecting.rs` | declaration, the pass-step arm | 1-2 |
-| 4a | Re-roll modifier choice at a dodge (Break Tackle, ignore-a-modifier skills) | unsettled: Unported in `move_dodge.rs` | the combined re-roll and modifier dialog, its command, the three used flags | 3-5 |
-| 4b | The same command at PickUp, Intercept, CatchScatterThrowIn, RightStuff, JumpUp (Consummate Professional) | unsettled: refused at entry (`entry::class_c`) | five steps' arms | 2-4 |
-| 5 | Ball and Chain re-roll setting on a move | unsettled: setting kept UNSET | carry the setting on MOVE; first check whether the GUI default plays as UNSET | 0.5-1.5 |
-| 6 | Blast It! "never use" | unsettled: no command | a never-use answer in `pass_steps.rs`, `using_blast_it` tri-state | 0.5-1 |
-| 7 | Named Pro re-roll for a block die | unsettled: `USE_PRO_BLOCK` carries no source | source on the act code, lister | 1-2 |
-| 8 | Indomitable at a multiple block (StepDoubleStrength) | unsettled: never listed | the wait's two commands and the fast kind | 1-2 |
-| 9 | `ChangePlayerAction` (BLOCK to BLITZ_MOVE, Blood Lust to MOVE, Hail Mary bomb back) | unsettled: no act code | act code, five step arms | 2-3 |
-| 10 | End Turn at the Black Ink / Zoat gaze choice | unsettled: accepted, never listed; `accepted_unlisted.tsv` :11-12 call it `client_never_sends`, the survey says that is wrong | list END_TURN there, fix the tsv | 0.5-1 |
-| 11 | Declarations never listed: STAND_UP, STAND_UP_BLITZ, REMOVE_CONFUSION, KICK_EM_BLITZ, FORGO | unsettled: accepted, not listed | check the client offers each, list them, check each plays as the engine does | 1-2 |
-| 12 | Folded encodings: DeclarePlayer, ThrowTeamMateCommand, ThrowKegAt / Declare, UseTeamMatesWisdom, Pushback | settled (a folded fast code exists) | the adapter's action map (F17.3) | 0 |
-| 13 | `client_never_sends` rows agreed: InitFeeding MOVE, Followup PUSH_TO, RightStuff USE_SKILL, RaidingParty END_TURN, dump-off by the active team | settled | none | 0 |
-| | **total** | | | **16-29.5** |
+Settled 01-01 against the Java client source. The evidence for each row (client class and lines,
+conditions) is in the settlement table of `GUI_ONLY_COMMANDS.md`. Rows 4a, 4b and 7 are real for
+the 1121 client, whose flow the fast follows. The 3.2.0 client has no modifier-choice command and
+sends the bare Pro re-roll. Rows are in roster-frequency order, most common first (bb2025 rosters
+in `data/rosters/bb2025`, stars in `data/star_players/bb2025.json`). "Developed" means a player who
+took the skill as an advance.
+
+| order | # | command | state | triggered by | work | days |
+|---|---|---|---|---|---|---|
+| 1 | 11a | FORGO declaration | real: accepted, not listed; `SelectLogicModule` :365-368 (option `enableStallingCheck`, default on) | every roster | list it, trial | 0.25-0.5 |
+| 2 | 11b | STAND_UP declaration | real: accepted, not listed; `SelectLogicModule` :359-361 (any prone player) | every roster | list it, check it plays as the engine does | 0.25-0.5 |
+| 3 | 11c | REMOVE_CONFUSION ("Recover") | real: accepted, not listed; `SelectLogicModule` :350-353 | Bone Head / Really Stupid on 15 rosters; Hypnotic Gaze and Eye Gouge victims | list it, trial | 0.25-0.5 |
+| 4 | 2a | Block kinds at a blitz (`BlockKind`: Stab, Chainsaw, Projectile Vomit, Breathe Fire, Chomp) | real: plain block only; `BlockLogicExtension` :179-199, :86-114 | 11 rosters (PV trolls, Stab, Breathe Fire, Chainsaw) and 10 stars | act code with kind flags, `init_moving` and `init_blocking` publish, lister | 2-3 |
+| 5 | 11d | STAND_UP_BLITZ declaration | real: accepted, not listed; `SelectLogicModule` :354-358 | Unchannelled Fury, Animal Savagery, Bloodlust: 8 rosters, 4 stars | list it, trial | 0.25-0.5 |
+| 6 | 9 | `ChangePlayerAction` (BLITZ to BLITZ_MOVE after a failed Take Root, Blood Lust to MOVE, Hail Mary bomb back) | real: no act code; bb2025 `BlockLogicModule` :38-41, :116-117, `BlitzLogicModule` :109-112 | Take Root treemen (4 rosters), vampire | act code, five step arms | 2-3 |
+| 7 | 4a | Re-roll modifier choice at a dodge | real (1121): Unported in `move_dodge.rs`; 1121 `DialogReRollModifierChoiceHandler` :58-60 | Break Tackle (dwarf, orc; Grombrindal, H'thark; developed), Griff Oberwald, Jordell Freshbreeze | the combined re-roll and modifier dialog, its command, the three used flags | 3-5 |
+| 8 | 7 | Named Pro re-roll for a block die | real (1121): `USE_PRO_BLOCK` carries no source; 1121 `DialogBlockRollPropertiesHandler` :102-105 always sends one | imperial nobility, Helmut Wulf; developed (Pro is General) | source on the act code, lister | 1-2 |
+| 9 | 1 | Chainsaw foul (`FoulWithChainsaw`) | real: no act code; bb2025 `FoulLogicModule` :65-66, :127-128, :194-201 | goblin; Helmut Wulf, Max Spleenripper, Nobbla Blackwart | act code, `init_moving` / `init_fouling` arms, USING_CHAINSAW publish, lister | 1-2 |
+| 10 | 5 | Ball and Chain re-roll setting on a move | real, narrow: the GUI default plays as UNSET (checked, `StepMoveBallAndChain` :196-214); NEVER / TEAM_MATE / NO_OPPONENT are one click away in the menu and the dialog | Fungus the Loon (Whirling Dervish); goblin Fanatic and Kreek only under the non-default `allowBallAndChainReRoll` | carry the four-valued setting on MOVE, the three skip branches | 0.5-1 |
+| 11 | 4b | The modifier choice at PickUp, Intercept, CatchScatterThrowIn, RightStuff, JumpUp | real (1121): refused at entry (`entry::class_c`) | Griff Oberwald (Consummate Professional) only | five steps' arms | 2-4 |
+| 12 | 6 | Blast It! "never use" | real: no command; `DialogSkillUse.create` :32-35, `DialogSkillUseHandler` :66-72 | Barik Farblast only | a never-use answer in `pass_steps.rs`, `using_blast_it` tri-state | 0.5-1 |
+| 13 | 10 | End Turn at the Black Ink / Zoat gaze choice | real: the client sends it (non-modal dialog, timer not stopped, MOVE/BLITZ/FOUL/BLOCK `endTurn`); `accepted_unlisted.tsv` :11-12 corrected to `client_sends_to_list` (open hole) | Kiroth Krakeneye, Zolcath the Zoat | list END_TURN at both waits; drop the CLIENT_ACTING_PLAYER(null) sent just before it, as Java does | 0.5-1 |
+| 14 | 11e | KICK_EM_BLITZ declaration | real: accepted, not listed; `SelectLogicModule` :338-340 | Nobbla Blackwart only | list it, trial | 0.25-0.5 |
+| 15 | 3 | Hail Mary bomb declaration | real, developed teams only: `Flow::Unported` in `end_selecting.rs`; bb2025 `BombLogicModule` :57-62, :108-116 | no position or star; a goblin Bomma or snotling Fungus Flinga who took Hail Mary Pass | declaration, the pass-step arm | 1-2 |
+| - | 2b | SELECT_BLOCK_KIND after Ball and Chain | settled: no bb2025 situation (option off by default, and no B&C player can have a block alternative, `StepEndMoving` :233-247) | nobody | none | 0 |
+| - | 8 | Indomitable at a multiple block (StepDoubleStrength) | settled: no bb2025 situation (only Karla von Kill has Indomitable, she cannot multiple-block, and stars take no advances) | nobody | none | 0 |
+| - | 12 | Folded encodings: DeclarePlayer, ThrowTeamMateCommand, ThrowKegAt / Declare, UseTeamMatesWisdom, Pushback | settled (a folded fast code exists) | | the adapter's action map (F17.3) | 0 |
+| - | 13 | `client_never_sends` rows agreed: InitFeeding MOVE, Followup PUSH_TO, RightStuff USE_SKILL, RaidingParty END_TURN, dump-off by the active team | settled | | none | 0 |
+| | | **total** | | | | **14.75-26.5** |
 
 ## 6. Sizes, order, open decisions
 
@@ -558,7 +569,7 @@ back for a decision.
     `multi_block_targets`, the dodge-block setting (refused today). Some may be gaps in the
     canonical form, not only in the view. W0 answers which; the decision is whether closing a gap
     is F17.2's work or a fast-core item.
-11. **GUI-only commands:** port all of section 5 (16-29.5 days) before the GUI check F17.10, or
+11. **GUI-only commands:** port all of section 5 (14.75-26.5 days, settled 01-01) before the GUI check F17.10, or
     refuse some with a client message and a documented limit.
 12. **Masks at the gate:** must F17.2 close with no temporary mask, or may decorations (dice,
     track numbers, range ruler, blood spots) stay masked for GUI-only use until F17.7?

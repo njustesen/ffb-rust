@@ -23,7 +23,9 @@ Every accepted kind that is not listable needs a row in accepted_unlisted.tsv:
 verdict: `client_never_sends` (the Java dialog or client state cited), `not_reached` (the step
 never waits where the kind is read; say why), `alias` (the step plays the code as a listed one,
 the same game after it), `no_op` (the step takes it and nothing changes: never listed),
-`overapprox` (the name is in the closure but the step does not take it; say where). A kind
+`overapprox` (the name is in the closure but the step does not take it; say where),
+`client_sends_to_list` (an open hole: the client sends it and the lister must list it, fast-core
+work not done yet; its reason starts "OPEN HOLE" and cites the client). A kind
 fixed by listing it leaves the table (its row goes stale and --check says so). Over-approximations only: the accepted
 set can be too large (a helper shared by several steps), never too small within what the
 regular expressions see.
@@ -303,8 +305,8 @@ FIXED = [
 
 NOTES = [
     "92 RE_ROLL_MODIFIER_CHOICE at StepJump (Swift as the Breeze): listed by the generic arm "
-    "(`jump::modifier_option`), but no roster or star in `data/` holds the skill (only "
-    "`skills/mixed_skills.json`). Covered by the unit test `jump::tests::the_modifier_choice_is_listed` "
+    "(`jump::modifier_option`); only the star Jordell Freshbreeze holds the skill "
+    "(`data/star_players/bb2025.json`, spelled \"Swift As The Breeze\"). Covered by the unit test `jump::tests::the_modifier_choice_is_listed` "
     "(list, oracle and trial at the 1121 leap's modifier choice) and the command tests "
     "`swift_as_the_breeze_is_a_modifier_option` from the Java class (StepJump :206-236, :398-415, :524-538).",
 ]
