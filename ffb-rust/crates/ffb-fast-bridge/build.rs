@@ -19,7 +19,18 @@
 //!   they name with `crate::`, and the fast-core modules they name (`ffb_fast::m`) with every
 //!   module those name (`crate::m`), to the closure: the types of a converted position. Two
 //!   constant paths are left out because `cache.rs` hashes their values at run time
-//!   (`RUNTIME_CONSTANTS`).
+//!   (`RUNTIME_CONSTANTS`), and the recording hooks the closure calls are left out because they
+//!   cannot change a position (`HOOKS`).
+//!
+//!   (F17.1 close-out) The closure's Rust files are hashed in their token form
+//!   (`key_norm.rs` `rust_tokens`: no comments, no test module, whitespace as one space), and
+//!   references are followed in that form only, so a comment, a doc or a test edit moves
+//!   nothing. `lib.rs` is hashed without the `mod` lines of modules outside the closure, so a new
+//!   report, rule or step module moves nothing either. Before this (m38 to ece79c2f8) every
+//!   closure file was hashed whole, and followed with its tests: e9d610615 (the chomp
+//!   observer's report hook, in `board.rs`) and every `pub mod` added to `lib.rs` changed the
+//!   key. A changed conversion key never drops a recording (below): it costs a replay of the
+//!   engine per game.
 //!
 //! A recording whose conversion key is not the build's is not thrown away: `cache_run.rs`
 //! plays its engine again with the recorded actions (no agent) and converts with the build's
@@ -36,6 +47,16 @@
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+include!("key_norm.rs");
+
+/// (F17.1 close-out) This file and `key_norm.rs` are in the slow key by this number, not by
+/// their text: they decide what is keyed, not what a recording holds. Their text without
+/// comments is hashed into `FFB_CACHE_GUARD_BUILD`, and `cache.rs`
+/// `the_unkeyed_slow_files_match_their_versions` fails when it changes without the pair
+/// (version, hash) being updated: bump the version when an edit can let a recording of other
+/// engine sources pass as this build's (a file taken out of the slow key, a weaker hash).
+const KEY_VERSION: u32 = 1;
 
 /// The crates of the engine group, relative to the workspace root.
 const ENGINE_CRATES: &[&str] = &[
@@ -74,6 +95,11 @@ const CONV_FILES: &[&str] = &["convert.rs", "codec.rs", "enum_maps.rs"];
 /// time, and the stack conversion, which runs at replay with the build's own code.
 const RUNTIME_CONSTANTS: &[&str] =
     &["ffb_fast::steps::trap_door::TRAP_DOOR_SQUARES", "ffb_fast::reroll::named::", "crate::runner::stack_view"];
+/// (F17.1 close-out) Fast-core recording hooks the closure calls, not followed: each takes the
+/// board by shared reference and returns nothing (`Board` has no interior mutability), so it
+/// cannot change a converted position. `cache.rs`
+/// `the_conversion_key_skips_comments_tests_and_the_report_hooks` checks both conditions.
+const HOOKS: &[&str] = &["chomp_obs"];
 
 /// A file's bytes as hashed: text with CRLF as LF.
 fn hashed_bytes(path: &Path) -> Vec<u8> {
@@ -141,9 +167,22 @@ fn main() {
         add(&root, &p, &mut files, &mut watch);
     }
     add(&root, &manifest.join("Cargo.toml"), &mut files, &mut watch);
-    add(&root, &manifest.join("build.rs"), &mut files, &mut watch);
-    // The slow bridge files as text, without their test module at the end.
+    // This file and `key_norm.rs`: by `KEY_VERSION`, guarded by their token form.
     let mut texts: Vec<(String, String)> = Vec::new();
+    texts.push(("build key version".to_string(), KEY_VERSION.to_string()));
+    {
+        let mut h = Sha256::new();
+        for f in ["build.rs", "key_norm.rs"] {
+            let path = manifest.join(f);
+            watch.insert(path.clone());
+            h.update(rust_tokens(&read_text(&path)).as_bytes());
+            h.update([0]);
+        }
+        let hex: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        println!("cargo:rustc-env=FFB_CACHE_GUARD_BUILD={}", &hex[..16]);
+        println!("cargo:rustc-env=FFB_CACHE_KEY_VERSION={KEY_VERSION}");
+    }
+    // The slow bridge files as text, without their test module at the end.
     let workspace_manifest = root.join("Cargo.toml");
     watch.insert(workspace_manifest.clone());
     texts.push(("Cargo.toml".to_string(), without_profiles(&read_text(&workspace_manifest))));
@@ -165,7 +204,6 @@ fn main() {
     let mut conv_files: BTreeMap<String, PathBuf> = BTreeMap::new();
     let mut conv_texts: Vec<(String, String)> = Vec::new();
     add(&root, &root.join("crates/ffb-fast/Cargo.toml"), &mut conv_files, &mut watch);
-    add(&root, &fast_src.join("lib.rs"), &mut conv_files, &mut watch);
     let mut fast_mods: BTreeSet<String> = BTreeSet::new();
     let mut bridge_done: BTreeSet<String> = BTreeSet::new();
     let mut bridge_queue: Vec<String> = CONV_FILES.iter().map(|f| f.trim_end_matches(".rs").to_string()).collect();
@@ -178,16 +216,15 @@ fn main() {
             continue;
         }
         watch.insert(path.clone());
-        let text = without_test_module(&read_text(&path));
+        let text = rust_tokens(&without_test_module(&read_text(&path)));
         fast_mods.extend(first_segments(&text, "ffb_fast::"));
         for b in first_segments(&text, "crate::") {
             bridge_queue.push(b);
         }
         conv_texts.push((rel(&path), text));
     }
-    conv_texts.sort();
     let mut done: BTreeSet<String> = BTreeSet::new();
-    let mut queue: Vec<String> = fast_mods.into_iter().collect();
+    let mut queue: Vec<String> = fast_mods.into_iter().filter(|m| !HOOKS.contains(&m.as_str())).collect();
     while let Some(m) = queue.pop() {
         if !done.insert(m.clone()) {
             continue;
@@ -199,14 +236,34 @@ fn main() {
         }
         let dir = fast_src.join(&m);
         if dir.is_dir() {
+            watch.insert(dir.clone());
             walk(&dir, &mut mod_files);
         }
         for f in mod_files {
-            add(&root, &f, &mut conv_files, &mut watch);
-            let text = read_text(&f);
-            queue.extend(first_segments(&text, "crate::"));
+            watch.insert(f.clone());
+            // The token form without the test module: what the file compiles to outside tests.
+            let text = rust_tokens(&without_test_module(&read_text(&f)));
+            queue.extend(first_segments(&text, "crate::").into_iter().filter(|m| !HOOKS.contains(&m.as_str())));
+            conv_texts.push((rel(&f), text));
         }
     }
+    // `lib.rs` without the `mod` lines of the modules outside the closure (their adding or
+    // removing changes no type of the closure); the rest in its token form.
+    {
+        let path = fast_src.join("lib.rs");
+        watch.insert(path.clone());
+        let kept: String = without_test_module(&read_text(&path))
+            .lines()
+            .filter(|line| {
+                let t = line.trim();
+                let name = t.strip_prefix("pub mod ").or_else(|| t.strip_prefix("mod ")).and_then(|r| r.strip_suffix(';'));
+                name.map_or(true, |n| done.contains(n.trim()))
+            })
+            .map(|l| format!("{l}\n"))
+            .collect();
+        conv_texts.push((rel(&path), rust_tokens(&kept)));
+    }
+    conv_texts.sort();
     // The compiler, the target, the profile, the features. The compiler is named by files, not
     // asked (no fast crate starts a process): the toolchain's channel manifest, which holds its
     // exact version, and the compiler binary when `RUSTC` is a path to it.

@@ -1848,6 +1848,7 @@ mod tests {
         // The converted position's types are in the conversion key, the rules are not.
         let conv = env!("FFB_CACHE_KEY_CONV");
         println!("KEY conversion: {conv}");
+        println!("KEY conversion hash: {} slow: {}", env!("FFB_CACHE_CONV_KEY"), env!("FFB_CACHE_BUILD_KEY"));
         for f in ["convert.rs", "codec.rs", "enum_maps.rs"] {
             assert!(conv.contains(&format!("ffb-fast-bridge/src/{f}")), "{f} not in the conversion key: {conv}");
         }
@@ -1894,6 +1895,58 @@ mod tests {
             (&b"FFBDIFF4"[..], "5609eb71a54a8931"),
             "cache.rs changed: bump MAGIC if a recording's content can change, then update the pair"
         );
+        // (F17.1 close-out) `build.rs` and `key_norm.rs` decide what is keyed; they are in the
+        // slow key by `KEY_VERSION`, their token form guarded here.
+        assert_eq!(
+            (env!("FFB_CACHE_KEY_VERSION"), env!("FFB_CACHE_GUARD_BUILD")),
+            ("1", "53898f2e977604b0"),
+            "build.rs or key_norm.rs changed: bump KEY_VERSION if a recording of other sources could pass as this build's, then update the pair"
+        );
+    }
+
+    mod key_norm {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/key_norm.rs"));
+    }
+
+    /// (F17.1 close-out) The conversion key holds what a stored conversion depends on, and no
+    /// more: the token form of the closure (a comment, a doc, whitespace or the test module moves
+    /// nothing; code does), no report module, no rule or step, no recording hook; `lib.rs` only
+    /// with the closure's `mod` lines. The hooks it skips cannot change a position: each takes
+    /// the board by shared reference and returns nothing, and `Board` has no interior
+    /// mutability.
+    #[test]
+    fn the_conversion_key_skips_comments_tests_and_the_report_hooks() {
+        use key_norm::rust_tokens;
+        let code = "pub fn f(a: &Board) -> u8 {\n    let s = \"a  // b\";\n    a.x + 1\n}\n";
+        let same = "/// Doc.\npub fn f(a: &Board)  -> u8 { // note\n  /* block /* nested */ */ let s = \"a  // b\";\r\n\n    a.x + 1 }";
+        assert_eq!(rust_tokens(code), rust_tokens(same));
+        assert_eq!(rust_tokens(code), "pub fn f(a: &Board) -> u8 { let s = \"a  // b\"; a.x + 1 }");
+        // Code and the inside of a literal count.
+        assert_ne!(rust_tokens(code), rust_tokens(&code.replace("+ 1", "+ 2")));
+        assert_ne!(rust_tokens(code), rust_tokens(&code.replace("\"a  // b\"", "\"a // b\"")));
+        assert_ne!(rust_tokens("a & &b"), rust_tokens("a &&b"));
+        assert_eq!(rust_tokens("let c = '\"'; let d = '/'; x"), "let c = '\"'; let d = '/'; x");
+        assert_eq!(rust_tokens("fn g<'a>(x: &'a u8) {} // c"), "fn g<'a>(x: &'a u8) {}");
+        assert_eq!(rust_tokens("r#\"a  /* */ b\"# // c"), "r#\"a  /* */ b\"#");
+        // A layout macro keeps the text whole.
+        assert_eq!(rust_tokens("let l = line!(); // c"), "let l = line!(); // c");
+
+        let conv = env!("FFB_CACHE_KEY_CONV");
+        for f in ["crates/ffb-fast/src/report.rs", "crates/ffb-fast/src/chomp_obs.rs", "crates/ffb-fast/src/injury.rs", "crates/ffb-fast/src/dice.rs"] {
+            assert!(!conv.split(' ').any(|n| n == f), "{f} in the conversion key: {conv}");
+        }
+        // The skipped hooks: a shared board, no result, no board with interior mutability.
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../ffb-fast/src/");
+        let obs = rust_tokens(&std::fs::read_to_string(format!("{root}chomp_obs.rs")).unwrap());
+        // (`\u{7b}` is the opening brace: `build.rs` `without_test_module` counts the braces of
+        // this module, literals included.)
+        assert!(obs.contains("pub fn observed(board: &Board, chomper: Slot, freed: &[Slot]) \u{7b}"), "{obs}");
+        assert!(!obs.contains("&mut") && !obs.contains("unsafe"), "{obs}");
+        assert!(obs.contains("pub type Sink = fn(&Board, Slot, &[Slot]);"), "{obs}");
+        let board = std::fs::read_to_string(format!("{root}board.rs")).unwrap();
+        for cell in ["Cell<", "RefCell", "UnsafeCell", "Atomic"] {
+            assert!(!board.contains(cell), "board.rs holds {cell}: the hooks could change it");
+        }
     }
 
     /// Where the time of a live diff decision goes (run by hand, in release).

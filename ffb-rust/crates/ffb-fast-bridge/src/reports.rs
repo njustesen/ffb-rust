@@ -81,7 +81,7 @@ fn queue_chomp(r: Rep) {
     CHOMP_QUEUE.with(|q| q.borrow_mut().push(r));
 }
 
-/// The board's sink (`ffb_fast::board::chomp_obs`): the removal's record, queued.
+/// The board's sink (`ffb_fast::chomp_obs`): the removal's record, queued.
 fn chomp_sink(board: &ffb_fast::board::Board, chomper: ffb_fast::board::Slot, freed: &[ffb_fast::board::Slot]) {
     queue_chomp(ffb_fast::report::chomp_rec::record(board, chomper, freed));
 }
@@ -462,9 +462,9 @@ pub(crate) fn play(f: &Fast, a: Action, fx: &mut Fx, carry: &RecCarry) -> (Halt,
 /// board removals go to the queue while it runs).
 pub(crate) fn record_chomps<T>(f: impl FnOnce() -> T) -> T {
     take_chomp_queue();
-    ffb_fast::board::chomp_obs::set_sink(Some(chomp_sink));
+    ffb_fast::chomp_obs::set_sink(Some(chomp_sink));
     let out = f();
-    ffb_fast::board::chomp_obs::set_sink(None);
+    ffb_fast::chomp_obs::set_sink(None);
     out
 }
 

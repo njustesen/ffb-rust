@@ -861,7 +861,7 @@ pub enum Rep {
 /// (F17.1) The records of the bb2025 `ChompRemovalObserver` (`Rep::ChompRemoved`). The board
 /// changes the chomps inside `Board::set_state` / `set_coord`, which have no dice. The recorder
 /// (`ffb-fast-bridge` `reports.rs`) sets a sink for the apply it records
-/// (`board::chomp_obs::set_sink`, thread-local); a removal there hands the board, the chomper and
+/// (`chomp_obs::set_sink`, thread-local); a removal there hands the board, the chomper and
 /// the chompees let go to the sink, which makes the record ([`record`]) and queues it; the
 /// recorder takes the queue before the next report it gets and at the end of the apply (as the
 /// engine's `ReportList::add` flushes its chomp queue before the next report and the driver at
@@ -1031,7 +1031,8 @@ pub mod pushback_mode {
 #[cfg(test)]
 mod chomp_tests {
     use super::{chomp_rec, Rep};
-    use crate::board::{chomp_obs, Board, Slot, CHOMPS, NO_SLOT, SLOTS};
+    use crate::board::{Board, Slot, CHOMPS, NO_SLOT, SLOTS};
+    use crate::chomp_obs;
     use crate::geom::Coord;
     use crate::pstate::{self, PState};
 

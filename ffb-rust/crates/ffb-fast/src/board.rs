@@ -10,7 +10,7 @@
 //! ChompRemoved of one removal in the HashMap order of the chompee ids, whatever the list's
 //! order). `set_state` and `set_coord` run the engine's `ChompRemovalObserver` (bb2025: the
 //! chomps only exist there); a removal there hands its report record to the recorder's sink
-//! ([`chomp_obs`], F17.1), set on recording dice only.
+//! ([`crate::chomp_obs`], F17.1), set on recording dice only.
 //!
 //! Not yet carried, so the bridge must not enter a position that has it: the carried-player
 //! observer of `set_player_coordinate`.
@@ -498,7 +498,7 @@ impl Board {
             let (freed, n) = self.remove_chomps_listed(s);
             // (F17.1) The observer's ReportChompRemoved, on recording dice only.
             if n != 0 {
-                chomp_obs::observed(self, s, &freed[..n]);
+                crate::chomp_obs::observed(self, s, &freed[..n]);
             }
         }
     }
@@ -526,7 +526,7 @@ impl Board {
             let (freed, n) = if c.is_box() { self.remove_chomps_listed(s) } else { self.update_chomps(s) };
             // (F17.1) The observer's ReportChompRemoved, on recording dice only.
             if n != 0 {
-                chomp_obs::observed(self, s, &freed[..n]);
+                crate::chomp_obs::observed(self, s, &freed[..n]);
             }
         }
     }
@@ -773,38 +773,6 @@ impl Board {
             x += 1;
         }
         Ok(())
-    }
-}
-
-/// (F17.1) The hook of the bb2025 `ChompRemovalObserver`'s reports. `set_state` / `set_coord`
-/// have no dice: the recorder (`ffb-fast-bridge` `reports.rs`) sets a sink for the apply it
-/// records (thread-local) and makes the record (`report::chomp_rec::record`); without a sink
-/// (every other use of the fast core) a removal costs the test of the empty sink in the
-/// removal's own cold path, and the paths without a removal are unchanged. The hook names no
-/// report type: the board stays out of the rules (the cache's conversion key).
-pub mod chomp_obs {
-    use super::{Board, Slot};
-    use std::cell::Cell;
-
-    /// A sink: the board after the removal, the chomper and the chompees it let go.
-    pub type Sink = fn(&Board, Slot, &[Slot]);
-
-    thread_local! {
-        static SINK: Cell<Option<Sink>> = const { Cell::new(None) };
-    }
-
-    /// The sink of this thread's removals (`None`: no records).
-    pub fn set_sink(sink: Option<Sink>) {
-        SINK.with(|s| s.set(sink));
-    }
-
-    /// A removal of `chomper` that let `freed` go: to the sink, when one is set.
-    #[cold]
-    #[inline(never)]
-    pub fn observed(board: &Board, chomper: Slot, freed: &[Slot]) {
-        if let Some(sink) = SINK.with(|s| s.get()) {
-            sink(board, chomper, freed);
-        }
     }
 }
 

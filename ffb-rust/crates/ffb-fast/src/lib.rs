@@ -11,6 +11,7 @@
 pub mod acting;
 pub mod block_class;
 pub mod board;
+pub mod chomp_obs;
 pub mod consumers;
 pub mod counters;
 pub mod dice;
