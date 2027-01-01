@@ -1270,7 +1270,7 @@ fn secret_weapon_gates<D: Dice>(pos: &mut Position, dice: &mut D, s: &mut State,
 
 /// `remove_used_secret_weapons`: every player still marked (home team first) loses the mark
 /// and, unless he is a casualty or banned already, is BANNED and boxed.
-fn remove_used_secret_weapons(pos: &mut Position) {
+fn remove_used_secret_weapons<D: Dice>(pos: &mut Position, dice: &mut D, turn: i16, half: i16) {
     let mut s = 0;
     while s < SLOTS {
         let slot = s as Slot;
@@ -1285,6 +1285,12 @@ fn remove_used_secret_weapons(pos: &mut Position) {
         }
         pos.board.set_state(slot, state.change_base(BANNED));
         put_player_into_box(pos, slot);
+        // (F17.2 W2) The ban's send-to-box fields, by-player cleared (host carry); the turn and
+        // half are the step's.
+        if D::RECORDS {
+            let reason = crate::report::box_reason::SECRET_WEAPON_BAN;
+            dice.report(crate::report::Rep::Res(crate::report::Res::SendToBox { slot, reason, turn, half: half as i8, clear_by: true }));
+        }
     }
 }
 
@@ -1332,7 +1338,7 @@ fn finish<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, s: &mut State, 
         Ok(false) => {}
     }
     if ask {
-        remove_used_secret_weapons(&mut ctx.pos);
+        remove_used_secret_weapons(&mut ctx.pos, &mut ctx.dice, s.turn_nr, s.half);
     }
     // The weather stays (WEATHER_MAGE_STAYS); BB2025 prayers all last until the end of the
     // game; cards are not held.

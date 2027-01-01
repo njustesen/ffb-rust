@@ -4569,6 +4569,10 @@ pub fn regenerate<D: crate::dice::Dice>(pos: &mut Position, dice: &mut D, slot: 
     pos.board.set_state(slot, crate::pstate::PState(RESERVE));
     put_into_box(pos, slot);
     pos.board.refresh_boxes();
+    // (F17.2 W2) The player result's serious injury and decay are cleared (host carry).
+    if D::RECORDS {
+        dice.report(crate::report::Rep::Res(crate::report::Res::Regenerated { slot }));
+    }
     update_state_dependent_properties(pos, dice)
 }
 

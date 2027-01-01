@@ -6,7 +6,8 @@
 //! his box, the boxes are re-packed and the state-dependent properties updated; END_TURN; a
 //! fouler that had the ball: the next step with the ball to scatter, else the end label.
 //!
-//! Not carried: the send-to-box reason, turn and half (statistics), the ejection event.
+//! Recorded for the host carry (F17.2 W2): the send-to-box reason, turn and half. Not carried:
+//! the ejection event.
 //!
 //! Unported: what `kickoff::update_player_state_dependent_properties` does not hold.
 //!
@@ -49,11 +50,28 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if slot != NO_SLOT {
         // The hook: without a player state it does nothing.
         if let Some(state) = pos.board.state(slot) {
-            if pos.players[slot as usize].has_skill(SkillId::SneakyGit) && pos.g.options & crate::state::opt::SNEAKY_GIT_BAN_TO_KO != 0 {
+            let sent = if pos.players[slot as usize].has_skill(SkillId::SneakyGit) && pos.g.options & crate::state::opt::SNEAKY_GIT_BAN_TO_KO != 0 {
                 // SNEAKY_GIT_BAN_TO_KO: knocked out, whatever the argue or a casualty.
                 pos.board.set_state(slot, state.change_base(crate::pstate::KNOCKED_OUT));
+                true
             } else if !argue_successful && !state.is_casualty() {
                 pos.board.set_state(slot, state.change_base(BANNED));
+                true
+            } else {
+                false
+            };
+            // (F17.2 W2) The send-to-box reason, turn and half of the player result (host carry).
+            if D::RECORDS && sent {
+                use crate::report::box_reason as r;
+                let reason = if (e.p[STATE] >> OFFICIOUS_SHIFT) & 1 != 0 {
+                    r::OFFICIOUS_REF
+                } else if pos.g.original_bombardier == slot {
+                    r::THREW_TWO_BOMBS
+                } else {
+                    r::FOUL_BAN
+                };
+                let turn = pos.turn[!pos.g.home_playing as usize].turn_nr;
+                ctx.dice.report(crate::report::Rep::Res(crate::report::Res::SendToBox { slot, reason, turn, half: pos.g.half, clear_by: false }));
             }
         }
         super::end_turn::put_player_into_box(pos, slot);

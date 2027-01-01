@@ -71,6 +71,9 @@ pub struct RecCarry {
     /// (F17.2 W2) The host carry: the game result and inducement data no rule reads, from the
     /// `Rep::Res` records (`host/carry.rs`).
     pub host: crate::host::carry::HostCarry,
+    /// (F17.2 W2) Per player the last apothecary casualty roll (`Rep::ApothecaryRoll`) and
+    /// whether the coach took it (`Res::ApothecarySecond`), until the result is applied.
+    pub apo_rolls: Vec<(ffb_fast::board::Slot, Rep, bool)>,
 }
 
 // The ChompRemovalObserver's records (`ffb_fast::report::chomp_rec`): the board hands them to
@@ -274,6 +277,82 @@ impl RecCarry {
     }
 }
 
+impl RecCarry {
+    /// (F17.2 W2) What `InjuryResult::apply_to` writes to the game result for the result
+    /// `injury` StepApothecary applies (`Res::Injury`): its injury type's flags and its serious
+    /// injury come from its context (the one [`RecCarry::report_injury`] reported it with) or,
+    /// when the coach took it, the apothecary's second roll.
+    fn injury_applied(&mut self, injury: ffb_fast::injury::Injury, rolled: u32, choice: bool, turn: i16, half: i8) -> crate::host::carry::Applied {
+        use ffb_engine::injury::InjuryTypeServer as _;
+        use ffb_fast::pstate::{PState, KNOCKED_OUT, RESERVE, SERIOUS_INJURY};
+        let is_casualty = |b: u32| PState(b).is_casualty();
+        let of_key = |c: &InjuryCarry| {
+            matches!(c.ctx, Rep::InjuryRolls { defender, mode, kind, .. }
+                if defender == injury.defender && mode == injury.mode && result_kind(kind) == result_kind(injury.kind))
+        };
+        let ctx = self
+            .injuries
+            .iter()
+            .position(|c| of_key(c) && c.bound == Some(injury.attacker))
+            .or_else(|| self.injuries.iter().rposition(of_key))
+            .map(|i| self.injuries[i].ctx);
+        let apo = self.apo_rolls.iter().position(|a| a.0 == injury.defender).map(|i| self.apo_rolls.remove(i));
+        let mut out = crate::host::carry::Applied {
+            injury,
+            rolled,
+            choice,
+            turn,
+            half,
+            typed: false,
+            opponent: false,
+            worth_spp: false,
+            reason: None,
+            serious: None,
+        };
+        if let Some(Rep::InjuryRolls { ty, cas_d16, cas_d6, cas_mods, reducible, .. }) = ctx {
+            out.typed = true;
+            if let Some(name) = INJURY_TYPES.iter().find(|(t, _)| *t == ty).map(|(_, n)| *n) {
+                if let Some(t) = engine_injury_type(name) {
+                    out.opponent = t.is_caused_by_opponent();
+                    out.worth_spp = t.is_worth_spps();
+                    if rolled == KNOCKED_OUT || rolled == RESERVE || is_casualty(rolled) {
+                        out.reason = t.send_to_box_reason();
+                    }
+                }
+            }
+            if injury.base == SERIOUS_INJURY {
+                let parts = match apo {
+                    Some((_, Rep::ApothecaryRoll { d16, d6, cas_mods, reducible, .. }, true)) => casualty_parts(d16, d6, cas_mods, reducible),
+                    _ => casualty_parts(cas_d16, cas_d6, cas_mods, reducible),
+                };
+                out.serious = parts.ok().and_then(|p| p.1);
+            }
+        }
+        out
+    }
+}
+
+/// The engine's server injury type of an `injuryType` name (`getName()`, [`INJURY_TYPES`]): the
+/// class `step_json` names, else `InjuryType` and the name capitalised; the one whose
+/// `java_type_name` is the name (none: not found).
+fn engine_injury_type(name: &str) -> Option<Box<dyn ffb_engine::injury::InjuryTypeServer>> {
+    let j = serde_json::json!({ "t": name });
+    let mapped = j.as_object().and_then(|o| ffb_engine::step::step_json::JsonIn(o).injury_type("t"));
+    let mut cap = name.chars();
+    let capitalised = cap.next().map(|c| format!("InjuryType{}{}", c.to_ascii_uppercase(), cap.as_str()));
+    // The TTM hits: bb2025 StepInitScatterPlayer / StepPlaceCarriedPlayer build these types
+    // directly (`make_injury_type`'s entry of the name is another type).
+    use ffb_engine::injury::injuryType as ty;
+    match name {
+        "ttmHitPlayer" => return Some(Box::new(ty::injury_type_ttm_hit_player::InjuryTypeTTMHitPlayer::new())),
+        "ttmHitPlayerForSpp" => return Some(Box::new(ty::injury_type_ttm_hit_player_for_spp::InjuryTypeTTMHitPlayerForSpp::new())),
+        _ => {}
+    }
+    // The server class spelled otherwise.
+    let other = (name == "foulWithChainsaw").then(|| "InjuryTypeFoulChainsaw".to_string());
+    [mapped, capitalised, other].into_iter().flatten().map(|c| ffb_engine::injury::make_injury_type(&c)).find(|t| t.java_type_name() == name)
+}
+
 impl<D: Dice> Rec<D> {
     pub fn new(d: D) -> Rec<D> {
         Rec { d, recs: Vec::new(), carry: RecCarry::default() }
@@ -394,7 +473,21 @@ impl<D: Dice + Clone> Dice for Rec<D> {
                 }
             }
             Rep::ProNotPublished => self.carry.pro_unpublished = true,
+            Rep::Res(ffb_fast::report::Res::ApothecarySecond { slot }) => {
+                for a in self.carry.apo_rolls.iter_mut().filter(|a| a.0 == slot) {
+                    a.2 = true;
+                }
+            }
+            Rep::Res(ffb_fast::report::Res::Injury { injury, rolled, choice, turn, half }) => {
+                let applied = self.carry.injury_applied(injury, rolled, choice, turn, half);
+                self.carry.host.apply_injury(applied);
+            }
             Rep::Res(x) => self.carry.host.apply(x),
+            Rep::ApothecaryRoll { slot, .. } => {
+                self.carry.apo_rolls.retain(|a| a.0 != slot);
+                self.carry.apo_rolls.push((slot, r, false));
+                self.recs.push(r);
+            }
             Rep::InjuryAlternate { defender, mode, used } => {
                 // A PRO sequence that published nothing: the engine keeps the modified context
                 // (reported as a declined one later).
@@ -2487,6 +2580,14 @@ mod tests {
     use super::*;
     use ffb_fast::board::NO_SLOT;
     use ffb_model::report::i_report::IReport;
+
+    /// (F17.2 W2) Every injury type the records name is an engine server type of that name (its
+    /// flags feed the host carry's injury fields).
+    #[test]
+    fn every_recorded_injury_type_is_an_engine_type() {
+        let missing: Vec<&str> = INJURY_TYPES.iter().map(|(_, n)| *n).filter(|n| engine_injury_type(n).is_none()).collect();
+        assert!(missing.is_empty(), "no engine injury type for {missing:?}");
+    }
 
     fn map() -> SlotMap {
         let mut ids = vec![String::new(); ffb_fast::board::SLOTS];

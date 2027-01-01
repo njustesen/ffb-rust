@@ -707,12 +707,13 @@ marked "refused".
 | `bb2025/pass/step_end_passing.rs:429` | `pr.interceptions += 1` | `steps/end_passing.rs` | `Res::Add` INTERCEPTIONS |
 | `bb2025/ttm/step_right_stuff.rs:536-561` | `pr.landings`, thrower's `completions`, `spp_gained` | `steps/right_stuff.rs` | `Res::Add` LANDINGS, SPP_GAINED; `Res::Completion` (no prayer SPP) |
 | `bb2025/block/step_end_blocking.rs:722`, `bb2025/foul/step_init_fouling.rs:164` | `pr.fouls += 1` | `steps/end_blocking.rs`, `steps/init_fouling.rs` | `Res::Add` FOULS |
-| `injury_result.rs:113-230` `apply_to` (every injury result) | `has_used_secret_weapon`; `serious_injury` / `_decay`; `send_to_box_*`; `tr.suffer_injury`; attacker's `casualties`, `_with_additional_spp` | `injury.rs` `apply` (the injury context's SI kind, box reason, `suffered`, `is_worth_spps` are not in `Injury`) | secret weapon held; the rest todo (needs the context in the record) |
-| `step/util_server_injury.rs:382` `handle_regeneration_with_state` | `pr.serious_injury = None`, decay | `injury.rs` `regenerate` | todo |
-| `bb2025/shared/step_apothecary.rs`, `bb2025/mutliblock/step_apothecary_multiple.rs:645` | SI cleared on a healed player | `steps/apothecary.rs`, `steps/multi_block.rs` | todo |
-| `step/util_server_injury.rs:853-855` `raise_player` | raised player's `send_to_box_*` | `steps/apothecary.rs` (raise) | todo |
-| `skill_behaviour/bb2025/sneaky_git_behaviour.rs:121-133` | `send_to_box_*` (ejection) | `steps/eject_player.rs` | todo |
-| `bb2025/step_end_turn.rs:797-800` `remove_used_secret_weapon` | `send_to_box_*` (secret weapon ban) | `steps/end_turn.rs` | todo |
+| `injury_result.rs:113-230` `apply_to` (every injury result) | `has_used_secret_weapon`; `serious_injury` / `_decay`; `send_to_box_*`; `tr.suffer_injury`; attacker's `casualties`, `_with_additional_spp` | `steps/apothecary.rs` before `injury::apply` | secret weapon held; the rest `Res::Injury` (the applied result, its rolled state, RESULT_CHOICE, the send-to-box turn and half) + `Res::ApothecarySecond`; the bridge adds the context's injury type flags and serious injury (`RecCarry::injury_applied`) |
+| `step/util_server_injury.rs:382` `handle_regeneration_with_state` | `pr.serious_injury = None`, decay | `injury.rs` `regenerate` | `Res::Regenerated` |
+| `bb2025/shared/step_apothecary.rs` | SI cleared on a healed player | `steps/apothecary.rs` | in `Res::Injury` (a healed result has no SERIOUS INJURY base) |
+| `bb2025/mutliblock/step_apothecary_multiple.rs:568-656` (every `apply_to_with_stats`, the double attacker down's SI reset) | all of `apply_to` | `steps/multi_block.rs` | **todo**: not recorded; a game whose Multiple Block injures a player fails the check (`RESULTFAIL`) until it is |
+| `step/util_server_injury.rs:853-855` `raise_player` | raised player's `send_to_box_*` | `steps/apothecary.rs` (raise) | `Res::SendToBox` (RAISED, RAISED_BY_NURGLE, none for a Thrall) |
+| `skill_behaviour/bb2025/sneaky_git_behaviour.rs:121-133` | `send_to_box_*` (ejection) | `steps/eject_player.rs` | `Res::SendToBox` (FOUL_BAN, OFFICIOUS_REF, THREW_TWO_BOMBS) |
+| `bb2025/step_end_turn.rs:797-800` `remove_used_secret_weapon` | `send_to_box_*` (secret weapon ban) | `steps/end_turn.rs` | `Res::SendToBox` (SECRET_WEAPON_BAN, by-player cleared) |
 | `bb2025/end/step_mvp.rs:226-234` | `pr.mvp`, `player_awards`, `spp_gained` | `steps/end_game.rs` (Mvp) | `Res::Mvp` |
 | `bb2025/end/step_player_loss.rs:124` | `pr.defecting` | `steps/end_game.rs` (PlayerLoss) | todo (only on a concession: refused) |
 | `bb2025/end/step_init_end_game.rs:92,99` | `clear_spp` of the conceding team | `steps/end_game.rs` | refused (concession) |
@@ -731,8 +732,8 @@ marked "refused".
 | `bb2025/end/step_winnings.rs:51-52` | `winnings` | `steps/end_game.rs` (Winnings) | todo |
 | `mixed/end/step_dedicated_fans.rs:84-85` | `dedicated_fans_modifier` | `steps/end_game.rs` (DedicatedFans) | todo |
 | `bb2025/start/step_buy_inducements.rs:685-725` | `treasury_spent_on_inducements`, `petty_cash_used` | `steps/buy_inducements.rs` | todo |
-| `step/util_server_injury.rs:832` `raise_player` | `raised_dead += 1` | `steps/apothecary.rs` (raise; `Scalars::raised` is a bool) | todo |
-| `injury_result.rs:212` | `badly_hurt_suffered`, `serious_injury_suffered`, `rip_suffered` | `injury.rs` `apply` | todo (with the injury context) |
+| `step/util_server_injury.rs:832` `raise_player` | `raised_dead += 1` | `steps/apothecary.rs` (raise; `Scalars::raised` is a bool) | `Res::RaisedDead` |
+| `injury_result.rs:212` | `badly_hurt_suffered`, `serious_injury_suffered`, `rip_suffered` | `steps/apothecary.rs` | `Res::Injury` (multi block: todo, above) |
 
 ### 8.3 Inducement sets and prayers
 
@@ -751,17 +752,29 @@ marked "refused".
 
 - `Rep::Res(Res)` (`crates/ffb-fast/src/report.rs`): `Add { slot, stat, n }` (a `PlayerResult`
   counter, `report::stat` codes), `Completion { slot, prayer_spp }`, `Catch { slot }`,
-  `Mvp { slot }`. Emitted only inside `if D::RECORDS {}`, like the F17.1 records; the recorder
-  routes them into `RecCarry::host` and never into its records (`engine_json` skips them).
-  `report.rs` and the step files are outside the conversion closure.
+  `Mvp { slot }`, `Injury { injury, rolled, choice, turn, half }`, `ApothecarySecond { slot }`,
+  `Regenerated { slot }`, `SendToBox { slot, reason, turn, half, clear_by }` (`box_reason`
+  codes), `RaisedDead { home }`. Emitted only inside `if D::RECORDS {}`, like the F17.1
+  records; the recorder routes them into `RecCarry::host` and never into its records
+  (`engine_json` skips them). `report.rs`, `injury.rs` and the step files are outside the
+  conversion closure.
+- The injury apply (`Res::Injury`): the fast core knows the applied result, the state it rolled
+  (before this call's heal or regeneration), RESULT_CHOICE and the turn; the injury type's
+  `is_caused_by_opponent` / `is_worth_spps` / send-to-box reason and the serious injury kind
+  are not in `Position`, so the recorder takes them from the injury context it already carries
+  for the reports (`RecCarry::injuries`: the type code and the casualty dice, or the
+  apothecary's second roll when the coach took it) and the engine's injury type of that name
+  (`engine_injury_type`; a unit test checks every recorded type resolves).
 - `HostCarry` (`crates/ffb-fast-bridge/src/host/carry.rs`): per slot the 16 counters, the `mvp`
-  bits, the prayer state's three additional-SPP team sets. Seeded from the engine's game at
-  every entry (`from_game`), empty for a game the fast core starts. Codec `to_json` /
-  `from_json` (version 1, canonical form checked on read) with round-trip tests.
+  bits and the injury fields (`BoxFields`: serious injury, decay, send-to-box reason, turn,
+  half, by-player); per team the three suffered counters and `raised_dead`; the prayer state's
+  three additional-SPP team sets. Seeded from the engine's game at every entry (`from_game`),
+  empty for a game the fast core starts. Codec `to_json` / `from_json` (version 2, canonical
+  form checked on read) with round-trip tests.
 - The check: `fast-bench --diff --reports` compares the carry with the engine's game after
   every recorded apply (live engine only: a cache replay holds no engine game) and writes
-  `RESULTS` / `RESULTFIELD` / `RESULTDIFF` lines to `reports.txt` and the summary. Counted, not
-  a failure yet (it becomes one at W6).
+  `RESULTS` / `RESULTFIELD` / `RESULTFAIL` / `RESULTDIFF` lines to `reports.txt` and the
+  summary; a difference on a field outside 8.5's open list fails the run.
 
 First runs (release, `--no-cache`, one thread; logs `D:/ffb_fast/f17_2_w2/`):
 
@@ -772,6 +785,15 @@ First runs (release, `--no-cache`, one thread; logs `D:/ffb_fast/f17_2_w2/`):
 
 Every recorded counter agrees at every decision; `casualties` waits for the injury record.
 
+With the injury apply, regeneration, the raise, the ejection and the secret weapon ban
+recorded (30 compared fields):
+
+| set | decisions | all equal | RESULTDIFF |
+|---|---|---|---|
+| lineman:lineman, human:orc, seeds 1-4, both (`d/`) | 11,881 | 11,881 | 0 |
+| Morg v Varag stars, necromantic:undead, skaven:dwarf, wood_elf:amazon, seeds 1-3, both (`e/`) | 18,154 | 18,154 | 0 |
+| necromantic:human, undead:dwarf, necromantic:orc, undead:necromantic, seeds 4-7, both (`f/`: 30 regeneration rolls, 12 apothecary rolls, 11 secret weapon bans) | 24,133 | 24,133 | 0 |
+
 ### 8.5 Open fields (kept in step with `host::carry::OPEN_FIELDS`)
 
 A difference on a field in this list is counted only (`RESULTFIELD ... open`). A difference
@@ -781,6 +803,10 @@ out of both lists.
 
 | open field | waits for |
 |---|---|
-| `casualties` | the injury record (`injury::apply`) |
+| (none) | |
 
-Finished (hard fail): the other 15 counters, `mvp`, the three additional-SPP prayer sets.
+Finished (hard fail): the 16 counters, `mvp`, the six injury fields (`seriousInjury`,
+`seriousInjuryDecay`, `sendToBoxReason`, `sendToBoxTurn`, `sendToBoxHalf`,
+`sendToBoxByPlayerId`), the three additional-SPP prayer sets, the three suffered counters,
+`raisedDead`. Known unrecorded site: StepApothecaryMultiple (8.1); a game that reaches it with
+an injury fails the check until it is recorded.

@@ -877,6 +877,34 @@ pub enum Res {
     /// The player in `slot` is a most valuable player (StepMvp: `mvp`, `playerAwards + 1`,
     /// `sppGained + 4`).
     Mvp { slot: Slot },
+    /// `InjuryResult::apply_to` of `injury` as StepApothecary applies it: `rolled` the state the
+    /// injury rolled (its `suffered_injury` when KNOCKED OUT or a casualty), `choice` the status
+    /// RESULT_CHOICE, `turn` / `half` the send-to-box turn and half.
+    Injury { injury: crate::injury::Injury, rolled: u32, choice: bool, turn: i16, half: i8 },
+    /// The coach took the apothecary's second casualty result for the player in `slot`: its
+    /// serious injury is the one applied.
+    ApothecarySecond { slot: Slot },
+    /// A successful Regeneration (`handle_regeneration_with_state`): the player's serious
+    /// injury and its decay are cleared.
+    Regenerated { slot: Slot },
+    /// The player in `slot` sent to his box outside an injury: the reason (one of
+    /// [`box_reason`]), turn and half; `clear_by` also clears `send_to_box_by_player_id` (the
+    /// secret weapon ban).
+    SendToBox { slot: Slot, reason: u8, turn: i16, half: i8, clear_by: bool },
+    /// `raise_player`: the team's `raised_dead` count goes up by one.
+    RaisedDead { home: bool },
+}
+
+/// The send-to-box reasons of [`Res::SendToBox`] (0: none).
+pub mod box_reason {
+    pub const NONE: u8 = 0;
+    pub const FOUL_BAN: u8 = 1;
+    pub const OFFICIOUS_REF: u8 = 2;
+    pub const THREW_TWO_BOMBS: u8 = 3;
+    pub const SECRET_WEAPON_BAN: u8 = 4;
+    pub const RAISED: u8 = 5;
+    /// `InjuryMechanic::raised_by_nurgle_reason`.
+    pub const RAISED_BY_NURGLE: u8 = 6;
 }
 
 /// The `PlayerResult` counters of [`Res::Add`], in `state_hash`'s order first.

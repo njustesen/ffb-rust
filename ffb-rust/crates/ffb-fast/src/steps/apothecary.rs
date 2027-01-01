@@ -379,6 +379,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         // `handle_apothecary_choice` with the second result (never BADLY HURT) or the first.
         if use_it {
             injury.base = if pending == 2 { RIP } else { SERIOUS_INJURY };
+            // (F17.2 W2) The second result's serious injury is the one applied (host carry).
+            if D::RECORDS {
+                ctx.dice.report(crate::report::Rep::Res(crate::report::Res::ApothecarySecond { slot: injury.defender }));
+            }
         }
         if injury.base == BADLY_HURT {
             injury.base = RESERVE;
@@ -398,6 +402,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
 
 fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let Some(mut injury) = result(e) else { return Flow::Next };
+    // (F17.2 W2) The state the injury rolled, before this call heals or regenerates it (a result
+    // the coach chose on an earlier call is a casualty either way: the second roll follows an
+    // apothecary used on a SERIOUS INJURY or a RIP).
+    let rolled = injury.base;
     // (m37 r7, class a) The poisoned flags are never set in bb2025: the engine's bb2025
     // StepDropFallingPlayers keeps `defender_poisoned` false (it comes from PilingOn's Weeping
     // Dagger roll, and bb2025 has no Piling On), nothing else publishes them, and no fast-core
@@ -572,6 +580,19 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     // DO_NOT_USE_APOTHECARY, RESULT_CHOICE and the statuses above that go on:
     // `InjuryResult::apply_to`.
+    if D::RECORDS {
+        // (F17.2 W2) The result's player and team results, for the host carry; the send-to-box
+        // turn is the acting team's (`send_to_box_turn_data`: the bombardier's in a bomb turn).
+        let pos = &ctx.pos;
+        let team = if crate::injury::is_bomb_turn(pos.g.turn_mode) && pos.g.original_bombardier != NO_SLOT {
+            !is_home_slot(pos.g.original_bombardier)
+        } else {
+            !pos.g.home_playing
+        };
+        let choice = e.p[STATE] & ST_STATUS == status::RESULT_CHOICE;
+        let (turn, half) = (pos.turn[team as usize].turn_nr, pos.g.half);
+        ctx.dice.report(crate::report::Rep::Res(crate::report::Res::Injury { injury, rolled, choice, turn, half }));
+    }
     if apply(&mut ctx.pos, &mut ctx.dice, injury).is_err() {
         debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
         return Flow::Unported;
@@ -903,6 +924,19 @@ pub(crate) fn raise_player<D: Dice>(pos: &mut Position, dice: &mut D, team: usiz
     // `ReportRaiseDead(raised, position, raise type == ROTTER)`: neither Masters of Undeath
     // (ZOMBIE) nor a Vampire Lord (THRALL, the raise that goes MISSING).
     if D::RECORDS {
+        // (F17.2 W2) The team's `raised_dead` and the raised player's send-to-box fields (the
+        // acting team's turn), for the host carry: no reason for a Thrall, RAISED for a zombie.
+        use crate::report::{box_reason as r, Res};
+        let reason = if missing {
+            r::NONE
+        } else if pos.g.masters_of_undeath[team] {
+            r::RAISED
+        } else {
+            r::RAISED_BY_NURGLE
+        };
+        let turn = pos.turn[!pos.g.home_playing as usize].turn_nr;
+        dice.report(crate::report::Rep::Res(Res::RaisedDead { home: team == 0 }));
+        dice.report(crate::report::Rep::Res(Res::SendToBox { slot, reason, turn, half: pos.g.half, clear_by: false }));
         dice.report(crate::report::Rep::RaiseDead { slot, nurgles_rot: !pos.g.masters_of_undeath[team] && !missing });
     }
     true

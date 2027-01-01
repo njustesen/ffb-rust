@@ -8,7 +8,8 @@
 //! A fast game entered from the engine starts its carry from the engine's game
 //! ([`HostCarry::from_game`]); a game the fast core starts itself starts from the empty carry.
 //! The differential runner compares the carry with the engine's game after every recorded apply
-//! ([`compare`], `RESULT*` lines of `fast-bench --diff --reports`; counted, never a failure yet).
+//! ([`compare`], `RESULT*` lines of `fast-bench --diff --reports`; a difference on a field not
+//! in [`OPEN_FIELDS`] fails the run).
 //!
 //! Save and resume (section 2.2): [`HostCarry::to_json`] / [`HostCarry::from_json`], versioned
 //! ([`HOST_CARRY_VERSION`]); the decoder checks that what it read writes back the same.
@@ -18,13 +19,14 @@ use ffb_fast::board::{is_home_slot, Slot, SLOTS};
 use ffb_fast::report::{stat, Res};
 use ffb_model::model::game::Game;
 use ffb_model::model::game_result::{GameResult, PlayerResult};
+use ffb_model::enums::{SendToBoxReason, SeriousInjuryKind};
 use ffb_model::model::prayer_state::PrayerState;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 /// The codec's version: a save with another one is refused.
-pub const HOST_CARRY_VERSION: u64 = 1;
+pub const HOST_CARRY_VERSION: u64 = 2;
 
 /// The `PlayerResult` counters by [`stat`] code, as the engine's JSON names them.
 pub const STAT_NAMES: [&str; stat::COUNT] = [
@@ -83,12 +85,73 @@ pub struct HostCarry {
     pub spp_teams: [u8; 3],
     /// `PlayerResult::mvp`, a bit per slot.
     pub mvp: u64,
+    /// Per slot the injury fields of its `PlayerResult` (none: all empty).
+    pub boxes: BTreeMap<Slot, BoxFields>,
+    /// Per team (home, away) `TeamResult::{badly_hurt, serious_injury, rip}_suffered`.
+    pub suffered: [[i32; 3]; 2],
+    /// Per team `TeamResult::raised_dead`.
+    pub raised_dead: [i32; 2],
 }
+
+/// The send-to-box reason of a `report::box_reason` code.
+fn box_reason(code: u8) -> Option<SendToBoxReason> {
+    use ffb_fast::report::box_reason as r;
+    use ffb_mechanics::injury_mechanic::InjuryMechanic as _;
+    match code {
+        r::FOUL_BAN => Some(SendToBoxReason::FoulBan),
+        r::OFFICIOUS_REF => Some(SendToBoxReason::OficiousRef),
+        r::THREW_TWO_BOMBS => Some(SendToBoxReason::ThrewTwoBombs),
+        r::SECRET_WEAPON_BAN => Some(SendToBoxReason::SecretWeaponBan),
+        r::RAISED => Some(SendToBoxReason::Raised),
+        r::RAISED_BY_NURGLE => Some(ffb_mechanics::bb2025::injury_mechanic::InjuryMechanic.raised_by_nurgle_reason()),
+        _ => None,
+    }
+}
+
+/// The injury fields of a `PlayerResult` (`InjuryResult::apply_to`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BoxFields {
+    pub serious: Option<SeriousInjuryKind>,
+    pub decay: Option<SeriousInjuryKind>,
+    pub reason: Option<SendToBoxReason>,
+    pub turn: i32,
+    pub half: i32,
+    /// `send_to_box_by_player_id` as a slot.
+    pub by: Option<Slot>,
+}
+
+/// What `InjuryResult::apply_to` needs of an applied result (`reports::RecCarry`'s
+/// `injury_applied` of a `Res::Injury`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Applied {
+    pub injury: ffb_fast::injury::Injury,
+    /// The state the injury rolled.
+    pub rolled: u32,
+    /// The apothecary status RESULT_CHOICE.
+    pub choice: bool,
+    pub turn: i16,
+    pub half: i8,
+    /// The result's context was found (its injury type is known).
+    pub typed: bool,
+    /// The injury type's `is_caused_by_opponent`, `is_worth_spps`, and its send-to-box reason
+    /// when the rolled state goes to a box.
+    pub opponent: bool,
+    pub worth_spp: bool,
+    pub reason: Option<SendToBoxReason>,
+    /// The serious injury of a SERIOUS INJURY.
+    pub serious: Option<SeriousInjuryKind>,
+}
+
+/// The names of [`HostCarry::suffered`] (engine JSON).
+pub const SUFFERED: [&str; 3] = ["badlyHurtSuffered", "seriousInjurySuffered", "ripSuffered"];
+/// The names of [`BoxFields`] (engine JSON).
+pub const BOX_NAMES: [&str; 6] = ["seriousInjury", "seriousInjuryDecay", "sendToBoxReason", "sendToBoxTurn", "sendToBoxHalf", "sendToBoxByPlayerId"];
 
 /// The names of [`HostCarry::spp_teams`] in the save form.
 pub const PRAYER_SETS: [&str; 3] = ["additionalCompletionSppTeams", "additionalCatchSppTeams", "additionalCasSppTeams"];
 const COMPLETION_TEAMS: usize = 0;
 const CATCH_TEAMS: usize = 1;
+const CAS_TEAMS: usize = 2;
 /// `SppCalc::mvp_spp(Bb2025)`.
 const MVP_SPP: i32 = 4;
 
@@ -117,6 +180,69 @@ impl HostCarry {
                 self.add(slot, stat::PLAYER_AWARDS, 1);
                 self.add(slot, stat::SPP_GAINED, MVP_SPP);
             }
+            // The recorder turns these into `apply_injury` (they need its injury contexts).
+            Res::Injury { .. } | Res::ApothecarySecond { .. } => debug_assert!(false, "{r:?} reached HostCarry::apply"),
+            Res::Regenerated { slot } => {
+                let b = self.boxes.entry(slot).or_default();
+                b.serious = None;
+                b.decay = None;
+                self.drop_empty_box(slot);
+            }
+            Res::SendToBox { slot, reason, turn, half, clear_by } => {
+                let b = self.boxes.entry(slot).or_default();
+                b.reason = box_reason(reason);
+                b.turn = turn as i32;
+                b.half = half as i32;
+                if clear_by {
+                    b.by = None;
+                }
+                self.drop_empty_box(slot);
+            }
+            Res::RaisedDead { home } => self.raised_dead[!home as usize] += 1,
+        }
+    }
+
+    /// `InjuryResult::apply_to` (bb2025 `apply_to_with_stats`, stats on): the defender's serious
+    /// injury and send-to-box fields, his team's suffered counters, the attacker's casualty.
+    pub fn apply_injury(&mut self, a: Applied) {
+        use ffb_fast::pstate::{PState, BADLY_HURT, KNOCKED_OUT, RESERVE, RIP};
+        let (defender, attacker, base) = (a.injury.defender, a.injury.attacker, a.injury.base);
+        let b = self.boxes.entry(defender).or_default();
+        if base == RIP {
+            b.serious = Some(SeriousInjuryKind::Dead);
+            b.decay = None;
+        } else if b.serious.is_some() {
+            b.decay = a.serious;
+        } else {
+            b.serious = a.serious;
+            b.decay = None;
+        }
+        if let Some(reason) = a.reason {
+            b.reason = Some(reason);
+            b.turn = a.turn as i32;
+            b.half = a.half as i32;
+            b.by = (attacker != ffb_fast::board::NO_SLOT).then_some(attacker);
+        }
+        self.drop_empty_box(defender);
+        let suffered = a.rolled == KNOCKED_OUT || PState(a.rolled).is_casualty();
+        if suffered && a.opponent {
+            let counted = if a.choice && base == RESERVE { BADLY_HURT } else { base };
+            if let Some(i) = [BADLY_HURT, ffb_fast::pstate::SERIOUS_INJURY, RIP].iter().position(|&s| s == counted) {
+                self.suffered[!is_home_slot(defender) as usize][i] += 1;
+            }
+            if attacker != ffb_fast::board::NO_SLOT && PState(a.rolled).is_casualty() && a.worth_spp && is_home_slot(attacker) != is_home_slot(defender) {
+                self.add(attacker, stat::CASUALTIES, 1);
+                if self.in_set(CAS_TEAMS, attacker) {
+                    self.add(attacker, stat::CASUALTIES_WITH_ADDITIONAL_SPP, 1);
+                }
+            }
+        }
+    }
+
+    /// An entry back to all empty is dropped: equal results, equal carries.
+    fn drop_empty_box(&mut self, slot: Slot) {
+        if self.boxes.get(&slot).is_some_and(|b| *b == BoxFields::default()) {
+            self.boxes.remove(&slot);
         }
     }
 
@@ -150,14 +276,29 @@ impl HostCarry {
     /// The carry of a fast game entered from the engine's game: what its result `r` and its
     /// prayer state `p` hold for the players and teams of `map`.
     pub fn from_parts(r: &GameResult, p: &PrayerState, map: &SlotMap) -> HostCarry {
-        let mut h = HostCarry { spp_teams: engine_spp_teams(p, map), mvp: engine_mvp(r, map), ..HostCarry::default() };
+        let mut h = HostCarry {
+            spp_teams: engine_spp_teams(p, map),
+            mvp: engine_mvp(r, map),
+            suffered: [engine_suffered(&r.home), engine_suffered(&r.away)],
+            raised_dead: [r.home.raised_dead, r.away.raised_dead],
+            ..HostCarry::default()
+        };
         for s in 0..SLOTS.min(map.ids.len()) {
             let c = engine_of(r, map, s as Slot);
             if c.iter().any(|&v| v != 0) {
                 h.players.insert(s as Slot, c);
             }
+            let b = engine_box(r, map, s as Slot);
+            if b != BoxFields::default() {
+                h.boxes.insert(s as Slot, b);
+            }
         }
         h
+    }
+
+    /// The injury fields of the player in `slot`.
+    pub fn box_of(&self, slot: Slot) -> BoxFields {
+        self.boxes.get(&slot).copied().unwrap_or_default()
     }
 
     /// The save form: `{"version", "players": [[slot, {name: value}]]}` (non-zero counters only).
@@ -180,6 +321,35 @@ impl HostCarry {
             v[*name] = json!(self.spp_teams[i]);
         }
         v["mvp"] = json!((0..SLOTS).filter(|&s| self.mvp >> s & 1 != 0).collect::<Vec<_>>());
+        v["suffered"] = json!(self.suffered);
+        v["raisedDead"] = json!(self.raised_dead);
+        let boxes: Vec<Value> = self
+            .boxes
+            .iter()
+            .map(|(&s, b)| {
+                let mut o = serde_json::Map::new();
+                if let Some(k) = b.serious {
+                    o.insert(BOX_NAMES[0].into(), k.name().into());
+                }
+                if let Some(k) = b.decay {
+                    o.insert(BOX_NAMES[1].into(), k.name().into());
+                }
+                if let Some(r) = b.reason {
+                    o.insert(BOX_NAMES[2].into(), r.name().into());
+                }
+                if b.turn != 0 {
+                    o.insert(BOX_NAMES[3].into(), b.turn.into());
+                }
+                if b.half != 0 {
+                    o.insert(BOX_NAMES[4].into(), b.half.into());
+                }
+                if let Some(by) = b.by {
+                    o.insert(BOX_NAMES[5].into(), by.into());
+                }
+                json!([s, o])
+            })
+            .collect();
+        v["boxes"] = json!(boxes);
         v
     }
 
@@ -209,6 +379,36 @@ impl HostCarry {
                 return Err(format!("host carry: slot {slot} twice"));
             }
         }
+        let suffered = v.get("suffered").and_then(Value::as_array).filter(|a| a.len() == 2).ok_or("host carry: no suffered")?;
+        for (t, row) in suffered.iter().enumerate() {
+            let row = row.as_array().filter(|r| r.len() == 3).ok_or("host carry: a bad suffered row")?;
+            for (i, n) in row.iter().enumerate() {
+                h.suffered[t][i] = n.as_i64().and_then(|n| i32::try_from(n).ok()).ok_or("host carry: a suffered count is no i32")?;
+            }
+        }
+        let raised = v.get("raisedDead").and_then(Value::as_array).filter(|a| a.len() == 2).ok_or("host carry: no raisedDead")?;
+        for (t, n) in raised.iter().enumerate() {
+            h.raised_dead[t] = n.as_i64().and_then(|n| i32::try_from(n).ok()).ok_or("host carry: raisedDead is no i32")?;
+        }
+        for p in v.get("boxes").and_then(Value::as_array).ok_or("host carry: no boxes")? {
+            let slot = p.get(0).and_then(Value::as_u64).filter(|&s| (s as usize) < SLOTS).ok_or("host carry: a bad box slot")? as Slot;
+            let mut b = BoxFields::default();
+            for (k, x) in p.get(1).and_then(Value::as_object).ok_or("host carry: no box fields")? {
+                let bad = || format!("host carry: a bad {k}");
+                match BOX_NAMES.iter().position(|n| n == k) {
+                    Some(0) => b.serious = Some(x.as_str().and_then(SeriousInjuryKind::from_name).ok_or_else(bad)?),
+                    Some(1) => b.decay = Some(x.as_str().and_then(SeriousInjuryKind::from_name).ok_or_else(bad)?),
+                    Some(2) => b.reason = Some(x.as_str().and_then(SendToBoxReason::from_name).ok_or_else(bad)?),
+                    Some(3) => b.turn = x.as_i64().and_then(|n| i32::try_from(n).ok()).ok_or_else(bad)?,
+                    Some(4) => b.half = x.as_i64().and_then(|n| i32::try_from(n).ok()).ok_or_else(bad)?,
+                    Some(5) => b.by = Some(x.as_u64().filter(|&s| (s as usize) < SLOTS).ok_or_else(bad)? as Slot),
+                    _ => return Err(format!("host carry: unknown box field {k}")),
+                }
+            }
+            if h.boxes.insert(slot, b).is_some() {
+                return Err(format!("host carry: box slot {slot} twice"));
+            }
+        }
         if h.to_json() != *v {
             return Err("host carry: the form does not write back the same".into());
         }
@@ -218,14 +418,26 @@ impl HostCarry {
     /// Where the carry differs from the engine's game result `r` and prayer state `p`: (slot,
     /// counter name, engine, carry); a prayer set under its name with slot 0 (home) or 32
     /// (away), as 0 / 1.
-    pub fn differences(&self, r: &GameResult, p: &PrayerState, map: &SlotMap) -> Vec<(Slot, &'static str, i32, i32)> {
+    pub fn differences(&self, r: &GameResult, p: &PrayerState, map: &SlotMap) -> Vec<(Slot, &'static str, String, String)> {
         let mut out = Vec::new();
         let sets = engine_spp_teams(p, map);
+        let team_slot = |t: usize| (t * ffb_fast::board::TEAM_SLOTS) as Slot;
         for (i, name) in PRAYER_SETS.iter().enumerate() {
             for t in 0..2 {
                 let (e, c) = (sets[i] >> t & 1, self.spp_teams[i] >> t & 1);
                 if e != c {
-                    out.push(((t as usize * ffb_fast::board::TEAM_SLOTS) as Slot, *name, e as i32, c as i32));
+                    out.push((team_slot(t), *name, e.to_string(), c.to_string()));
+                }
+            }
+        }
+        for (t, tr) in [&r.home, &r.away].into_iter().enumerate() {
+            if tr.raised_dead != self.raised_dead[t] {
+                out.push((team_slot(t), "raisedDead", tr.raised_dead.to_string(), self.raised_dead[t].to_string()));
+            }
+            let e = engine_suffered(tr);
+            for i in 0..3 {
+                if e[i] != self.suffered[t][i] {
+                    out.push((team_slot(t), SUFFERED[i], e[i].to_string(), self.suffered[t][i].to_string()));
                 }
             }
         }
@@ -235,16 +447,56 @@ impl HostCarry {
             let c = self.counters(s as Slot);
             for i in 0..stat::COUNT {
                 if e[i] != c[i] {
-                    out.push((s as Slot, STAT_NAMES[i], e[i], c[i]));
+                    out.push((s as Slot, STAT_NAMES[i], e[i].to_string(), c[i].to_string()));
                 }
             }
             let (e, c) = (mvp >> s & 1, self.mvp >> s & 1);
             if e != c {
-                out.push((s as Slot, "mvp", e as i32, c as i32));
+                out.push((s as Slot, "mvp", e.to_string(), c.to_string()));
+            }
+            let (e, c) = (box_texts(&engine_box(r, map, s as Slot), map), box_texts(&self.box_of(s as Slot), map));
+            for i in 0..BOX_NAMES.len() {
+                if e[i] != c[i] {
+                    out.push((s as Slot, BOX_NAMES[i], e[i].clone(), c[i].clone()));
+                }
             }
         }
         out
     }
+}
+
+/// A team result's suffered counters, as [`HostCarry::suffered`].
+fn engine_suffered(tr: &ffb_model::model::game_result::TeamResult) -> [i32; 3] {
+    [tr.badly_hurt_suffered, tr.serious_injury_suffered, tr.rip_suffered]
+}
+
+/// The engine's injury fields of the player in `slot`.
+fn engine_box(r: &GameResult, map: &SlotMap, s: Slot) -> BoxFields {
+    let Some(id) = map.id(s) else { return BoxFields::default() };
+    let tr = if is_home_slot(s) { &r.home } else { &r.away };
+    let Some(p) = tr.player_result(id) else { return BoxFields::default() };
+    let by = p.send_to_box_by_player_id.as_deref().map(|id| (0..SLOTS.min(map.ids.len())).find(|&t| map.id(t as Slot) == Some(id)).map_or(Slot::MAX, |t| t as Slot));
+    BoxFields {
+        serious: p.serious_injury,
+        decay: p.serious_injury_decay,
+        reason: p.send_to_box_reason,
+        turn: p.send_to_box_turn,
+        half: p.send_to_box_half,
+        by,
+    }
+}
+
+/// [`BoxFields`] as texts in [`BOX_NAMES`] order (the player id for `by`).
+fn box_texts(b: &BoxFields, map: &SlotMap) -> [String; 6] {
+    let opt = |s: Option<&str>| s.unwrap_or("-").to_string();
+    [
+        opt(b.serious.map(SeriousInjuryKind::name)),
+        opt(b.decay.map(SeriousInjuryKind::name)),
+        opt(b.reason.map(SendToBoxReason::name)),
+        b.turn.to_string(),
+        b.half.to_string(),
+        b.by.map_or("-".to_string(), |s| map.id(s).unwrap_or("?").to_string()),
+    ]
 }
 
 /// The engine's `PlayerResult::mvp` as [`HostCarry::mvp`] bits.
@@ -289,14 +541,14 @@ static TALLY: Mutex<Option<Tally>> = Mutex::new(None);
 
 /// Every name [`HostCarry::differences`] reports under.
 fn compared_names() -> impl Iterator<Item = &'static str> {
-    STAT_NAMES.into_iter().chain(["mvp"]).chain(PRAYER_SETS)
+    STAT_NAMES.into_iter().chain(["mvp"]).chain(BOX_NAMES).chain(PRAYER_SETS).chain(SUFFERED).chain(["raisedDead"])
 }
 
 /// The fields whose records are not all written yet (`docs/fast/F17_2_MODEL_VIEW.md` section
 /// 8.5): a difference on one of them is counted only. A difference on any other field is a
 /// `RESULTFAIL` line, which fails the `fast-bench` run. The commit that finishes a field takes
 /// it out of this list.
-pub const OPEN_FIELDS: &[&str] = &["casualties"];
+pub const OPEN_FIELDS: &[&str] = &[];
 
 const EXAMPLES: usize = 40;
 
@@ -315,9 +567,9 @@ pub(crate) fn compare(seed: u64, d: usize, h: &HostCarry, game: &Game, map: &Slo
     }
     // The example shown is a failing field's when there is one.
     let first = diffs.iter().find(|x| !OPEN_FIELDS.contains(&x.1)).or(diffs.first());
-    if let Some(&(s, name, e, c)) = first {
+    if let Some((s, name, e, c)) = first {
         if t.examples.len() < EXAMPLES {
-            t.examples.push(format!("seed {seed} decision {d}: slot {s} ({}) {name}: engine {e} carry {c}", map.id(s).unwrap_or("?")));
+            t.examples.push(format!("seed {seed} decision {d}: slot {s} ({}) {name}: engine {e} carry {c}", map.id(*s).unwrap_or("?")));
         }
     }
 }
@@ -450,11 +702,63 @@ mod tests {
         assert_eq!(h, sample());
         assert!(h.differences(&r, &p, &m).is_empty());
         r.home.player_result_mut("home_01").fouls = 1;
-        assert_eq!(h.differences(&r, &p, &m), vec![(0, "fouls", 1, 0)]);
+        let d = |s: Slot, n: &'static str, e: &str, c: &str| (s, n, e.to_string(), c.to_string());
+        assert_eq!(h.differences(&r, &p, &m), vec![d(0, "fouls", "1", "0")]);
         p.add_get_additional_catches_spp("teamAway");
-        assert_eq!(h.differences(&r, &p, &m)[0], (32, "additionalCatchSppTeams", 1, 0));
+        assert_eq!(h.differences(&r, &p, &m)[0], d(32, "additionalCatchSppTeams", "1", "0"));
         assert_eq!(HostCarry::from_parts(&r, &p, &m).spp_teams, [0, 2, 0]);
+        // The injury fields and the suffered counters.
+        r.away.badly_hurt_suffered = 2;
+        let pr = r.home.player_result_mut("home_04");
+        pr.serious_injury = Some(SeriousInjuryKind::SeriouslyHurt);
+        pr.send_to_box_reason = Some(SendToBoxReason::Blocked);
+        pr.send_to_box_turn = 3;
+        pr.send_to_box_half = 1;
+        pr.send_to_box_by_player_id = Some("away_09".into());
+        let h = HostCarry::from_parts(&r, &p, &m);
+        assert_eq!(h.suffered, [[0, 0, 0], [2, 0, 0]]);
+        assert_eq!(h.box_of(3), BoxFields { serious: Some(SeriousInjuryKind::SeriouslyHurt), decay: None, reason: Some(SendToBoxReason::Blocked), turn: 3, half: 1, by: Some(40) });
+        assert!(h.differences(&r, &p, &m).is_empty());
+        assert_eq!(HostCarry::from_json(&h.to_json()).unwrap(), h);
+        r.home.player_result_mut("home_04").send_to_box_half = 2;
+        assert_eq!(h.differences(&r, &p, &m), vec![d(3, "sendToBoxHalf", "2", "1")]);
     }
+
+    fn applied(defender: Slot, attacker: Slot, base: u32, rolled: u32) -> Applied {
+        let injury = ffb_fast::injury::Injury { defender, attacker, base, ..ffb_fast::injury::Injury::FALL };
+        Applied { injury, rolled, choice: false, turn: 4, half: 2, typed: true, opponent: true, worth_spp: true, reason: Some(SendToBoxReason::Blocked), serious: None }
+    }
+
+    /// `InjuryResult::apply_to`: the box fields, the suffered counter (a healed casualty counts
+    /// as BADLY HURT), the attacker's casualty only against the other team and with SPP worth.
+    #[test]
+    fn an_applied_injury_writes_the_box_the_suffered_count_and_the_casualty() {
+        use ffb_fast::pstate::{BADLY_HURT, KNOCKED_OUT, RESERVE, RIP, SERIOUS_INJURY, STUNNED};
+        let mut h = HostCarry::default();
+        h.spp_teams = [0, 0, 1];
+        h.apply_injury(Applied { serious: Some(SeriousInjuryKind::SeriouslyHurt), ..applied(40, 3, SERIOUS_INJURY, SERIOUS_INJURY) });
+        assert_eq!(h.box_of(40), BoxFields { serious: Some(SeriousInjuryKind::SeriouslyHurt), decay: None, reason: Some(SendToBoxReason::Blocked), turn: 4, half: 2, by: Some(3) });
+        assert_eq!(h.suffered[1], [0, 1, 0]);
+        let c = h.counters(3);
+        assert_eq!((c[stat::CASUALTIES as usize], c[stat::CASUALTIES_WITH_ADDITIONAL_SPP as usize]), (1, 1));
+        // An apothecary's heal of a BADLY HURT (RESULT_CHOICE, RESERVE) counts as BADLY HURT.
+        h.apply_injury(Applied { choice: true, ..applied(41, 3, RESERVE, BADLY_HURT) });
+        assert_eq!(h.suffered[1], [1, 1, 0]);
+        // A knock-out healed to a stun counts nothing and is no casualty.
+        h.apply_injury(Applied { choice: true, ..applied(42, 3, STUNNED, KNOCKED_OUT) });
+        assert_eq!(h.suffered[1], [1, 1, 0]);
+        assert_eq!(h.counters(3)[stat::CASUALTIES as usize], 2);
+        // A team-mate's casualty or one worth no SPP: counted as suffered, no casualty.
+        h.apply_injury(applied(4, 3, RIP, RIP));
+        h.apply_injury(Applied { worth_spp: false, ..applied(43, 3, BADLY_HURT, BADLY_HURT) });
+        assert_eq!(h.counters(3)[stat::CASUALTIES as usize], 2);
+        assert_eq!((h.suffered[0], h.box_of(4).serious), ([0, 0, 1], Some(SeriousInjuryKind::Dead)));
+        // Not caused by an opponent: the box fields only.
+        h.apply_injury(Applied { opponent: false, ..applied(44, NO_SLOT_T, BADLY_HURT, BADLY_HURT) });
+        assert_eq!((h.suffered[1], h.box_of(44).by), ([2, 1, 0], None));
+        assert_eq!(HostCarry::from_json(&h.to_json()).unwrap(), h);
+    }
+    const NO_SLOT_T: Slot = ffb_fast::board::NO_SLOT;
 
     /// The completion and the catch: SPP and the prayer teams' extra counters (and SPP only
     /// where the step adds it).
