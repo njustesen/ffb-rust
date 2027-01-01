@@ -69,18 +69,21 @@ ALL_SETS=(
   chk_unported chk_accepted chk_ledger chk_test_only chk_source chk_source_bridge
   # Unit suites (built from REPO).
   unit_release unit_debug
-  # Small sets first, the long ones last: a kill costs the least.
-  inducement_same inducement options2 bias forced3 forced forced2 skill_dir options
-  scenes wisdom_forced setup bc1 rg1
-  t_bnc t_bnc2 t_feed t_options t_fo t_lashout t_lashany t_lashmate t_zapwisdom t_zap2 t_mercvi t_mercvll
-  t_bncrush t_live46031 t_skill_dir_m36 t_forced2_m36 f17_stall
-  $F17_SETS
+  # (m39c) The sets the first m39 run (m39.exe, stopped 10:47) never reached come first, so a new
+  # red shows early; star and full, the longest, last of them.
+  f17_cov_trap2 f17_cov_stall
   t_legal_skill_dir t_dialog_skill_dir t_dialog_k1 t_eng_k1 t_eng_f1
   fastpath_lineman fastpath_nurgle
   selfplay t_selfplay_f1
   debug_scenes debug_wisdom_forced t_dbg_zap2 t_dbg_lashmate t_dbg_mercvi t_dbg_forced2 t_dbg_bncrush
   t_dbg_eng_f1 t_dbg_selfplay_f1 debug_selfplay f17_dbg_oldprofoul
   star full
+  # Then the sets the first run saw. Small sets first, the long ones last: a kill costs the least.
+  inducement_same inducement options2 bias forced3 forced forced2 skill_dir options
+  scenes wisdom_forced setup bc1 rg1
+  t_bnc t_bnc2 t_feed t_options t_fo t_lashout t_lashany t_lashmate t_zapwisdom t_zap2 t_mercvi t_mercvll
+  t_bncrush t_live46031 t_skill_dir_m36 t_forced2_m36 f17_stall
+  $F17_SETS
   table
 )
 # The diff and self-play sets, in the table's order.
@@ -146,6 +149,11 @@ verdict() {
     case $name in
       t_fo) allowed='no progress: 1000 decisions on one state, prompt SkillUse .* action UseSkill Block|the engine has no prompt and the game is not finished' ;;
       t_*) allowed='no progress: 1000 decisions on one state, prompt SkillUse .* action UseSkill Block' ;;
+      # (m39) The F17 sets (no skill echo either): the engine random agent's skill loops (Saboteur,
+      # Juggernaut, Kaboom; f17_cov_ttm, _vi, _trap, _rare), and the touchback with no eligible
+      # receiver (f17_cov_rare; a Java dead end: StepTouchback waits for CLIENT_TOUCHBACK, the
+      # heuristic agent answers Acknowledge, which changes nothing).
+      f17_*) allowed='no progress: 1000 decisions on one state, prompt (SkillUse .* action UseSkill Block|Touchback action Acknowledge)' ;;
     esac
     if grep -E '^STOP ' "$s" | grep -q -v -E "$allowed"; then why="$why stop-outside-stated"; fi
     # (m39) The report comparison: no REPORTFAIL anywhere, and a REPORTS line with no
