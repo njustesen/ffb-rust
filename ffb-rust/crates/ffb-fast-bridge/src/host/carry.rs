@@ -291,6 +291,13 @@ static TALLY: Mutex<Option<Tally>> = Mutex::new(None);
 fn compared_names() -> impl Iterator<Item = &'static str> {
     STAT_NAMES.into_iter().chain(["mvp"]).chain(PRAYER_SETS)
 }
+
+/// The fields whose records are not all written yet (`docs/fast/F17_2_MODEL_VIEW.md` section
+/// 8.5): a difference on one of them is counted only. A difference on any other field is a
+/// `RESULTFAIL` line, which fails the `fast-bench` run. The commit that finishes a field takes
+/// it out of this list.
+pub const OPEN_FIELDS: &[&str] = &["casualties"];
+
 const EXAMPLES: usize = 40;
 
 /// Compares the carry after a recorded apply with the engine's game after it.
@@ -306,7 +313,9 @@ pub(crate) fn compare(seed: u64, d: usize, h: &HostCarry, game: &Game, map: &Slo
         let bad = diffs.iter().any(|x| x.1 == name);
         t.fields.entry(name).or_default()[bad as usize] += 1;
     }
-    if let Some(&(s, name, e, c)) = diffs.first() {
+    // The example shown is a failing field's when there is one.
+    let first = diffs.iter().find(|x| !OPEN_FIELDS.contains(&x.1)).or(diffs.first());
+    if let Some(&(s, name, e, c)) = first {
         if t.examples.len() < EXAMPLES {
             t.examples.push(format!("seed {seed} decision {d}: slot {s} ({}) {name}: engine {e} carry {c}", map.id(s).unwrap_or("?")));
         }
@@ -314,17 +323,28 @@ pub(crate) fn compare(seed: u64, d: usize, h: &HostCarry, game: &Game, map: &Slo
 }
 
 /// The comparison's lines: `RESULTS` (decisions compared, all equal), a `RESULTFIELD` per
-/// counter, the first differences (`RESULTDIFF`).
+/// counter (`open` for a field of [`OPEN_FIELDS`]), a `RESULTFAIL` per finished field that
+/// differed, the first differences (`RESULTDIFF`).
 pub fn report() -> String {
-    use std::fmt::Write as _;
     let t = TALLY.lock().unwrap_or_else(|e| e.into_inner());
-    let empty = Tally::default();
-    let t = t.as_ref().unwrap_or(&empty);
+    render(t.as_ref().unwrap_or(&Tally::default()))
+}
+
+fn render(t: &Tally) -> String {
+    use std::fmt::Write as _;
     let mut s = String::new();
     writeln!(s, "RESULTS decisions={} equal={}", t.decisions, t.equal).unwrap();
+    let mut fails = Vec::new();
     for name in compared_names() {
         let v = t.fields.get(name).copied().unwrap_or_default();
-        writeln!(s, "RESULTFIELD {name} equal={} differences={}", v[0], v[1]).unwrap();
+        let open = OPEN_FIELDS.contains(&name);
+        writeln!(s, "RESULTFIELD {name} equal={} differences={}{}", v[0], v[1], if open { " open" } else { "" }).unwrap();
+        if v[1] > 0 && !open {
+            fails.push((name, v[1]));
+        }
+    }
+    for (name, n) in fails {
+        writeln!(s, "RESULTFAIL {name} differences={n} (a finished field of the host carry)").unwrap();
     }
     for e in &t.examples {
         writeln!(s, "RESULTDIFF {e}").unwrap();
@@ -338,6 +358,28 @@ mod tests {
     use crate::reports::Rec;
     use ffb_fast::dice::{Dice, SeededDice};
     use ffb_fast::report::Rep;
+
+    /// A difference on a field outside [`OPEN_FIELDS`] writes a `RESULTFAIL` line (the run fails);
+    /// one on an open field is counted only. Every open field is a compared name.
+    #[test]
+    fn a_finished_field_fails_and_an_open_one_only_counts() {
+        for f in OPEN_FIELDS {
+            assert!(compared_names().any(|n| n == *f), "{f} is no compared field");
+        }
+        let finished = compared_names().find(|n| !OPEN_FIELDS.contains(n)).unwrap();
+        let mut t = Tally { decisions: 3, equal: 2, ..Tally::default() };
+        t.fields.insert(finished, [2, 1]);
+        let r = render(&t);
+        assert!(r.lines().any(|l| l.starts_with(&format!("RESULTFAIL {finished} differences=1"))), "{r}");
+        if let Some(open) = OPEN_FIELDS.first() {
+            let mut t = Tally { decisions: 3, equal: 2, ..Tally::default() };
+            t.fields.insert(open, [2, 1]);
+            let r = render(&t);
+            assert!(!r.contains("RESULTFAIL"), "{r}");
+            assert!(r.contains(&format!("RESULTFIELD {open} equal=2 differences=1 open")), "{r}");
+        }
+        assert!(!render(&Tally::default()).contains("RESULTFAIL"));
+    }
 
     fn map() -> SlotMap {
         let mut ids = vec![String::new(); SLOTS];

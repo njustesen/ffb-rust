@@ -771,3 +771,16 @@ First runs (release, `--no-cache`, one thread; logs `D:/ffb_fast/f17_2_w2/`):
 | Morg v Varag stars, necromantic:undead, skaven:dwarf, wood_elf:amazon, seeds 1-3, both (`c/`) | 18,154 | 15,674 | `casualties` only (2,480) |
 
 Every recorded counter agrees at every decision; `casualties` waits for the injury record.
+
+### 8.5 Open fields (kept in step with `host::carry::OPEN_FIELDS`)
+
+A difference on a field in this list is counted only (`RESULTFIELD ... open`). A difference
+on any other compared field writes a `RESULTFAIL` line, and the `fast-bench` run fails and
+exits non-zero, the same as a report difference. The commit that finishes a field takes it
+out of both lists.
+
+| open field | waits for |
+|---|---|
+| `casualties` | the injury record (`injury::apply`) |
+
+Finished (hard fail): the other 15 counters, `mvp`, the three additional-SPP prayer sets.

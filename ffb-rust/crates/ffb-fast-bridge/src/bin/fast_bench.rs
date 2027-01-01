@@ -505,16 +505,17 @@ fn diff_run(
     }
     // (F17.1) The report comparison: its file, and its total and kind lines in the summary.
     if ffb_fast_bridge::reports::on() {
-        // (F17.2 W2) The host carry's comparison follows (`RESULT*` lines; never a failure yet).
+        // (F17.2 W2) The host carry's comparison follows (`RESULT*` lines): a difference on a
+        // finished field (`RESULTFAIL`) fails the run, one on an open field is counted only.
         let r = ffb_fast_bridge::reports::report() + &ffb_fast_bridge::host::carry::report();
         std::fs::write(format!("{out_dir}/reports.txt"), &r).expect("write reports.txt");
-        let kept = ["REPORTS ", "REPORTKIND ", "REPORTMODELVIEW ", "REPORTFAIL ", "REPORTPREGAME ", "REPORTPREGAMEKIND ", "RESULTS ", "RESULTFIELD "];
+        let kept = ["REPORTS ", "REPORTKIND ", "REPORTMODELVIEW ", "REPORTFAIL ", "REPORTPREGAME ", "REPORTPREGAMEKIND ", "RESULTS ", "RESULTFIELD ", "RESULTFAIL "];
         for line in r.lines().filter(|l| kept.iter().any(|k| l.starts_with(k))) {
             writeln!(text, "{line}").unwrap();
         }
         std::fs::write(format!("{out_dir}/summary.txt"), &text).expect("write summary.txt");
         // Any report difference, unnamed rebuild failure or differing copy fails the run.
-        if r.lines().any(|l| l.starts_with("REPORTFAIL ")) {
+        if r.lines().any(|l| l.starts_with("REPORTFAIL ") || l.starts_with("RESULTFAIL ")) {
             cert_fail = true;
         }
     }
@@ -529,7 +530,7 @@ fn diff_run(
     println!("fast-bench --diff: wrote {games_path} and {out_dir}/summary.txt");
     if cert_fail {
         // A non-zero exit (the fast crates name no process API: ground rule 2).
-        panic!("FAIL: a certification run (summary.txt: differences, panics, LEGAL-UNLISTED, LEGAL-TRUNCATED, LEGAL-FAULT, the engine self-play, or REPORTFAIL in reports.txt)");
+        panic!("FAIL: a certification run (summary.txt: differences, panics, LEGAL-UNLISTED, LEGAL-TRUNCATED, LEGAL-FAULT, the engine self-play, or REPORTFAIL / RESULTFAIL in reports.txt)");
     }
 }
 
