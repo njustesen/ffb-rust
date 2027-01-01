@@ -787,10 +787,10 @@ StepApothecaryMultiple applies and no double attacker down.
 
 | engine site | writes | fast | record |
 |---|---|---|---|
-| `bb2025/start/step_buy_inducements.rs:83-125` `grant_special_rule_inducements`, `replace_bugman_inducement` | adds the special-rule inducements, swaps Bugman's | `steps/buy_inducements.rs` | todo |
-| `bb2025/start/step_buy_inducements.rs:403-439` `apply_purchase`, `:636` `remove_duplicate_player_inducements` | the purchase (type, value, usages), prayers removed, double hires | `steps/buy_inducements.rs` (`InducementsBoughtSet` holds four sums) | todo |
-| `util/util_server_inducement_use.rs:60` `use_inducement_in_set`, `InducementSet::use_one_of` / `use_one_for_usage` (`step_bribes.rs:318,334`, `step_end_turn.rs:632,708`, `step_wizard.rs:111`, `step_apothecary.rs:383`, `step_apothecary_multiple.rs:1204`) | one use spent | `steps/bribes.rs`, `steps/end_turn.rs`, `steps/wizard.rs`, `steps/apothecary.rs`, `steps/multi_block.rs` | todo |
-| `bb2025/kickoff/step_apply_kickoff_result.rs:457` `handle_get_the_ref`, `mechanic/bb2025/state_mechanic.rs:199`, `mixed/inducements/step_weather_mage.rs:153`, `inducements/bb2025/prayers/throw_a_rock_handler.rs:39` | an inducement added or its value changed | `steps/kickoff.rs`, `steps/end_turn.rs`, `steps/weather_mage.rs`, `steps/prayer.rs` | todo |
+| `bb2025/start/step_buy_inducements.rs:83-125` `grant_special_rule_inducements`, `replace_bugman_inducement` | adds the special-rule inducements, swaps Bugman's | `steps/buy_inducements.rs` `leave_step` | `Res::Inducement` SET (briberyAndCorruption; bugmansXXXXXX, dwarfenWisdom), REMOVE (josefBugman) (item 2) |
+| `bb2025/start/step_buy_inducements.rs:403-439` `apply_purchase`, `:636` `remove_duplicate_player_inducements` | the purchase (type, value, usages), prayers removed, double hires | `steps/buy_inducements.rs` `record_purchase` | SET per type bought but the prayers (a count of 0 too), REDUCE of starPlayers / infamousStaff on both teams per double hire (item 2) |
+| `util/util_server_inducement_use.rs:60` `use_inducement_in_set`, `InducementSet::use_one_of` (`step_bribes.rs:318,334`, `step_end_turn.rs:632,708`, `step_wizard.rs:111`, `step_apothecary.rs:1089` and `util_server_injury.rs:308` `use_apo`, `step_apothecary_multiple.rs:1204`, `knockout_reserve_service.rs:121`, `util_server_re_roll.rs:1422` `use_mascot`, `step_dwarfen_wisdom.rs:110`, `step_throw_a_rock.rs:92`, `step_weather_mage.rs:152`) | one use spent (StepEndTurn's secret-weapon bribes: one per player named) | `steps/bribes.rs`, `steps/end_turn.rs`, `steps/wizard.rs`, `steps/apothecary.rs`, `steps/multi_block.rs`, `reroll.rs`, `steps/kickoff.rs`, `steps/throw_a_rock.rs`, `steps/weather_mage.rs` | USE (item 2). `step_apothecary.rs:383` `use_one_for_usage` (USE_IGOR) is a status the fast core never reaches (its Igor answer is `igor_answer`) |
+| `bb2025/kickoff/step_apply_kickoff_result.rs:457` `handle_get_the_ref`, `mechanic/bb2025/state_mechanic.rs:199`, `inducements/bb2025/prayers/throw_a_rock_handler.rs:39` | an inducement added or its value changed | `steps/kickoff.rs`, `steps/end_turn.rs` (the second half's start; the first half's finds nothing used), `steps/prayer.rs` | ADD_VALUE (bribes on both teams; throwARock), RESET_USES (teamMascot) (item 2) |
 | `bb2025/step_prayer.rs:155` | `add_prayer` (every roll with a handler, 1 to 16; roll 8 is BLESSING_OF_NUFFLE from its revision on) | `steps/prayer.rs` | `Res::Prayer { add: true }` (item 2) |
 | `inducements/bb2025/prayers/perfect_passing_handler.rs` (via `mixed/prayers/perfect_passing_handler.rs:6`), `dazzling_catching_handler.rs:25` (`prayer_state` additional SPP team sets) | `add_get_additional_completion_spp` / `_catches_spp` for the praying team; never removed in bb2025 (every bb2025 prayer is `UntilEndOfGame`, `deactivate_prayers_for_duration` is called for the other durations only, and Dazzling Catching's `remove_effect_internal` is empty); the casualty set is bb2020's Necessary Violence only | `steps/prayer.rs` | `Res::PrayerSpp { home, catches }` (item 2) |
 | `bb2025/inducements/step_throw_a_rock.rs:93`, `factory/mixed/prayer_handler_factory.rs:181` | `remove_prayer` | `steps/throw_a_rock.rs` (`Res::Prayer { add: false }`, with the rock's use); the factory's is `deactivate_prayers_for_duration`, never a bb2025 prayer's duration (all `UntilEndOfGame`): no site | item 2 |
@@ -805,7 +805,8 @@ StepApothecaryMultiple applies and no double attacker down.
   `Regenerated { slot }`, `SendToBox { slot, reason, turn, half, clear_by }` (`box_reason`
   codes), `RaisedDead { home }`; since the team results also `Stalled`, `Winnings`,
   `DedicatedFans`, `Treasury`, `TeamValue`, `InjuryTurn`, and `MultipleEnd` (a reach count
-  only, 8.1.1); since item 2 `PrayerSpp { home, catches }` and `Prayer { home, prayer, add }`. Emitted only inside `if D::RECORDS {}`, like the F17.1
+  only, 8.1.1); since item 2 `PrayerSpp { home, catches }`, `Prayer { home, prayer, add }` and
+  `Inducement { home, kind, op, n, m }` (`report::ind_op`). Emitted only inside `if D::RECORDS {}`, like the F17.1
   records; the recorder routes them into `RecCarry::host` and never into its records
   (`engine_json` skips them). `report.rs`, `injury.rs` and the step files are outside the
   conversion closure.
@@ -835,7 +836,8 @@ StepApothecaryMultiple applies and no double attacker down.
   bits and the injury fields (`BoxFields`: serious injury, decay, send-to-box reason, turn,
   half, by-player); per team the three suffered counters and `raised_dead`; the prayer state's
   three additional-SPP team sets. Seeded from the engine's game at every entry (`from_game`),
-  empty for a game the fast core starts; since item 2 also the inducement sets' prayers. Codec `to_json` / `from_json` (version 4, canonical
+  empty for a game the fast core starts; since item 2 also the inducement sets' prayers and
+  inducements. Codec `to_json` / `from_json` (version 5, canonical
   form checked on read) with round-trip tests.
 - The check: `fast-bench --diff --reports` compares the carry with the engine's game after
   every recorded apply (live engine only: a cache replay holds no engine game) and writes
@@ -919,6 +921,25 @@ inducement sets at the entry, codec version 4) and the compared field `prayers` 
 | `f17_stall.txt` (`t8_stall/`) | 225,209 | 225,209 | 644 | 36 | 0 |
 | `prayer_heavy.txt` (`t8_prayer/`) | 831,042 | 831,042 | 7,200 | 448 | 0 |
 
+The inducement sets' inducements (item 2, third commit): `Res::Inducement { home, kind, op, n,
+m }` (`kind` a `state::ity` index) with the changes of `report::ind_op`: SET (`add_inducement`
+and the purchase's `add`: value `n`, uses `m`), REMOVE, ADD_VALUE (a type the set lacks joins at
+value 0 first), USE (`use_one_of` `n` times), RESET_USES (a held type only), REDUCE
+(`remove_duplicate_player_inducements`: removed at 0 or below), at the sites of 8.3.
+`HostCarry::inducements` (per team, type name to value and uses, seeded from the engine's sets at
+the entry, codec version 5) and the compared field `inducements` (39 fields; a difference shows
+both sets as `type:value:uses`). `RESULTSITE inducement` counts the records by change. Sets
+(release, `--no-cache --coverage-bias 1 --inducement-cash 2000000`, both agents, two threads;
+`--pregame-reports` but for `multi_full.txt`; every pregame window equal):
+
+| set | decisions | all equal | set | remove | addValue | use | resetUses | reduce | `inducements` differences |
+|---|---|---|---|---|---|---|---|---|---|
+| `m37s_r17e_inducement.txt` (`t9_ind/`) | 137,167 | 137,167 | 5,320 | 0 | 54 | 1,902 | 400 | 0 | 0 |
+| `f17_stall.txt` (`t9_stall/`) | 225,209 | 225,209 | 8,536 | 0 | 76 | 2,981 | 644 | 0 | 0 |
+| `prayer_heavy.txt` (`t9_prayer/`) | 831,042 | 831,042 | 32,400 | 0 | 630 | 11,328 | 2,400 | 0 | 0 |
+| `docs/fast/matchups/f17_pg_cov.txt` (double hires, Josef Bugman and Dwarfen Wisdom, the pastries; `t9_pgcov_b/`) | 230,604 | 230,604 | 8,400 | 160 | 58 | 2,776 | 560 | 160 | 0 |
+| `multi_full.txt` (the `m4` set: StepApothecaryMultiple's regeneration and pastries uses; no coverage bias; `t9_m4/`) | 761,413 | 761,413 | 1,600 | 0 | 124 | 636 | 2,078 | 0 | 0 |
+
 ### 8.5 Open fields (kept in step with `host::carry::OPEN_FIELDS`)
 
 A difference on a field in this list is counted only (`RESULTFIELD ... open`). A difference
@@ -930,8 +951,8 @@ out of both lists.
 |---|---|
 | (none) | |
 
-Finished (hard fail): all 38 compared fields: the inducement sets' `prayers` (finished in the
-commit that records it) and the 37 of the result: the 16 counters, `mvp`, the six injury fields
+Finished (hard fail): all 39 compared fields: the inducement sets' `inducements` and `prayers`
+(each finished in the commit that records it) and the 37 of the result: the 16 counters, `mvp`, the six injury fields
 (`seriousInjury`, `seriousInjuryDecay`, `sendToBoxReason`, `sendToBoxTurn`, `sendToBoxHalf`,
 `sendToBoxByPlayerId`), the three prayer sets, the three suffered counters, `raisedDead`, and
 the team results `winnings`, `dedicatedFans` (`dedicated_fans_modifier`),

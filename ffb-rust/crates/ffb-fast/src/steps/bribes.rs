@@ -262,6 +262,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, s: &mut State, fx: &mut Fx) -> 
                     // `use_bribery_re_roll`: `ReportBriberyAndCorruptionReRoll(team, "USED")`.
                     if D::RECORDS {
                         ctx.dice.report(crate::report::Rep::BriberyReRoll { team: team as u8, used: true });
+                        crate::report::inducement(&mut ctx.dice, team == 0, crate::state::ity::BRIBERY_AND_CORRUPTION, crate::report::ind_op::USE, 1, 0);
                     }
                     bribery = false;
                     continue;
@@ -287,6 +288,10 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, s: &mut State, fx: &mut Fx) -> 
                 }
                 Some(left) if left > 0 => {
                     ctx.pos.turn[team].bribes_used += 1;
+                    if D::RECORDS {
+                        // (F17.2 W2) `use_one_of` of the bribes in the set.
+                        crate::report::inducement(&mut ctx.dice, team == 0, crate::state::ity::BRIBES, crate::report::ind_op::USE, 1, 0);
+                    }
                     let roll = ctx.dice.d6(RollKind::Other);
                     let successful = roll > 1;
                     // `ReportBribesRoll(fouler, successful, roll)`.

@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 /// The codec's version: a save with another one is refused.
-pub const HOST_CARRY_VERSION: u64 = 4;
+pub const HOST_CARRY_VERSION: u64 = 5;
 
 /// The `PlayerResult` counters by [`stat`] code, as the engine's JSON names them.
 pub const STAT_NAMES: [&str; stat::COUNT] = [
@@ -103,6 +103,28 @@ pub struct HostCarry {
     /// Per team the prayers of its inducement set (`InducementSet::prayers`), a bit per index
     /// of the bb2025 `Prayer::ALL` ([`PRAYER_UNKNOWN`] for a name that is none of them).
     pub prayers: [u32; 2],
+    /// Per team the inducements of its inducement set (`InducementSet::inducements`): type name
+    /// to (value, uses).
+    pub inducements: [Inducements; 2],
+}
+
+/// [`HostCarry::inducements`] of a team: type name to (value, uses).
+pub type Inducements = BTreeMap<String, (i32, i32)>;
+
+/// The name of [`HostCarry::inducements`] (engine JSON: the inducement set's `inducements`).
+pub const INDUCEMENTS: &str = "inducements";
+
+/// The inducement set's inducements as [`HostCarry::inducements`].
+fn engine_inducements(set: &ffb_model::model::inducement_set::InducementSet) -> Inducements {
+    set.get_inducements().iter().map(|i| (i.type_id.clone(), (i.get_value(), i.get_uses()))).collect()
+}
+
+/// [`Inducements`] as a text (`type:value:uses` by type, `-` for none).
+fn inducements_text(m: &Inducements) -> String {
+    if m.is_empty() {
+        return "-".into();
+    }
+    m.iter().map(|(k, (v, u))| format!("{k}:{v}:{u}")).collect::<Vec<_>>().join(",")
 }
 
 /// The name of [`HostCarry::prayers`] (engine JSON: the inducement set's `prayers`).
@@ -283,6 +305,47 @@ impl HostCarry {
                     *p &= !bit;
                 }
             }
+            Res::Inducement { home, kind, op, n, m } => {
+                use ffb_fast::report::ind_op;
+                let Some(name) = ffb_fast::state::ity::NAMES.get(kind as usize) else {
+                    debug_assert!(false, "Res::Inducement: type {kind}");
+                    return;
+                };
+                let set = &mut self.inducements[!home as usize];
+                let (n, m) = (n as i32, m as i32);
+                match op {
+                    ind_op::SET => {
+                        set.insert(name.to_string(), (n, m));
+                    }
+                    ind_op::REMOVE => {
+                        set.remove(*name);
+                    }
+                    ind_op::ADD_VALUE => set.entry(name.to_string()).or_insert((0, 0)).0 += n,
+                    ind_op::USE => {
+                        if let Some((v, u)) = set.get_mut(*name) {
+                            for _ in 0..n {
+                                if *v - *u > 0 {
+                                    *u += 1;
+                                }
+                            }
+                        }
+                    }
+                    ind_op::RESET_USES => {
+                        if let Some((_, u)) = set.get_mut(*name) {
+                            *u = 0;
+                        }
+                    }
+                    ind_op::REDUCE => {
+                        if let Some((v, _)) = set.get_mut(*name) {
+                            *v -= n;
+                            if *v <= 0 {
+                                set.remove(*name);
+                            }
+                        }
+                    }
+                    _ => debug_assert!(false, "Res::Inducement: op {op}"),
+                }
+            }
         }
     }
 
@@ -358,17 +421,27 @@ impl HostCarry {
         let mut h = HostCarry::from_parts(&game.game_result, &game.prayer_state, map);
         h.dedicated_fans = [game.team_home.dedicated_fans, game.team_away.dedicated_fans];
         h.prayers = [engine_prayers(&game.turn_data_home.inducement_set), engine_prayers(&game.turn_data_away.inducement_set)];
+        h.inducements = [engine_inducements(&game.turn_data_home.inducement_set), engine_inducements(&game.turn_data_away.inducement_set)];
         h
     }
 
-    /// Where the carry's inducement-set prayers differ from the engine's `game`: (team slot,
-    /// [`PRAYERS`], engine bits, carry bits).
+    /// Where the carry's inducement sets differ from the engine's `game`: (team slot, [`PRAYERS`]
+    /// with the engine's and the carry's bits, or [`INDUCEMENTS`] with their texts).
     pub fn game_differences(&self, game: &Game) -> Vec<(Slot, &'static str, String, String)> {
-        let e = [engine_prayers(&game.turn_data_home.inducement_set), engine_prayers(&game.turn_data_away.inducement_set)];
-        (0..2)
-            .filter(|&t| e[t] != self.prayers[t])
-            .map(|t| ((t * ffb_fast::board::TEAM_SLOTS) as Slot, PRAYERS, format!("{:#x}", e[t]), format!("{:#x}", self.prayers[t])))
-            .collect()
+        let sets = [&game.turn_data_home.inducement_set, &game.turn_data_away.inducement_set];
+        let team_slot = |t: usize| (t * ffb_fast::board::TEAM_SLOTS) as Slot;
+        let mut out = Vec::new();
+        for (t, set) in sets.into_iter().enumerate() {
+            let e = engine_prayers(set);
+            if e != self.prayers[t] {
+                out.push((team_slot(t), PRAYERS, format!("{e:#x}"), format!("{:#x}", self.prayers[t])));
+            }
+            let e = engine_inducements(set);
+            if e != self.inducements[t] {
+                out.push((team_slot(t), INDUCEMENTS, inducements_text(&e), inducements_text(&self.inducements[t])));
+            }
+        }
+        out
     }
 
     /// The carry of a fast game entered from the engine's game: what its result `r` and its
@@ -427,6 +500,7 @@ impl HostCarry {
         v[STALLED] = json!(self.stalled);
         v["dedicatedFansRoster"] = json!(self.dedicated_fans);
         v[PRAYERS] = json!(self.prayers);
+        v[INDUCEMENTS] = json!(self.inducements.iter().map(|m| m.iter().map(|(k, &(v, u))| (k.clone(), json!([v, u]))).collect::<serde_json::Map<_, _>>()).collect::<Vec<_>>());
         let boxes: Vec<Value> = self
             .boxes
             .iter()
@@ -509,6 +583,14 @@ impl HostCarry {
         let prayers = v.get(PRAYERS).and_then(Value::as_array).filter(|a| a.len() == 2).ok_or("host carry: no prayers")?;
         for (t, n) in prayers.iter().enumerate() {
             h.prayers[t] = n.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or("host carry: prayers is no u32")?;
+        }
+        let inducements = v.get(INDUCEMENTS).and_then(Value::as_array).filter(|a| a.len() == 2).ok_or("host carry: no inducements")?;
+        for (t, m) in inducements.iter().enumerate() {
+            for (k, x) in m.as_object().ok_or("host carry: an inducement set is no object")? {
+                let pair = x.as_array().filter(|a| a.len() == 2).ok_or_else(|| format!("host carry: a bad inducement {k}"))?;
+                let num = |i: usize| pair[i].as_i64().and_then(|n| i32::try_from(n).ok()).ok_or_else(|| format!("host carry: inducement {k} is no i32 pair"));
+                h.inducements[t].insert(k.clone(), (num(0)?, num(1)?));
+            }
         }
         for p in v.get("boxes").and_then(Value::as_array).ok_or("host carry: no boxes")? {
             let slot = p.get(0).and_then(Value::as_u64).filter(|&s| (s as usize) < SLOTS).ok_or("host carry: a bad box slot")? as Slot;
@@ -684,6 +766,8 @@ struct Tally {
     multiple_ends: [u64; 4],
     /// The prayer-set records and the records they change, by [`PRAYER_SITES`] kind.
     prayer_sites: [u64; 7],
+    /// The inducement-set records, by [`INDUCEMENT_SITES`] kind.
+    inducement_sites: [u64; 6],
 }
 
 /// The prayer sites, as [`count_prayer_site`] counts them (`RESULTSITE prayer`): the two
@@ -736,7 +820,21 @@ pub(crate) fn count_multiple_apply(changed: bool) {
 
 /// Every name [`HostCarry::differences`] reports under.
 fn compared_names() -> impl Iterator<Item = &'static str> {
-    STAT_NAMES.into_iter().chain(["mvp"]).chain(BOX_NAMES).chain(PRAYER_SETS).chain(SUFFERED).chain(["raisedDead"]).chain(TEAM_NAMES).chain([STALLED]).chain([PRAYERS])
+    STAT_NAMES.into_iter().chain(["mvp"]).chain(BOX_NAMES).chain(PRAYER_SETS).chain(SUFFERED).chain(["raisedDead"]).chain(TEAM_NAMES).chain([STALLED]).chain([PRAYERS]).chain([INDUCEMENTS])
+}
+
+/// The inducement-set records by change, as [`count_inducement_site`] counts them (`RESULTSITE
+/// inducement`, in [`ffb_fast::report::ind_op`] order).
+pub const INDUCEMENT_SITES: [&str; 6] = ["set", "remove", "addValue", "use", "resetUses", "reduce"];
+
+/// Counts one `Res::Inducement` (the recorder), so that the field's zero differences are seen to
+/// have been reached.
+pub(crate) fn count_inducement_site(r: &Res) {
+    let Res::Inducement { op, .. } = *r else { return };
+    let mut t = TALLY.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(n) = t.get_or_insert_with(Tally::default).inducement_sites.get_mut(op as usize) {
+        *n += 1;
+    }
 }
 
 /// The team-result records by kind, as [`count_team_site`] counts them (`RESULTSITE team`).
@@ -815,6 +913,11 @@ fn render(t: &Tally, open_fields: &[&str]) -> String {
     writeln!(s).unwrap();
     write!(s, "RESULTSITE prayer").unwrap();
     for (name, n) in PRAYER_SITES.iter().zip(t.prayer_sites) {
+        write!(s, " {name}={n}").unwrap();
+    }
+    writeln!(s).unwrap();
+    write!(s, "RESULTSITE inducement").unwrap();
+    for (name, n) in INDUCEMENT_SITES.iter().zip(t.inducement_sites) {
         write!(s, " {name}={n}").unwrap();
     }
     writeln!(s).unwrap();
@@ -1117,6 +1220,67 @@ mod tests {
         set.add_prayer("NO_SUCH_PRAYER");
         assert_eq!(engine_prayers(&set), 1 << 16 | PRAYER_UNKNOWN);
         assert_eq!(HostCarry::from_json(&h.to_json()).unwrap(), h);
+    }
+
+    /// The inducement sets: each `Res::Inducement` change does to the carry what its engine site
+    /// does to the set (`add` / `add_inducement`, `remove_inducement`, Get the Ref's and the
+    /// rock's value, `use_one_of`, `reset_conditional_reroll`, `remove_duplicate_player_inducements`).
+    #[test]
+    fn the_inducement_sets_follow_the_engines_changes() {
+        use ffb_fast::report::ind_op;
+        use ffb_fast::state::ity;
+        use ffb_model::inducement::inducement::Inducement;
+        use ffb_model::model::inducement_set::InducementSet;
+        let mut h = HostCarry::default();
+        let mut set = InducementSet::default();
+        let step = |h: &mut HostCarry, set: &mut InducementSet, kind: usize, op: u8, n: i16, f: &dyn Fn(&mut InducementSet)| {
+            h.apply(Res::Inducement { home: false, kind: kind as u8, op, n, m: 0 });
+            f(set);
+            assert_eq!(h.inducements[1], engine_inducements(set), "{} op {op}", ity::NAMES[kind]);
+            assert!(h.inducements[0].is_empty());
+        };
+        let add = |name: &'static str, v: i32| {
+            move |s: &mut InducementSet| {
+                s.add_inducement(Inducement::new(name, v, vec![]));
+            }
+        };
+        step(&mut h, &mut set, ity::BRIBES, ind_op::SET, 2, &add("bribes", 2));
+        step(&mut h, &mut set, ity::BRIBES, ind_op::USE, 1, &|s| {
+            s.use_one_of("bribes");
+        });
+        // Two uses asked, one left: one spent.
+        step(&mut h, &mut set, ity::BRIBES, ind_op::USE, 2, &|s| {
+            s.use_one_of("bribes");
+            s.use_one_of("bribes");
+        });
+        step(&mut h, &mut set, ity::BRIBES, ind_op::ADD_VALUE, 1, &|s| {
+            let mut i = s.get("bribes").unwrap();
+            i.value += 1;
+            s.add_inducement(i);
+        });
+        step(&mut h, &mut set, ity::THROW_A_ROCK, ind_op::ADD_VALUE, 1, &add("throwARock", 1));
+        step(&mut h, &mut set, ity::TEAM_MASCOT, ind_op::RESET_USES, 0, &|_| {});
+        step(&mut h, &mut set, ity::TEAM_MASCOT, ind_op::SET, 1, &add("teamMascot", 1));
+        step(&mut h, &mut set, ity::TEAM_MASCOT, ind_op::USE, 1, &|s| {
+            s.use_one_of("teamMascot");
+        });
+        step(&mut h, &mut set, ity::TEAM_MASCOT, ind_op::RESET_USES, 0, &|s| {
+            let mut i = s.get("teamMascot").unwrap();
+            i.set_uses(0);
+            s.add_inducement(i);
+        });
+        step(&mut h, &mut set, ity::STAR_PLAYERS, ind_op::SET, 2, &add("starPlayers", 2));
+        step(&mut h, &mut set, ity::STAR_PLAYERS, ind_op::REDUCE, 1, &add("starPlayers", 1));
+        step(&mut h, &mut set, ity::STAR_PLAYERS, ind_op::REDUCE, 1, &|s| {
+            s.remove_inducement("starPlayers");
+        });
+        step(&mut h, &mut set, ity::INFAMOUS_STAFF, ind_op::REDUCE, 1, &|_| {});
+        step(&mut h, &mut set, ity::JOSEF_BUGMAN, ind_op::SET, 1, &add("josefBugman", 1));
+        step(&mut h, &mut set, ity::JOSEF_BUGMAN, ind_op::REMOVE, 0, &|s| {
+            s.remove_inducement("josefBugman");
+        });
+        assert_eq!(HostCarry::from_json(&h.to_json()).unwrap(), h);
+        assert_eq!(inducements_text(&h.inducements[1]), "bribes:3:2,teamMascot:1:0,throwARock:1:0");
     }
 
     /// The recorder keeps a `Res` record in its carry, not in its records.

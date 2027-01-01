@@ -91,6 +91,11 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             return Flow::Next;
         }
         use_wizard(pos, home_team);
+        if D::RECORDS {
+            // (F17.2 W2) The use in the team's set.
+            crate::report::inducement(&mut ctx.dice, home_team, crate::state::ity::WIZARD, crate::report::ind_op::USE, 1, 0);
+        }
+        let pos = &mut ctx.pos;
         let mut hit = [NO_SLOT; 9];
         let mut n = 0;
         if spell == special_effect_key::FIREBALL {

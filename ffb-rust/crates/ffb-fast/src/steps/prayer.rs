@@ -533,6 +533,10 @@ fn flag_prayer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, t: usize) -> Flow {
             }
             td.rocks += 1;
             td.inducements |= ind::SPELL_OR_ROCK;
+            if D::RECORDS {
+                // (F17.2 W2) `ThrowARockHandler::init_effect`: the rock's value one more in the set.
+                crate::report::inducement(&mut ctx.dice, t == 0, crate::state::ity::THROW_A_ROCK, crate::report::ind_op::ADD_VALUE, 1, 0);
+            }
         }
         roll::UNDER_SCRUTINY => g.under_scrutiny[1 - t] = true,
         // (The player prayers are `start`'s.)

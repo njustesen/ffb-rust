@@ -936,6 +936,32 @@ pub enum Res {
     /// `prayer` is its index in the bb2025 `Prayer::ALL` (0 to 15 the rolls 1 to 16, 16 the
     /// Blessing of Nuffle).
     Prayer { home: bool, prayer: u8, add: bool },
+    /// A change of the team's inducement set (`InducementSet::inducements`): the inducement of
+    /// type `kind` (a `state::ity` index) by [`ind_op`] `op` with the numbers `n` and `m`.
+    Inducement { home: bool, kind: u8, op: u8, n: i16, m: i16 },
+}
+
+/// The changes of [`Res::Inducement`].
+pub mod ind_op {
+    /// `add_inducement`: value `n`, uses `m` (replacing the type's).
+    pub const SET: u8 = 0;
+    /// `remove_inducement`.
+    pub const REMOVE: u8 = 1;
+    /// The value `n` more (Get the Ref, the Throw a Rock prayer); a type the set lacks joins it
+    /// with value `n` and no use.
+    pub const ADD_VALUE: u8 = 2;
+    /// `use_one_of` `n` times: each a use more when one is left.
+    pub const USE: u8 = 3;
+    /// `set_uses(0)` of a type the set holds (`reset_conditional_reroll`).
+    pub const RESET_USES: u8 = 4;
+    /// `remove_duplicate_player_inducements`: the value `n` less, the type removed at 0 or below.
+    pub const REDUCE: u8 = 5;
+}
+
+/// A [`Res::Inducement`] record for `dice` (call inside `if D::RECORDS`).
+#[inline]
+pub fn inducement<D: crate::dice::Dice>(dice: &mut D, home: bool, kind: usize, op: u8, n: i16, m: i16) {
+    dice.report(Rep::Res(Res::Inducement { home, kind: kind as u8, op, n, m }));
 }
 
 /// [`Res::Prayer`]'s index of the THROW_A_ROCK prayer.

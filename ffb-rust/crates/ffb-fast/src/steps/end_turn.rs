@@ -1185,6 +1185,7 @@ fn argue_the_call<D: Dice>(ctx: &mut Ctx<D>, s: &mut State, home: bool, named: &
                 // `ReportBriberyAndCorruptionReRoll(team, "USED")`.
                 if D::RECORDS {
                     ctx.dice.report(crate::report::Rep::BriberyReRoll { team: t as u8, used: true });
+                    crate::report::inducement(&mut ctx.dice, t == 0, crate::state::ity::BRIBERY_AND_CORRUPTION, crate::report::ind_op::USE, 1, 0);
                 }
                 if players_for_argue(&mut ctx.pos, &mut ctx.dice, s, home)? == 0 {
                     s.argue[t] = Some(true);
@@ -1215,6 +1216,10 @@ fn use_secret_weapon_bribes<D: Dice>(ctx: &mut Ctx<D>, s: &mut State, home: bool
     };
     if n > 0 && left as usize >= n {
         ctx.pos.turn[t].bribes_used += n as i8;
+        if D::RECORDS {
+            // (F17.2 W2) `use_one_of` of the bribes, once per player named.
+            crate::report::inducement(&mut ctx.dice, home, crate::state::ity::BRIBES, crate::report::ind_op::USE, n as i16, 0);
+        }
         for slot in named {
             let roll = ctx.dice.d6(RollKind::Other);
             // `ReportBribesRoll(player, successful, roll)`.
@@ -1391,6 +1396,11 @@ fn finish<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, s: &mut State, 
         if D::RECORDS {
             ctx.dice.report(crate::report::Rep::StartHalf { half: ctx.pos.g.half });
             if ctx.pos.g.half <= 2 {
+                // (F17.2 W2) `reset_inducements`: the Team Mascot's uses back to 0 in both sets
+                // (the start of the first half needs none: nothing is used before it).
+                for home in [true, false] {
+                    crate::report::inducement(&mut ctx.dice, home, crate::state::ity::TEAM_MASCOT, crate::report::ind_op::RESET_USES, 0, 0);
+                }
                 report_half_inducements(&ctx.pos, &mut ctx.dice, false);
             }
             if star {

@@ -1795,6 +1795,8 @@ pub mod apothecary_multiple {
                 use crate::state::ity;
                 let kind = if a.a == ty::MORTUARY_ASSISTANT { ity::MORTUARY_ASSISTANT } else { ity::PLAGUE_DOCTOR };
                 ctx.dice.report(crate::report::Rep::Inducement { team: t as u8, kind: kind as u8, value: 1 });
+                // (F17.2 W2) The use in the team's set.
+                crate::report::inducement(&mut ctx.dice, t == 0, kind, crate::report::ind_op::USE, 1, 0);
             }
             used
         };
@@ -2045,6 +2047,8 @@ pub mod apothecary_multiple {
             }
             if D::RECORDS {
                 ctx.dice.report(crate::report::Rep::Inducement { team: team as u8, kind: crate::state::ity::BRETONNIAN_PASTRIES as u8, value: 1 });
+                // (F17.2 W2) The use in the team's set.
+                crate::report::inducement(&mut ctx.dice, team == 0, crate::state::ity::BRETONNIAN_PASTRIES, crate::report::ind_op::USE, 1, 0);
             }
             let roll = ctx.dice.d6(RollKind::Other);
             if D::RECORDS {

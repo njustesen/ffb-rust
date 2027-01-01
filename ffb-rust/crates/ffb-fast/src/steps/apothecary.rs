@@ -538,6 +538,10 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 if t.mortuary_left <= 0 && t.plague_regen_left <= 0 {
                     t.inducements &= !ind::REGENERATION;
                 }
+                if D::RECORDS {
+                    // (F17.2 W2) The Plague Doctor's use in the team's set.
+                    crate::report::inducement(&mut ctx.dice, home, crate::state::ity::PLAGUE_DOCTOR, crate::report::ind_op::USE, 1, 0);
+                }
             }
         } else {
             if (t.apothecaries <= t.wandering_apothecaries || ty == apo::WANDERING) && t.wandering_apothecaries > 0 {
@@ -756,6 +760,8 @@ fn pastries_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, mut inj
         if D::RECORDS {
             // `ReportInducement(team, bretonnianPastries, 1)`.
             ctx.dice.report(crate::report::Rep::Inducement { team: team as u8, kind: crate::state::ity::BRETONNIAN_PASTRIES as u8, value: 1 });
+            // (F17.2 W2) The use in the team's set.
+            crate::report::inducement(&mut ctx.dice, team == 0, crate::state::ity::BRETONNIAN_PASTRIES, crate::report::ind_op::USE, 1, 0);
         }
         let roll = ctx.dice.d6(RollKind::Other);
         if D::RECORDS {
@@ -819,6 +825,9 @@ fn igor_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, mut injury:
                 use crate::state::ity;
                 let kind = if named == ty::MORTUARY_ASSISTANT { ity::MORTUARY_ASSISTANT } else { ity::PLAGUE_DOCTOR };
                 ctx.dice.report(crate::report::Rep::Inducement { team: t as u8, kind: kind as u8, value: 1 });
+                // (F17.2 W2) The use in the team's set (the report comes after it in the engine;
+                // the carry applies at once either way).
+                crate::report::inducement(&mut ctx.dice, t == 0, kind, crate::report::ind_op::USE, 1, 0);
             }
             if regeneration_roll(ctx, defender, true) {
                 if regenerate(&mut ctx.pos, &mut ctx.dice, defender).is_err() {

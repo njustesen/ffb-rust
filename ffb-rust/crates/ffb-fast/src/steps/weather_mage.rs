@@ -138,6 +138,11 @@ pub fn options(sum: i32) -> (usize, Weather) {
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     use_mage(&mut ctx.pos);
+    if D::RECORDS {
+        // (F17.2 W2) The use in the playing team's set.
+        let home = ctx.pos.g.home_playing;
+        crate::report::inducement(&mut ctx.dice, home, crate::state::ity::WEATHER_MAGE, crate::report::ind_op::USE, 1, 0);
+    }
     let (d1, d2) = (ctx.dice.d6(RollKind::Weather), ctx.dice.d6(RollKind::Weather));
     let sum = d1 + d2;
     e.p[SUM] = kept_sum(sum);

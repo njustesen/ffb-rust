@@ -82,6 +82,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if D::RECORDS {
         // `remove_prayer("THROW_A_ROCK")` with the use.
         ctx.dice.report(crate::report::Rep::Res(crate::report::Res::Prayer { home: home_team, prayer: crate::report::PRAYER_THROW_A_ROCK, add: false }));
+        // (F17.2 W2) The use in the team's set.
+        crate::report::inducement(&mut ctx.dice, home_team, crate::state::ity::THROW_A_ROCK, crate::report::ind_op::USE, 1, 0);
     }
     collections_shuffle(&mut eligible[..n], &mut ctx.dice);
     let target = eligible[0];

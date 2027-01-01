@@ -284,7 +284,12 @@ pub mod dwarfen_wisdom {
                 // `use_inducement`: the one use of Dwarfen Wisdom.
                 if e.p[STATE] & S_TYPE != 0 {
                     pos.turn[!home as usize].inducements &= !ind::RESETUP;
+                    if D::RECORDS {
+                        // (F17.2 W2) The use in the team's set.
+                        crate::report::inducement(&mut ctx.dice, home, crate::state::ity::DWARFEN_WISDOM, crate::report::ind_op::USE, 1, 0);
+                    }
                 }
+                let pos = &mut ctx.pos;
                 let chosen = selected(e);
                 for s in team_slots(home) {
                     if !pos.board.coord(s as Slot).is_on_pitch() {
@@ -1685,6 +1690,12 @@ pub mod apply_kickoff_result {
             result::GET_THE_REF => {
                 ctx.pos.turn[0].bribes += 1;
                 ctx.pos.turn[1].bribes += 1;
+                if D::RECORDS {
+                    // (F17.2 W2) `handle_get_the_ref`: the bribes' value one more in both sets.
+                    use crate::report::{ind_op, inducement};
+                    inducement(&mut ctx.dice, true, crate::state::ity::BRIBES, ind_op::ADD_VALUE, 1, 0);
+                    inducement(&mut ctx.dice, false, crate::state::ity::BRIBES, ind_op::ADD_VALUE, 1, 0);
+                }
                 Flow::Next
             }
             result::TIME_OUT => {

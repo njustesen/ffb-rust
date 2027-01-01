@@ -1021,6 +1021,8 @@ fn team_re_rolls<D: Dice>(pos: &mut Position, dice: &mut D, slot: Slot, n: u16) 
         if D::RECORDS {
             let ok = roll >= MASCOT_MINIMUM_ROLL;
             dice.report(crate::report::Rep::MascotUsed { team: turn_at as u8, roll: roll as i8, ok, fallback: !ok && spent.is_some() });
+            // (F17.2 W2) The mascot's use in the set.
+            crate::report::inducement(dice, turn_at == 0, crate::state::ity::TEAM_MASCOT, crate::report::ind_op::USE, 1, 0);
         }
         if roll >= MASCOT_MINIMUM_ROLL {
             return Some(loner_roll(pos, dice, slot));

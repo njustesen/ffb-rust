@@ -251,6 +251,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         if n > 0 {
             ctx.dice.report(crate::report::Rep::KoBonusBugmans { team: (e.p[PHASE] != HOME) as u8, n: n as i8 });
         }
+        record_purchase(&mut ctx.dice, a, doubles);
     }
     if D::RECORDS {
         report_purchase(&mut ctx.dice, &pos, e, &next, a, doubles);
@@ -262,6 +263,29 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     }
     // The other team's dialog.
     Flow::Continue
+}
+
+/// (F17.2 W2) The host carry's inducement-set records of a purchase `a` (applied): each bought
+/// type but the prayers joins the team's set with its count and no use (`turnData.getInducementSet()
+/// .add(set)`, each type replaced), then each double hire of a star (`doubles[0]`) or staff
+/// member (`doubles[1]`) takes one off the STAR / STAFF inducement of both teams
+/// (`remove_duplicate_player_inducements`).
+fn record_purchase<D: Dice>(dice: &mut D, a: &Action, doubles: [u8; 2]) {
+    use crate::report::{ind_op, inducement};
+    let home = a.b != 0;
+    if let Some(counts) = purchase_counts(a) {
+        for (k, &n) in counts.iter().enumerate() {
+            if n >= 0 && k != ity::PRAYERS {
+                inducement(dice, home, k, ind_op::SET, n, 0);
+            }
+        }
+    }
+    for (kind, n) in [(ity::STAR_PLAYERS, doubles[0]), (ity::INFAMOUS_STAFF, doubles[1])] {
+        if n > 0 {
+            inducement(dice, true, kind, ind_op::REDUCE, n as i16, 0);
+            inducement(dice, false, kind, ind_op::REDUCE, n as i16, 0);
+        }
+    }
 }
 
 /// (F17.1) The records of a team's answer (`before` the step at the command, `after` it with the
@@ -889,12 +913,17 @@ fn leave_step<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, fx: &mut
             // away team's; the Bugman's change between them makes no report).
             if D::RECORDS {
                 dice.report(crate::report::Rep::BriberyReRoll { team: t as u8, used: false });
+                crate::report::inducement(dice, t == 0, ity::BRIBERY_AND_CORRUPTION, crate::report::ind_op::SET, 1, 0);
             }
         }
         if e.p[PARALLEL] & josef != 0 {
             pos.turn[t].ko_recovery_bonus += 1;
             if D::RECORDS {
                 dice.report(crate::report::Rep::KoBonusBugmans { team: t as u8, n: 1 });
+                use crate::report::{ind_op, inducement};
+                inducement(dice, t == 0, ity::JOSEF_BUGMAN, ind_op::REMOVE, 0, 0);
+                inducement(dice, t == 0, ity::BUGMANS_XXXXXX, ind_op::SET, 1, 0);
+                inducement(dice, t == 0, ity::DWARFEN_WISDOM, ind_op::SET, 1, 0);
             }
             pos.turn[t].inducements |= ind::RESETUP;
         }
