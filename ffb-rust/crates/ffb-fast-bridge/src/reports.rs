@@ -2319,11 +2319,11 @@ pub(crate) fn compare(seed: u64, d: usize, recs: &[Rep], engine: &[EngineReport]
     compare_at(seed, &format!("decision {d}"), recs, engine, map, &mut StripState::default)
 }
 
-/// [`compare`], with the state predicate of the one hash-order tolerance ([`hash_order_pair`]):
-/// `strip_state` answers whether the state after the apply shows the ball carrier both rooted
-/// and chomped (the runner reads it from the engine's game when the engine is live, else from
-/// the fast position after the apply, which the same run compares with the engine's at the next
-/// decision). It is asked only when the reports differ in exactly that pair.
+/// [`compare`], with the state predicate of the one hash-order tolerance ([`hash_order_pair`],
+/// [`hash_order_absent`]): `strip_state` gives the [`StripState`] of the position the hooks saw,
+/// BEFORE the apply (the runner reads it from the engine's game when the engine is live, else
+/// from the fast position, equal to the engine's at the last compared decision). It is asked only
+/// when the reports differ in exactly one of the two shapes.
 pub(crate) fn compare_with_state(seed: u64, d: usize, recs: &[Rep], engine: &[EngineReport], map: &SlotMap, strip_state: &mut dyn FnMut() -> StripState) -> Result<(), String> {
     compare_at(seed, &format!("decision {d}"), recs, engine, map, strip_state)
 }
