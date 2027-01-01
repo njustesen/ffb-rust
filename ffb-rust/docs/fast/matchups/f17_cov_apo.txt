@@ -1,0 +1,5 @@
+# F17.1 coverage: the apothecary used (coverage bias), regeneration, pushback modes, the activation rolls.
+human_sk@data/teams_skills orc_sk+star.the_black_gobbo 46001-46006 opts=harnessForce=skillecho@3
+dwarf_sk@data/teams_skills black_orc_sk@data/teams_skills 46007-46012 opts=harnessForce=skillecho@3
+vampire_sk@data/teams_skills necromantic_sk@data/teams_skills 46013-46018 opts=harnessForce=skillecho@3
+khemri_sk@data/teams_skills undead_sk@data/teams_skills 46019-46024 opts=harnessForce=skillecho@3

@@ -1,0 +1,11 @@
+# 12-31 coverage: the stalling rule on purpose (Task 1 of the F17.1 round, seed 9904092).
+# The `stall` force activates the ball carrier to move / pass / hand off by turn number and ends
+# his action at once while the stalling flag is up (StepStallingPlayer's rock, a Steady Footing
+# staller asked in his own activation), or ends the turn with him unactivated (StepForgoneStalling);
+# skillecho answers the Steady Footing question with the skill asked about. Run with
+# --coverage-bias 1 --inducement-cash 2000000 (the bias hands out skills such as Steady Footing).
+human_sk orc_sk 9905001-9905040 opts=harnessForce=stall+skillecho@3
+dwarf_sk nurgle_sk 9905041-9905080 opts=harnessForce=stall+skillecho@3
+halfling_sk goblin_sk 9905081-9905120 opts=harnessForce=stall+skillecho@3
+elf_sk lizardman_sk 9905121-9905160 opts=harnessForce=stall+skillecho@3
+dwarf_sk nurgle_sk 9904092-9904092

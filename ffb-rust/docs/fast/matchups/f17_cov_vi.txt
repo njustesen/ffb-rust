@@ -1,0 +1,11 @@
+# F17.1 coverage: Violent Innovator on the Ball and Chain fanatic and the chainsaw looney (goblin),
+# and on both flamesmiths (chaos dwarf): blockProneForSpp, blockStunnedForSpp, chainsawForSpp,
+# breatheFireForSpp; the looney's chainsaw foul (foulWithChainsaw).
+goblin_vi@data/teams_f17 human 9902001-9902100
+human goblin_vi@data/teams_f17 9902101-9902200
+goblin_vi@data/teams_f17 dwarf 9902201-9902300
+dwarf goblin_vi@data/teams_f17 9902301-9902400
+chaos_dwarf_vi@data/teams_f17 human 9902401-9902500
+human chaos_dwarf_vi@data/teams_f17 9902501-9902600
+chaos_dwarf_vi@data/teams_f17 skaven 9902601-9902700
+skaven chaos_dwarf_vi@data/teams_f17 9902701-9902800

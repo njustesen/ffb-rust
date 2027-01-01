@@ -1,0 +1,5 @@
+# F17.1 coverage: a thrown Lethal Flight player landing on an opponent (ttmHitPlayerForSpp).
+ogre_sk@data/teams_skills human 9901001-9901100
+human ogre_sk@data/teams_skills 9901101-9901200
+snotling_sk@data/teams_skills dwarf 9901201-9901300
+dwarf snotling_sk@data/teams_skills 9901301-9901400

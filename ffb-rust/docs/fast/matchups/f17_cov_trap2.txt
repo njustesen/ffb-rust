@@ -1,0 +1,5 @@
+# F17.1 coverage, second batch for trapdoorFallForSpp (see m_cov_trap.txt).
+human_sk@data/teams_skills orc_sk@data/teams_skills 9906001-9908000 opts=harnessForce=itpick@3
+dwarf_sk@data/teams_skills skaven_sk@data/teams_skills 9908001-9910000 opts=harnessForce=itpick@3
+orc_sk@data/teams_skills human_sk@data/teams_skills 9910001-9912000 opts=harnessForce=itpick@3
+chaos_sk@data/teams_skills dwarf_sk@data/teams_skills 9912001-9914000 opts=harnessForce=itpick@3

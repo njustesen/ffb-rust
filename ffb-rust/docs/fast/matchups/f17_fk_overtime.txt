@@ -1,0 +1,7 @@
+# F17.1 coverage (report-sink port, kick-off family): the overtime kick-off results without two
+# dice (kickoffResult with an empty roll: blitz, solidDefence, the kicking coach's choice, and the
+# random pair of randomBlitzOrSolidDefence), and the startHalf of half 3.
+human human 9905101-9905140 opts=overtime=true,overtimeKickOffResults=randomBlitzOrSolidDefence
+human human 9905141-9905180 opts=overtime=true,overtimeKickOffResults=blitzOrSolidDefence
+dwarf dwarf 9905181-9905210 opts=overtime=true,overtimeKickOffResults=blitz
+dwarf dwarf 9905211-9905240 opts=overtime=true,overtimeKickOffResults=solidDefence

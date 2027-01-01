@@ -1,0 +1,4 @@
+# F17.1 coverage: trapdoorFallForSpp through the constructed scene `trapfan` (a push onto a trap
+# door, the blocker's team holding Fan Interaction). Live only (scenes are not cached).
+human orc 9915001-9915100 opts=harnessScene=trapfan@3
+orc human 9915101-9915200 opts=harnessScene=trapfan@3

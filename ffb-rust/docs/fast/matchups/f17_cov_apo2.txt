@@ -1,0 +1,5 @@
+# F17.1 coverage: casualties (stunty victims) with the apothecary used (coverage bias), for apothecaryRoll with a roll.
+khorne_sk+star.grashnak_blackhoof halfling_sk 46101-46106 opts=harnessForce=skillecho@3
+chaos_sk+star.guffle_pusmaw goblin_sk 46107-46112 opts=harnessForce=skillecho@3
+black_orc_sk@data/teams_skills snotling_sk@data/teams_skills 46113-46118 opts=harnessForce=skillecho@3
+ogre_sk@data/teams_skills gnome_sk 46119-46124 opts=harnessForce=skillecho@3

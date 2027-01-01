@@ -1,0 +1,7 @@
+# F17.1 coverage: trapdoorFallForSpp (a pushed player through a trap door, the pusher's team with
+# Fan Interaction): itpick buys three prayers per team; run with --coverage-bias 1
+# --inducement-cash 2000000.
+human_sk@data/teams_skills orc_sk@data/teams_skills 9904001-9904500 opts=harnessForce=itpick@3
+dwarf_sk@data/teams_skills skaven_sk@data/teams_skills 9904501-9905000 opts=harnessForce=itpick@3
+orc_sk@data/teams_skills human_sk@data/teams_skills 9905001-9905500 opts=harnessForce=itpick@3
+chaos_sk@data/teams_skills dwarf_sk@data/teams_skills 9905501-9906000 opts=harnessForce=itpick@3

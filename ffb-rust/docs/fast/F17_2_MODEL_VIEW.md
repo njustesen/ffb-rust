@@ -1,0 +1,573 @@
+# F17.2 design: the model view (01-01, read-only survey)
+
+F17.2 is the row "model view" of `docs/fast/F17_SCOPE.md`: from the fast core's state, a `Game`
+equal to the existing engine's, in its fields, its `state_hash` and its JSON, at every decision of
+mirror25, cross25 and star25. This page is its design. Nothing was built or run for it. It was
+read from the tree of branch `fast-core-start` (head `ece79c2f8`, "F17.1 report ledger: 127 of 127
+kinds"). Paths are relative to `ffb-rust/`. Sizes are working days for one lane, low-high.
+
+Where a fact was not checked, the text says "unverified".
+
+## 0. Terms
+
+- **Held**: the fast core keeps the value (in `Position`, the players' table, the machine or the
+  dice) and `convert::position_of` fills it from the engine's `Game`.
+- **A, static table**: fixed for the match. It comes from the teams and options the game was made
+  with (names, rosters, coach, positions, options). It lives outside `Position`.
+- **B, recorder carry**: history that `Position` drops, kept beside the game like
+  `reports::RecCarry`: written from report records, never read by a rule, not hashed.
+  **B-out** is what the recorder produces per apply and hands on (the report list, sounds,
+  animations). It is not carried from apply to apply.
+- **C, rebuilt on demand**: derived from the position, the machine and A (for example the dialog
+  parameter from the waiting step).
+- **S, host-owned**: fields the server writes and no rule reads (timers, markers, game id). The
+  host keeps them beside the engine and lays them over the built `Game`. The brief named A, B and
+  C only. S is added because about 85 server write sites (`get_game_mut()`, 24 files under
+  `crates/ffb-server/src`) do not fit A, B or C.
+
+### `MatchStatic` does not exist
+
+`FAST_CORE_SPEC.md:250` and F3.4 (`:1216`, unchecked) describe a `MatchStatic`. No such type is in
+the code (grep over `crates/`). Today the static data of a match is split between:
+- the players' table `Players` / `TableX` (`crates/ffb-fast/src/players.rs:34`, `:842`, `:1110`),
+  with the raise candidates (`Raise`, `:53`) and the hire and rookie candidates (`Hires`, `:349`);
+- static scalars copied into `Scalars` (`crates/ffb-fast/src/state.rs:1042-1225`): option bits,
+  `max_players_*`, `swoop_distance`, `fan_factor`, `cheerleaders`, `team_rerolls`,
+  `swarming_team`, `masters_of_undeath`, `mvp_ineligible`, `chainsaw_turnover`, and `Pregame`
+  (`:853-875`);
+- the bridge's `SlotMap` (`crates/ffb-fast-bridge/src/convert.rs:24-37`) and the start's `Slots`
+  (`crates/ffb-fast-start/src/game_start.rs:35-42`): player ids by slot, custom keywords, raise
+  position ids.
+
+F17.2 adds a host-side `MatchStatic` (in the planned `ffb-fast-host`, never in `ffb-fast`, D4 of
+the spec). It holds what `Position` never needs: the two `ffb_model` `Team` values as fielded at
+the start, the full `GameOptions`, rules, server revision, defect fixes, and the slot map.
+
+## 1. Inventory of missing data
+
+### 1.1 Consumers and what they read
+
+| consumer | entry point | what it reads |
+|---|---|---|
+| server, client sync | `ffb-server/src/util/server_game_sync.rs` `sync_game` :721-765, `sync_to` :953-1027 | The whole `Game` JSON, twice per sync: `model_change_diff::diff` serializes `before` and `after` (`ffb-model/src/model/change/model_change_diff.rs:685-699`). Also one `Game` copy per step that reported (`DriverGameState::report_snapshots`, `ffb-engine/src/step/driver.rs:1091`), the new reports, `step_sound`, `step_animation`, `server_sounds`, `dialog_parameter`, `game_time`, `turn_time` (`:501-519`). Added, removed and zapped players are found by comparing team lists (`:773-949`). |
+| server, persistence | `ffb-server/src/game_state.rs:45-87` | `DriverGameState::to_json_value` (`driver.rs:1340-1356`): the step stack, the `Game` JSON, and the state JSON of `write_state_json` (`:1566-1626`). |
+| server, writes | `get_game_mut()`, 85 uses | Timers, `timeout_possible`, `testing`, `fumbbl_mode`, markers, gameplay settings, and engine state too: setup coordinates (`handler/server_command_handler_factory.rs:1159-1180`), the block target selection (`:940`), a player added by a test command (`:4256`). |
+| agents | `Agent::act(&GameState)` (`ffb-engine/src/agent/mod.rs:35-37`) | `gs.game`: the field model (about 150 reads of coordinates and states in the agents and `model_agent.rs`), teams, turn data, acting player, `turn_mode`, `rules`, `server_revision`, `dialog_parameter` (`mod.rs:166-205`). `gs.pending_prompt` / `current_prompt()`, and `current_step_id()` (`heuristic_agent.rs:4419`, `:4447`). They also pass `&Game` whole to engine helpers: `legal_block_targets`, `legal_pass_receivers`, `util_inducement_catalog::*`, `get_int_option`, `find_passing_distance` and others. So the agents need the whole `Game`, not a list of fields. |
+| ffb-parity bench | `run_bench_game` (`ffb-parity/src/runner.rs:3370-3549`) | `state_hash`, `turn_nr`, `half`, `home_playing`, the scores, the whole-game `report_list` (`tally_report_strings`, `FFB_BENCH_GREP`), `rng_call_count`. |
+| replay tools | `ffb-parity/src/replay/decisions.rs`, `mde.rs` | Coordinates, states, acting player, `turn_mode` and `turn_mode_null`, `defender_id`, `pass_coordinate`, `turnover`, teams, rosters, results, `dialog_parameter`. They also edit the game (F17.9). |
+| `state_hash` | `ffb-model/src/util/state_hash.rs:18-153` | Every player (coordinate, state, effective stats, state id, 11 result counters, temporary skill count, the rest of `PlayerResult`, skills, used skills, lasting injuries, enhancement sources: `:196-238`, `:312-338`); both `TeamResult`s, 20 fields (`:429-435`); the cards, stars and prayers of both inducement sets (`:422-426`); every inducement `type:value:uses` (`:122-125`); move squares, pushback squares, track numbers, dice decorations (`:386-399`); chomps, multi-block targets, trap doors, cards per player (`:351-380`). |
+
+So `state_hash` equality already needs B data: the player and team results and the full inducement
+set. It is not only the GUI that needs them.
+
+### 1.2 Model-view needs found by F17.1 (reports)
+
+From `docs/fast/model_view_needs.tsv` and `reports::MODEL_VIEW_NEEDS`
+(`crates/ffb-fast-bridge/src/reports.rs:2188`). In each case the report is equal but for this data.
+
+| need | report kinds | data | where |
+|---|---|---|---|
+| unzapPlayers | turnEnd | the whole Player JSON of each unzapped player | A: the original `Player` of `MatchStatic`; the table holds the original's `PlayerData` (`convert.rs:1240`) |
+| customKeywordSpelling | gettingEvenRoll | a custom keyword as the roster spells it | A: the players' keywords in `MatchStatic`; the fast core holds the key (trimmed, lower case, `SlotMap::customs`) |
+| coachName | coinThrow | `Team::coach` | A |
+| raisePositionName | raiseDead | the raised position's name | A: the roster positions of `Raise` (`SlotMap::raise` holds their ids) |
+| teamName | prayerRoll | `Team::name` | A |
+| hireName | doubleHiredStarPlayer, doubleHiredStaff | the star or staff position's name | A: the hire candidates (`Hires::name`, `players.rs:359`, holds a key, not the text) |
+| dedicatedFans | dedicatedFans | the two modifiers, which read `Team::dedicated_fans` | A: the fast start keeps it only as a sequence input (`Built::dedicated_fans`, `game_start.rs:868`) |
+
+All seven are A. None needs more than `MatchStatic` and the slot map.
+
+### 1.3 State gaps carried by the recorder
+
+From `docs/fast/state_gaps.tsv` and `RecCarry` (`reports.rs:44-71`). These are B and already
+exist. The model view needs three of them for the `Game` itself, not only for reports:
+
+| gap | `RecCarry` field | also needed by the model view for |
+|---|---|---|
+| koBonusSplit | `bugmans` | reports only |
+| blockChoiceDice | `choice_dice` | reports only |
+| injuryContexts | `injuries` | reports only |
+| missedPassRolls | `scatter_rolls` | reports only |
+| inducementsBought | `bought` | the inducement set of `TurnData` (only four sums per team today: not enough, see 1.4.4) |
+| stalledTeams | `stalled` | `TeamResult::stalled` (in `state_hash`) |
+| oldProDice | `old_pro` | reports only |
+| chompOrder | `chomps` | `FieldModel::chomped` list order (JSON, and `state_hash` writes "chompees in list order", `state_hash.rs:348`) |
+
+### 1.4 Field by field
+
+Columns: **who** (Srv = client sync or persistence, Ag = agents, Par = bench or replay tools,
+H = `state_hash`), **fast core** (where it is held, or "missing"), **class** (A, B, C, S).
+"JSON save only" marks a field of the state JSON (`write_state_json`) that is not in
+`Game::to_json_value` (`ffb-model/src/model/game.rs:801-846`).
+
+#### 1.4.1 `Game` scalars (`ffb-model/src/model/game.rs:21-316`)
+
+| field | who | fast core | class |
+|---|---|---|---|
+| `id`, `scheduled`, `started`, `finished` | Srv | missing | S |
+| `rules`, `server_revision`, `defect_fixes` | all | implicit (BB2025, newest revision) | A |
+| `status` | Srv, Ag | `Scalars::status` | held |
+| `turn_mode`, `last_turn_mode`, `turn_mode_null` | all, H | `Scalars` | held |
+| `half`, `home_playing`, `home_first_offense`, `setup_offense` | all, H | `Scalars` | held |
+| `weather` (the `Game` copy) | Ag | `Scalars::weather` (the field model's) | C (copy; unverified that the two never differ) |
+| `defender_id` / `_action`, `thrower_id` / `_action`, `pass_coordinate`, `last_defender_id` | all, H | `Scalars` (slots) | held |
+| `original_bombardier`, `interceptor_chosen`, `pass_interceptor_id`, `pass_old_turn_mode`, `throw_two_bombs`, `allow_move_after_bomb`, `pass_skill_used`, `pass_result` | Ag, JSON save | `Scalars` | held |
+| `using_blast_it` | Ag, JSON save | `Scalars::using_blast_it`, a bool: `Some(false)` reads as `None` (`convert.rs:966-967`) | held, lossy; B if the JSON save needs `Some(false)` |
+| `pass_catcher_id`, `pass_thrower_coordinate`, `pass_deflection_successful` | JSON save only | missing (not in `convert.rs`) | B or C from the pass step's payload; unverified which |
+| `waiting_for_opponent` | Srv | missing | C (set when a dialog is shown; unverified) |
+| `timeout_possible` | Srv | missing | S |
+| `timeout_enforced`, `concession_possible`, `conceded_legally` | Srv, H | `Scalars` | held |
+| `testing`, `admin_mode`, `turn_time`, `turn_time_started`, `game_time` | Srv | missing (`admin_mode` refuses the end: `end_unheld`, `convert.rs:842`) | S |
+| `step_sound`, `step_animation`, `server_sounds` | Srv | missing | B-out (not reports: an F17.1 extension) |
+| `fumbbl_*`, `db_update_pending`, `player_markings_update_pending`, `remove_name_mapping_pending`, `debug_lines`, `fumbbl_mode` | Srv | missing | S (flags the server takes after a command) |
+| `folded_blitz_target` | Ag | `Position::folded_blitz_target` | held |
+| `turnover` | Par | not converted | C: false at a decision (unverified) |
+| `home/away_additional_assists`, `stalling`, `kicking_swarmers` | Ag, H | `Scalars` | held |
+| `old_weather`, `skip_restore_weather` | JSON save only | not converted | unverified: held on a Weather Mage step, or a gap |
+| `blitz_turn_state` | JSON save only | not converted | unverified, as above |
+| `prayer_state` | Ag, JSON save | five of ten sets held as bits (`friends_with_ref`, `fouling_frenzy`, `under_scrutiny`, `fan_interaction`, `moles`); `get_additional_catches_spp`, `_completion_spp`, `_cas_spp`, `should_not_stall`, `stallers` missing (`prayer_state.rs:9-19`) | held + B |
+| `collections_rng` | engine | `SeededDice` collections stream | held |
+| `gameplay_settings_home` / `_away` | rules (StepBlockDodge) | refused when set (`View::dodge_block`, `view.rs:54`) | S written, rules read: an input, open decision 10 |
+| `active_shadowers`, `active_leaders` | Ag, JSON save | `Scalars::shadowers` / `shadow_counts`, `leaders` | held |
+| `dialog_id`, `dialog_parameter` | Srv, Ag | missing | C, plus B for a stale dialog (see 1.4.9) |
+| `dialog_set_count` | Srv (re-send of the same dialog) | missing | B (a counter of dialog shows) |
+| `report_list` | Srv, Par | missing | B-out (F17.1 records rebuilt as engine reports) |
+| `zapped_players` | Srv, H | table originals + the position's zap entries (`convert.rs:1195-1276`) | C from the table and A |
+| `command_re_roll_source`, `command_from_home` | engine | `Scalars::named_re_roll` (0 at a decision) | C: none at a decision |
+
+#### 1.4.2 `Team` (`ffb-model/src/model/team.rs:31-78`), per team
+
+| field | who | fast core | class |
+|---|---|---|---|
+| `id`, `name`, `race`, `roster_id`, `coach`, `roster`, `base_icon_path`, `logo_url` | Srv, Ag, reports | missing (the fast start's `TeamSpec` has `id` and a roster index only, `ffb-fast-start/src/team.rs:34-55`) | A |
+| `special_rules`, `vampire_lord`, `necromancer` | Srv, Ag | three rules as bits (`swarming_team`, `masters_of_undeath`, the Bribery and Corruption `pg` bits) | A |
+| `rerolls`, `apothecaries`, `cheerleaders`, `assistant_coaches`, `fan_factor` | Srv, Ag | copies in `Scalars` | A |
+| `dedicated_fans` | Srv, reports | start input only | A |
+| `bribes`, `master_chefs`, `prayers_to_nuffle`, `bloodweiser_kegs`, `riotous_rookies` | Srv, Ag (`team_home.bribes` in `model_agent.rs`) | missing | A |
+| `team_value`, `treasury` | Srv, Ag | `Pregame::team_value` / `treasury` | A; whether the engine writes `treasury` after a purchase is unverified |
+| `players` (membership) | all | `Scalars::team_players` counts, the raise slot, the hire state of the table | C (which candidates joined) over A (the candidates' `Player` values) |
+
+`MatchStatic` must hold a `Player` for every player the table can hold: the fielded ones and every
+raise, hire and rookie candidate. `Raise::cands` and `Hires::data` hold only `PlayerData`.
+
+#### 1.4.3 `Player` (`ffb-model/src/model/player.rs:60-243`)
+
+| field | who | fast core | class |
+|---|---|---|---|
+| `id`, `name`, `nr`, `position_id`, `player_type`, `gender`, `position_*` stats, `position_cost`, `position_team_with_position_id`, `race`, `keywords`, `is_thrall` / `is_big_guy` / `is_lineman`, icons and portraits, `skill_values_map`, `skill_display_values_map`, `skill_categories_normal` | Srv, Ag, H | `PlayerData` holds what rules read (keywords as bits, `lineman`, `loner`, values) | A |
+| `starting_skills`, `extra_skills` | Srv, Ag, H | `PlayerData` skill set | A |
+| `niggling_injuries`, `stat_injuries`, `lasting_injuries`, `recovering_injury`, `current_spps`, `career_spps` | Srv, H | `PlayerData::niggling` only; the engine writes none of these in a game (no `add_lasting_injury` in `ffb-engine/src`) | A |
+| `movement`, `strength`, `agility`, `passing`, `armour` (current) | Srv, Ag, H | `PlayerData::stats` + overlay (`Position::ma`, `av`) | C |
+| `temporary_skills`, `temporary_properties`, `temporary_stat_mods`, `temporary_skill_sources`, `temporary_*_map` | Srv, Ag, H | the temporaries code per slot, the grants, the overlay (`convert.rs:1284-1400`) | C; needs a decode from code to the engine's entries, in the engine's order (unverified that the code keeps the order) |
+| `used_skills` | Srv, Ag, H | `Position::used` | C |
+| `zapped` | Srv, Ag, H | `Scalars::zapped` and the zap entries | C |
+| `player_status` | Srv | missing | A (unverified that no bb2025 step writes it) |
+| parser flags (`inside_skill_list` and the rest, `:227-243`) | none | none | not state |
+
+#### 1.4.4 `TurnData` (`ffb-model/src/model/turn_data.rs:7-57`) and `InducementSet` (`inducement_set.rs:10-22`)
+
+| field | who | fast core | class |
+|---|---|---|---|
+| `turn_nr`, re-roll counters, apothecary counters, `leader_state`, the 13 used flags, `acted_player_ids`, `blitzing_player_id`, `cheering_fans_block_assist` | all, H | `TurnData` (`state.rs:244-310`), flags `td::*` | held |
+| `home_data` | Srv | implicit | A |
+| `lord_of_chaos_state` | H | not converted | C: constant in BB2025 (unverified) |
+| `quick_snap_bonus` | Ag | not converted | unverified |
+| `turn_eligible_cache` | none | none | dead field: only cleared (`turn_data.rs:143`) |
+| `inducement_set.inducements` (type, value, uses) | Srv, Ag, H (`inducement_part`) | derived sums and uses only: `chefs`, `bribes`, `bribes_used`, `wizards`, `rocks`, `mortuary_left`, `pastries_left`, `ind::*` bits (`convert.rs:168-379`) | B: the full set as bought, with uses; `RecCarry::bought` holds only four sums per team |
+| `inducement_set.prayers` | Srv, H (`card_part`) | missing | B |
+| `inducement_set.star_player_position_ids` | Srv, H | missing (the hire state of the table says which star joined) | B, or C from the table's hire state |
+| `cards_available`, `cards_active`, `cards_deactivated` | H | missing | C: empty under BB2025 (unverified) |
+
+#### 1.4.5 `FieldModel` (`ffb-model/src/model/field_model.rs:17-111`)
+
+| field | who | fast core | class |
+|---|---|---|---|
+| `weather`, ball fields, bomb fields, `out_of_bounds` | all, H | `Scalars` | held |
+| `player_coordinates`, `player_states`, `coordinate_arrival`, `arrival_counter` | all, H | `Board` | held |
+| `move_squares` | Srv, Ag, H | `MoveSquares`, or the Furious Outburst form (`convert.rs:1134`, expand `:1179`) | held |
+| `trap_doors` | Srv, H | `Scalars::trap_doors` (the two squares or none) | held |
+| `target_selection_state` | Srv, Ag | `Position::target` | held |
+| `chomped` | Srv, H | `Board::chomps` as a set | held as a set; order B (`RecCarry::chomps`) |
+| `pushback_squares` | Srv, Ag (`decider_ref.rs:57`), H | the waiting Pushback step's chain (`runner.rs` `pushback_held`) | C from the step |
+| `multi_block_targets` | H | not converted | unverified: C from the multiple block step, or a gap |
+| `multi_block_target_coordinates`, `blocked_for_trickster_coordinates` | H | refused at entry (`convert.rs:563`); only the GUI server fills them | S written, rules read: open decision 6 |
+| `dice_decorations` | Srv, H | missing | C from the waiting step (unverified derivation) |
+| `track_numbers` | Srv, H | missing | C from the move path `Ctx::path`, or B (unverified) |
+| `range_ruler` | Srv | missing | C from the pass step (unverified) |
+| `bloodspots` | Srv | missing | B (one per injury) |
+| `prayer_enhancements` | Srv | missing | B (unverified what BB2025 puts there) |
+| `card_effects`, `player_cards` | H | missing | C: empty under BB2025 (unverified) |
+| `player_markers`, `field_markers` | Srv | missing | S (`server_command_handler_set_marker.rs`, automated markings) |
+| `carried_player` | H | refused at entry (`convert.rs:558`) | out of scope |
+
+#### 1.4.6 `ActingPlayer` (`ffb-model/src/model/acting_player.rs:8-135`)
+
+Held field for field (`Acting`, `state.rs:377-390`; `convert.rs:381-432`), with two limits:
+`initial_adjacent_partner_ids` is refused at entry, and `skills_granted_by` is held only in its
+Wisdom of the White Dwarf form. The view writes `skills_granted_by` back as
+`{WisdomOfTheWhiteDwarf: [acting, target]}`.
+
+#### 1.4.7 `GameResult` (`ffb-model/src/model/game_result.rs`)
+
+| field | who | fast core | class |
+|---|---|---|---|
+| `TeamResult::score`, `penalty_score` | all, H | `Scalars` | held |
+| `fan_factor` | Srv, H | `Scalars::fan_factor` | held |
+| `petty_cash_from_tv_diff` | Srv, H | `Pregame` | held |
+| `raised_dead` | Srv, H | a bool per team (`Scalars::raised`) | held as a bool; the count is B |
+| `stalled` | Srv, H | missing | B (`RecCarry::stalled`) |
+| `conceded` | Srv, H | refused at the end (`end_unheld`) | B once a concession is played |
+| `winnings`, `fan_factor_modifier`, `dedicated_fans_modifier`, `fame`, `spectators`, `team_value`, `petty_cash_transferred`, `petty_cash_used`, `spiralling_expenses`, `badly_hurt_suffered`, `serious_injury_suffered`, `rip_suffered`, `treasury_spent_on_inducements` | Srv, H | missing | B |
+| `PlayerResult::has_used_secret_weapon` | Ag, H | `Scalars::secret_weapon_used` | held |
+| `PlayerResult` counters (`touchdowns`, `completions`, `casualties`, `interceptions`, `deflections`, `landings`, `blocks`, `fouls`, `rushing`, `passing`, `player_awards`, the `*_with_additional_spp`, `spp_gained`, `current_spps`, `turns_played`, `mvp`), `serious_injury`, `serious_injury_decay`, `send_to_box_*`, `defecting`, `gained_hatred` | Srv, H, Par | missing (`gained_hatred` is in the overlay, `ov::HATRED`) | B |
+
+The engine writes these counters at many sites. A rough count over `crates/ffb-engine/src`, all
+editions, tests included: about 100 `PlayerResult` writes and about 160 `TeamResult` writes
+(`conceded` alone is 67). The bb2025 subset was not counted.
+
+#### 1.4.8 `GameOptions`
+
+All consumers read options by name (`get_int_option`, `is_option_enabled`). `Scalars::options` is a
+lossy bit set of 30-odd options. Class A: the full `GameOptions` in `MatchStatic`.
+
+#### 1.4.9 The dialog parameter
+
+- There is no dialog in the fast core. The engine constructs 60 `DialogParameter` kinds across all
+  editions (67 variants in `ffb-model/src/dialog/dialog_parameter_factory.rs`), at 184
+  `show_dialog` call sites in 118 step files. The bb2025-live subset was not counted.
+- C: at a decision whose waiting step shows a dialog, the parameter is built from the step's entry
+  (its payload words), the position and A. `legal_dialog.rs` already maps the engine's dialog to
+  fast action kinds; the new code is the other direction.
+- B: the engine keeps a dialog until another replaces it or a step hides it. So at a decision it
+  can still hold one an earlier wait showed (`view.rs:59-61`). The server also re-sends a dialog
+  when `dialog_set_count` moved (`model_change_diff.rs:688-689`). Exact reproduction needs a small
+  carry: the key of the last dialog shown and not hidden, and the show counter.
+
+#### 1.4.10 Engine-level values outside `Game`
+
+| value | consumer | fast core | class |
+|---|---|---|---|
+| `pending_prompt` / `current_prompt()` | Ag, Srv | `legal/prompt.rs` `PromptKind`; F13.1 open | C (F17.3) |
+| `current_step_id()` | Ag | `Machine::current()` entry's `StepId` | C |
+| `step_stack_digest` | Par | the fast stack names steps by `StepId` | C (F17.3: Java names and labels) |
+| `rng_call_count` | Par | `SeededDice::calls` | held |
+| report snapshots per step | Srv | missing | B-out: open decision 1 |
+| events | Par, Srv tape | missing | F17.1 / F17.3 |
+
+### 1.5 Counts
+
+| class | groups | main work |
+|---|---|---|
+| held | about 150 fields | the inverse of `convert.rs` |
+| A | teams, players, options, names, 7 report needs | `MatchStatic` |
+| B | results and SPP (about 45 fields per player and team), inducement set and prayers, prayer sets, blood spots, stale dialog, chomp order | a host carry fed by new records at each write site |
+| B-out | report list, sounds, animations, per-step snapshots | F17.1 output, plus sound and animation records |
+| C | stats with modifiers, temporaries, used skills, zaps, team membership, pushback squares, dice decorations, track numbers, range ruler, dialog parameter, prompt, step id | rebuild functions |
+| S | timers, ids, markers, flags, settings | host store, overlaid |
+| unverified | `old_weather`, `blitz_turn_state`, the pass catcher, thrower square and deflection, `quick_snap_bonus`, `multi_block_targets` | a read of the bb2025 steps before W3 |
+
+## 2. Save and resume
+
+### 2.1 Today
+
+`crates/ffb-fast-bridge/src/codec.rs` writes a `Position` and a players' table as versioned
+bytes: the magic `FFC`, `FORMAT_VERSION` 1 (`:53-56`), every field by value, refused on another
+version (`:27-38`). It is used by the cache only. It holds no machine, no dice, no path, no static
+data, no carry, no engine tag.
+
+The engine saves `DriverGameState::to_json_value` (`driver.rs:1340-1356`): the stack JSON, the
+current step, the `Game` JSON, and the state JSON (`write_state_json`, `:1566-1626`). It loads with
+`from_json` (`:1463-1473`). The server stores that (`game_state.rs`).
+
+### 2.2 What a fast save must hold
+
+F17.6 builds the container. F17.2 must fix the parts it owns: the static part and the carry.
+
+| part | form | owner |
+|---|---|---|
+| header | magic, container version, engine tag `fast-bb2025`, codec `FORMAT_VERSION`, a stack-layout version (a hash of the step payload constants and `FIELDS`, like `conv_key`) | F17.6 |
+| `MatchStatic` | the two teams as `Team::to_json_value_with` writes them, the `GameOptions` JSON, rules, server revision, defect fixes, the slot map. This reuses the Java-faithful JSON that exists; no new format. | F17.2 |
+| position and table | `codec.rs` as it is | exists |
+| machine | stack entries, the current entry, continuation entries, `Ctx::path` (fixed-size words) | F17.6 |
+| dice | seed, calls, collections state (`SeededDice::resume(seed, calls, collections)`, used at `runner.rs:3502`) | F17.6 |
+| recorder carry | `RecCarry` (`reports.rs:44-71`) and the new host carry (section 1.5, B) | F17.2 defines, F17.6 writes |
+| host-owned | timers, markers, settings, `reports_sent` | F17.7 (server) |
+| report list | open decision 8 | |
+
+Rule: every carry type gets a codec with a test that decodes what it wrote, like `codec.rs`, and
+its version goes into the header.
+
+### 2.3 The engine's own JSON save (F17.6 option, +2-3 days)
+
+- `Game` JSON: the model view's `to_json_value`, nothing new.
+- Step stack JSON: the inverse of `runner::load_payload` (`runner.rs:930`) from each step's
+  `FIELDS`. A field in `UNSET` is never set in a fast game (a stack with one set is not entered),
+  so it is written as unset.
+- State JSON: `gameStatus`, the zapped ids, `swarmingPlayerActual`, `passState`,
+  `blitzTurnState`, `prayerState`, `activeEffects`. Four pieces are not held or unverified
+  (1.4.1): the pass catcher, thrower square and deflection; `blitzTurnState`; `old_weather`; half
+  of the prayer state.
+- The engine's JSON has no dice position. A fast resume needs seed, calls and collections state
+  in an extra key, and the carries in another. `DriverGameState::from_json` ignores extra keys
+  (unverified).
+- With it a game can move between engines, and the server stores one format.
+
+## 3. Adapter: how `FastEngine` presents a `Game`
+
+### 3.1 Option 1: build a full `ffb_model::Game` on demand
+
+- `view.rs` (host) takes `Position`, `Players`, the machine, `MatchStatic` and the carry, and
+  returns a `Game`. It is `convert::position_of` (`convert.rs:548-1127`) inverted, field by field.
+- Cost: unmeasured. For scale, `position_of` costs about 75 µs per decision, the engine about 30 µs
+  and the agent about 35 µs (`cache.rs:4-6`). The inverse allocates the same strings and lists, so
+  50-150 µs is the guess. Cloning a prebuilt base `Game` (teams from `MatchStatic`) and patching
+  the dynamic fields should keep it near the low end.
+- Memoized: built at most once per apply (a lazy cell cleared by `apply`), so
+  `GameEngine::game() -> &Game` (`game_engine.rs:21`) keeps its signature.
+- Server, per command: the final `Game`, plus one per step that reported (open decision 1), then
+  the JSON diff it already does. A server game has a few hundred decisions, so 100 µs is nothing.
+- Agents, per decision: one `&Game`, the prompt and the step id. 100 µs against 35 µs of agent
+  makes an arena run about 3-4 times slower than bare engine play. That is fine for F17.4 and
+  F17.5, which check equality, not speed. Search and training never use the view.
+
+### 3.2 Option 2: a view trait
+
+- The agents would read through a trait (`game()`, `coord(id)`, `state(id)`, ...).
+- It is cheaper per decision: no allocation.
+- But the agents pass `&Game` to engine code (`legal_actions`, `util_inducement_catalog`,
+  `find_passing_distance`, mechanics behind `Player::has_skill_property`). The server diffs `Game`
+  JSON. The replay tools edit a `Game`. All of that would be rewritten against the trait, inside
+  the 1:1 Java port, or copied.
+
+### 3.3 Recommendation: option 1
+
+- It changes no consumer. It reuses `Game::to_json_value`, the model-change diff and `state_hash`
+  as they are.
+- Its equality is checked directly (section 4).
+- Speed matters only in the search, which does not use it. F17.15 (incremental view) remains the
+  answer if a profile of the server path ever asks.
+
+### 3.4 Writes into the `Game`
+
+`GameEngine::game()` is read-only. The server also writes (`get_game_mut()`, 85 uses):
+- S fields (timers, `testing`, markers, `fumbbl_mode`, sounds): the host keeps them and lays them
+  over the built `Game`. No engine round trip.
+- Engine state: setup coordinates during TeamSetup (`server_command_handler_factory.rs:1159-1180`),
+  the block target selection (`:940`), test commands (`/stat`, `/skill`, add player, `:4256`),
+  gameplay settings. Each becomes a fast action, or a re-entry: edit the built `Game`, convert it
+  with `position_of`, keep the machine and the dice. Re-entry is what F17.9 needs for the replay
+  tools anyway. Open decision 6.
+
+## 4. Comparison
+
+### 4.1 Three levels
+
+| level | what | needs the engine | where |
+|---|---|---|---|
+| L0 | `position_of(view) == position` (`convert::diff`, `convert.rs:2087`), the fast position against the conversion of its own view, at every decision | no | every fast run, all sets, live or cached |
+| L1 | `state_hash(view) == engine state_hash` | the engine's hash | differential runner |
+| L2 | the canonical `Game` JSON of the view equals the engine's, section by section | the engine's JSON or its hashes | differential runner, gate sets |
+
+L0 is cheap and catches an inverse that is not an inverse. It cannot catch A, B or C data that
+`position_of` does not read (names, results, decorations). L1 and L2 can.
+
+L1 may need no new recording: the runner's `Still` key is `(state_hash, step_stack_digest,
+prompt)` (`view.rs:261-263`) and a recording keeps it (`StateRec::still`, `cache.rs:154`). Whether
+it is recorded at every decision or only where the runner asked was not checked.
+
+### 4.2 Canonical form of the JSON
+
+- The input is `Game::to_json_value` (`game.rs:801-846`), plus, for the JSON save later, the state
+  JSON.
+- Arrays made from hash maps are sorted before comparing: `moveSquareArray`, `playerDataArray`,
+  `playerResults`, `chomped` (by chomper; the chompee order is kept, it is state), and
+  `pushbackSquareArray` (unverified whether it is insertion-ordered).
+- Sections: game scalars, `teamHome`, `teamAway`, `turnDataHome`, `turnDataAway`, field model
+  (players, markers, the rest), `actingPlayer`, `gameResult` home and away, `gameOptions`,
+  `dialogParameter`. A mismatch names its section.
+
+### 4.3 Masks
+
+In the differential runner neither side has a server. So the S fields are defaults on both sides
+and need no mask there; they need one only in shadow mode (F17.12).
+
+| masked | why | until |
+|---|---|---|
+| `gameId`, dates, `turnTime`, `gameTime`, `testing`, `timeoutPossible`, markers | S; equal by default in the runner | always in shadow mode only |
+| `dialogParameter` at a decision whose waiting step shows no dialog | the stale dialog (1.4.9) | the dialog carry exists |
+| `diceDecorationArray`, `trackNumberArray`, `rangeRuler`, `bloodspotArray` | C/B not yet built | W4 and W2 done |
+| the B result fields | not yet carried | W2 done |
+
+- A masked section is counted, the way `MODEL_VIEW_NEEDS` is counted today
+  (`REPORTMODELVIEW`): equal but for a listed mask. Anything else is a fault.
+- The mask list lives in one file that the gate checks. The F17.2 gate is met with the temporary
+  masks gone (open decision 12).
+
+### 4.4 The cache
+
+- Today a recording keeps, per state, the converted position, the step JSON, the dialog and prompt
+  JSON, and per apply the reports (`ViewRec`, `StateRec`, `IntervalRec`, `cache.rs:126-176`). It
+  keeps no `Game` JSON.
+- Storing the JSON per decision is too big. The m38 table averages about 700 decisions per game
+  (5,696,966 decisions in 8,183 games, `CERTIFICATION.md:155`). The star set alone is 6,560 games,
+  so about 4.6 M decisions. At an unmeasured guess of 30-60 KB per `Game` JSON, that is 140-280 GB.
+  For scale, `D:/ffb_fast/cache_m38_cert` is 3.1 GB on disk today.
+- **Proposal: per decision, one 64-bit hash per section** of the canonical JSON, plus the engine's
+  `state_hash`: about 13 × 8 bytes, about 100 bytes, before xor with the previous decision (most
+  sections do not change from one decision to the next, as with the positions today). That is
+  about 0.5 GB for the star set before the xor. Plus the whole canonical JSON at the first decision
+  of each game, so static sections can be diffed field by field.
+- On a section mismatch the game is replayed live to that decision and the field-level difference
+  is printed. This is the existing rule: "a replay that ends with a difference is played live once
+  more" (`cache.rs:34`).
+
+The key: the hashes are the slow engine's side.
+- `Game::to_json_value` is in `ffb-model`, already in the slow key (`build.rs:41-48`).
+- The canonicalizer and the mask list must also be slow-side: a new file in `SLOW_FILES`
+  (`build.rs:68`), or guarded by a version like `harness.rs` (`build.rs:62-70`). Then a fast-core
+  change never touches them, as the 12-24 rule asks.
+- Two ways to store them:
+  1. **In the recording.** `MAGIC` goes to `FFBDIFF5` (`cache.rs:204`), so `cache_key` changes
+     (`cache.rs:78`) and every set is recorded again.
+  2. **A side file** beside each recording, under the recording's identity plus its own model key
+     (ffb-model plus the canonicalizer). A missing side file is filled by replaying the recorded
+     actions on the engine with no agent, as `Recorder::rerun` does for a conversion change
+     (`cache.rs:27-30`). Existing recordings stay valid, and fast-only runs are untouched.
+- Recommended: 2.
+- Sets to fill once: mirror25, cross25, star25 (the F17.2 gate in `F17_SCOPE.md`), and the m38 cert
+  sets only if the gate is widened (open decision 3).
+- Machine time: engine replay plus JSON serialization, guessed at 0.1-0.3 ms per decision, so about
+  8-25 CPU minutes for the star set, spread over the cores. Unmeasured.
+
+## 5. GUI-only commands: work list
+
+Source: `docs/fast/GUI_ONLY_COMMANDS.md`. No act code for rows 1-9 exists today (`rules.rs` has
+only `USE_PRO_BLOCK` :170 and `RE_ROLL_MODIFIER_CHOICE` :276 of the relevant ones, and the latter
+only for Jump). These rows belong to F17.3 / F17.7, but they block the GUI check (F17.10).
+"Settled" means no fast-core work.
+
+| # | command | state | work | days |
+|---|---|---|---|---|
+| 1 | Chainsaw foul (`FoulWithChainsaw`) | unsettled: no act code, Unported in `init_fouling.rs` | act code, `init_moving` / `init_fouling` arms, USING_CHAINSAW publish, lister | 1-2 |
+| 2a | Block kinds at a blitz (`BlockKind`: Stab, Chainsaw, Projectile Vomit, Breathe Fire, Chomp) | unsettled: plain block only | act code with kind flags, `init_moving` and `init_blocking` publish, lister | 2-3 |
+| 2b | SELECT_BLOCK_KIND after Ball and Chain (option `allowSpecialBlocksWithBallAndChain`) | unsettled: wait ported, only BLOCK answers | the kind answers at the wait | 0.5-1 |
+| 3 | Hail Mary bomb declaration | unsettled: `Flow::Unported` in `end_selecting.rs` | declaration, the pass-step arm | 1-2 |
+| 4a | Re-roll modifier choice at a dodge (Break Tackle, ignore-a-modifier skills) | unsettled: Unported in `move_dodge.rs` | the combined re-roll and modifier dialog, its command, the three used flags | 3-5 |
+| 4b | The same command at PickUp, Intercept, CatchScatterThrowIn, RightStuff, JumpUp (Consummate Professional) | unsettled: refused at entry (`entry::class_c`) | five steps' arms | 2-4 |
+| 5 | Ball and Chain re-roll setting on a move | unsettled: setting kept UNSET | carry the setting on MOVE; first check whether the GUI default plays as UNSET | 0.5-1.5 |
+| 6 | Blast It! "never use" | unsettled: no command | a never-use answer in `pass_steps.rs`, `using_blast_it` tri-state | 0.5-1 |
+| 7 | Named Pro re-roll for a block die | unsettled: `USE_PRO_BLOCK` carries no source | source on the act code, lister | 1-2 |
+| 8 | Indomitable at a multiple block (StepDoubleStrength) | unsettled: never listed | the wait's two commands and the fast kind | 1-2 |
+| 9 | `ChangePlayerAction` (BLOCK to BLITZ_MOVE, Blood Lust to MOVE, Hail Mary bomb back) | unsettled: no act code | act code, five step arms | 2-3 |
+| 10 | End Turn at the Black Ink / Zoat gaze choice | unsettled: accepted, never listed; `accepted_unlisted.tsv` :11-12 call it `client_never_sends`, the survey says that is wrong | list END_TURN there, fix the tsv | 0.5-1 |
+| 11 | Declarations never listed: STAND_UP, STAND_UP_BLITZ, REMOVE_CONFUSION, KICK_EM_BLITZ, FORGO | unsettled: accepted, not listed | check the client offers each, list them, check each plays as the engine does | 1-2 |
+| 12 | Folded encodings: DeclarePlayer, ThrowTeamMateCommand, ThrowKegAt / Declare, UseTeamMatesWisdom, Pushback | settled (a folded fast code exists) | the adapter's action map (F17.3) | 0 |
+| 13 | `client_never_sends` rows agreed: InitFeeding MOVE, Followup PUSH_TO, RightStuff USE_SKILL, RaidingParty END_TURN, dump-off by the active team | settled | none | 0 |
+| | **total** | | | **16-29.5** |
+
+## 6. Sizes, order, open decisions
+
+### 6.1 Work items
+
+| # | item | depends on | days |
+|---|---|---|---|
+| W0 | Read the bb2025 steps for the unverified fields of 1.5, and decide held / B / C for each | none | 0.5-1 |
+| W1 | `MatchStatic` in `ffb-fast-host`: teams, candidates' `Player`s, options, rules, revision, slot map. Built from an engine `Game` at entry (bridge) and from caller-given `Team`s (server join, harness `make_team`). Serves the 7 report needs (1.2). | none | 1-1.5 |
+| W2 | Host carry (B): player and team results and SPP, inducement set with uses, prayers and prayer sets, raised count, blood spots, dialog key and counter; sound and animation records (B-out). New `Rep` records at each engine write site not yet recorded; codec with a self-check. | F17.1 sink | 3-5 |
+| W3 | `view.rs`: the inverse of `position_of` for every held field, players from A + table + temporaries + used + zaps, team membership, move squares expanded, chomp order from the carry, memoized per apply. L0 check in every fast run. | W1, W0 | 3-4 |
+| W4 | C from the machine: dialog parameter per waiting step kind, pushback squares, dice decorations, track numbers, range ruler, current step id | W3 | 2-4 |
+| W5 | Canonical JSON, section hashes, mask list (slow-side file), cache side file and its fill pass, L1 and L2 in `fast-bench --diff` | W3 | 2-3 |
+| W6 | Gate: L0, L1, L2 with no temporary mask on mirror25, cross25, star25; fix what it finds | W2, W4, W5 | 1-2 (plus machine time) |
+| | **total** | | **12.5-20.5** |
+
+This is above the scope's 8-12 days. The difference is W2: the scope counted the game log but not
+the results, SPP and inducement set that `state_hash` already compares.
+
+Order: W0 and W1 first (in parallel), then W3, then W5 (so every later item is measured), then W4
+and W2 (either order; W2 touches the other lane's step code, like F17.1 did), then W6. The
+save-format pieces of section 2.2 that F17.2 owns (the `MatchStatic` and carry codecs) are inside
+W1 and W2.
+
+### 6.2 Decisions taken (01-01, the coordinator)
+
+The twelve questions below were answered. What follows is what F17.2 builds; the questions stay
+under it as the record of what was asked.
+
+1. **Model snapshots at each report-adding step end.** The server does observe the model in the
+   middle of a command: `server_game_sync.rs:739-754` syncs each copy of
+   `DriverGameState::take_report_snapshots` (taken after every step that added reports,
+   `driver.rs:1147-1160`, started at `game_state.rs:197` and
+   `server_command_handler_factory.rs:1002`), then the game as the command left it (Java
+   `GameState.startNextStep` syncs after every step). So the recorder keeps, behind `RECORDS`, the
+   model-relevant state at the end of each step that added reports. It adds nothing on the path
+   without records. The comparison holds the fast snapshot list against the engine's, snapshot by
+   snapshot, as well as the model at the decision.
+2. **Side file** for the model hashes, with its own model key. No `MAGIC` bump.
+3. **Gate on every cert set**, not only mirror25, cross25 and star25. Replaying from the cache
+   keeps that cheap.
+4. **The host loads full teams as the existing engine and server do** (roster and team files).
+   `TeamSpec` stays as it is, for search.
+5. **New `Rep` records at the write sites**, behind `RECORDS`, for the host carry (results, SPP,
+   inducements). They are not derived from the reports.
+6. **Dedicated fast actions for whatever is engine state.** Setup coordinates and the block target
+   should already be actions: W0 checks it. Test commands are not supported on the fast engine.
+   They route to the classic engine, and that is a stated limit.
+7. **Carry the stale dialog.**
+8. **A save holds what the existing engine's save holds**, reports included.
+9. **Engine-JSON save later.**
+10. **Unheld engine state** is settled before m39 by the survey in `docs/fast/F17_UNHELD_STATE.md`.
+    For each field: either it is read across a decision (then the fast core holds an equivalent,
+    which joins the comparison, or it is a state defect, which gets a scene and a fix), or it is
+    report/model-only, shown with evidence.
+11. **Every command a bb2025 client can send is ported before the server default can flip.** First
+    settle the 11 unsettled rows by reading the client source (cheap). Then order the ports by how
+    common the roster is. This is a lane of its own, started after W0-W2.
+12. **No masks at the gate.**
+
+W0 also measures the three guesses (the size of one `Game` JSON, the cost of building a `Game`,
+the fill time of the side file) before the build-a-`Game`-per-apply design is committed. If the
+build cost is near the existing engine's ~99 us per decision, the incremental alternative comes
+back for a decision.
+
+### 6.2b The questions as asked
+
+1. **Per-step model syncs.** The classic server sends one model sync per step that reported
+   (`report_snapshots`, `driver.rs:1091`), so the client renders each report against the game as
+   it was then. The fast core runs to the decision in one call. Choose: (a) a step-boundary hook in
+   the machine that yields to the host when the dice record (free when they do not); (b) one sync
+   per command on the fast engine, accepting GUI differences; (c) put in each record the context
+   the client message reads.
+2. **Cache storage of the model hashes:** a side file (recommended, no re-recording), or in the
+   recording with `MAGIC` `FFBDIFF5` (every set recorded again).
+3. **Gate sets:** mirror25, cross25 and star25 only, or also the m38 cert sets (more fill time).
+4. **Where teams come from on the fast path.** `TeamSpec` lacks names, coach, race and player
+   names. Does `ffb-fast-start` gain a `Team` builder, or does every caller hand in `ffb_model`
+   `Team`s (server join, harness `make_team`)?
+5. **Host carry source:** new `Rep` records at every result write site (exact, touches the step
+   code of the other lane), or derive what can be derived from the report stream (less code, risk
+   of gaps).
+6. **Server writes to engine state** (setup placement, block target selection, test commands,
+   gameplay settings): a re-entry through `position_of`, or dedicated fast actions.
+7. **Stale dialog parameter:** reproduce it with a carry (exact), or mask it where the waiting step
+   shows no dialog.
+8. **Report list in a save:** persist the engine report JSON list, or only `reports_sent` (the
+   client does not need old reports again; the bench needs the list in process only).
+9. **Engine JSON save:** now as part of F17.6 (+2-3 days), or later.
+10. **Unheld engine state:** `old_weather` / `skip_restore_weather`, `blitz_turn_state`, the pass
+    catcher, thrower square and deflection, `quick_snap_bonus`, the five prayer sets,
+    `multi_block_targets`, the dodge-block setting (refused today). Some may be gaps in the
+    canonical form, not only in the view. W0 answers which; the decision is whether closing a gap
+    is F17.2's work or a fast-core item.
+11. **GUI-only commands:** port all of section 5 (16-29.5 days) before the GUI check F17.10, or
+    refuse some with a client message and a documented limit.
+12. **Masks at the gate:** must F17.2 close with no temporary mask, or may decorations (dice,
+    track numbers, range ruler, blood spots) stay masked for GUI-only use until F17.7?
+
+### 6.3 Not determined by this survey
+
+- The size of one `Game` JSON, the cost of building a `Game`, and the fill time of the side file.
+  All are guesses; W3 and W5 measure them first.
+- The set sizes of mirror25 and cross25: not found in the docs read.
+- Whether `Still` (and so the engine's `state_hash`) is recorded at every decision.
+- The bb2025-live subset of dialog kinds and of result write sites.
+- The fields marked "unverified" in section 1.4.

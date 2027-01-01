@@ -1,0 +1,6 @@
+# F17.1 coverage (report-sink port, kick-off/foul family): the pushback hooks' strip-ball events.
+# The stripball scene: a block on a ball carrier who stands firm (home turn 3k), is rooted (3k+1)
+# or chomped (3k+2). Live only (scenes are not cached).
+human orc 9905001-9905030 opts=harnessScene=stripball@3
+orc human 9905031-9905060 opts=harnessScene=stripball@3
+dwarf chaos 9905061-9905090 opts=harnessScene=stripball@3

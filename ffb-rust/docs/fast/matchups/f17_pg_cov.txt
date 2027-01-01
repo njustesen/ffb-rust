@@ -1,0 +1,4 @@
+human human 49001-49020 opts=harnessForce=doublehire+skillecho@3   # F17.1 pregame: double hires (human mirror)
+orc orc 49021-49040 opts=harnessForce=doublehire+skillecho@3   # F17.1 pregame: double hires (orc mirror)
+human human 49041-49100 opts=overtime=true,harnessForce=skillecho@3   # F17.1 postgame: overtime draws to the penalty shootout
+dwarf human 49101-49140 opts=harnessForce=bugman+pastries@3,inducementBretonnianPastriesMax=1,harnessForce=skillecho@3   # F17.1 Bretonnian Pastries used

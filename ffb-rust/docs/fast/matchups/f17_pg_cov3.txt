@@ -1,0 +1,4 @@
+human halfling 49301-49320 opts=harnessForce=nospend+skillecho@3   # F17.1 pregame: nothing bought, the underdog's prayers
+human+star.griff_oberwald human 49321-49340 opts=harnessForce=nospend+skillecho@3   # F17.1 pregame: nothing bought, the underdog's prayers (a star)
+necromantic+star.count_luthor_von_drakenborg human 49341-49440 opts=harnessForce=skillecho@3   # F17.1 Star of the Show re-rolls (granted, lost)
+vampire+star.count_luthor_von_drakenborg dwarf 49441-49540 opts=harnessForce=skillecho@3   # F17.1 Star of the Show re-rolls (granted, lost)

@@ -1,0 +1,3 @@
+human human 49201-49220 opts=inducementStaffMax=1,harnessForce=doublehire+skillecho@3   # F17.1 pregame: double hired staff (human mirror)
+halfling_sk@data/teams_skills halfling_sk@data/teams_skills 49221-49240 opts=inducementStaffMax=1,harnessForce=doublehire+skillecho@3   # F17.1 pregame: double hired staff (halfling mirror)
+human halfling 49241-49260 opts=harnessForce=skillecho@3   # F17.1 pregame: unequal team values (the underdog's prayers)

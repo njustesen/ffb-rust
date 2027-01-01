@@ -1,0 +1,2 @@
+# F17.1: the `mascot` force alone (no --coverage-bias; run with --inducement-cash 2000000).
+human_sk orc_sk 9904201-9904240 opts=harnessForce=mascot+skillecho@3

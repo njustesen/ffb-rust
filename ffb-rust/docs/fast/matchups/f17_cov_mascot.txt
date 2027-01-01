@@ -1,0 +1,10 @@
+# F17.1 coverage: the Team Mascot roll (mascotUsed). The `mascot` force buys one Team Mascot per
+# team and answers every re-roll dialog that lists it with "Team Mascot" (skillecho keeps the
+# random agent's skill answers from stalling); run with --coverage-bias 1 --inducement-cash 2000000.
+# Seed 9904092 (dwarf_sk v nurgle_sk, random agent) reaches an existing fast-core difference (a
+# stalling rock at a prone carrier's Pass activation that the engine does not throw); it is there
+# before F17.1's skillUse round too, and without the mascot force.
+human_sk orc_sk 9904001-9904050 opts=harnessForce=mascot+skillecho@3
+dwarf_sk nurgle_sk 9904051-9904100 opts=harnessForce=mascot+skillecho@3
+halfling_sk goblin_sk 9904101-9904150 opts=harnessForce=mascot+skillecho@3
+elf_sk lizardman_sk 9904151-9904200 opts=harnessForce=mascot+skillecho@3

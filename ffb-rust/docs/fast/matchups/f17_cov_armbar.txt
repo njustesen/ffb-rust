@@ -1,0 +1,5 @@
+# F17.1 coverage: the Arm Bar on a failed leap (dropLeap), leapers forced to jump away from a Norse Arm Bar player (harnessForce=leaparmbar).
+slann norse_sk@data/teams_skills 9900001-9900060 opts=harnessForce=leaparmbar@3
+norse_sk@data/teams_skills slann 9900061-9900120 opts=harnessForce=leaparmbar@3
+wood_elf norse_sk@data/teams_skills 9900121-9900180 opts=harnessForce=leaparmbar@3
+norse_sk@data/teams_skills wood_elf 9900181-9900240 opts=harnessForce=leaparmbar@3

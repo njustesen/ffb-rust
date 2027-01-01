@@ -1,0 +1,4 @@
+# F17.1 coverage (report-sink port): the missed pass's "The ball would land out of bounds!" event,
+# made by reportDirectionRoll on the Blast It! path only (Barik Farblast's Hail Mary passes).
+dwarf+star.barik_farblast human 9905301-9905360
+human dwarf+star.barik_farblast 9905361-9905420

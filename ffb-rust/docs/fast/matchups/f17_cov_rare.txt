@@ -1,0 +1,8 @@
+# F17.1 coverage: the chainsaw foul (foulWithChainsaw: a team of looneys, half with Dirty Player)
+# and the trap door fall for SPP (trapdoorFallForSpp: itpick buys three prayers per team, for Fan
+# Interaction and Treacherous Trapdoor together; run with --coverage-bias 1 --inducement-cash 2000000).
+goblin_saw@data/teams_f17 human 9903001-9903100
+human goblin_saw@data/teams_f17 9903101-9903200
+human_sk@data/teams_skills orc_sk@data/teams_skills 9903201-9903400 opts=harnessForce=itpick@3
+dwarf_sk@data/teams_skills skaven_sk@data/teams_skills 9903401-9903600 opts=harnessForce=itpick@3
+orc_sk@data/teams_skills human_sk@data/teams_skills 9903601-9903800 opts=harnessForce=itpick@3

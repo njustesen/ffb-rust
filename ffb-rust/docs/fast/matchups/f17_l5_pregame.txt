@@ -1,0 +1,4 @@
+human halfling 49601-49640 opts=harnessForce=nospend+skillecho@3,inducementPrayersAvailableForUnderdog=true   # F17.1 L5: nothing bought, the underdog's prayers on (prayerAmount)
+human+star.griff_oberwald human 49641-49660 opts=harnessForce=nospend+skillecho@3,inducementPrayersAvailableForUnderdog=true   # F17.1 L5: the underdog's prayers on, a star
+human human 49661-49700 opts=inducementStaffMax=1,allowStaffOnBothTeams=false,harnessForce=doublehire+skillecho@3   # F17.1 L5: staff not on both teams (doubleHiredStaff, human mirror)
+halfling_sk@data/teams_skills halfling_sk@data/teams_skills 49701-49720 opts=inducementStaffMax=1,allowStaffOnBothTeams=false,harnessForce=doublehire+skillecho@3   # F17.1 L5: staff not on both teams (halfling mirror)

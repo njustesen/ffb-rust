@@ -1,0 +1,3 @@
+human+star.helmut_wulf orc 49801-49860 opts=harnessForce=skillecho@3   # F17.1 L5: Old Pro (Helmut Wulf's chainsaw block, kickback, foul)
+bretonnian+star.helmut_wulf dwarf 49861-49920 opts=harnessForce=skillecho@3   # F17.1 L5: Old Pro (Helmut Wulf)
+imperial_nobility+star.helmut_wulf khorne 49921-49960 opts=harnessForce=skillecho@3   # F17.1 L5: Old Pro (Helmut Wulf)
