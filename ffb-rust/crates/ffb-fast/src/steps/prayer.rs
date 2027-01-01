@@ -44,7 +44,8 @@
 //! hold (a tracked skill enhancement, a raised player: none in a pre-game).
 //!
 //! Not carried: the prayer roll event, the animation, the prayer added to the team's inducement
-//! set (`add_prayer`: read at the end of the game only), the prayer enhancements of the field
+//! set (`add_prayer`: no rule reads it; on recording dice a `Res::Prayer` record for the bridge's
+//! host carry), the prayer enhancements of the field
 //! model and the enhancement sources of the players (the BB2025 prayers last for the game:
 //! nothing removes them), the player markings update. (F17.1) The prayer roll, the wasted prayer
 //! and the players' events are records (`Rep::PrayerRoll`, `Rep::PrayerWasted`,
@@ -135,6 +136,16 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     if D::RECORDS {
         // `ReportPrayerRoll(teamName, roll, homeTeam)`, before the handler.
         ctx.dice.report(crate::report::Rep::PrayerRoll { roll: e.p[ROLL] as u8, home: t == 0 });
+        // A roll with a handler (1 to 16): `add_prayer(handled_prayer_name)` before the effect;
+        // roll 8 is the Blessing of Nuffle from its revision on.
+        if (1..=16).contains(&e.p[ROLL]) {
+            let prayer = if e.p[ROLL] == roll::BLESSED_STATUE_OF_NUFFLE && blessing {
+                crate::report::PRAYER_BLESSING_OF_NUFFLE
+            } else {
+                (e.p[ROLL] - 1) as u8
+            };
+            ctx.dice.report(crate::report::Rep::Res(crate::report::Res::Prayer { home: t == 0, prayer, add: true }));
+        }
     }
     // `ReportPrayerWasted(prayer name, player)`.
     let r = e.p[ROLL] as u8;

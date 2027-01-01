@@ -4,7 +4,8 @@
 //!
 //! Ported in full: the standing players of the other team on the pitch (team order); none, the
 //! next step. Else one use of the team's "throwARock" is spent (`use_one_of`; the THROW_A_ROCK
-//! prayer the engine also removes from the set is not held), the list is shuffled with the
+//! prayer the engine also removes from the set is not held: on recording dice a `Res::Prayer`
+//! record for the bridge's host carry), the list is shuffled with the
 //! shared `Collections` random and its first player is the target; a **D6** hits on 4 or more,
 //! then a **D26** (the animation's start x). A hit: `InjuryTypeThrowARockStalling` in the mode
 //! DEFENDER without an attacker (`injury::handle_rock`) and DROP_PLAYER_CONTEXT, eligible for
@@ -77,6 +78,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         t.inducements |= ind::SPELL_OR_ROCK;
     } else {
         t.inducements &= !ind::SPELL_OR_ROCK;
+    }
+    if D::RECORDS {
+        // `remove_prayer("THROW_A_ROCK")` with the use.
+        ctx.dice.report(crate::report::Rep::Res(crate::report::Res::Prayer { home: home_team, prayer: crate::report::PRAYER_THROW_A_ROCK, add: false }));
     }
     collections_shuffle(&mut eligible[..n], &mut ctx.dice);
     let target = eligible[0];

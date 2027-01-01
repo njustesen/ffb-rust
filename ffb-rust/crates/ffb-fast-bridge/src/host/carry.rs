@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 /// The codec's version: a save with another one is refused.
-pub const HOST_CARRY_VERSION: u64 = 3;
+pub const HOST_CARRY_VERSION: u64 = 4;
 
 /// The `PlayerResult` counters by [`stat`] code, as the engine's JSON names them.
 pub const STAT_NAMES: [&str; stat::COUNT] = [
@@ -100,6 +100,22 @@ pub struct HostCarry {
     /// Roster data, not compared: the teams' `dedicated_fans` (the dedicated-fans modifier
     /// reads it), from the engine's game at the entry.
     pub dedicated_fans: [i32; 2],
+    /// Per team the prayers of its inducement set (`InducementSet::prayers`), a bit per index
+    /// of the bb2025 `Prayer::ALL` ([`PRAYER_UNKNOWN`] for a name that is none of them).
+    pub prayers: [u32; 2],
+}
+
+/// The name of [`HostCarry::prayers`] (engine JSON: the inducement set's `prayers`).
+pub const PRAYERS: &str = "prayers";
+/// [`HostCarry::prayers`]' bit for a prayer name outside the bb2025 `Prayer::ALL`.
+pub const PRAYER_UNKNOWN: u32 = 1 << 31;
+
+/// The inducement set's prayers as [`HostCarry::prayers`] bits.
+fn engine_prayers(set: &ffb_model::model::inducement_set::InducementSet) -> u32 {
+    use ffb_model::inducement::bb2025::prayer::Prayer;
+    set.get_prayers().iter().fold(0, |b, name| {
+        b | Prayer::for_enum_name(name).and_then(|p| Prayer::ALL.iter().position(|&q| q == p)).map_or(PRAYER_UNKNOWN, |i| 1 << i)
+    })
 }
 
 /// The number of [`HostCarry::team`] fields.
@@ -258,6 +274,15 @@ impl HostCarry {
                 let set = if catches { CATCH_TEAMS } else { COMPLETION_TEAMS };
                 self.spp_teams[set] |= 1 << (!home as u8);
             }
+            Res::Prayer { home, prayer, add } => {
+                let bit = if (prayer as u32) < 31 { 1u32 << prayer } else { PRAYER_UNKNOWN };
+                let p = &mut self.prayers[!home as usize];
+                if add {
+                    *p |= bit;
+                } else {
+                    *p &= !bit;
+                }
+            }
         }
     }
 
@@ -332,7 +357,18 @@ impl HostCarry {
     pub fn from_game(game: &Game, map: &SlotMap) -> HostCarry {
         let mut h = HostCarry::from_parts(&game.game_result, &game.prayer_state, map);
         h.dedicated_fans = [game.team_home.dedicated_fans, game.team_away.dedicated_fans];
+        h.prayers = [engine_prayers(&game.turn_data_home.inducement_set), engine_prayers(&game.turn_data_away.inducement_set)];
         h
+    }
+
+    /// Where the carry's inducement-set prayers differ from the engine's `game`: (team slot,
+    /// [`PRAYERS`], engine bits, carry bits).
+    pub fn game_differences(&self, game: &Game) -> Vec<(Slot, &'static str, String, String)> {
+        let e = [engine_prayers(&game.turn_data_home.inducement_set), engine_prayers(&game.turn_data_away.inducement_set)];
+        (0..2)
+            .filter(|&t| e[t] != self.prayers[t])
+            .map(|t| ((t * ffb_fast::board::TEAM_SLOTS) as Slot, PRAYERS, format!("{:#x}", e[t]), format!("{:#x}", self.prayers[t])))
+            .collect()
     }
 
     /// The carry of a fast game entered from the engine's game: what its result `r` and its
@@ -390,6 +426,7 @@ impl HostCarry {
         v["team"] = json!(self.team);
         v[STALLED] = json!(self.stalled);
         v["dedicatedFansRoster"] = json!(self.dedicated_fans);
+        v[PRAYERS] = json!(self.prayers);
         let boxes: Vec<Value> = self
             .boxes
             .iter()
@@ -468,6 +505,10 @@ impl HostCarry {
         let fans = v.get("dedicatedFansRoster").and_then(Value::as_array).filter(|a| a.len() == 2).ok_or("host carry: no dedicatedFansRoster")?;
         for (t, n) in fans.iter().enumerate() {
             h.dedicated_fans[t] = n.as_i64().and_then(|n| i32::try_from(n).ok()).ok_or("host carry: dedicatedFansRoster is no i32")?;
+        }
+        let prayers = v.get(PRAYERS).and_then(Value::as_array).filter(|a| a.len() == 2).ok_or("host carry: no prayers")?;
+        for (t, n) in prayers.iter().enumerate() {
+            h.prayers[t] = n.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or("host carry: prayers is no u32")?;
         }
         for p in v.get("boxes").and_then(Value::as_array).ok_or("host carry: no boxes")? {
             let slot = p.get(0).and_then(Value::as_u64).filter(|&s| (s as usize) < SLOTS).ok_or("host carry: a bad box slot")? as Slot;
@@ -642,13 +683,14 @@ struct Tally {
     /// unapplied (the first two conditions of the engine's double-attacker branch).
     multiple_ends: [u64; 4],
     /// The prayer-set records and the records they change, by [`PRAYER_SITES`] kind.
-    prayer_sites: [u64; 5],
+    prayer_sites: [u64; 7],
 }
 
 /// The prayer sites, as [`count_prayer_site`] counts them (`RESULTSITE prayer`): the two
 /// prayers' records, the completions and catches of a team in its set (the extra SPP written
-/// or not), the casualties of a team in the casualty set (none in bb2025).
-pub const PRAYER_SITES: [&str; 5] = ["perfectPassing", "dazzlingCatching", "completionInSet", "catchInSet", "casualtyInSet"];
+/// or not), the casualties of a team in the casualty set (none in bb2025), the prayers added
+/// to and removed from an inducement set (`Res::Prayer`).
+pub const PRAYER_SITES: [&str; 7] = ["perfectPassing", "dazzlingCatching", "completionInSet", "catchInSet", "casualtyInSet", "prayerAdded", "prayerRemoved"];
 
 /// Counts a record of the prayer sites (the recorder, before it applies `r` to `h`).
 pub(crate) fn count_prayer_site(r: &Res, h: &HostCarry) {
@@ -657,6 +699,8 @@ pub(crate) fn count_prayer_site(r: &Res, h: &HostCarry) {
         Res::PrayerSpp { catches: true, .. } => 1,
         Res::Completion { slot, .. } if h.in_set(COMPLETION_TEAMS, slot) => 2,
         Res::Catch { slot } if h.in_set(CATCH_TEAMS, slot) => 3,
+        Res::Prayer { add: true, .. } => 5,
+        Res::Prayer { add: false, .. } => 6,
         _ => return,
     };
     let mut t = TALLY.lock().unwrap_or_else(|e| e.into_inner());
@@ -692,7 +736,7 @@ pub(crate) fn count_multiple_apply(changed: bool) {
 
 /// Every name [`HostCarry::differences`] reports under.
 fn compared_names() -> impl Iterator<Item = &'static str> {
-    STAT_NAMES.into_iter().chain(["mvp"]).chain(BOX_NAMES).chain(PRAYER_SETS).chain(SUFFERED).chain(["raisedDead"]).chain(TEAM_NAMES).chain([STALLED])
+    STAT_NAMES.into_iter().chain(["mvp"]).chain(BOX_NAMES).chain(PRAYER_SETS).chain(SUFFERED).chain(["raisedDead"]).chain(TEAM_NAMES).chain([STALLED]).chain([PRAYERS])
 }
 
 /// The team-result records by kind, as [`count_team_site`] counts them (`RESULTSITE team`).
@@ -725,7 +769,8 @@ const EXAMPLES: usize = 40;
 
 /// Compares the carry after a recorded apply with the engine's game after it.
 pub(crate) fn compare(seed: u64, d: usize, h: &HostCarry, game: &Game, map: &SlotMap) {
-    let diffs = h.differences(&game.game_result, &game.prayer_state, map);
+    let mut diffs = h.differences(&game.game_result, &game.prayer_state, map);
+    diffs.extend(h.game_differences(game));
     let mut t = TALLY.lock().unwrap_or_else(|e| e.into_inner());
     let t = t.get_or_insert_with(Tally::default);
     t.decisions += 1;
@@ -819,8 +864,8 @@ mod tests {
         assert!(!r.contains("RESULTFAIL"), "{r}");
         assert!(r.contains(&format!("RESULTFIELD {open} equal=2 differences=1 open")), "{r}");
         assert!(!render(&Tally::default(), OPEN_FIELDS).contains("RESULTFAIL"));
-        let t = Tally { prayer_sites: [1, 2, 3, 4, 0], ..Tally::default() };
-        assert!(render(&t, OPEN_FIELDS).contains("RESULTSITE prayer perfectPassing=1 dazzlingCatching=2 completionInSet=3 catchInSet=4 casualtyInSet=0\n"));
+        let t = Tally { prayer_sites: [1, 2, 3, 4, 0, 5, 6], ..Tally::default() };
+        assert!(render(&t, OPEN_FIELDS).contains("RESULTSITE prayer perfectPassing=1 dazzlingCatching=2 completionInSet=3 catchInSet=4 casualtyInSet=0 prayerAdded=5 prayerRemoved=6\n"));
     }
 
     fn map() -> SlotMap {
@@ -1049,6 +1094,29 @@ mod tests {
             assert_eq!(start(&mut c, &mut entry(r, home), &mut ffb_fast::machine::Fx::new()), ffb_fast::machine::Flow::Next);
         }
         assert_eq!(c.dice.carry.host.spp_teams, [2, 1, 0]);
+        // `add_prayer` for each roll with a handler: Dazzling Catching (index 10) home, Perfect
+        // Passing (index 9) away.
+        assert_eq!(c.dice.carry.host.prayers, [1 << 10, 1 << 9]);
+    }
+
+    /// The inducement set's prayers: StepPrayer adds (`add_prayer`), StepThrowARock removes
+    /// THROW_A_ROCK (`remove_prayer`); the carry's bits are the engine set's.
+    #[test]
+    fn the_inducement_set_prayers_follow_add_and_remove() {
+        use ffb_model::model::inducement_set::InducementSet;
+        let mut h = HostCarry::default();
+        let mut set = InducementSet::default();
+        h.apply(Res::Prayer { home: true, prayer: ffb_fast::report::PRAYER_THROW_A_ROCK, add: true });
+        h.apply(Res::Prayer { home: true, prayer: ffb_fast::report::PRAYER_BLESSING_OF_NUFFLE, add: true });
+        set.add_prayer("THROW_A_ROCK");
+        set.add_prayer("BLESSING_OF_NUFFLE");
+        assert_eq!(h.prayers[0], engine_prayers(&set));
+        h.apply(Res::Prayer { home: true, prayer: ffb_fast::report::PRAYER_THROW_A_ROCK, add: false });
+        set.remove_prayer("THROW_A_ROCK");
+        assert_eq!((h.prayers, engine_prayers(&set)), ([1 << 16, 0], 1 << 16));
+        set.add_prayer("NO_SUCH_PRAYER");
+        assert_eq!(engine_prayers(&set), 1 << 16 | PRAYER_UNKNOWN);
+        assert_eq!(HostCarry::from_json(&h.to_json()).unwrap(), h);
     }
 
     /// The recorder keeps a `Res` record in its carry, not in its records.

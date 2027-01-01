@@ -931,7 +931,18 @@ pub enum Res {
     /// bb2025 prayers last for the game (`UntilEndOfGame`): nothing of the engine removes a team
     /// from these sets, so no record clears them.
     PrayerSpp { home: bool, catches: bool },
+    /// The team's inducement set gains (`add`: bb2025 StepPrayer, `add_prayer` before the
+    /// handler's effect) or loses (StepThrowARock, `remove_prayer("THROW_A_ROCK")`) a prayer:
+    /// `prayer` is its index in the bb2025 `Prayer::ALL` (0 to 15 the rolls 1 to 16, 16 the
+    /// Blessing of Nuffle).
+    Prayer { home: bool, prayer: u8, add: bool },
 }
+
+/// [`Res::Prayer`]'s index of the THROW_A_ROCK prayer.
+pub const PRAYER_THROW_A_ROCK: u8 = 13;
+/// [`Res::Prayer`]'s index of the BLESSING_OF_NUFFLE prayer (roll 8 from the revision
+/// PRAYER_BLESSING_OF_NUFFLE).
+pub const PRAYER_BLESSING_OF_NUFFLE: u8 = 16;
 
 /// The send-to-box reasons of [`Res::SendToBox`] (0: none).
 pub mod box_reason {

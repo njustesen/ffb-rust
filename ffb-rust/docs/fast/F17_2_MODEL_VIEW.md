@@ -791,9 +791,9 @@ StepApothecaryMultiple applies and no double attacker down.
 | `bb2025/start/step_buy_inducements.rs:403-439` `apply_purchase`, `:636` `remove_duplicate_player_inducements` | the purchase (type, value, usages), prayers removed, double hires | `steps/buy_inducements.rs` (`InducementsBoughtSet` holds four sums) | todo |
 | `util/util_server_inducement_use.rs:60` `use_inducement_in_set`, `InducementSet::use_one_of` / `use_one_for_usage` (`step_bribes.rs:318,334`, `step_end_turn.rs:632,708`, `step_wizard.rs:111`, `step_apothecary.rs:383`, `step_apothecary_multiple.rs:1204`) | one use spent | `steps/bribes.rs`, `steps/end_turn.rs`, `steps/wizard.rs`, `steps/apothecary.rs`, `steps/multi_block.rs` | todo |
 | `bb2025/kickoff/step_apply_kickoff_result.rs:457` `handle_get_the_ref`, `mechanic/bb2025/state_mechanic.rs:199`, `mixed/inducements/step_weather_mage.rs:153`, `inducements/bb2025/prayers/throw_a_rock_handler.rs:39` | an inducement added or its value changed | `steps/kickoff.rs`, `steps/end_turn.rs`, `steps/weather_mage.rs`, `steps/prayer.rs` | todo |
-| `bb2025/step_prayer.rs:155` | `add_prayer` | `steps/prayer.rs` | todo |
+| `bb2025/step_prayer.rs:155` | `add_prayer` (every roll with a handler, 1 to 16; roll 8 is BLESSING_OF_NUFFLE from its revision on) | `steps/prayer.rs` | `Res::Prayer { add: true }` (item 2) |
 | `inducements/bb2025/prayers/perfect_passing_handler.rs` (via `mixed/prayers/perfect_passing_handler.rs:6`), `dazzling_catching_handler.rs:25` (`prayer_state` additional SPP team sets) | `add_get_additional_completion_spp` / `_catches_spp` for the praying team; never removed in bb2025 (every bb2025 prayer is `UntilEndOfGame`, `deactivate_prayers_for_duration` is called for the other durations only, and Dazzling Catching's `remove_effect_internal` is empty); the casualty set is bb2020's Necessary Violence only | `steps/prayer.rs` | `Res::PrayerSpp { home, catches }` (item 2) |
-| `bb2025/inducements/step_throw_a_rock.rs:93`, `factory/mixed/prayer_handler_factory.rs:181` | `remove_prayer` | `steps/throw_a_rock.rs`, `steps/end_turn.rs` (prayer end) | todo |
+| `bb2025/inducements/step_throw_a_rock.rs:93`, `factory/mixed/prayer_handler_factory.rs:181` | `remove_prayer` | `steps/throw_a_rock.rs` (`Res::Prayer { add: false }`, with the rock's use); the factory's is `deactivate_prayers_for_duration`, never a bb2025 prayer's duration (all `UntilEndOfGame`): no site | item 2 |
 | `step/game/start/util_inducement_catalog.rs:90` | catalog purchase (agents and the start) | `ffb-fast-start` | todo (the start's path) |
 
 ### 8.4 The host carry and its check (built 01-01)
@@ -805,7 +805,7 @@ StepApothecaryMultiple applies and no double attacker down.
   `Regenerated { slot }`, `SendToBox { slot, reason, turn, half, clear_by }` (`box_reason`
   codes), `RaisedDead { home }`; since the team results also `Stalled`, `Winnings`,
   `DedicatedFans`, `Treasury`, `TeamValue`, `InjuryTurn`, and `MultipleEnd` (a reach count
-  only, 8.1.1); since item 2 `PrayerSpp { home, catches }`. Emitted only inside `if D::RECORDS {}`, like the F17.1
+  only, 8.1.1); since item 2 `PrayerSpp { home, catches }` and `Prayer { home, prayer, add }`. Emitted only inside `if D::RECORDS {}`, like the F17.1
   records; the recorder routes them into `RecCarry::host` and never into its records
   (`engine_json` skips them). `report.rs`, `injury.rs` and the step files are outside the
   conversion closure.
@@ -835,7 +835,7 @@ StepApothecaryMultiple applies and no double attacker down.
   bits and the injury fields (`BoxFields`: serious injury, decay, send-to-box reason, turn,
   half, by-player); per team the three suffered counters and `raised_dead`; the prayer state's
   three additional-SPP team sets. Seeded from the engine's game at every entry (`from_game`),
-  empty for a game the fast core starts. Codec `to_json` / `from_json` (version 3, canonical
+  empty for a game the fast core starts; since item 2 also the inducement sets' prayers. Codec `to_json` / `from_json` (version 4, canonical
   form checked on read) with round-trip tests.
 - The check: `fast-bench --diff --reports` compares the carry with the engine's game after
   every recorded apply (live engine only: a cache replay holds no engine game) and writes
@@ -907,6 +907,18 @@ are closed in this commit (8.5: the list is empty).
 | `docs/fast/matchups/f17_stall.txt` (`t7_stall/`) | 225,209 | 225,209 | perfectPassing=46 dazzlingCatching=54 completionInSet=16 catchInSet=3 casualtyInSet=0 | none |
 | `D:/ffb_fast/f17_2_w2/prayer_heavy.txt`: the `itpick` lines of `f17/m_cov_rare.txt` (three prayers a team; `t7_prayer/`) | 831,042 | 831,042 | perfectPassing=472 dazzlingCatching=458 completionInSet=142 catchInSet=309 casualtyInSet=0 | none |
 
+The inducement set's prayers (item 2, second commit): `Res::Prayer { home, prayer, add }`
+(`prayer` the bb2025 `Prayer::ALL` index) at StepPrayer's `add_prayer` and StepThrowARock's
+`remove_prayer`; `HostCarry::prayers` (a bit per prayer and team, seeded from the engine's
+inducement sets at the entry, codec version 4) and the compared field `prayers` (38 fields).
+`RESULTSITE prayer` gains `prayerAdded` and `prayerRemoved`.
+
+| set (as above) | decisions | all equal | prayerAdded | prayerRemoved | `prayers` differences |
+|---|---|---|---|---|---|
+| `m37s_r17e_inducement.txt` (`t8_ind/`) | 137,167 | 137,167 | 400 | 30 | 0 |
+| `f17_stall.txt` (`t8_stall/`) | 225,209 | 225,209 | 644 | 36 | 0 |
+| `prayer_heavy.txt` (`t8_prayer/`) | 831,042 | 831,042 | 7,200 | 448 | 0 |
+
 ### 8.5 Open fields (kept in step with `host::carry::OPEN_FIELDS`)
 
 A difference on a field in this list is counted only (`RESULTFIELD ... open`). A difference
@@ -918,7 +930,8 @@ out of both lists.
 |---|---|
 | (none) | |
 
-Finished (hard fail): all 37 compared fields: the 16 counters, `mvp`, the six injury fields
+Finished (hard fail): all 38 compared fields: the inducement sets' `prayers` (finished in the
+commit that records it) and the 37 of the result: the 16 counters, `mvp`, the six injury fields
 (`seriousInjury`, `seriousInjuryDecay`, `sendToBoxReason`, `sendToBoxTurn`, `sendToBoxHalf`,
 `sendToBoxByPlayerId`), the three prayer sets, the three suffered counters, `raisedDead`, and
 the team results `winnings`, `dedicatedFans` (`dedicated_fans_modifier`),
