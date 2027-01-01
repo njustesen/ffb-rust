@@ -2141,7 +2141,7 @@ pub fn compare_pregame(seed: u64, spec: &crate::jobs::GameSpec) {
         with_tally(|t| t.copy_differs += 1);
         return refuse(format!("the recording start differs from the plain start: {what}"));
     }
-    let _ = compare_at(seed, PREGAME, &rctx.dice.recs, &engine, &map);
+    let _ = compare_at(seed, PREGAME, &rctx.dice.recs, &engine, &map, &mut StripState::default);
 }
 
 #[derive(Default)]
@@ -2178,6 +2178,14 @@ struct Tally {
     pregame_kinds: BTreeMap<String, [u64; 3]>,
     /// Why a pregame window was not compared, with its count.
     pregame_refusals: BTreeMap<String, u64>,
+    /// (m39d) Per kind: the reports of [`HASH_ORDER_PAIR`] accepted (`hashorder=`).
+    hash_order: BTreeMap<String, u64>,
+    /// (m39d) The decisions whose only difference was [`HASH_ORDER_PAIR`] (`REPORTHASHORDER`).
+    hash_order_decisions: u64,
+    /// (m39d) Per kind: the fast reports of [`hash_order_absent`] the engine did not write.
+    hash_order_absent: BTreeMap<String, u64>,
+    /// (m39d) The decisions whose only difference was that missing event.
+    hash_order_absent_decisions: u64,
     examples: Vec<String>,
 }
 
@@ -2306,18 +2314,128 @@ fn sub_kind(r: &EngineReport) -> String {
 }
 
 /// Compares the fast records of one apply with the engine's reports of it. `Err`: the first
-/// difference (also tallied).
+/// difference (also tallied). No hash-order tolerance ([`compare_with_state`]).
 pub(crate) fn compare(seed: u64, d: usize, recs: &[Rep], engine: &[EngineReport], map: &SlotMap) -> Result<(), String> {
-    compare_at(seed, &format!("decision {d}"), recs, engine, map)
+    compare_at(seed, &format!("decision {d}"), recs, engine, map, &mut StripState::default)
+}
+
+/// [`compare`], with the state predicate of the one hash-order tolerance ([`hash_order_pair`]):
+/// `strip_state` answers whether the state after the apply shows the ball carrier both rooted
+/// and chomped (the runner reads it from the engine's game when the engine is live, else from
+/// the fast position after the apply, which the same run compares with the engine's at the next
+/// decision). It is asked only when the reports differ in exactly that pair.
+pub(crate) fn compare_with_state(seed: u64, d: usize, recs: &[Rep], engine: &[EngineReport], map: &SlotMap, strip_state: &mut dyn FnMut() -> StripState) -> Result<(), String> {
+    compare_at(seed, &format!("decision {d}"), recs, engine, map, strip_state)
+}
+
+/// (m39d) The one report the engine writes in process-random order, and the only tolerance of
+/// the comparison. A block on a ball carrier who is both rooted (Take Root) and chomped
+/// (Monstrous Mouth): both skills' pushback hooks have the same priority, the engine runs them in
+/// the iteration order of its `SkillRegistry` (a std `HashMap`, `skill_behaviour/registry.rs:45`,
+/// `:67`), which changes from process to process, and the first one writes its strip-ball event
+/// and stops the push; the fast core has one fixed order (`pushback.rs`: chomped). So the engine's
+/// "rooted" text against the fast "chomped" text is accepted when (1) the two reports are exactly
+/// these texts, (2) the state shows the ball carrier both rooted and chomped (from the state,
+/// never from the text) and (3) every other ported report of the apply is equal. Counted as
+/// `REPORTHASHORDER` (and `hashorder=` on the `event` kind), never as equal. m38 certificate,
+/// section 4, observation 8.
+pub(crate) const HASH_ORDER_PAIR: (&str, &str) = (
+    "Strip ball is prevented as the player is rooted.",
+    "Strip ball is prevented as the player is chomped.",
+);
+
+/// An `event` report with exactly the message `m`.
+fn event_exactly(r: &EngineReport, m: &str) -> bool {
+    r.0 == "event" && r.1.as_ref() == Some(&serde_json::json!({ "message": m, "reportId": "event" }))
+}
+
+/// The index of the one report pair of [`HASH_ORDER_PAIR`] when it is the only difference of the
+/// apply: as many reports on both sides, every other one equal, and the pair exactly the engine's
+/// "rooted" event against the fast "chomped" event.
+fn hash_order_pair(engine: &[&EngineReport], fast: &[&EngineReport]) -> Option<usize> {
+    if engine.len() != fast.len() {
+        return None;
+    }
+    let mut diff = engine.iter().zip(fast).enumerate().filter(|(_, (e, f))| e != f);
+    let (i, (e, f)) = diff.next()?;
+    if diff.next().is_some() {
+        return None;
+    }
+    (event_exactly(e, HASH_ORDER_PAIR.0) && event_exactly(f, HASH_ORDER_PAIR.1)).then_some(i)
+}
+
+/// (m39d) The second shape of the same cause, [`HASH_ORDER_PAIR`] with the ball moving: Take Root
+/// writes its event only for a ball that is not moving (`take_root_behaviour.rs:84-87`), Monstrous
+/// Mouth for any ball on the square (`monstrous_mouth_behaviour.rs:71-73`). When Take Root runs
+/// first on a moving ball the engine writes no strip-ball event and the fast core (chomped first)
+/// writes its one "chomped" event. Accepted, counted apart (`hash_order_absent`), when the engine
+/// wrote no strip-ball-prevented event at all, the fast side has exactly one "chomped" event more
+/// and is otherwise equal report by report, and the state shows the ball moving on a player
+/// both rooted and chomped. The index of that fast report.
+fn hash_order_absent(engine: &[&EngineReport], fast: &[&EngineReport]) -> Option<usize> {
+    if fast.len() != engine.len() + 1 {
+        return None;
+    }
+    let strip = |r: &EngineReport| r.0 == "event" && r.1.as_ref().and_then(|v| v["message"].as_str()).is_some_and(|m| m.starts_with("Strip ball is prevented"));
+    if engine.iter().any(|r| strip(r)) {
+        return None;
+    }
+    let mut chomped = fast.iter().enumerate().filter(|(_, f)| event_exactly(f, HASH_ORDER_PAIR.1));
+    let (i, _) = chomped.next()?;
+    if chomped.next().is_some() {
+        return None;
+    }
+    let rest: Vec<&&EngineReport> = fast.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, f)| f).collect();
+    (rest.len() == engine.len() && rest.iter().zip(engine).all(|(f, e)| **f == *e)).then_some(i)
+}
+
+/// The state conditions of the two hash-order shapes: `still`, the ball lies still on a player
+/// both rooted and chomped ([`hash_order_pair`]); `moving`, the ball is moving on the square of a
+/// player both rooted and chomped ([`hash_order_absent`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StripState {
+    pub still: bool,
+    pub moving: bool,
+}
+
+/// [`StripState`] on the engine's game.
+pub(crate) fn strip_state_engine(g: &ffb_engine::step::GameState) -> StripState {
+    let fm = &g.game.field_model;
+    let Some(c) = fm.ball_coordinate else { return StripState::default() };
+    let both = fm.player_at(c).and_then(|id| fm.player_state(id)).is_some_and(|s| s.is_rooted() && s.is_chomped());
+    StripState { still: both && !fm.ball_moving, moving: both && fm.ball_moving }
+}
+
+/// [`StripState`] on a fast position.
+pub(crate) fn strip_state_fast(pos: &ffb_fast::state::Position) -> StripState {
+    if pos.g.ball.is_none() {
+        return StripState::default();
+    }
+    let s = pos.board.player_at(pos.g.ball);
+    let both = s != ffb_fast::board::NO_SLOT && pos.board.state(s).is_some_and(|st| st.is_rooted() && st.is_chomped());
+    StripState { still: both && !pos.g.ball_moving, moving: both && pos.g.ball_moving }
 }
 
 /// [`compare`] of the reports of a window named `at` (`"decision D"`, `"pregame"`).
-fn compare_at(seed: u64, at: &str, recs: &[Rep], engine: &[EngineReport], map: &SlotMap) -> Result<(), String> {
+fn compare_at(seed: u64, at: &str, recs: &[Rep], engine: &[EngineReport], map: &SlotMap, strip_state: &mut dyn FnMut() -> StripState) -> Result<(), String> {
     let fast = engine_json(recs, map);
     let is_ported = |r: &EngineReport| PORTED.contains(&sub_kind(r).as_str());
     let engine_p: Vec<&EngineReport> = engine.iter().filter(|r| is_ported(r)).collect();
     let mut verdict = Ok(());
     let pregame = at == PREGAME;
+    // The two hash-order shapes, decided before the tally is locked (the state predicate may read
+    // the engine); never in the pregame window. `tolerated`: the index of the pair; `absent`: the
+    // index of the fast report the engine did not write.
+    let (shape_pair, shape_absent) = match (&fast, pregame) {
+        (Ok(f), false) => {
+            let fp: Vec<&EngineReport> = f.iter().filter(|r| is_ported(r)).collect();
+            (hash_order_pair(&engine_p, &fp), hash_order_absent(&engine_p, &fp))
+        }
+        _ => (None, None),
+    };
+    let state = if shape_pair.is_some() || shape_absent.is_some() { strip_state() } else { StripState::default() };
+    let tolerated = shape_pair.filter(|_| state.still);
+    let absent = shape_absent.filter(|_| state.moving);
     with_tally(|t| {
         if pregame {
             t.pregame[0] += 1;
@@ -2341,11 +2459,23 @@ fn compare_at(seed: u64, at: &str, recs: &[Rep], engine: &[EngineReport], map: &
         for r in fast.iter().filter(|r| !is_ported(r)) {
             *t.partial.entry(sub_kind(r)).or_default() += 1;
         }
-        let fast_p: Vec<&EngineReport> = fast.iter().filter(|r| is_ported(r)).collect();
+        let mut fast_p: Vec<&EngineReport> = fast.iter().filter(|r| is_ported(r)).collect();
+        let mut hashed = false;
+        // The second shape: the fast report the engine did not write goes, counted apart; the
+        // rest is compared as usual (and is equal: `hash_order_absent`).
+        if let Some(i) = absent {
+            let r = fast_p.remove(i);
+            *t.hash_order_absent.entry(r.0.clone()).or_default() += 1;
+            hashed = true;
+        }
         let n = engine_p.len().max(fast_p.len());
         let mut needs = false;
         for i in 0..n {
             match (engine_p.get(i), fast_p.get(i)) {
+                (Some(e), Some(_)) if tolerated == Some(i) => {
+                    *t.hash_order.entry(e.0.clone()).or_default() += 1;
+                    hashed = true;
+                }
                 (Some(e), Some(f)) if e == f => {
                     t.ported.entry(e.0.clone()).or_default()[0] += 1;
                     if pregame {
@@ -2389,6 +2519,12 @@ fn compare_at(seed: u64, at: &str, recs: &[Rep], engine: &[EngineReport], map: &
         }
         if pregame {
             t.pregame[1] += 1;
+        } else if hashed {
+            if absent.is_some() {
+                t.hash_order_absent_decisions += 1;
+            } else {
+                t.hash_order_decisions += 1;
+            }
         } else if !needs {
             t.equal += 1;
         }
@@ -2418,20 +2554,30 @@ pub fn report() -> String {
     let mut s = String::new();
     writeln!(
         s,
-        "REPORTS decisions={} equal={} differences={} rebuild_failures={} copy_differs={} ported_kinds={} todo_kinds={}",
+        "REPORTS decisions={} equal={} differences={} rebuild_failures={} copy_differs={} ported_kinds={} todo_kinds={} hash_order={} hash_order_absent={}",
         t.decisions,
         t.equal,
         differences,
         t.rebuild_failures,
         t.copy_differs,
         PORTED.len(),
-        t.todo.len()
+        t.todo.len(),
+        t.hash_order_decisions,
+        t.hash_order_absent_decisions
+    )
+    .unwrap();
+    writeln!(
+        s,
+        "REPORTHASHORDER decisions={} absent_decisions={} pair=rooted/chomped strip-ball event, absent=no engine event / fast chomped (ball moving)",
+        t.hash_order_decisions, t.hash_order_absent_decisions
     )
     .unwrap();
     for k in PORTED {
         let v = t.ported.get(*k).copied().unwrap_or_default();
         let mv = t.model_view_kinds.get(*k).copied().unwrap_or_default();
-        writeln!(s, "REPORTKIND {k} equal={} differences={} modelview={mv}", v[0], v[1]).unwrap();
+        let ho = t.hash_order.get(*k).copied().unwrap_or_default();
+        let ha = t.hash_order_absent.get(*k).copied().unwrap_or_default();
+        writeln!(s, "REPORTKIND {k} equal={} differences={} modelview={mv} hashorder={ho} hashorderabsent={ha}", v[0], v[1]).unwrap();
     }
     for ty in PORTED_INJURY {
         writeln!(s, "REPORTINJURY {ty} equal={}", t.injury_types.get(*ty).copied().unwrap_or_default()).unwrap();
@@ -2759,6 +2905,63 @@ mod tests {
         assert!(compare(1, 1, &[rec], &[other], &map()).is_err());
         assert!(compare(1, 2, &[], &[same], &map()).is_err());
         assert!(compare(1, 3, &[rec], &[unported], &map()).is_err());
+    }
+
+    /// (m39d) The one hash-order tolerance (`HASH_ORDER_PAIR`): the engine's "rooted" strip-ball
+    /// event against the fast "chomped" one passes only when the state shows the carrier rooted
+    /// and chomped and nothing else in the apply differs. Every pair outside that still fails: the
+    /// state not showing both, another text, the other direction, a second difference, and the
+    /// plain `compare` (no state).
+    #[test]
+    fn the_hash_order_pair_passes_only_under_its_precondition() {
+        use ffb_fast::report::event::{BALL_WOULD_LAND_OUT, KICKOFF_TOUCHBACK, STRIP_BALL_CHOMPED, STRIP_BALL_ROOTED, STRIP_BALL_STANDING_FIRM, TEXTS};
+        let ev = |m: &str| ("event".to_string(), Some(serde_json::json!({ "message": m, "reportId": "event" })));
+        let chomped = || Rep::Event { code: STRIP_BALL_CHOMPED };
+        let rooted = ev(HASH_ORDER_PAIR.0);
+        let still = StripState { still: true, moving: false };
+        let moving = StripState { still: false, moving: true };
+        let neither = StripState::default();
+        assert_eq!(TEXTS[STRIP_BALL_ROOTED as usize], HASH_ORDER_PAIR.0);
+        assert_eq!(TEXTS[STRIP_BALL_CHOMPED as usize], HASH_ORDER_PAIR.1);
+        // The precondition holds: accepted.
+        assert!(compare_with_state(1, 0, &[chomped()], &[rooted.clone()], &map(), &mut || still).is_ok());
+        // The state does not show the carrier rooted and chomped with the ball still.
+        assert!(compare_with_state(1, 1, &[chomped()], &[rooted.clone()], &map(), &mut || neither).is_err());
+        assert!(compare_with_state(1, 1, &[chomped()], &[rooted.clone()], &map(), &mut || moving).is_err());
+        // Another text against the fast "chomped".
+        let firm = ev(TEXTS[STRIP_BALL_STANDING_FIRM as usize]);
+        assert!(compare_with_state(1, 2, &[chomped()], &[firm.clone()], &map(), &mut || still).is_err());
+        // The other direction (engine "chomped", fast "rooted").
+        let reverse = ev(HASH_ORDER_PAIR.1);
+        assert!(compare_with_state(1, 3, &[Rep::Event { code: STRIP_BALL_ROOTED }], &[reverse], &map(), &mut || still).is_err());
+        // A second report of the apply differs too.
+        let engine = [rooted.clone(), ev(TEXTS[KICKOFF_TOUCHBACK as usize])];
+        let recs = [chomped(), Rep::Event { code: BALL_WOULD_LAND_OUT }];
+        assert!(compare_with_state(1, 4, &recs, &engine, &map(), &mut || still).is_err());
+        // A report more on one side.
+        assert!(compare_with_state(1, 5, &[chomped()], &[rooted.clone(), ev(TEXTS[KICKOFF_TOUCHBACK as usize])], &map(), &mut || still).is_err());
+        // The plain comparison never accepts it.
+        assert!(compare(1, 6, &[chomped()], &[rooted.clone()], &map()).is_err());
+
+        // The second shape (ball moving): the engine wrote no strip-ball event, the fast side
+        // its one "chomped" event; the rest equal.
+        let other = ev(TEXTS[KICKOFF_TOUCHBACK as usize]);
+        let other_rec = || Rep::Event { code: KICKOFF_TOUCHBACK };
+        assert!(compare_with_state(1, 7, &[chomped()], &[], &map(), &mut || moving).is_ok());
+        assert!(compare_with_state(1, 8, &[other_rec(), chomped()], &[other.clone()], &map(), &mut || moving).is_ok());
+        // The state does not show the ball moving on a player rooted and chomped.
+        assert!(compare_with_state(1, 9, &[chomped()], &[], &map(), &mut || neither).is_err());
+        assert!(compare_with_state(1, 9, &[chomped()], &[], &map(), &mut || still).is_err());
+        // The engine wrote a strip-ball event (any of the three).
+        assert!(compare_with_state(1, 10, &[chomped(), chomped()], &[rooted.clone()], &map(), &mut || moving).is_err());
+        assert!(compare_with_state(1, 10, &[other_rec(), chomped()], &[firm], &map(), &mut || moving).is_err());
+        // Two "chomped" events on the fast side, or another extra fast report.
+        assert!(compare_with_state(1, 11, &[chomped(), chomped()], &[], &map(), &mut || moving).is_err());
+        assert!(compare_with_state(1, 11, &[other_rec()], &[], &map(), &mut || moving).is_err());
+        // Another report of the apply differs too.
+        assert!(compare_with_state(1, 12, &[chomped(), Rep::Event { code: BALL_WOULD_LAND_OUT }], &[other], &map(), &mut || moving).is_err());
+        // The plain comparison never accepts it.
+        assert!(compare(1, 13, &[chomped()], &[], &map()).is_err());
     }
 
     /// The replacement records directly: one game on recording dice for its whole length, its

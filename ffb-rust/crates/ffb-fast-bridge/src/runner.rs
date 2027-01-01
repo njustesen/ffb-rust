@@ -4032,6 +4032,8 @@ pub(crate) fn diff_game_core<S: EngineSide + ReportSide>(
         let mut ended: Option<Fast> = None;
         // (F17.1) The records of this apply, when the fast core played it natively.
         let mut recorded: Option<Vec<ffb_fast::report::Rep>> = None;
+        // (m39d) `reports::strip_state_fast` on the fast position after this apply.
+        let mut fast_strip_state = crate::reports::StripState::default();
         if let Some(f) = fast.as_mut() {
             let mapped = action_of(&action, mp);
             // F13: the legal-action differential (`legal_probe.rs`), when a run turned it on.
@@ -4048,6 +4050,9 @@ pub(crate) fn diff_game_core<S: EngineSide + ReportSide>(
                 Some(a) => {
                     let copy = rec_fx.as_deref_mut().map(|rfx| crate::reports::play(f, a, rfx, &rec_carry));
                     let h = f.m.apply::<Rules>(&mut f.ctx, a, &mut fx);
+                    if copy.is_some() {
+                        fast_strip_state = crate::reports::strip_state_fast(&f.ctx.pos);
+                    }
                     if let Some((ch, cm, cctx)) = copy {
                         rec_carry = cctx.dice.carry.clone();
                         if matches!(h, Halt::Decision | Halt::Empty | Halt::Finished) {
@@ -4121,7 +4126,14 @@ pub(crate) fn diff_game_core<S: EngineSide + ReportSide>(
                 // pre-game, whom Intensive Training reports at once) is named by the map of the
                 // game after it.
                 let after = if s.covers(mp)? { None } else { s.slot_map()? };
-                let _ = crate::reports::compare(seed, d, recs, &engine, after.as_ref().unwrap_or(mp));
+                // (m39d) The state condition of the one hash-order tolerance
+                // (`reports::HASH_ORDER_PAIR`): the engine's game when it is live, else the fast
+                // position after the apply (compared with the engine's at the next decision).
+                let mut strip_state = || match s.game() {
+                    Some(g) => crate::reports::strip_state_engine(g),
+                    None => fast_strip_state,
+                };
+                let _ = crate::reports::compare_with_state(seed, d, recs, &engine, after.as_ref().unwrap_or(mp), &mut strip_state);
             }
         }
         if let Err((e, prompt)) = applied {
