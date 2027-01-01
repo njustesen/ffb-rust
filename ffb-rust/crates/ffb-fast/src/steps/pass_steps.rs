@@ -783,6 +783,25 @@ pub mod pass {
         evaluate_pass(pa, p.has_prop(prop::DONT_DROP_FUMBLES), roll, d, modifiers - unused_strength(pos, thrower)) != current
     }
 
+    /// (F17.1) The report side of `getModifyingSkill`: `ReportModifiedPassResult(skill,
+    /// modified)` when the thrower is the acting player and the result with the unused Strong
+    /// Passing Game ST (none when used or not had) differs from `current` (`None`: no result
+    /// held, which always differs). `skill`: the thrower's skill that adds strength to the pass,
+    /// used or not (`skill_id_with_property`), none for a thrower without one.
+    #[allow(clippy::too_many_arguments)]
+    fn report_modified<D: Dice>(pos: &crate::state::Position, dice: &mut D, thrower: crate::board::Slot, roll: i32, d: i32, modifiers: i32, current: Option<PassOutcome>) {
+        if thrower != pos.acting.slot {
+            return;
+        }
+        let p = &pos.players[thrower as usize];
+        let modified = evaluate_pass(p.stats[stat::PA] as i32, p.has_prop(prop::DONT_DROP_FUMBLES), roll, d, modifiers - unused_strength(pos, thrower));
+        if Some(modified) == current {
+            return;
+        }
+        let skill = reroll::only_skill_with(pos, thrower, prop::CAN_ADD_STRENGTH_TO_PASS).flatten();
+        dice.report(crate::report::Rep::ModifiedPassResult { skill, result: outcome_code(modified) as u8 });
+    }
+
     /// The `report::pass_mod` result code of a pass result.
     pub(crate) fn outcome_code(r: PassOutcome) -> u64 {
         use crate::report::pass_mod::result as c;
@@ -929,6 +948,11 @@ pub mod pass {
                         return Flow::Unported;
                     }
                 };
+                // The call's report, against the result the pass state holds (none: always).
+                if D::RECORDS {
+                    let held = stored_result(pos.g.pass_result).flatten();
+                    report_modified(pos, &mut ctx.dice, thrower, e.p[ROLL] as i32, d, modifiers, held);
+                }
                 if modifying_skill(pos, thrower, e.p[ROLL] as i32, d, modifiers, current) {
                     fx.publish(ParamKey::PassingDistance, d);
                     return Flow::Continue;
@@ -1042,6 +1066,12 @@ pub mod pass {
                 // The modifying skill (Strong Passing Game, the acting thrower's only): it rides
                 // on the re-roll dialog, raises it on its own, or is asked about after a re-roll.
                 let modifying = !dump_off && modifying_skill(pos, thrower, e.p[ROLL] as i32, d, modifiers, result);
+                // `failed_pass_offers`' call's report (never after a declined or unusable
+                // re-roll): the first failure of a thrower with a passing ability, else while the
+                // modifying skill is not answered. (A dump-off's thrower is not the acting player.)
+                if D::RECORDS && !stands && (reroll::action_of(e.p[RR], 0) == action::NONE && pa > 0 || mod_state == SAFE_NONE) {
+                    report_modified(pos, &mut ctx.dice, thrower, e.p[ROLL] as i32, d, modifiers, Some(result));
+                }
                 // `failed_pass_offers`: not after a declined or unusable re-roll, not twice,
                 // not for a thrower without a passing ability.
                 if !stands && (reroll::action_of(e.p[RR], 0) != action::NONE || pa <= 0) {
@@ -3340,6 +3370,63 @@ mod tests {
         assert_eq!(pass::command(&mut c, &mut e, &use_skill(SkillId::StrongPassingGame, true), &mut Fx::new()), Flow::Goto(Label::INTERCEPT));
         assert_eq!((c.dice.1, c.pos.g.pass_result), (1, pass_result::ACCURATE));
         assert!(c.pos.acting.used_skills.has(SkillId::StrongPassingGame));
+    }
+
+    /// The named dice, every report record kept (F17.1).
+    #[derive(Clone)]
+    struct Recorded(Fixed, Vec<crate::report::Rep>);
+    impl Dice for Recorded {
+        const RECORDS: bool = true;
+        fn die(&mut self, sides: u32, kind: RollKind) -> i32 {
+            self.0.die(sides, kind)
+        }
+        fn collections_next_int(&mut self, _bound: i32) -> i32 {
+            unreachable!()
+        }
+        fn main_calls(&self) -> u64 {
+            self.0.main_calls()
+        }
+        fn report(&mut self, r: crate::report::Rep) {
+            self.1.push(r);
+        }
+    }
+
+    /// (F17.1) `getModifyingSkill`'s `ReportModifiedPassResult`, a side effect of each call:
+    /// the failed pass of a Strong Passing Game thrower whose ST would make it accurate reports
+    /// it after the roll's report (`failed_pass_offers`, the first failure); the accept that
+    /// finds no re-roll calls it again against the result held (`reroll_unspent`) before the
+    /// skill question; the skill used calls it no more. A thrower without the skill: no report
+    /// while the result is the one the die makes; with a result held that the die does not make
+    /// (a stored INACCURATE over an accurate 5), the call reports the die's result with no skill.
+    #[test]
+    fn the_modifying_skill_calls_report_the_modified_result() {
+        use crate::report::{pass_mod::result, Rep};
+        let modified = |c: &Ctx<Recorded>| -> Vec<Rep> { c.dice.1.iter().copied().filter(|r| matches!(r, Rep::ModifiedPassResult { .. })).collect() };
+        let thrower = |of: &[SkillId], dice: &'static [i32]| {
+            let mut c = Ctx { pos: position(PlayerAction::Pass), dice: Recorded(Fixed(dice, 0), Vec::new()), path: Path::EMPTY };
+            c.pos.players[THROWER as usize].set_skills(skills(of));
+            c.pos.players[THROWER as usize].stats[stat::ST] = 3;
+            c.pos.turn[0].rerolls = 0;
+            c
+        };
+        let spg = Rep::ModifiedPassResult { skill: Some(SkillId::StrongPassingGame), result: result::ACCURATE as u8 };
+        let mut c = thrower(&[SkillId::StrongPassingGame], &[2]);
+        let mut e = pass_step();
+        assert_eq!(pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert!(matches!(c.dice.1[..], [Rep::Roll { id: crate::report::RollId::Pass, .. }, r] if r == spg));
+        assert_eq!(pass::command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut Fx::new()), Flow::Continue);
+        assert_eq!(modified(&c), [spg, spg]);
+        assert_eq!(pass::command(&mut c, &mut e, &use_skill(SkillId::StrongPassingGame, true), &mut Fx::new()), Flow::Goto(Label::INTERCEPT));
+        assert_eq!(modified(&c), [spg, spg]);
+        // No skill: nothing while the result is the die's.
+        let mut c = thrower(&[], &[2]);
+        pass::start(&mut c, &mut pass_step(), &mut Fx::new());
+        assert!(modified(&c).is_empty());
+        // No skill, a stored INACCURATE over a 5: the die's result, no skill.
+        let mut c = thrower(&[], &[5]);
+        c.pos.g.pass_result = crate::state::pass_result::INACCURATE;
+        pass::start(&mut c, &mut pass_step(), &mut Fx::new());
+        assert_eq!(modified(&c), [Rep::ModifiedPassResult { skill: None, result: result::ACCURATE as u8 }]);
     }
 
     /// step_pass.rs `a_used_pass_reroll_is_spent_and_a_later_reentry_does_not_roll_again`: the

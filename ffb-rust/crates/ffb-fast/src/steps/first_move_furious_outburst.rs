@@ -71,14 +71,14 @@ fn eligible(pos: &Position, out: &mut [Coord; 8]) -> Option<usize> {
 /// `start` (`execute_step`); nothing changed when unported.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let before = (ctx.pos, *e);
-    let flow = execute(&mut ctx.pos, e, fx);
+    let flow = execute(&mut ctx.pos, &mut ctx.dice, e, fx);
     if flow == Flow::Unported {
         (ctx.pos, *e) = before;
     }
     flow
 }
 
-fn execute(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
+fn execute<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[END_PLAYER_ACTION] != 0 {
         if let Some(t) = pos.target.as_mut() {
             t.status = ts::CANCELED;
@@ -110,8 +110,15 @@ fn execute(pos: &mut Position, e: &mut Entry, fx: &mut Fx) -> Flow {
     let ball = e.p[WITH_BALL] != 0;
     let slot = pos.acting.slot;
     if slot != NO_SLOT {
-        // TRICKSTER_RELEASES_CHOMPS: every chomp the player is in ends before the teleport.
+        // TRICKSTER_RELEASES_CHOMPS: every chomp the player is in ends before the teleport (a
+        // ReportChompRemoved per chompee let go).
+        let freed = if D::RECORDS { crate::report::chomp_rec::before_release(&pos.board, slot) } else { ([NO_SLOT; crate::board::CHOMPS], 0) };
         pos.board.release_all_chomps(slot);
+        if D::RECORDS {
+            if let Some(r) = crate::report::chomp_rec::released(&pos.board, slot, &freed.0[..freed.1]) {
+                dice.report(r);
+            }
+        }
     }
     teleport(pos, to, ball);
     if t != NO_SLOT {

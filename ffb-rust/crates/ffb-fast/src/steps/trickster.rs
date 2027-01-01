@@ -282,8 +282,15 @@ fn used<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         set_flag(&mut entry, F_WITH_BALL, crate::select::has_ball(&pos, def));
         entry.p[STATUS] = SKILL_CHOICE_YES;
     }
-    // TRICKSTER_RELEASES_CHOMPS: every chomp the defender is in ends.
+    // TRICKSTER_RELEASES_CHOMPS: every chomp the defender is in ends (a ReportChompRemoved per
+    // chompee let go).
+    let chomp_freed = if D::RECORDS { crate::report::chomp_rec::before_release(&pos.board, def) } else { ([NO_SLOT; crate::board::CHOMPS], 0) };
     pos.board.release_all_chomps(def);
+    if D::RECORDS {
+        if let Some(r) = crate::report::chomp_rec::released(&pos.board, def, &chomp_freed.0[..chomp_freed.1]) {
+            ctx.dice.report(r);
+        }
+    }
     let now_chomped = pos.board.state(def).is_some_and(|s| s.is_chomped());
     let mut released = None;
     let old = word_state(entry.p[OLD_DEFENDER_STATE]);

@@ -79,6 +79,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     }
     if roll >= MINIMUM_ROLL {
         if defender != NO_SLOT {
+            // (F17.1) The order of the chomper's list, for the order of his ChompRemoved.
+            if D::RECORDS && !ctx.pos.board.holds(slot, defender) {
+                ctx.dice.report(crate::report::Rep::ChompAdded { chomper: slot, chompee: defender });
+            }
             ctx.pos.board.add_chomp(slot, defender);
         }
         return end;

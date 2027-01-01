@@ -2645,6 +2645,11 @@ pub fn block_with_modification<D: Dice>(
                         let die = ctx.dice.d6(RollKind::Armour);
                         let new = if first { (die, dice.1) } else { (dice.0, die) };
                         alternate = Some((new, BlockArmour::NONE));
+                        if D::RECORDS {
+                            let old = if first { dice.0 } else { dice.1 };
+                            let player = if self_inflicted { defender } else { attacker };
+                            ctx.dice.report(crate::report::Rep::OldProDice { defender, mode, player, old: old as i8, new: die as i8, self_inflicted });
+                        }
                     }
                 }
             }
@@ -3445,6 +3450,11 @@ pub fn handle_chainsaw_modified<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defen
             let new = if first { (die, d2) } else { (d1, die) };
             alt_dice = new;
             alternate = Some(breaks(new.0, new.1));
+            if D::RECORDS {
+                let old = if first { d1 } else { d2 };
+                let player = if self_inflicted { defender } else { attacker };
+                ctx.dice.report(crate::report::Rep::OldProDice { defender, mode, player, old: old as i8, new: die as i8, self_inflicted });
+            }
         }
     }
     if alternate.is_none() && broken && grit_blocks(&ctx.pos, defender) {
@@ -4114,10 +4124,10 @@ pub fn handle_foul_modified<D: Dice>(
             // Pro available for the fouler; the armour held (a foul is not self-inflicted) or a
             // spotted foul (a double). The lower die (the second of a double) is tried as a 6:
             // `armourModificationCantHelp` unless a spotted foul; then one new die (**D6**). The
-            // alternate's armour, its modifiers cleared, breaks on the dice alone, else
-            // `foul_armour_roll(roll = false)` rebuilds the assists, the Foul +1, the chainsaw's
-            // 3 and then Dirty Player. Broken, its injury roll (**D6, D6**; Dirty Player's 1
-            // when the armour did not take it); the original's after it.
+            // alternate's armour, its modifiers cleared: `foul_armour_roll(roll = false)` rebuilds
+            // the assists, the Foul +1, the chainsaw's 3 and then Dirty Player. Broken, its injury
+            // roll (**D6, D6**; Dirty Player's 1 when the armour did not take it); the original's
+            // after it.
             let spotted = d1 == d2;
             if !iron_hard_skin && (!broken || spotted) && crate::reroll::pro_available(&ctx.pos, attacker)? {
                 let first = d1 < d2;
@@ -4125,6 +4135,10 @@ pub fn handle_foul_modified<D: Dice>(
                 if spotted || tried + assists + dp_on_armour as i32 >= av {
                     let die = ctx.dice.d6(RollKind::Armour);
                     let (n1, n2) = if first { (die, d2) } else { (d1, die) };
+                    if D::RECORDS {
+                        let old = if first { d1 } else { d2 };
+                        ctx.dice.report(crate::report::Rep::OldProDice { defender, mode: fallen.mode, player: attacker, old: old as i8, new: die as i8, self_inflicted: false });
+                    }
                     let mut alt_doubles = if n1 == n2 { FOUL_ARMOUR_DOUBLE } else { 0 };
                     let raw = n1 + n2;
                     let (alt_broken, alt_injury_modifier) = if raw >= av || raw + assists >= av {
@@ -4134,11 +4148,13 @@ pub fn handle_foul_modified<D: Dice>(
                     } else {
                         (false, 0)
                     };
-                    // The cleared modifiers: none when the dice alone broke the armour, else
-                    // `foul_armour_roll`'s, Dirty Player joining a check that did not break.
-                    let alt_list = if raw >= av {
-                        0
-                    } else if dirty_player_armour && raw + assists < av {
+                    // The cleared modifiers rebuilt: the alternate is rolled again unbroken
+                    // (`modification_aware_injury_type_server`: `armor_broken = false`, then
+                    // `foul_armour_roll(roll = false)`), so the assists, the Foul +1 and the
+                    // chainsaw's 3 are always on it (also when the dice alone break the armour,
+                    // F17.1 L5: oldPro run seed 49956), Dirty Player joining a check that did not
+                    // break.
+                    let alt_list = if dirty_player_armour && raw + assists < av {
                         crate::report::mods_add(armour_base, crate::report::imod::DIRTY_PLAYER)
                     } else {
                         armour_base

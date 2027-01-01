@@ -145,6 +145,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         if D::RECORDS {
             // `swap_to_alternate_context`, or (Pro failed) the modified context dropped.
             let used = e.phase & PH_PRO_OK != 0;
+            // `successful_skill_use`: the modified context's ReportOldPro first (the recorder
+            // fills it from its carry; none when Old Pro did not make the alternate).
+            if used {
+                let (defender, mode) = (c.injury.defender, c.injury.mode);
+                ctx.dice.report(Rep::OldPro { defender, mode, player: NO_SLOT, old: 0, new: 0, self_inflicted: false });
+            }
             ctx.dice.report(Rep::InjuryAlternate { defender: c.injury.defender, mode: c.injury.mode, used });
         }
         if e.phase & PH_PRO_OK != 0 {
@@ -669,6 +675,61 @@ mod tests {
             start(&mut c, &mut e, &mut fx);
             let want = if ok { FOUL_INJURY_DOUBLE } else { FOUL_ARMOUR_DOUBLE };
             assert_eq!(fx.published(0), Some(Param { key: ParamKey::FoulDoubles, v: want }), "{ok}");
+        }
+    }
+
+    /// Seeded dice, every report record kept (F17.1).
+    #[derive(Clone)]
+    struct Recorded(SeededDice, Vec<Rep>);
+    impl Dice for Recorded {
+        const RECORDS: bool = true;
+        fn die(&mut self, sides: u32, kind: crate::dice::RollKind) -> i32 {
+            self.0.die(sides, kind)
+        }
+        fn collections_next_int(&mut self, bound: i32) -> i32 {
+            self.0.collections_next_int(bound)
+        }
+        fn main_calls(&self) -> u64 {
+            self.0.main_calls()
+        }
+        fn report(&mut self, r: Rep) {
+            self.1.push(r);
+        }
+    }
+
+    /// (F17.1) `successful_skill_use`: after a successful PRO the modified context's
+    /// ReportOldPro (its key; the recorder fills it) comes before the swap; a failed PRO
+    /// reports none, the alternate dropped.
+    #[test]
+    fn a_successful_pro_reports_old_pro_before_the_swap() {
+        use crate::enums::{ApothecaryMode, SkillId};
+        use crate::injury::kind;
+        for ok in [true, false] {
+            let pitch = on_the_pitch();
+            let mut c = Ctx { pos: pitch.pos, dice: Recorded(SeededDice::new(0), Vec::new()), path: Path::EMPTY };
+            let mut d = fallen(STUNNED, true);
+            d.injury = Injury { mode: ApothecaryMode::Defender, attacker: 4, kind: kind::FOUL, ..d.injury };
+            let alt = Injury { base: crate::pstate::KNOCKED_OUT, ..d.injury };
+            let mut e = Entry::new(StepId::HandleDropPlayerContext);
+            set_param(&mut e, &Param { key: ParamKey::DropPlayerContext, v: d.pack() });
+            let w = alt.pack();
+            e.p[ALT_LOW] = w as u16 as i16;
+            e.p[ALT_HIGH] = foul_doubles_word((w >> 16) as i16, 0, 0);
+            e.p[PLAYER] = 5;
+            e.p[SKILL] = SkillId::OldPro as i16 + 1;
+            e.phase |= PH_ASKED;
+            if ok {
+                set_param(&mut e, &Param { key: ParamKey::SuccessfulPro, v: 1 });
+            }
+            start(&mut c, &mut e, &mut Box::new(Fx::new()));
+            let swap = Rep::InjuryAlternate { defender: 3, mode: ApothecaryMode::Defender, used: ok };
+            let key = Rep::OldPro { defender: 3, mode: ApothecaryMode::Defender, player: NO_SLOT, old: 0, new: 0, self_inflicted: false };
+            if ok {
+                assert_eq!(c.dice.1[..2], [key, swap]);
+            } else {
+                assert_eq!(c.dice.1[0], swap);
+                assert!(!c.dice.1.contains(&key));
+            }
         }
     }
 }

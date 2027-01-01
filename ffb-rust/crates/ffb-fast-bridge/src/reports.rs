@@ -25,7 +25,7 @@ use std::sync::Mutex;
 /// The report kinds (engine `ReportId` names) the fast core makes at every site the engine
 /// does: the kinds compared. `docs/fast/tools/report_ledger.py` reads this list.
 /// `injury` is compared for the types of [`PORTED_INJURY`].
-pub const PORTED: &[&str] = &["goForItRoll", "pickUpRoll", "dodgeRoll", "playerAction", "turnEnd", "block", "blockRoll", "blockReRoll", "blockChoice", "injury", "passRoll", "catchRoll", "scatterBall", "handOver", "throwIn", "interceptionRoll", "confusionRoll", "selectBlitzTarget", "reRoll", "mascotUsed", "skillUse", "apothecaryRoll", "apothecaryChoice", "regenerationRoll", "pushback", "dauntlessRoll", "foulAppearanceRoll", "standUpRoll", "jumpUpRoll", "bloodLustRoll", "gettingEvenRoll", "tentaclesShadowingRoll", "animalSavagery", "foul", "referee", "argueTheCall", "briberyAndCorruptionReRoll", "secretWeaponBan", "kickoffResult", "kickoffScatter", "startHalf", "coinThrow", "receiveChoice", "weather", "cheeringFans", "extraReRoll", "brilliantCoachingReRoll", "blitzRoll", "quickSnapRoll", "solidDefenceRoll", "kickoffDodgySnack", "dodgySnackRoll", "kickoffTimeout", "kickoffPitchInvasion", "event", "scatterPlayer", "throwTeamMateRoll", "rightStuffRoll", "swoopPlayer", "swoopDirectionRoll", "alwaysHungryRoll", "escapeRoll", "kickTeamMateFumble", "bombOutOfBounds", "playerEvent", "pickMeUp", "projectileVomit", "steadyFootingRoll", "stallerDetected", "throwAtStallingPlayer", "swarmingPlayersRoll", "hitAndRun", "hypnoticGazeRoll", "animosityRoll", "chainsawRoll", "breatheFire", "spellEffectRoll", "fumblerooskie", "puntDirectionRoll", "puntDistanceRoll", "placedBallDirection", "bribesRoll", "mostValuablePlayers", "leader", "leapRoll", "throwAtPlayer", "raiseDead", "thrownKeg", "chompRoll", "dwarfenWisdomRoll", "trapDoor", "raidingParty", "saboteurRoll", "balefulHex", "thenIStartedBlastin", "indomitable", "catchOfTheDay", "lookIntoMyEyesRoll", "fanFactor", "freePettyCash", "prayerAmount", "prayerRoll", "prayerWasted", "prayersAndInducementsBought", "doubleHiredStarPlayer", "doubleHiredStaff", "masterChefRoll", "riotousRookies", "penaltyShootout", "winnings", "dedicatedFans", "kickoffSequenceActivationsCount", "kickoffSequenceActivationsExhausted", "biasedRef", "wizardUse", "weatherMageRoll", "weatherMageResult", "inducement", "bretonnianPastriesRoll", "pumpUpTheCrowdReRollLost", "showStarReRollLost", "pumpUpTheCrowdReRoll", "showStarReRoll", "allYouCanEat"];
+pub const PORTED: &[&str] = &["goForItRoll", "pickUpRoll", "dodgeRoll", "playerAction", "turnEnd", "block", "blockRoll", "blockReRoll", "blockChoice", "injury", "passRoll", "catchRoll", "scatterBall", "handOver", "throwIn", "interceptionRoll", "confusionRoll", "selectBlitzTarget", "reRoll", "mascotUsed", "skillUse", "apothecaryRoll", "apothecaryChoice", "regenerationRoll", "pushback", "dauntlessRoll", "foulAppearanceRoll", "standUpRoll", "jumpUpRoll", "bloodLustRoll", "gettingEvenRoll", "tentaclesShadowingRoll", "animalSavagery", "foul", "referee", "argueTheCall", "briberyAndCorruptionReRoll", "secretWeaponBan", "kickoffResult", "kickoffScatter", "startHalf", "coinThrow", "receiveChoice", "weather", "cheeringFans", "extraReRoll", "brilliantCoachingReRoll", "blitzRoll", "quickSnapRoll", "solidDefenceRoll", "kickoffDodgySnack", "dodgySnackRoll", "kickoffTimeout", "kickoffPitchInvasion", "event", "scatterPlayer", "throwTeamMateRoll", "rightStuffRoll", "swoopPlayer", "swoopDirectionRoll", "alwaysHungryRoll", "escapeRoll", "kickTeamMateFumble", "bombOutOfBounds", "playerEvent", "pickMeUp", "projectileVomit", "steadyFootingRoll", "stallerDetected", "throwAtStallingPlayer", "swarmingPlayersRoll", "hitAndRun", "hypnoticGazeRoll", "animosityRoll", "chainsawRoll", "breatheFire", "spellEffectRoll", "fumblerooskie", "puntDirectionRoll", "puntDistanceRoll", "placedBallDirection", "bribesRoll", "mostValuablePlayers", "leader", "leapRoll", "throwAtPlayer", "raiseDead", "thrownKeg", "chompRoll", "dwarfenWisdomRoll", "trapDoor", "raidingParty", "saboteurRoll", "balefulHex", "thenIStartedBlastin", "indomitable", "catchOfTheDay", "lookIntoMyEyesRoll", "fanFactor", "freePettyCash", "prayerAmount", "prayerRoll", "prayerWasted", "prayersAndInducementsBought", "doubleHiredStarPlayer", "doubleHiredStaff", "masterChefRoll", "riotousRookies", "penaltyShootout", "winnings", "dedicatedFans", "kickoffSequenceActivationsCount", "kickoffSequenceActivationsExhausted", "biasedRef", "wizardUse", "weatherMageRoll", "weatherMageResult", "inducement", "bretonnianPastriesRoll", "pumpUpTheCrowdReRollLost", "showStarReRollLost", "pumpUpTheCrowdReRoll", "showStarReRoll", "allYouCanEat", "modifiedPassResult", "oldPro", "chompRemoved"];
 
 /// Dice that record: `D` with every report record kept in order, and the carry.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,6 +58,74 @@ pub struct RecCarry {
     /// `stalledTeams`: the teams a stalling player was thrown at (bit 0 home, bit 1 away), as
     /// `game_result.*.stalled`; read by the winnings report at the end of the game.
     pub stalled: u8,
+    /// `oldProDice`: per modified context (defender, apothecary mode) Old Pro's armour dice
+    /// (`Rep::OldProDice`), until the successful PRO reports them (`Rep::OldPro`).
+    pub old_pro: Vec<Rep>,
+    /// `chompOrder`: the chomps (chomper, chompee) in the order `FieldModel::add_chomp` put
+    /// them in the chomper's list (`Rep::ChompAdded`); the chomps a recording game was entered
+    /// with are not in it (their order is not known: slot order).
+    pub chomps: Vec<(ffb_fast::board::Slot, ffb_fast::board::Slot)>,
+    /// `injuryContexts`: StepPro ended without SUCCESSFUL_PRO (`Rep::ProNotPublished`): the next
+    /// alternate not used stays, as the engine keeps the modified context.
+    pub pro_unpublished: bool,
+}
+
+// The ChompRemovalObserver's records (`ffb_fast::report::chomp_rec`): the board hands them to
+// this thread's queue while [`play`] records an apply; the recorder takes them before its next
+// record and at the end of the apply.
+thread_local! {
+    static CHOMP_QUEUE: std::cell::RefCell<Vec<Rep>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn queue_chomp(r: Rep) {
+    CHOMP_QUEUE.with(|q| q.borrow_mut().push(r));
+}
+
+/// The board's sink (`ffb_fast::board::chomp_obs`): the removal's record, queued.
+fn chomp_sink(board: &ffb_fast::board::Board, chomper: ffb_fast::board::Slot, freed: &[ffb_fast::board::Slot]) {
+    queue_chomp(ffb_fast::report::chomp_rec::record(board, chomper, freed));
+}
+
+fn take_chomp_queue() -> Vec<Rep> {
+    CHOMP_QUEUE.with(|q| {
+        let mut q = q.borrow_mut();
+        if q.is_empty() {
+            Vec::new()
+        } else {
+            std::mem::take(&mut *q)
+        }
+    })
+}
+
+impl RecCarry {
+    /// A `ChompRemoved` record: its chompees put in the order of the chomper's list (the ones
+    /// the carry does not know after, in their order; the released player of `release_all`
+    /// last), the chomps it ended taken off the carry.
+    fn chomp_removed(&mut self, r: Rep) -> Rep {
+        let Rep::ChompRemoved { chomper, chompees, cleared, n, release_all } = r else { return r };
+        let n = (n as usize).min(chompees.len());
+        let mut items: Vec<(usize, ffb_fast::board::Slot, bool)> = (0..n)
+            .map(|i| {
+                let c = chompees[i];
+                let at = self.chomps.iter().position(|&p| p == (chomper, c)).unwrap_or(usize::MAX);
+                (at, c, cleared >> i & 1 != 0)
+            })
+            .collect();
+        items.sort_by_key(|&(at, _, _)| at);
+        for &(_, c, _) in &items {
+            self.chomps.retain(|&p| p != (chomper, c));
+        }
+        if release_all {
+            self.chomps.retain(|&(_, e)| e != chomper);
+        }
+        let mut out = [ffb_fast::board::NO_SLOT; ffb_fast::board::CHOMPS];
+        let mut bits = 0u8;
+        for (i, &(_, c, cl)) in items.iter().enumerate() {
+            out[i] = c;
+            bits |= (cl as u8) << i;
+        }
+        Rep::ChompRemoved { chomper, chompees: out, cleared: bits, n: n as u8, release_all }
+    }
 }
 
 /// One injury context of the carry (`injuryContexts`): its dice and modifiers
@@ -186,6 +254,14 @@ impl<D: Dice> Rec<D> {
     pub fn with_carry(d: D, carry: RecCarry) -> Rec<D> {
         Rec { d, recs: Vec::new(), carry }
     }
+
+    /// The ChompRemovalObserver's records queued since the last record, into the records.
+    fn take_chomps(&mut self) {
+        for r in take_chomp_queue() {
+            let r = self.carry.chomp_removed(r);
+            self.recs.push(r);
+        }
+    }
 }
 
 impl<D: Dice + Clone> Dice for Rec<D> {
@@ -211,7 +287,30 @@ impl<D: Dice + Clone> Dice for Rec<D> {
     /// The carried records go into the carry, and come out joined to the record that needs
     /// them.
     fn report(&mut self, r: Rep) {
+        // The observer's removals since the last record come first (the engine's `ReportList::add`
+        // flushes its chomp queue before the report it adds).
+        self.take_chomps();
         match r {
+            Rep::ChompAdded { chomper, chompee } => {
+                if !self.carry.chomps.contains(&(chomper, chompee)) {
+                    self.carry.chomps.push((chomper, chompee));
+                }
+            }
+            Rep::ChompRemoved { .. } => {
+                let r = self.carry.chomp_removed(r);
+                self.recs.push(r);
+            }
+            Rep::OldProDice { defender, mode, .. } => {
+                self.carry.old_pro.retain(|c| !matches!(*c, Rep::OldProDice { defender: d, mode: m, .. } if d == defender && m == mode));
+                self.carry.old_pro.push(r);
+            }
+            Rep::OldPro { defender, mode, .. } => {
+                // The modified context's report, when Old Pro made it (else none).
+                let at = self.carry.old_pro.iter().position(|c| matches!(*c, Rep::OldProDice { defender: d, mode: m, .. } if d == defender && m == mode));
+                if let Some(Rep::OldProDice { defender, mode, player, old, new, self_inflicted }) = at.map(|i| self.carry.old_pro.remove(i)) {
+                    self.recs.push(Rep::OldPro { defender, mode, player, old, new, self_inflicted });
+                }
+            }
             Rep::BlockChoiceDice { dice } => self.carry.choice_dice.push_back(dice),
             Rep::BlockChoice { .. } => {
                 if let Some(dice) = self.carry.choice_dice.pop_front() {
@@ -265,10 +364,17 @@ impl<D: Dice + Clone> Dice for Rec<D> {
                     c.alt = Some(r);
                 }
             }
+            Rep::ProNotPublished => self.carry.pro_unpublished = true,
             Rep::InjuryAlternate { defender, mode, used } => {
+                // A PRO sequence that published nothing: the engine keeps the modified context
+                // (reported as a declined one later).
+                let unpublished = std::mem::take(&mut self.carry.pro_unpublished);
+                let keep = !used && unpublished;
+                // The alternate is decided: its Old Pro dice are spent (reported or not).
+                self.carry.old_pro.retain(|c| !matches!(*c, Rep::OldProDice { defender: d, mode: m, .. } if d == defender && m == mode));
                 // (The context of the player and mode that holds an alternate.)
                 let holds = |c: &InjuryCarry| matches!(c.ctx, Rep::InjuryRolls { defender: d, mode: m, .. } if d == defender && m == mode) && c.alt.is_some();
-                if let Some(c) = self.carry.injuries.iter_mut().rev().find(|c| holds(c)) {
+                if let Some(c) = self.carry.injuries.iter_mut().rev().find(|c| holds(c) && !keep) {
                     if let Some(alt) = c.alt.take() {
                         if used {
                             if let Rep::InjuryRolls { alt: m, .. } = alt {
@@ -287,6 +393,8 @@ impl<D: Dice + Clone> Dice for Rec<D> {
                 // A context never reported (its result's report not shown) does not outlive the
                 // turn: no later result takes it.
                 self.carry.injuries.retain(|c| c.bound.is_some());
+                // Nor do Old Pro dice whose alternate was never decided.
+                self.carry.old_pro.clear();
                 self.recs.push(r);
             }
             Rep::ScatterRoll { roll } => self.carry.scatter_rolls.push(roll),
@@ -344,8 +452,20 @@ pub(crate) type RecRules = Bb25<Rec<SeededDice>>;
 pub(crate) fn play(f: &Fast, a: Action, fx: &mut Fx, carry: &RecCarry) -> (Halt, Machine<Action>, Ctx<Rec<SeededDice>>) {
     let mut m = f.m;
     let mut ctx = Ctx { pos: f.ctx.pos, dice: Rec::with_carry(f.ctx.dice, carry.clone()), path: f.ctx.path };
-    let h = m.apply::<RecRules>(&mut ctx, a, fx);
+    let h = record_chomps(|| m.apply::<RecRules>(&mut ctx, a, fx));
+    // The observer's removals after the last record (the driver's flush at the step's end).
+    ctx.dice.take_chomps();
     (h, m, ctx)
+}
+
+/// `f` run with the ChompRemovalObserver's records queued for the recorder (this thread's
+/// board removals go to the queue while it runs).
+pub(crate) fn record_chomps<T>(f: impl FnOnce() -> T) -> T {
+    take_chomp_queue();
+    ffb_fast::board::chomp_obs::set_sink(Some(chomp_sink));
+    let out = f();
+    ffb_fast::board::chomp_obs::set_sink(None);
+    out
 }
 
 /// Whether the recording copy ended where the fast game did; `Some(what)` when not.
@@ -528,7 +648,7 @@ pub fn kind(r: &Rep) -> &'static str {
         Rep::KoBonusBugmans { .. } => "turnEnd",
         Rep::InjuryRolls { .. } => "injury",
         Rep::Injury { .. } => "injury",
-        Rep::InjuryAlternate { .. } => "injury",
+        Rep::InjuryAlternate { .. } | Rep::ProNotPublished => "injury",
         Rep::Roll { id: RollId::Pass, .. } => "passRoll",
         Rep::Roll { id: RollId::Catch, .. } => "catchRoll",
         Rep::ScatterBall { .. } => "scatterBall",
@@ -647,6 +767,9 @@ pub fn kind(r: &Rep) -> &'static str {
         Rep::PumpUpTheCrowdReRoll { .. } => "pumpUpTheCrowdReRoll",
         Rep::ShowStarReRoll { .. } => "showStarReRoll",
         Rep::AllYouCanEatRoll { .. } => "allYouCanEat",
+        Rep::ModifiedPassResult { .. } => "modifiedPassResult",
+        Rep::OldProDice { .. } | Rep::OldPro { .. } => "oldPro",
+        Rep::ChompRemoved { .. } | Rep::ChompAdded { .. } => "chompRemoved",
     }
 }
 
@@ -1031,7 +1154,38 @@ pub fn engine_json(recs: &[Rep], map: &SlotMap) -> Result<Vec<EngineReport>, Str
                 continue;
             }
             // (RecCarry only: the recorder keeps none in its records.)
-            Rep::KoBonusBugmans { .. } | Rep::InjuryAlternate { .. } | Rep::InducementsBoughtSet { .. } => continue,
+            Rep::KoBonusBugmans { .. } | Rep::InjuryAlternate { .. } | Rep::InducementsBoughtSet { .. } | Rep::OldProDice { .. } | Rep::ChompAdded { .. } | Rep::ProNotPublished => continue,
+            Rep::ModifiedPassResult { skill, result } => {
+                use ffb_fast::report::pass_mod::result as c;
+                let name = match result as u64 {
+                    c::ACCURATE => "ACCURATE",
+                    c::INACCURATE => "INACCURATE",
+                    c::FUMBLE => "FUMBLE",
+                    c::SAVED_FUMBLE => "SAVED_FUMBLE",
+                    c::WILDLY_INACCURATE => "WILDLY_INACCURATE",
+                    n => return Err(format!("modifiedPassResult: result {n}")),
+                };
+                Box::new(ffb_model::report::mixed::report_modified_pass_result::ReportModifiedPassResult::new(skill.and_then(engine_skill), name.to_string()))
+            }
+            Rep::OldPro { player, old, new, self_inflicted, .. } => Box::new(ffb_model::report::mixed::report_old_pro::ReportOldPro::new(
+                player_id(map, player),
+                old as i32,
+                new as i32,
+                self_inflicted,
+            )),
+            Rep::ChompRemoved { chompees, cleared, n, .. } => {
+                // One report per chompee, in the Java HashMap order of the ids (the recorder put
+                // them in the order of the chomper's list, which orders the ids of one bucket).
+                let mut items = Vec::new();
+                for (i, &c) in chompees.iter().take(n as usize).enumerate() {
+                    items.push((player_id(map, c).ok_or("chompRemoved: no chompee")?, cleared >> i & 1 != 0));
+                }
+                for (id, ok) in ffb_model::util::java_hash_map::java_hash_map_order(items, |(id, _)| id.as_str()) {
+                    let report = ffb_model::report::bb2025::report_chomp_removed::ReportChompRemoved::new(id, ok);
+                    out.push((report.get_id().get_name().to_string(), report.to_json()));
+                }
+                continue;
+            }
             Rep::InjuryRolls { .. } => {
                 injury_ctx = Some(*r);
                 continue;
@@ -2024,7 +2178,7 @@ pub(crate) fn note_copy_difference(seed: u64, d: usize, what: &str) {
 /// needs that `Position` does not keep from the apply that knows it to the apply that reports
 /// it, carried by the recorder ([`RecCarry`]). Save/resume and the replacement's model view must
 /// keep it.
-pub const STATE_GAPS: &[&str] = &["koBonusSplit", "blockChoiceDice", "injuryContexts", "missedPassRolls", "inducementsBought", "stalledTeams"];
+pub const STATE_GAPS: &[&str] = &["koBonusSplit", "blockChoiceDice", "injuryContexts", "missedPassRolls", "inducementsBought", "stalledTeams", "oldProDice", "chompOrder"];
 
 /// Data reports need that the replacement's model view holds (roster data, fixed per game) and
 /// the records do not: F17.2. A report equal to the engine's but for such data is counted under
@@ -2573,7 +2727,8 @@ mod tests {
         let rec = Rep::Roll { id: RollId::GoForIt, slot: 0, ok: true, roll: 4, minimum: 2, re_rolled: false, mods: 0 };
         let same = json(&ReportGoForItRoll::new(Some("home_01".into()), true, 4, 2, false, vec![]));
         let other = json(&ReportGoForItRoll::new(Some("home_01".into()), true, 5, 2, false, vec![]));
-        let unported = ("oldPro".to_string(), None);
+        // (F17.1 L5: every kind is ported since oldPro; a name not in `PORTED`.)
+        let unported = ("notPortedKind".to_string(), None);
         assert!(compare(1, 0, &[rec], &[same.clone(), unported.clone()], &map()).is_ok());
         assert!(compare(1, 1, &[rec], &[other], &map()).is_err());
         assert!(compare(1, 2, &[], &[same], &map()).is_err());
@@ -2791,6 +2946,128 @@ mod tests {
         used.report(Rep::Injury { injury, pre_regen: true, reset: true, skip: 0 });
         assert_eq!(used.recs[0], block_rolls(1));
         assert_eq!(skip_of(&used.recs), [skip::CAS]);
+    }
+
+    /// A PRO sequence that published no SUCCESSFUL_PRO (a failed first Pro roll, no re-roll
+    /// offered; F17.1 L5 oldPro run seed 49816): the engine keeps the modified context, so the
+    /// alternate not used stays and the report before regeneration is the declined one's
+    /// (ARMOUR_AND_CAS); a published false drops it (no report, the result reported already).
+    #[test]
+    fn an_unpublished_pro_keeps_the_alternate() {
+        let injury = block_injury();
+        let skip_of = |recs: &[Rep]| recs.iter().filter_map(|r| if let Rep::Injury { skip, .. } = r { Some(*skip) } else { None }).collect::<Vec<u8>>();
+        let mut asked = Rec::new(SeededDice::new(3));
+        asked.report(block_rolls(0));
+        asked.report(block_rolls(1));
+        asked.report(Rep::Injury { injury, pre_regen: true, reset: false, skip: 0 });
+        let not_used = Rep::InjuryAlternate { defender: 40, mode: ffb_fast::enums::ApothecaryMode::Defender, used: false };
+        let mut kept = Rec::with_carry(SeededDice::new(4), asked.carry.clone());
+        kept.report(Rep::ProNotPublished);
+        kept.report(not_used);
+        kept.report(Rep::Injury { injury, pre_regen: true, reset: true, skip: 0 });
+        assert_eq!(skip_of(&kept.recs), [skip::ARMOUR_AND_CAS]);
+        assert!(!kept.carry.pro_unpublished);
+        let mut dropped = Rec::with_carry(SeededDice::new(5), asked.carry.clone());
+        dropped.report(not_used);
+        dropped.report(Rep::Injury { injury, pre_regen: true, reset: true, skip: 0 });
+        assert!(skip_of(&dropped.recs).is_empty());
+    }
+
+    /// A modified pass result record is the engine's `ReportModifiedPassResult`: the skill that
+    /// adds strength to the pass (none: null) and the result's name.
+    #[test]
+    fn a_modified_pass_result_record_is_the_engines_report() {
+        use ffb_model::report::mixed::report_modified_pass_result::ReportModifiedPassResult;
+        use ffb_fast::report::pass_mod::result as c;
+        let recs = [
+            Rep::ModifiedPassResult { skill: Some(ffb_fast::enums::SkillId::StrongPassingGame), result: c::ACCURATE as u8 },
+            Rep::ModifiedPassResult { skill: None, result: c::SAVED_FUMBLE as u8 },
+        ];
+        let engine = [
+            json(&ReportModifiedPassResult::new(Some(ffb_model::enums::SkillId::StrongPassingGame), "ACCURATE".into())),
+            json(&ReportModifiedPassResult::new(None, "SAVED_FUMBLE".into())),
+        ];
+        assert_eq!(engine_json(&recs, &map()).unwrap(), engine);
+        assert_eq!(kind(&recs[0]), "modifiedPassResult");
+        assert!(engine_json(&[Rep::ModifiedPassResult { skill: None, result: 0 }], &map()).is_err());
+    }
+
+    /// The carry (`oldProDice`): Old Pro's dice, rolled in one apply, reach the modified
+    /// context's report in the apply of the successful PRO (`ReportOldPro`, before the swap); a
+    /// newer modification of the key replaces them; an alternate decided without the report, or
+    /// a report without dice, reports nothing.
+    #[test]
+    fn the_carry_joins_old_pro_dice_to_the_report() {
+        use ffb_fast::enums::ApothecaryMode::{Attacker, Defender};
+        use ffb_model::report::mixed::report_old_pro::ReportOldPro;
+        let dice = |old, new| Rep::OldProDice { defender: 40, mode: Defender, player: 0, old, new, self_inflicted: false };
+        let key = Rep::OldPro { defender: 40, mode: Defender, player: NO_SLOT, old: 0, new: 0, self_inflicted: false };
+        let mut rolled = Rec::new(SeededDice::new(1));
+        rolled.report(dice(1, 3));
+        rolled.report(dice(2, 5));
+        rolled.report(Rep::OldProDice { defender: 40, mode: Attacker, player: 40, old: 6, new: 4, self_inflicted: true });
+        assert!(rolled.recs.is_empty());
+        let mut pro = Rec::with_carry(SeededDice::new(2), rolled.carry.clone());
+        pro.report(key);
+        pro.report(Rep::InjuryAlternate { defender: 40, mode: Defender, used: true });
+        assert_eq!(pro.recs, [Rep::OldPro { defender: 40, mode: Defender, player: 0, old: 2, new: 5, self_inflicted: false }]);
+        assert_eq!(engine_json(&pro.recs, &map()).unwrap(), vec![json(&ReportOldPro::new(Some("home_01".into()), 2, 5, false))]);
+        assert_eq!(kind(&pro.recs[0]), "oldPro");
+        // The key's dice are spent; the other key's stay until its alternate is decided.
+        pro.report(key);
+        assert_eq!(pro.recs.len(), 1);
+        pro.report(Rep::InjuryAlternate { defender: 40, mode: Attacker, used: false });
+        pro.report(Rep::OldPro { defender: 40, mode: Attacker, player: NO_SLOT, old: 0, new: 0, self_inflicted: false });
+        assert_eq!(pro.recs.len(), 1);
+        assert!(pro.carry.old_pro.is_empty());
+    }
+
+    /// The ChompRemoved records: the observer's (from the board, through [`record_chomps`])
+    /// come out before the next record and at the end of the apply; each is put in the order of
+    /// the chomper's list (`chompOrder`, the ChompAdded items) and rebuilt as one
+    /// `ReportChompRemoved` a chompee in the Java HashMap order of the ids, which keeps that
+    /// order for ids of one bucket ("Aa" and "BB"); `release_all` takes the released player off
+    /// every list.
+    #[test]
+    fn chomp_removals_are_the_engines_reports_in_its_order() {
+        use ffb_model::report::bb2025::report_chomp_removed::ReportChompRemoved;
+        let mut m = map();
+        m.ids[41] = "Aa".into();
+        m.ids[42] = "BB".into();
+        m.ids[43] = "a".into();
+        let mut chompees = [NO_SLOT; ffb_fast::board::CHOMPS];
+        chompees[..3].copy_from_slice(&[41, 42, 43]);
+        let removed = Rep::ChompRemoved { chomper: 0, chompees, cleared: 0b101, n: 3, release_all: false };
+        // Without the order ("Aa" added first, or not known): the slot order in the bucket.
+        let plain = engine_json(&[removed], &m).unwrap();
+        let reports = |ids: [(&str, bool); 3]| ids.map(|(id, ok)| json(&ReportChompRemoved::new(id.into(), ok))).to_vec();
+        assert_eq!(plain, reports([("Aa", true), ("BB", false), ("a", true)]));
+        // "BB" chomped before "Aa": the engine's list and so its order.
+        let mut d = Rec::new(SeededDice::new(1));
+        for c in [42, 41, 43] {
+            d.report(Rep::ChompAdded { chomper: 0, chompee: c });
+        }
+        d.report(Rep::ChompAdded { chomper: 1, chompee: 0 });
+        assert!(d.recs.is_empty());
+        d.report(removed);
+        assert_eq!(engine_json(&d.recs, &m).unwrap(), reports([("BB", false), ("Aa", true), ("a", true)]));
+        assert_eq!(d.carry.chomps, [(1, 0)]);
+        // release_all: the released player off every list.
+        let mut released = [NO_SLOT; ffb_fast::board::CHOMPS];
+        released[0] = 0;
+        d.report(Rep::ChompRemoved { chomper: 0, chompees: released, cleared: 1, n: 1, release_all: true });
+        assert!(d.carry.chomps.is_empty());
+        assert_eq!(kind(&d.recs[1]), "chompRemoved");
+        // The observer's queue: out before the next record, and at the end of the apply.
+        let mut q = Rec::new(SeededDice::new(2));
+        record_chomps(|| {
+            queue_chomp(removed);
+            q.report(Rep::TurnEnd { scorer: NO_SLOT, fainting: 0, unzapped: 0 });
+            queue_chomp(removed);
+        });
+        q.take_chomps();
+        assert!(matches!(q.recs[..], [Rep::ChompRemoved { .. }, Rep::TurnEnd { .. }, Rep::ChompRemoved { .. }]));
+        assert!(take_chomp_queue().is_empty());
     }
 
     /// Two contexts of one key in flight (a Multiple Block's attacker falling against both

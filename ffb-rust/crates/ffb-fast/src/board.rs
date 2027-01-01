@@ -6,9 +6,11 @@
 //!
 //! The chomps (`FieldModel.chomped`, chomper → chompees) are a set of pairs here, at most
 //! [`CHOMPS`] (the bridge refuses a position with more, and StepChomp hands back before an add
-//! that would not fit); the order of a chomper's list decides only the order of the engine's
-//! ChompRemoved reports, which the fast core does not carry. `set_state` and `set_coord` run
-//! the engine's `ChompRemovalObserver` (bb2025: the chomps only exist there).
+//! that would not fit); the order of a chomper's list decides nothing (the engine reports the
+//! ChompRemoved of one removal in the HashMap order of the chompee ids, whatever the list's
+//! order). `set_state` and `set_coord` run the engine's `ChompRemovalObserver` (bb2025: the
+//! chomps only exist there); a removal there hands its report record to the recorder's sink
+//! ([`chomp_obs`], F17.1), set on recording dice only.
 //!
 //! Not yet carried, so the bridge must not enter a position that has it: the carried-player
 //! observer of `set_player_coordinate`.
@@ -258,6 +260,11 @@ impl Board {
     /// `FieldModel::remove_chomps`: every chomp the chomper holds; each chompee no other
     /// chomper holds loses the chomped bit.
     pub fn remove_chomps(&mut self, chomper: Slot) {
+        self.remove_chomps_listed(chomper);
+    }
+
+    /// [`Board::remove_chomps`] with the chompees let go (the first of the count; slot order).
+    fn remove_chomps_listed(&mut self, chomper: Slot) -> ([Slot; CHOMPS], usize) {
         let mut freed = [NO_SLOT; CHOMPS];
         let mut n = 0;
         let mut at = 0;
@@ -274,6 +281,7 @@ impl Board {
         for &c in &freed[..n] {
             self.free_if_unheld(c);
         }
+        (freed, n)
     }
 
     /// `FieldModel::remove_single_chomp` / `remove_chomp`: one pair; the chompee loses the
@@ -288,11 +296,10 @@ impl Board {
 
     /// `FieldModel::update_chomps`: a chomper without a square loses every chomp; else each
     /// chompee not next to him (or without a square) is let go.
-    fn update_chomps(&mut self, chomper: Slot) {
+    fn update_chomps(&mut self, chomper: Slot) -> ([Slot; CHOMPS], usize) {
         let at = self.coord[chomper as usize];
         if at.is_none() {
-            self.remove_chomps(chomper);
-            return;
+            return self.remove_chomps_listed(chomper);
         }
         let mut gone = [NO_SLOT; CHOMPS];
         let mut n = 0;
@@ -308,6 +315,7 @@ impl Board {
         for &c in &gone[..n] {
             self.remove_chomp(chomper, c);
         }
+        (gone, n)
     }
 
     /// `FieldModel::release_all_chomps`: the chomps the player holds, then every chomp that
@@ -487,7 +495,11 @@ impl Board {
             self.refresh_square(c.index());
         }
         if release {
-            self.remove_chomps(s);
+            let (freed, n) = self.remove_chomps_listed(s);
+            // (F17.1) The observer's ReportChompRemoved, on recording dice only.
+            if n != 0 {
+                chomp_obs::observed(self, s, &freed[..n]);
+            }
         }
     }
 
@@ -511,10 +523,10 @@ impl Board {
         // `ChompRemovalObserver`: a box ends the player's chomps, any other square lets go the
         // chompees no longer next to him.
         if self.n_chomps != 0 {
-            if c.is_box() {
-                self.remove_chomps(s);
-            } else {
-                self.update_chomps(s);
+            let (freed, n) = if c.is_box() { self.remove_chomps_listed(s) } else { self.update_chomps(s) };
+            // (F17.1) The observer's ReportChompRemoved, on recording dice only.
+            if n != 0 {
+                chomp_obs::observed(self, s, &freed[..n]);
             }
         }
     }
@@ -761,6 +773,38 @@ impl Board {
             x += 1;
         }
         Ok(())
+    }
+}
+
+/// (F17.1) The hook of the bb2025 `ChompRemovalObserver`'s reports. `set_state` / `set_coord`
+/// have no dice: the recorder (`ffb-fast-bridge` `reports.rs`) sets a sink for the apply it
+/// records (thread-local) and makes the record (`report::chomp_rec::record`); without a sink
+/// (every other use of the fast core) a removal costs the test of the empty sink in the
+/// removal's own cold path, and the paths without a removal are unchanged. The hook names no
+/// report type: the board stays out of the rules (the cache's conversion key).
+pub mod chomp_obs {
+    use super::{Board, Slot};
+    use std::cell::Cell;
+
+    /// A sink: the board after the removal, the chomper and the chompees it let go.
+    pub type Sink = fn(&Board, Slot, &[Slot]);
+
+    thread_local! {
+        static SINK: Cell<Option<Sink>> = const { Cell::new(None) };
+    }
+
+    /// The sink of this thread's removals (`None`: no records).
+    pub fn set_sink(sink: Option<Sink>) {
+        SINK.with(|s| s.set(sink));
+    }
+
+    /// A removal of `chomper` that let `freed` go: to the sink, when one is set.
+    #[cold]
+    #[inline(never)]
+    pub fn observed(board: &Board, chomper: Slot, freed: &[Slot]) {
+        if let Some(sink) = SINK.with(|s| s.get()) {
+            sink(board, chomper, freed);
+        }
     }
 }
 

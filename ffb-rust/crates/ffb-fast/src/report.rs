@@ -821,6 +821,101 @@ pub enum Rep {
     ShowStarReRoll { scorer: Slot },
     /// `ReportAllYouCanEatRoll(player, roll >= 4, roll, 4, reRolled)`: `StepAllYouCanEat`.
     AllYouCanEatRoll { slot: Slot, roll: i8, re_rolled: bool },
+    /// `ReportModifiedPassResult(skill, modifiedResult)`: the side effect of each bb2025
+    /// `StepPass::modifying_skill` call whose result with the unused Strong Passing Game ST
+    /// (none when used or not had) differs from the step's result. `skill`: the thrower's skill
+    /// that adds strength to the pass (`skill_id_with_property`, used or not; `None`: null);
+    /// `result` the modified result ([`pass_mod::result`]).
+    ModifiedPassResult { skill: Option<crate::enums::SkillId>, result: u8 },
+    /// No report: for the recorder's carry (`oldProDice`). Old Pro's modification of the
+    /// armour of the result of this defender and apothecary mode (`OldProModification::
+    /// modify_armour`): the report's player (the defender when self-inflicted, else the
+    /// attacker), the die replaced, the new die, self-inflicted.
+    OldProDice { defender: Slot, mode: crate::enums::ApothecaryMode, player: Slot, old: i8, new: i8, self_inflicted: bool },
+    /// `ReportOldPro(player, oldRoll, roll, selfInflicted)`: the modified context's report,
+    /// replayed by bb2025 `StepHandleDropPlayerContext::successful_skill_use` before the swap
+    /// (a successful PRO of a used Old Pro). The step writes the key (defender, mode) and zeros;
+    /// the recorder fills the rest from its carry ([`Rep::OldProDice`]).
+    OldPro { defender: Slot, mode: crate::enums::ApothecaryMode, player: Slot, old: i8, new: i8, self_inflicted: bool },
+    /// `ReportChompRemoved(chompee, successful)`, one per chompee of one removal of the bb2025
+    /// `ChompRemovalObserver` (a chomper's changed state without tackle zones, his changed
+    /// square: `FieldModel::remove_chomps` / `update_chomps`) or of `release_all_chomps`
+    /// (StepTrickster, StepFirstMoveFuriousOutburst, `release_all`): the chomper (the released
+    /// player), the chompees let go (`n` of them; with `release_all` the released player himself
+    /// last when a chomper held him) and, bit per chompee, whether no chomper holds him any more.
+    /// The engine reports them in the Java HashMap order of the chompee ids put in the order of
+    /// the chomper's list (the order of the chomps; the released player last), which decides
+    /// between ids of one bucket: the core writes them in slot order, the recorder puts them in
+    /// the order of its carry ([`Rep::ChompAdded`]) and the bridge in the HashMap order.
+    ChompRemoved { chomper: Slot, chompees: [Slot; crate::board::CHOMPS], cleared: u8, n: u8, release_all: bool },
+    /// No report: for the recorder's carry (`injuryContexts`). StepPro ended without
+    /// publishing SUCCESSFUL_PRO (a failed first Pro roll, no re-roll offered): the engine's
+    /// StepHandleDropPlayerContext then keeps the modified context (it drops it on a published
+    /// false only), so the next [`Rep::InjuryAlternate`] (not used) keeps the alternate.
+    ProNotPublished,
+    /// No report: for the recorder's carry (`chompOrder`). `FieldModel::add_chomp` added the
+    /// chomp (a new one) at the end of the chomper's list.
+    ChompAdded { chomper: Slot, chompee: Slot },
+}
+
+/// (F17.1) The records of the bb2025 `ChompRemovalObserver` (`Rep::ChompRemoved`). The board
+/// changes the chomps inside `Board::set_state` / `set_coord`, which have no dice. The recorder
+/// (`ffb-fast-bridge` `reports.rs`) sets a sink for the apply it records
+/// (`board::chomp_obs::set_sink`, thread-local); a removal there hands the board, the chomper and
+/// the chompees let go to the sink, which makes the record ([`record`]) and queues it; the
+/// recorder takes the queue before the next report it gets and at the end of the apply (as the
+/// engine's `ReportList::add` flushes its chomp queue before the next report and the driver at
+/// the end of the step).
+pub mod chomp_rec {
+    use super::Rep;
+    use crate::board::{Board, Slot, CHOMPS, NO_SLOT};
+
+    /// The record of one removal of `chomper` that let `freed` go (the board after it): each
+    /// chompee and whether no chomper holds him any more.
+    pub fn record(board: &Board, chomper: Slot, freed: &[Slot]) -> Rep {
+        let mut chompees = [NO_SLOT; CHOMPS];
+        let mut cleared = 0u8;
+        let n = freed.len().min(CHOMPS);
+        for (i, &c) in freed[..n].iter().enumerate() {
+            chompees[i] = c;
+            if !board.is_held(c) {
+                cleared |= 1 << i;
+            }
+        }
+        Rep::ChompRemoved { chomper, chompees, cleared, n: n as u8, release_all: false }
+    }
+
+    /// Before `Board::release_all_chomps(player)`: the chompees it will let go (the player's,
+    /// slot order, then the player when a chomper holds him) and their number.
+    pub fn before_release(board: &Board, player: Slot) -> ([Slot; CHOMPS], usize) {
+        let mut out = [NO_SLOT; CHOMPS];
+        let mut n = 0;
+        let mut held = false;
+        for &p in board.chomps() {
+            if (p >> 8) as u8 == player && n < CHOMPS {
+                out[n] = p as u8;
+                n += 1;
+            }
+            held |= p as u8 == player;
+        }
+        if held && n < CHOMPS {
+            out[n] = player;
+            n += 1;
+        }
+        (out, n)
+    }
+
+    /// After `Board::release_all_chomps(player)`: its record (`released` from
+    /// [`before_release`]); `None` when it let no one go (the engine reports nothing).
+    pub fn released(board: &Board, player: Slot, released: &[Slot]) -> Option<Rep> {
+        if released.is_empty() {
+            return None;
+        }
+        match record(board, player, released) {
+            Rep::ChompRemoved { chomper, chompees, cleared, n, .. } => Some(Rep::ChompRemoved { chomper, chompees, cleared, n, release_all: true }),
+            r => Some(r),
+        }
+    }
 }
 
 /// The direction roll number (`Direction::for_roll`: 1 North, clockwise to 8 Northwest) of a
@@ -929,4 +1024,82 @@ pub mod pushback_mode {
     pub const REGULAR: u8 = 0;
     pub const SIDE_STEP: u8 = 1;
     pub const GRAB: u8 = 2;
+}
+
+/// (F17.1) The chomp observer's records; the test lives here, not in `board.rs`: the board
+/// names no report type (the cache's conversion key reads `board.rs` whole).
+#[cfg(test)]
+mod chomp_tests {
+    use super::{chomp_rec, Rep};
+    use crate::board::{chomp_obs, Board, Slot, CHOMPS, NO_SLOT, SLOTS};
+    use crate::geom::Coord;
+    use crate::pstate::{self, PState};
+
+    fn board() -> Board {
+        let mut rank = [0u8; SLOTS];
+        for (i, r) in rank.iter_mut().enumerate() {
+            *r = i as u8;
+        }
+        Board::new(rank)
+    }
+
+    const UP: PState = PState(pstate::STANDING);
+
+    thread_local! {
+        static SEEN: std::cell::RefCell<Vec<Rep>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn seen(board: &Board, chomper: Slot, freed: &[Slot]) {
+        let r = chomp_rec::record(board, chomper, freed);
+        SEEN.with(|s| s.borrow_mut().push(r));
+    }
+
+    /// (F17.1) The ChompRemovalObserver's records: with a sink set, each removal of
+    /// `set_state` / `set_coord` hands one record (its chomper, the chompees let go, whether each
+    /// is free now) to it; a write that removes nothing hands none; without a sink nothing is
+    /// recorded. `release_all_chomps` hands none (its steps report it): `before_release` /
+    /// `released` make its record, the released player last.
+    #[test]
+    fn the_chomp_observer_hands_its_records_to_the_sink() {
+        let mut b = board();
+        for s in 1..=5 {
+            b.set_state(s, UP);
+            b.set_coord(s, Coord::new(5 + s as i8, 5));
+        }
+        for (a, c) in [(1, 2), (1, 3), (4, 3)] {
+            assert!(b.add_chomp(a, c));
+        }
+        SEEN.with(|s| s.borrow_mut().clear());
+        chomp_obs::set_sink(Some(seen));
+        // A state with tackle zones removes nothing.
+        b.set_state(1, UP);
+        // Prone: chomper 1 lets 2 (free) and 3 (still held by 4) go.
+        b.set_state(1, PState(pstate::PRONE));
+        // 3 is not next to 4 any more after 4 moves: 3 is free.
+        b.set_coord(4, Coord::new(20, 5));
+        chomp_obs::set_sink(None);
+        let mut expect = [NO_SLOT; CHOMPS];
+        expect[..2].copy_from_slice(&[2, 3]);
+        let first = Rep::ChompRemoved { chomper: 1, chompees: expect, cleared: 0b01, n: 2, release_all: false };
+        expect[..2].copy_from_slice(&[3, NO_SLOT]);
+        let second = Rep::ChompRemoved { chomper: 4, chompees: expect, cleared: 0b1, n: 1, release_all: false };
+        assert_eq!(SEEN.with(|s| s.borrow().clone()), vec![first, second]);
+        // No sink: nothing.
+        b.set_state(1, UP);
+        b.add_chomp(1, 2);
+        b.set_state(1, PState(pstate::PRONE));
+        assert_eq!(SEEN.with(|s| s.borrow().len()), 2);
+        // release_all_chomps: player 2 holds 5 and is held by 1.
+        b.set_state(1, UP);
+        b.add_chomp(1, 2);
+        b.add_chomp(2, 5);
+        let (list, n) = chomp_rec::before_release(&b, 2);
+        assert_eq!(&list[..n], &[5, 2]);
+        b.release_all_chomps(2);
+        let mut expect = [NO_SLOT; CHOMPS];
+        expect[..2].copy_from_slice(&[5, 2]);
+        assert_eq!(chomp_rec::released(&b, 2, &list[..n]), Some(Rep::ChompRemoved { chomper: 2, chompees: expect, cleared: 0b11, n: 2, release_all: true }));
+        assert_eq!(chomp_rec::released(&b, 2, &[]), None);
+        b.check().unwrap();
+    }
 }

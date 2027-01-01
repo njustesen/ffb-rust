@@ -113,6 +113,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             // (a): Unknown is never produced since m37 (every offer is decided).
             o @ (Offer::None | Offer::Unknown) => {
                 debug_assert!(o != Offer::Unknown, "an undecided offer");
+                // (F17.1) No SUCCESSFUL_PRO: the modified context stays (the recorder's carry).
+                if D::RECORDS {
+                    ctx.dice.report(crate::report::Rep::ProNotPublished);
+                }
                 return Flow::Next;
             }
         }
