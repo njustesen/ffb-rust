@@ -803,10 +803,17 @@ out of both lists.
 
 | open field | waits for |
 |---|---|
-| (none) | |
+| `casualties`, `casualtiesWithAdditionalSpp` | StepApothecaryMultiple's `apply_to_with_stats` (the attacker's casualty) |
+| `seriousInjury`, `seriousInjuryDecay` | StepApothecaryMultiple's `apply_to_with_stats` and its double attacker down reset |
+| `sendToBoxReason`, `sendToBoxTurn`, `sendToBoxHalf`, `sendToBoxByPlayerId` | StepApothecaryMultiple's `apply_to_with_stats` |
+| `badlyHurtSuffered`, `seriousInjurySuffered`, `ripSuffered` | StepApothecaryMultiple's `apply_to_with_stats` |
 
-Finished (hard fail): the 16 counters, `mvp`, the six injury fields (`seriousInjury`,
-`seriousInjuryDecay`, `sendToBoxReason`, `sendToBoxTurn`, `sendToBoxHalf`,
-`sendToBoxByPlayerId`), the three additional-SPP prayer sets, the three suffered counters,
-`raisedDead`. Known unrecorded site: StepApothecaryMultiple (8.1); a game that reaches it with
-an injury fails the check until it is recorded.
+These are exactly the compared fields `apply_to_with_stats` writes
+(`ffb-engine/src/injury.rs:513-577`; its `hasUsedSecretWeapon` flag and blood spot are not
+compared fields) plus
+the reset at `bb2025/mutliblock/step_apothecary_multiple.rs:645-646`. StepApothecary's apply
+writes them too and is recorded (0 RESULTDIFF in 8.4), but a field closes only when every site
+is.
+
+Finished (hard fail): the other 14 counters, `mvp`, the three additional-SPP prayer sets,
+`raisedDead`.

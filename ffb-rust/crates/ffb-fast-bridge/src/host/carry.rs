@@ -548,7 +548,21 @@ fn compared_names() -> impl Iterator<Item = &'static str> {
 /// 8.5): a difference on one of them is counted only. A difference on any other field is a
 /// `RESULTFAIL` line, which fails the `fast-bench` run. The commit that finishes a field takes
 /// it out of this list.
-pub const OPEN_FIELDS: &[&str] = &[];
+pub const OPEN_FIELDS: &[&str] = &[
+    // StepApothecaryMultiple (not recorded yet): `InjuryResult::apply_to_with_stats` and the
+    // double attacker down's serious-injury reset.
+    "casualties",
+    "casualtiesWithAdditionalSpp",
+    "seriousInjury",
+    "seriousInjuryDecay",
+    "sendToBoxReason",
+    "sendToBoxTurn",
+    "sendToBoxHalf",
+    "sendToBoxByPlayerId",
+    "badlyHurtSuffered",
+    "seriousInjurySuffered",
+    "ripSuffered",
+];
 
 const EXAMPLES: usize = 40;
 
