@@ -4141,7 +4141,12 @@ pub fn handle_foul_modified<D: Dice>(
                     }
                     let mut alt_doubles = if n1 == n2 { FOUL_ARMOUR_DOUBLE } else { 0 };
                     let raw = n1 + n2;
-                    let (alt_broken, alt_injury_modifier) = if raw >= av || raw + assists >= av {
+                    // The alternate's armour is judged with the rebuilt modifiers only
+                    // (`modify_armour` clears them, `armor_broken = false`, then
+                    // `foul_armour_roll(roll = false)` re-adds the assists and recalculates): dice
+                    // that alone reach the armour do not break it against defensive assists
+                    // (F17.1 close-out, scene `oldprofoul`).
+                    let (alt_broken, alt_injury_modifier) = if raw + assists >= av {
                         (true, dirty_player as i32)
                     } else if dirty_player_armour {
                         (raw + assists + 1 >= av, 0)
