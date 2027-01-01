@@ -509,7 +509,7 @@ fn diff_run(
         // finished field (`RESULTFAIL`) fails the run, one on an open field is counted only.
         let r = ffb_fast_bridge::reports::report() + &ffb_fast_bridge::host::carry::report();
         std::fs::write(format!("{out_dir}/reports.txt"), &r).expect("write reports.txt");
-        let kept = ["REPORTS ", "REPORTKIND ", "REPORTMODELVIEW ", "REPORTFAIL ", "REPORTPREGAME ", "REPORTPREGAMEKIND ", "RESULTS ", "RESULTFIELD ", "RESULTFAIL "];
+        let kept = ["REPORTS ", "REPORTKIND ", "REPORTMODELVIEW ", "REPORTFAIL ", "REPORTPREGAME ", "REPORTPREGAMEKIND ", "RESULTS ", "RESULTSITE ", "RESULTFIELD ", "RESULTFAIL "];
         for line in r.lines().filter(|l| kept.iter().any(|k| l.starts_with(k))) {
             writeln!(text, "{line}").unwrap();
         }

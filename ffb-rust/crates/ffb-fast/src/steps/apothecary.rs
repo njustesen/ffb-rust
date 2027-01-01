@@ -324,6 +324,7 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                     if regenerate(&mut ctx.pos, &mut ctx.dice, injury.defender).is_err() {
                         return Flow::Unported;
                     }
+                    record_rolled(&mut ctx.dice, injury);
                     injury.base = RESERVE;
                     injury.request = true;
                     set_result(e, injury);
@@ -591,7 +592,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         };
         let choice = e.p[STATE] & ST_STATUS == status::RESULT_CHOICE;
         let (turn, half) = (pos.turn[team as usize].turn_nr, pos.g.half);
-        ctx.dice.report(crate::report::Rep::Res(crate::report::Res::Injury { injury, rolled, choice, turn, half }));
+        ctx.dice.report(crate::report::Rep::Res(crate::report::Res::Injury { injury, rolled, choice, turn, half, multi: false }));
     }
     if apply(&mut ctx.pos, &mut ctx.dice, injury).is_err() {
         debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
@@ -661,6 +662,16 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 /// `handle_regeneration_with_state` for a casualty who can roll to save from an injury: one
 /// **D6**, 4 or more saves him; its `ReportRegenerationRoll`. Whether it saved him (the caller
 /// moves him).
+/// (F17.2 W2) The result `r` as rolled, before a step changes its state ahead of the code that
+/// applies it (a re-rolled or induced Regeneration here, ahead of `execute`; StepApothecaryMultiple's
+/// regeneration, apothecary and pastries): the host carry keeps its rolled state for the
+/// apply's `Res::Injury`.
+pub(crate) fn record_rolled<D: Dice>(dice: &mut D, r: Injury) {
+    if D::RECORDS {
+        dice.report(crate::report::Rep::Res(crate::report::Res::Rolled { injury: r }));
+    }
+}
+
 pub(crate) fn regeneration_roll<D: Dice>(ctx: &mut Ctx<D>, player: Slot, re_rolled: bool) -> bool {
     let roll = ctx.dice.d6(RollKind::Other);
     let ok = roll >= 4;
@@ -814,6 +825,7 @@ fn igor_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, mut injury:
                     debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
                     return Flow::Unported;
                 }
+                record_rolled(&mut ctx.dice, injury);
                 injury.base = RESERVE;
                 injury.request = true;
                 set_result(e, injury);

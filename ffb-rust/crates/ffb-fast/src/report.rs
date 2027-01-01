@@ -879,8 +879,18 @@ pub enum Res {
     Mvp { slot: Slot },
     /// `InjuryResult::apply_to` of `injury` as StepApothecary applies it: `rolled` the state the
     /// injury rolled (its `suffered_injury` when KNOCKED OUT or a casualty), `choice` the status
-    /// RESULT_CHOICE, `turn` / `half` the send-to-box turn and half.
-    Injury { injury: crate::injury::Injury, rolled: u32, choice: bool, turn: i16, half: i8 },
+    /// RESULT_CHOICE, `turn` / `half` the send-to-box turn and half; the rolled state is the one
+    /// of the result's [`Res::Rolled`] when there is one. `multi`: StepApothecaryMultiple applies
+    /// it (`apply_to_with_stats`, stats on at the newest revision).
+    Injury { injury: crate::injury::Injury, rolled: u32, choice: bool, turn: i16, half: i8, multi: bool },
+    /// A step changes the state of the result `injury` before the code that applies it reads it
+    /// (StepApothecary's re-rolled or induced Regeneration; StepApothecaryMultiple's
+    /// regeneration, apothecary and pastries): `injury.base` is the state it rolled, kept for its
+    /// `Res::Injury` (the result of the same defender, attacker, kind and mode).
+    Rolled { injury: crate::injury::Injury },
+    /// StepApothecaryMultiple applied its results: the rolled states of the ones it did not apply
+    /// (a double attacker down applies one) are dropped.
+    RolledDone,
     /// The coach took the apothecary's second casualty result for the player in `slot`: its
     /// serious injury is the one applied.
     ApothecarySecond { slot: Slot },

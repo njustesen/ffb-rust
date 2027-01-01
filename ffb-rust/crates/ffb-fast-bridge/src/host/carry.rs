@@ -181,7 +181,7 @@ impl HostCarry {
                 self.add(slot, stat::SPP_GAINED, MVP_SPP);
             }
             // The recorder turns these into `apply_injury` (they need its injury contexts).
-            Res::Injury { .. } | Res::ApothecarySecond { .. } => debug_assert!(false, "{r:?} reached HostCarry::apply"),
+            Res::Injury { .. } | Res::ApothecarySecond { .. } | Res::Rolled { .. } | Res::RolledDone => debug_assert!(false, "{r:?} reached HostCarry::apply"),
             Res::Regenerated { slot } => {
                 let b = self.boxes.entry(slot).or_default();
                 b.serious = None;
@@ -535,9 +535,24 @@ struct Tally {
     /// Per counter name: decisions where every player agreed, decisions where one did not.
     fields: BTreeMap<&'static str, [u64; 2]>,
     examples: Vec<String>,
+    /// The `Res::Injury` records StepApothecaryMultiple made (`multi`), so that its fields'
+    /// zero differences are seen to have been reached.
+    multiple_applies: u64,
+    /// Of those, the results whose state the step changed (a `Res::Rolled` taken: regeneration,
+    /// apothecary, pastries).
+    multiple_changed: u64,
 }
 
 static TALLY: Mutex<Option<Tally>> = Mutex::new(None);
+
+/// Counts one StepApothecaryMultiple apply (the recorder, at its `Res::Injury`); `changed`: the
+/// step changed the result's state.
+pub(crate) fn count_multiple_apply(changed: bool) {
+    let mut t = TALLY.lock().unwrap_or_else(|e| e.into_inner());
+    let t = t.get_or_insert_with(Tally::default);
+    t.multiple_applies += 1;
+    t.multiple_changed += changed as u64;
+}
 
 /// Every name [`HostCarry::differences`] reports under.
 fn compared_names() -> impl Iterator<Item = &'static str> {
@@ -548,21 +563,7 @@ fn compared_names() -> impl Iterator<Item = &'static str> {
 /// 8.5): a difference on one of them is counted only. A difference on any other field is a
 /// `RESULTFAIL` line, which fails the `fast-bench` run. The commit that finishes a field takes
 /// it out of this list.
-pub const OPEN_FIELDS: &[&str] = &[
-    // StepApothecaryMultiple (not recorded yet): `InjuryResult::apply_to_with_stats` and the
-    // double attacker down's serious-injury reset.
-    "casualties",
-    "casualtiesWithAdditionalSpp",
-    "seriousInjury",
-    "seriousInjuryDecay",
-    "sendToBoxReason",
-    "sendToBoxTurn",
-    "sendToBoxHalf",
-    "sendToBoxByPlayerId",
-    "badlyHurtSuffered",
-    "seriousInjurySuffered",
-    "ripSuffered",
-];
+pub const OPEN_FIELDS: &[&str] = &[];
 
 const EXAMPLES: usize = 40;
 
@@ -600,6 +601,7 @@ fn render(t: &Tally) -> String {
     use std::fmt::Write as _;
     let mut s = String::new();
     writeln!(s, "RESULTS decisions={} equal={}", t.decisions, t.equal).unwrap();
+    writeln!(s, "RESULTSITE apothecaryMultiple applies={} changed={}", t.multiple_applies, t.multiple_changed).unwrap();
     let mut fails = Vec::new();
     for name in compared_names() {
         let v = t.fields.get(name).copied().unwrap_or_default();
@@ -805,6 +807,34 @@ mod tests {
         assert!(d.recs.is_empty());
         assert_eq!(d.carry.host.counters(3)[stat::BLOCKS as usize], 1);
         assert_eq!(crate::reports::engine_json(&[Rep::Res(Res::Add { slot: 3, stat: stat::BLOCKS, n: 1 })], &map()).unwrap(), vec![]);
+    }
+
+    /// The rolled states of results a step changed: a `Res::Rolled` is kept until the apply of the
+    /// same result takes it (another result's apply leaves it); a newer one of the same result
+    /// replaces it.
+    #[test]
+    fn an_apply_takes_the_rolled_state_of_its_result() {
+        use ffb_fast::injury::Injury;
+        use ffb_fast::pstate::{BADLY_HURT, KNOCKED_OUT, RESERVE, SERIOUS_INJURY};
+        let mut d = Rec::new(SeededDice::new(1));
+        let r = Injury { defender: 40, attacker: 3, base: SERIOUS_INJURY, ..Injury::FALL };
+        d.report(Rep::Res(Res::Rolled { injury: Injury { base: KNOCKED_OUT, ..r } }));
+        d.report(Rep::Res(Res::Rolled { injury: r }));
+        d.report(Rep::Res(Res::Rolled { injury: Injury { attacker: 4, base: BADLY_HURT, ..r } }));
+        assert_eq!(d.carry.rolled.len(), 2);
+        let other = Injury { defender: 41, base: RESERVE, ..r };
+        d.report(Rep::Res(Res::Injury { injury: other, rolled: RESERVE, choice: false, turn: 1, half: 1, multi: false }));
+        assert_eq!(d.carry.rolled.len(), 2);
+        assert!(d.recs.is_empty());
+        let healed = Injury { base: RESERVE, ..r };
+        assert_eq!(d.carry.take_rolled(healed), Some(SERIOUS_INJURY));
+        assert_eq!(d.carry.take_rolled(healed), None);
+        d.report(Rep::Res(Res::Injury { injury: Injury { attacker: 4, base: RESERVE, ..r }, rolled: RESERVE, choice: true, turn: 1, half: 1, multi: true }));
+        assert!(d.carry.rolled.is_empty());
+        // The ones StepApothecaryMultiple did not apply are dropped at its end.
+        d.report(Rep::Res(Res::Rolled { injury: r }));
+        d.report(Rep::Res(Res::RolledDone));
+        assert!(d.carry.rolled.is_empty() && d.recs.is_empty());
     }
 
     /// The names are the engine's JSON names of the counters (`PlayerResult::to_json_value`).

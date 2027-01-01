@@ -1169,7 +1169,7 @@ pub mod apothecary_multiple {
     use crate::injury::{apply, kind, knockout_reserve_on_offer, Injury};
     use crate::pstate::{RIP, SERIOUS_INJURY};
     use crate::state::{keyword, opt};
-    use crate::steps::apothecary::{can_raise_dead, can_raise_infected, raise_player};
+    use crate::steps::apothecary::{can_raise_dead, can_raise_infected, raise_player, record_rolled};
 
     pub const RESULTS: usize = 0;
     /// (m37 r15) The results the step holds: three in its entry, three more in its
@@ -1910,6 +1910,7 @@ pub mod apothecary_multiple {
                     if crate::injury::regenerate(&mut ctx.pos, &mut ctx.dice, r.defender).is_err() {
                         return false;
                     }
+                    record_rolled(&mut ctx.dice, r);
                     r.base = crate::pstate::RESERVE;
                     r.request = false;
                     keep[counts[2]] = (r, status::REGENERATED);
@@ -2050,12 +2051,36 @@ pub mod apothecary_multiple {
                 ctx.dice.report(crate::report::Rep::BretonnianPastriesRoll { slot: player, roll: roll as i8 });
             }
             if roll >= 2 {
+                record_rolled(&mut ctx.dice, r);
                 r.base = crate::pstate::RESERVE;
                 r.request = false;
                 put(e, i, r, status::USE_PASTRIES);
             }
         }
         execute(ctx, e, fx)
+    }
+
+    /// (F17.2 W2) `InjuryResult::apply_to_with_stats` of the result `r` (stats on:
+    /// APOTHECARY_MULTIPLE_UPDATES_STATS at the newest revision) for the host carry, before
+    /// `apply`; `choice` the status RESULT_CHOICE. The send-to-box turn is the acting team's, as
+    /// StepApothecary's.
+    fn record_apply<D: Dice>(pos: &Position, dice: &mut D, r: Injury, choice: bool) {
+        if D::RECORDS {
+            let team = if crate::injury::is_bomb_turn(pos.g.turn_mode) && pos.g.original_bombardier != NO_SLOT {
+                !is_home_slot(pos.g.original_bombardier)
+            } else {
+                !pos.g.home_playing
+            };
+            let (turn, half) = (pos.turn[team as usize].turn_nr, pos.g.half);
+            dice.report(crate::report::Rep::Res(crate::report::Res::Injury { injury: r, rolled: r.base, choice, turn, half, multi: true }));
+        }
+    }
+
+    /// (F17.2 W2) The results are applied: the host carry drops the rolled states left.
+    fn record_done<D: Dice>(dice: &mut D) {
+        if D::RECORDS {
+            dice.report(crate::report::Rep::Res(crate::report::Res::RolledDone));
+        }
     }
 
     /// `TurnData::use_apothecary(TEAM)`.
@@ -2172,6 +2197,7 @@ pub mod apothecary_multiple {
         if e.phase & PH_REGEN_DONE != 0
             && !(0..MAX).any(|i| result(e, i).is_some() && status_of(e, i) != status::REGENERATED)
         {
+            record_done(&mut ctx.dice);
             return Flow::Next;
         }
         if e.phase & PH_REGEN_DONE == 0 && !regeneration(ctx, e) {
@@ -2274,6 +2300,7 @@ pub mod apothecary_multiple {
                 }
             }
             let ko_into_stun = !matches!(r.kind, kind::CROWD_PUSH | kind::TRAP_DOOR_FALL);
+            record_rolled(&mut ctx.dice, r);
             r.base = if first == crate::pstate::KNOCKED_OUT && ko_into_stun { crate::pstate::STUNNED } else { crate::pstate::RESERVE };
             if D::RECORDS {
                 ctx.dice.report(crate::report::Rep::ApothecaryChoice { slot: r.defender, state: r.base });
@@ -2299,10 +2326,12 @@ pub mod apothecary_multiple {
             let successful = (0..n).find(|&i| status_of(e, i) == status::USE_PASTRIES && result(e, i).is_some_and(|r| r.base == crate::pstate::RESERVE));
             if let (true, Some(k)) = (settled, successful) {
                 let Some(r) = result(e, k) else { return gap() };
+                record_apply(&ctx.pos, &mut ctx.dice, r, false);
                 if apply(&mut ctx.pos, &mut ctx.dice, r).is_err() {
                     debug_assert!(false, "ApothecaryMultiple: Two for One is refused at entry (entry::class_c)");
                     return Flow::Unported;
                 }
+                record_done(&mut ctx.dice);
                 for i in 0..MAX {
                     clear(e, i);
                 }
@@ -2312,6 +2341,7 @@ pub mod apothecary_multiple {
         let pos = &mut ctx.pos;
         let mut list = [Injury::FALL; MAX];
         let mut applied = [false; MAX];
+        let mut choice = [false; MAX];
         let mut regenerated = [Injury::FALL; MAX];
         let (mut nl, mut nr) = (0, 0);
         for i in 0..n {
@@ -2327,6 +2357,8 @@ pub mod apothecary_multiple {
                     status::FRESH => !r.request,
                     s => matches!(s, status::DO_NOT_USE_APOTHECARY | status::RESULT_CHOICE | status::USE_PASTRIES | status::DO_NOT_USE_PASTRIES),
                 };
+                // (F17.2 W2) For the host carry only (optimised away when not recording).
+                choice[nl] = D::RECORDS && status_of(e, i) == status::RESULT_CHOICE;
                 list[nl] = r;
                 nl += 1;
             }
@@ -2337,23 +2369,22 @@ pub mod apothecary_multiple {
         // both are reserves.
         let double = nl + nr == 2 && (e.p[RESULTS + 1] & ACTING != 0);
         // `injury::apply` refuses only the partner of Two for One (a bb2020 star skill).
-        if !double {
-            for r in &regenerated[..nr] {
-                if apply(pos, &mut ctx.dice, *r).is_err() {
-                    debug_assert!(false, "ApothecaryMultiple: Two for One is refused at entry (entry::class_c)");
-                    return Flow::Unported;
-                }
-            }
-        } else if nl == 0 && nr > 0 && apply(pos, &mut ctx.dice, regenerated[0]).is_err() {
-            debug_assert!(false, "ApothecaryMultiple: Two for One is refused at entry (entry::class_c)");
-            return Flow::Unported;
-        }
-        for (r, _) in list.iter().zip(applied).filter(|(_, a)| *a) {
+        let regenerated_applied = if !double { &regenerated[..nr] } else if nl == 0 && nr > 0 { &regenerated[..1] } else { &[] };
+        for r in regenerated_applied {
+            record_apply(pos, &mut ctx.dice, *r, false);
             if apply(pos, &mut ctx.dice, *r).is_err() {
                 debug_assert!(false, "ApothecaryMultiple: Two for One is refused at entry (entry::class_c)");
                 return Flow::Unported;
             }
         }
+        for ((r, _), c) in list.iter().zip(applied).zip(choice).filter(|((_, a), _)| *a) {
+            record_apply(pos, &mut ctx.dice, *r, c);
+            if apply(pos, &mut ctx.dice, *r).is_err() {
+                debug_assert!(false, "ApothecaryMultiple: Two for One is refused at entry (entry::class_c)");
+                return Flow::Unported;
+            }
+        }
+        record_done(&mut ctx.dice);
         // Getting Even: a serious injury by an attacker whose position carries keywords the
         // defender can get even with.
         let mut even = [(NO_SLOT, 0u64, NO_SLOT); MAX];

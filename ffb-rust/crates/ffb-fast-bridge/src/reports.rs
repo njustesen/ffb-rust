@@ -74,6 +74,9 @@ pub struct RecCarry {
     /// (F17.2 W2) Per player the last apothecary casualty roll (`Rep::ApothecaryRoll`) and
     /// whether the coach took it (`Res::ApothecarySecond`), until the result is applied.
     pub apo_rolls: Vec<(ffb_fast::board::Slot, Rep, bool)>,
+    /// (F17.2 W2) The results a step changed on a call before the one that applies them, as
+    /// rolled (`Res::Rolled`), until the apply (`Res::Injury`): their `suffered_injury`.
+    pub rolled: Vec<ffb_fast::injury::Injury>,
 }
 
 // The ChompRemovalObserver's records (`ffb_fast::report::chomp_rec`): the board hands them to
@@ -332,6 +335,20 @@ impl RecCarry {
     }
 }
 
+/// Two states of one injury result: the same defender, attacker, kind and mode.
+fn same_result(a: &ffb_fast::injury::Injury, b: &ffb_fast::injury::Injury) -> bool {
+    a.defender == b.defender && a.attacker == b.attacker && a.kind == b.kind && a.mode == b.mode
+}
+
+impl RecCarry {
+    /// (F17.2 W2) The state the applied result `injury` rolled (its `Res::Rolled`, taken out),
+    /// none when no step changed it on an earlier call.
+    pub(crate) fn take_rolled(&mut self, injury: ffb_fast::injury::Injury) -> Option<u32> {
+        let i = self.rolled.iter().position(|r| same_result(r, &injury))?;
+        Some(self.rolled.remove(i).base)
+    }
+}
+
 /// The engine's server injury type of an `injuryType` name (`getName()`, [`INJURY_TYPES`]): the
 /// class `step_json` names, else `InjuryType` and the name capitalised; the one whose
 /// `java_type_name` is the name (none: not found).
@@ -478,8 +495,17 @@ impl<D: Dice + Clone> Dice for Rec<D> {
                     a.2 = true;
                 }
             }
-            Rep::Res(ffb_fast::report::Res::Injury { injury, rolled, choice, turn, half }) => {
-                let applied = self.carry.injury_applied(injury, rolled, choice, turn, half);
+            Rep::Res(ffb_fast::report::Res::Rolled { injury }) => {
+                self.carry.rolled.retain(|r| !same_result(r, &injury));
+                self.carry.rolled.push(injury);
+            }
+            Rep::Res(ffb_fast::report::Res::RolledDone) => self.carry.rolled.clear(),
+            Rep::Res(ffb_fast::report::Res::Injury { injury, rolled, choice, turn, half, multi }) => {
+                let taken = self.carry.take_rolled(injury);
+                if multi {
+                    crate::host::carry::count_multiple_apply(taken.is_some());
+                }
+                let applied = self.carry.injury_applied(injury, taken.unwrap_or(rolled), choice, turn, half);
                 self.carry.host.apply_injury(applied);
             }
             Rep::Res(x) => self.carry.host.apply(x),
