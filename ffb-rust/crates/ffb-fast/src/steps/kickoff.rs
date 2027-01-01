@@ -3423,6 +3423,26 @@ mod tests {
         assert_eq!(published(&fx), [(ParamKey::CatchScatterThrowInMode, 6)]);
     }
 
+    /// (m39 f17_cov_rare) step_touchback.rs `handle_command` reads CLIENT_TOUCHBACK only: an
+    /// Acknowledge (the engine agents' answer at a touchback with no eligible receiver) runs the
+    /// step again, which waits as before.
+    #[test]
+    fn an_acknowledge_at_the_touchback_changes_nothing() {
+        let mut c = ctx();
+        let mut e = Entry::new(StepId::Touchback);
+        touchback::set_param(&mut e, &Param { key: ParamKey::Touchback, v: 1 });
+        assert_eq!(touchback::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        let hash = |c: &Ctx<SeededDice>, e: &Entry| {
+            let m: crate::machine::Machine<Action> = crate::machine::Machine::at_decision(crate::stack::Stack::new(), *e);
+            crate::state_hash::state_hash(&c.pos, &m, &c.path)
+        };
+        let before = hash(&c, &e);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(crate::steps::command(&mut c, &mut e, &Action::new(act::ACKNOWLEDGE, 0, 0), &mut fx), Flow::Continue);
+        assert_eq!(hash(&c, &e), before);
+        assert!(published(&fx).is_empty());
+    }
+
     /// step_end_kickoff.rs `pushes_end_turn_and_inducement_sequences`: the inducement sequence
     /// is pushed last (it runs first).
     #[test]

@@ -909,17 +909,17 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/mod.rs | command | 844 | flow | decision | own | d | `if a.kind == crate::rules::act::DECLARE_JUMP && !matches!(e.step, StepId::InitSelecting \| StepId::InitMoving) { return Flow::Unported;` |  |
 | src/steps/mod.rs | command | 851 | flow | decision | own | d | `{ return Flow::Unported;` |  |
 | src/steps/mod.rs | command | 855 | flow | decision | own | d | `if matches!(a.kind, crate::rules::act::BUY_NOTHING \| crate::rules::act::BUY_INDUCEMENTS) && e.step != StepId::BuyInducements { return Flow::Unported;` |  |
-| src/steps/mod.rs | command | 882 | flow | decision | own | d | `{ return Flow::Unported;` |  |
-| src/steps/mod.rs | command | 891 | flow | decision | own | d | `{ return Flow::Unported;` |  |
-| src/steps/mod.rs | command | 895 | flow | decision | own | d | `if a.kind == crate::rules::act::KICKOFF_RESULT_CHOICE && e.step != StepId::KickoffResultRoll { return Flow::Unported;` |  |
-| src/steps/mod.rs | command | 899 | flow | decision | own | d | `if a.kind == crate::rules::act::DWARFEN_WISDOM_CHOICE && e.step != StepId::DwarfenWisdom { return Flow::Unported;` |  |
-| src/steps/mod.rs | command | 903 | flow | decision | own | d | `if a.kind == crate::rules::act::BLOODLUST_ACTION && e.step != StepId::BloodLust { return Flow::Unported;` |  |
-| src/steps/mod.rs | command | 914 | flow | decision | own | d | `{ return Flow::Unported;` |  |
-| src/steps/mod.rs | command | 923 | flow | decision | own | d | `if !crate::reroll::named::valid(n) { return Flow::Unported;` |  |
-| src/steps/mod.rs | command | 936 | flow | decision | own | d | `if e.step == StepId::BlockRoll { return Flow::Unported;` |  |
-| src/steps/mod.rs | command | 943 | flow | decision | own | d | `if records && flow == Flow::Continue { return Flow::Unported;` |  |
-| src/steps/mod.rs | command_bare | 1077 | flow | decision | own | a | `_ => Flow::Unported,` |  |
-| src/steps/mod.rs | set_param | 1107 | recv | post-die | own | a | `step if crate::consumers::opaque_receiver(step) => Recv::Unknown,` | a parameter delivered to an unported kind: the machine halts before such a kind runs, and no ported kind pushes one (UNPORTED_SITES "Step kinds") |
+| src/steps/mod.rs | command | 886 | flow | decision | own | d | `{ return Flow::Unported;` |  |
+| src/steps/mod.rs | command | 895 | flow | decision | own | d | `{ return Flow::Unported;` |  |
+| src/steps/mod.rs | command | 899 | flow | decision | own | d | `if a.kind == crate::rules::act::KICKOFF_RESULT_CHOICE && e.step != StepId::KickoffResultRoll { return Flow::Unported;` |  |
+| src/steps/mod.rs | command | 903 | flow | decision | own | d | `if a.kind == crate::rules::act::DWARFEN_WISDOM_CHOICE && e.step != StepId::DwarfenWisdom { return Flow::Unported;` |  |
+| src/steps/mod.rs | command | 907 | flow | decision | own | d | `if a.kind == crate::rules::act::BLOODLUST_ACTION && e.step != StepId::BloodLust { return Flow::Unported;` |  |
+| src/steps/mod.rs | command | 918 | flow | decision | own | d | `{ return Flow::Unported;` |  |
+| src/steps/mod.rs | command | 927 | flow | decision | own | d | `if !crate::reroll::named::valid(n) { return Flow::Unported;` |  |
+| src/steps/mod.rs | command | 940 | flow | decision | own | d | `if e.step == StepId::BlockRoll { return Flow::Unported;` |  |
+| src/steps/mod.rs | command | 947 | flow | decision | own | d | `if records && flow == Flow::Continue { return Flow::Unported;` |  |
+| src/steps/mod.rs | command_bare | 1081 | flow | decision | own | a | `_ => Flow::Unported,` |  |
+| src/steps/mod.rs | set_param | 1111 | recv | post-die | own | a | `step if crate::consumers::opaque_receiver(step) => Recv::Unknown,` | a parameter delivered to an unported kind: the machine halts before such a kind runs, and no ported kind pushes one (UNPORTED_SITES "Step kinds") |
 | src/steps/move_.rs | start | 87 | flow | post-die | own | a | `if several { return Flow::Unported;` | m37 r5, debug assert: two skills with CAN_MAKE_AN_EXTRA_GFI_ONCE on one player (Burst of Speed's editions only, never both on a player; as only_skill_with) |
 | src/steps/move_ball_and_chain.rs | set_param | 146 | recv | post-die | own | a | `ParamKey::BallAndChainRrSetting if p.v != NONE as i32 => { debug_assert!(false, "MoveBallAndChain: a re-roll setting other than none"); return Recv::Unknown;` |  |
 | src/steps/move_dodge.rs | start | 328 | flow | post-die | own | a | `if slot == NO_SLOT { return Flow::Unported;` | DODGING is set only for an acting player (init_moving) |

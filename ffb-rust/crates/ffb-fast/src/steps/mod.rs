@@ -875,6 +875,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
                     // (m37 r14) The confirm of a blitz's end in its second pass
                     // (`init_selecting::command`, CLIENT_CONFIRM).
                     | StepId::InitSelecting
+                    // (m39 f17_cov_rare) StepTouchback reads CLIENT_TOUCHBACK only and runs
+                    // again on any other command: the engine agents' Acknowledge at a touchback
+                    // with no eligible receiver (a Java dead end) changes nothing.
+                    | StepId::Touchback
             )
         || a.kind == crate::rules::act::SELECT_WEATHER && e.step != StepId::WeatherMage
         || a.kind == crate::rules::act::WIZARD_SPELL && e.step != StepId::Wizard

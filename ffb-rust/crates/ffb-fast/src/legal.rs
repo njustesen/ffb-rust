@@ -2435,14 +2435,14 @@ impl<D: Dice + Clone> Lister<'_, D> {
                     // self-play does, necromantic v nurgle seed 1): tried.
                     // It names him the bombardier and waits for the throw (taken) unless he is
                     // the bombardier already (tried).
-                    PlayerAction::ThrowBomb if !pos.players[slot as usize].has_skill(SkillId::Bombardier) => {
-                        if pos.g.original_bombardier == slot {
-                            self.try_kind(act::ACTIVATE, slot as i16, a as i16);
-                            false
-                        } else {
-                            true
-                        }
+                    // (m39 f17_cov_rare) So is a Bombardier's who is the bombardier already, with
+                    // nobody acting (Bomber Dribblesnot, 15 of 309,781 selections: refused by
+                    // both engines, listed as taken before).
+                    PlayerAction::ThrowBomb if pos.g.original_bombardier == slot => {
+                        self.try_kind(act::ACTIVATE, slot as i16, a as i16);
+                        false
                     }
+                    PlayerAction::ThrowBomb if !pos.players[slot as usize].has_skill(SkillId::Bombardier) => true,
                     // Given up at once without a target (the deselect clears the stalling
                     // mark the declaration may have set).
                     PlayerAction::HandOver
@@ -7882,6 +7882,28 @@ mod tests {
         let mut ctx = ctx;
         ctx.pos.acting.set_flag(crate::state::ap::HAS_FOULED, true);
         assert!(!listed(&m, &ctx).iter().any(|a| a.kind == act::FOUL));
+    }
+
+    /// (m39 f17_cov_rare) A Bombardier's bomb declaration with nobody acting: listed when he is
+    /// not the bombardier yet (it names him and waits for the throw), and when he is the
+    /// bombardier already only as its trial answers (both engines refused 15 such declarations
+    /// that the list gave as taken).
+    #[test]
+    fn a_bombardier_who_is_the_bombardier_already_lists_the_bomb_by_its_trial() {
+        let mut pos = two_players();
+        let mut skills = SkillSet([0; 4]);
+        skills.insert(SkillId::Bombardier);
+        pos.players[0].set_skills(skills);
+        let bomb = Action::new(act::ACTIVATE, 0, PlayerAction::ThrowBomb as i16);
+        let (m, ctx) = at(StepId::InitSelecting, pos);
+        assert!(listed(&m, &ctx).contains(&bomb));
+        let mut ctx = ctx;
+        ctx.pos.g.original_bombardier = 0;
+        let sound = on_big_stack(|| {
+            let mut s = Box::new(Scratch::new());
+            trial(&m, &ctx, bomb, &mut s) == Trial::Accepted
+        });
+        assert_eq!(listed(&m, &ctx).contains(&bomb), sound);
     }
 
     /// `Game::legal` and `Game::apply_code`: the list of a game is the list of its parts; a
