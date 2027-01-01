@@ -489,6 +489,7 @@ took the skill as an advance.
 | W4 | C from the machine: dialog parameter per waiting step kind, pushback squares, dice decorations, track numbers, range ruler, current step id | W3 | 2-4 |
 | W5 | Canonical JSON, section hashes, mask list (slow-side file), cache side file and its fill pass, L1 and L2 in `fast-bench --diff` | W3 | 2-3 |
 | W6 | Gate: L0, L1, L2 with no temporary mask on mirror25, cross25, star25; fix what it finds | W2, W4, W5 | 1-2 (plus machine time) |
+| W7 | Key narrowing (at the planned key move with the ffb-fast-host split): the slow key hashes the engine crates' resolved dependency closure (their sources and the lock entries they depend on), not the whole workspace manifest and Cargo.lock, so a new workspace member or an unrelated lock entry cannot move it. Until then the host code lives in `crates/ffb-fast-bridge/src/host/` (outside `SLOW_FILES` and the conversion closure) | none | not sized |
 | | **total** | | **12.5-20.5** |
 
 This is above the scope's 8-12 days. The difference is W2: the scope counted the game log but not
@@ -582,3 +583,103 @@ back for a decision.
 - Whether `Still` (and so the engine's `state_hash`) is recorded at every decision.
 - The bb2025-live subset of dialog kinds and of result write sites.
 - The fields marked "unverified" in section 1.4.
+
+## 7. W0 measurements (sizes and snapshots, 01-01)
+
+Probe: `fast-bench --model-probe` (`crates/ffb-fast-bridge/src/host/model_probe.rs`, plan
+`F17_2_W0_PLAN.md`). It plays the existing engine's games live (no cache, one thread per run)
+and measures the engine's own `Game` at every decision. It is its own mode, in neither cache key
+(the keys test prints the same two hashes as at `777c0f2fb`). Release build, branch
+`fast-core-model`. Logs: `D:/ffb_fast/f17_2_w0/`.
+
+Commands (two runs side by side, one thread each, while a certification run used 4 threads):
+
+```
+fast-bench --model-probe --matchup lineman,lineman --seeds 1-20 --agent both --out D:/ffb_fast/f17_2_w0/sizes_lineman_1-20.txt
+fast-bench --model-probe --matchup human+star.morg_n_thorg,orc+star.varag_ghoul_chewer --seeds 1-20 --agent both --out D:/ffb_fast/f17_2_w0/sizes_star_morg_varag_1-20.txt
+```
+
+Sets: SPEED.md's lineman mirror (seeds 1-20) and star (Morg v Varag, seeds 1-20), both agents:
+40 games each, 29,490 and 30,888 decisions. k1_scope was not run (a matchups file; the probe takes
+one `--matchup`).
+
+### 7.1 Size of one `Game` JSON (bytes, `serde_json::to_vec(&game.to_json_value())`)
+
+| measure | lineman: min / median / p99 / max | star: min / median / p99 / max |
+|---|---|---|
+| whole `Game` JSON | 29,441 / 29,921 / 30,426 / 30,811 | 44,122 / 44,585 / 45,085 / 45,645 |
+| `gameResult` | 11,487 / 11,506 / 11,574 / 11,607 | 13,918 / 13,935 / 14,009 / 14,035 |
+| `teamHome` | 6,037 (constant) | 12,088 / 12,088 / 12,245 / 12,245 |
+| `teamAway` | 6,037 / 6,037 / 6,037 / 6,194 | 11,765 / 11,765 / 11,848 / 11,922 |
+| `fieldModel` | 2,397 / 2,837 / 3,256 / 3,428 | 2,866 / 3,283 / 3,684 / 3,900 |
+| `gameOptions` | 1,302 (constant) | 1,302 (constant) |
+| `turnDataHome`, `turnDataAway` | 552-603 each | 552-603 each |
+| scalars (every other key) | 505 / 514 / 525 / 536 | 505 / 514 / 525 / 535 |
+| `actingPlayer` | 445 / 450 / 456 / 459 | 445 / 450 / 464 / 477 |
+| `dialogParameter` (8.5 % / 10 % of decisions) | 24 / 151 / 251 / 265 | 24 / 154 / 271 / 415 |
+| report list (not in the `Game` JSON, `ReportList::to_json_value`) | 303 / 19,717 / 44,893 / 52,568 | 374 / 23,226 / 53,152 / 61,009 |
+| one snapshot's whole `Game` JSON | 29,440 / 30,035 / 30,464 / 30,791 | 44,120 / 44,690 / 45,134 / 45,642 |
+| bytes per decision with its snapshots (mean) | 59,698 | 89,315 |
+
+Findings:
+- **The report list is not part of `Game::to_json_value`** (`game.rs:801-846` has no report
+  key). So it does not dominate the `Game` JSON; the plan's question "does the report list
+  dominate" has the answer no. The engine's list grows over the whole game (about 20 KB at the
+  median decision, 50-60 KB at the end); F17.1 compares reports already.
+- The largest section is `gameResult` (38 % lineman, 31 % star): the per-player results with
+  every counter. The two teams together are 40 % lineman, 54 % star; they are nearly constant
+  (they change when a player joins or is zapped), so a hash per section that is xored with the
+  previous decision's leaves them zero most of the time, as section 4.4 assumed.
+- Full JSON per decision is 30-45 KB, inside the section 4.4 guess of 30-60 KB. At 4.6 M
+  decisions for the star set that is about 140-210 GB without snapshots, about twice with them:
+  storing full JSON is out; hashes per section (about 100 B per decision) stay the plan.
+
+### 7.2 Snapshots per apply (decision 1)
+
+`begin_report_snapshots` before each apply, `take_report_snapshots` after it (the copies the
+server syncs: a step that added reports, or left a sound or an animation).
+
+| snapshots per apply | lineman applies (share) | star applies (share) |
+|---|---|---|
+| 0 | 9,888 (33.5 %) | 10,265 (33.2 %) |
+| 1 | 15,886 (53.9 %) | 16,412 (53.1 %) |
+| 2 | 1,521 (5.2 %) | 1,951 (6.3 %) |
+| 3 | 486 (1.6 %) | 520 (1.7 %) |
+| 4 | 501 (1.7 %) | 563 (1.8 %) |
+| 5 | 378 (1.3 %) | 484 (1.6 %) |
+| 6 | 765 (2.6 %) | 495 (1.6 %) |
+| 7 | 61 | 121 |
+| 8 | 4 | 72 |
+| 9 | 0 | 5 |
+| **mean** | **0.995** | **1.003** |
+
+So the GUI path builds about two `Game`s per apply (the decision's and one snapshot), and the
+side file holds about twice the hashes per decision if it keeps the snapshots. Two thirds of
+applies have at most one snapshot; the long tail (6-9) is the turn ends and kick-offs.
+
+### 7.3 Build-cost bracket and side-file fill: waiting for a quiet machine
+
+The probe's `--timing` measures, at every decision: `Game::clone`, `Game::from_java_json` of
+`to_json_value`, `to_json_value` alone, the part clones (both teams, the field model, both turn
+data, the game result), `SlotMap::of`, `convert::position_of`, the engine's `state_hash`, the
+section hashes; then it replays each game's actions with no agent, applying only
+(`replay_apply`) and applying plus the section hashes (`replay_apply+hashes`), which is the fill
+per decision. A one-game smoke run proved the code (`timing_SMOKE_not_a_measurement.txt`; loaded
+machine, not a measurement, no number from it is a result). The real fill reads the cache's
+recordings (`Recorder::rerun`): TODO for W5, the probe replays its own games.
+
+To run on a quiet machine (W0 plan ground rules: one thread, the `fast` profile, 5 interleaved
+rounds, medians):
+
+```
+env RUSTFLAGS=-Awarnings cargo build --profile fast -p ffb-fast-bridge --bin fast-bench --target-dir D:/ffb_fast/target_model
+for r in 1 2 3 4 5; do
+  for m in lineman,lineman nurgle_sk,nurgle_sk human+star.morg_n_thorg,orc+star.varag_ghoul_chewer; do
+    D:/ffb_fast/target_model/fast/fast-bench.exe --model-probe --timing --matchup $m --seeds 1-20 --agent both \
+      --out D:/ffb_fast/f17_2_w0/timing_${m%%,*}_r$r.txt
+  done
+done
+```
+
+(`nurgle_sk` stands in for k1_scope as in SPEED.md's `--speed` rows.) The go / no-go of the
+W0 plan item 2 is read from the `TIMING_NS` medians of the five rounds.

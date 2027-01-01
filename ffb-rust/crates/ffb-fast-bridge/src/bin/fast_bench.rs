@@ -18,6 +18,8 @@
 //! A matchup line is `HOME[+star.X][@dir] AWAY[+star.Y][@dir] [A-B] [opts=k=v,..]` (`jobs.rs`).
 //! `fast-bench --ledger-merge DIR,DIR.. --out FILE` (the runs' ledgers merged, zeros against the
 //! denominators)
+//! `fast-bench --model-probe --matchup H,A [--seeds A-B] [--agent random|heuristic|both] [--timing]
+//! [--out FILE]` (F17.2 W0, `host/model_probe.rs`)
 //!
 //! Prints one line of totals: games, decisions, engine ms per game, engine µs per decision,
 //! agent ms per game, setup ms per game, dice per game.
@@ -692,6 +694,12 @@ fn main() {
         // F12.27: games played from the standalone start alone, by the fast core's own random
         // policy (no engine): games per second.
         ffb_fast_bridge::start_run::standalone_bench(&args[2..]);
+        return;
+    }
+    if args.get(1).map(String::as_str) == Some("--model-probe") {
+        // F17.2 W0: Game JSON sizes, snapshots per apply and (--timing) the build-cost bracket
+        // and the side-file fill, on the existing engine's live games (`host::model_probe`).
+        ffb_fast_bridge::host::model_probe::model_probe_main(&args[2..]);
         return;
     }
     if args.get(1).map(String::as_str) == Some("--selfplay") {

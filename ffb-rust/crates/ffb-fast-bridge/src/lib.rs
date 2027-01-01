@@ -15,6 +15,7 @@ pub mod decider_ref;
 pub mod enum_maps;
 pub mod forced;
 pub mod harness;
+pub mod host;
 pub mod jobs;
 pub mod ledger;
 pub mod legal_bridge;
