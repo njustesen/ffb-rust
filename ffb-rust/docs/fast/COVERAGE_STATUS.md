@@ -1709,7 +1709,8 @@ Each item: ported from the engine step, unit-tested from its tests, reached in a
   - `unported_sites.py --check`: 742 sites (a 360, b 17, c 93, d 222, unclassified 50 as
     before); b down from 20.
 - The version-1 scene files (`m37s_r15_scene*.txt` at `@1`) no longer load (version 2); kept as
-  the record of the r15b-r15e runs.
+  the record of the r15b-r15e runs. (m39) Runnable copies at `@3`:
+  `docs/fast/matchups/m37s_r15_scene_v3.txt`, `_one_v3.txt`, `_chain_v3.txt`; no cert set reads them.
 
 ### Round 16 (lane S): searched scenes, the skill echo, no unclassified site
 

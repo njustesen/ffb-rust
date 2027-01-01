@@ -1,0 +1,3 @@
+# m39: runnable copy of D:/ffb_fast/runs_start/matchups/m37s_r15_scene_one.txt; scene version @1 became @3 (constructed.rs VERSION).
+# one scene game, for tracing
+orc_sk human_sk 91967-91967 opts=harnessScene=crowdregen@3,harnessForce=pushchain+regenreroll@3   # m37s scene trace

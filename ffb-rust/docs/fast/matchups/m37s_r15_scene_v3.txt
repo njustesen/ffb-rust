@@ -1,0 +1,13 @@
+# m39: runnable copy of D:/ffb_fast/runs_start/matchups/m37s_r15_scene.txt (the original stays the
+# record, COVERAGE_STATUS.md). Only change: the scene version harnessScene ...@1 became @3
+# (constructed.rs VERSION; another version panics). No certificate set reads this file.
+# m37 lane S round 15: constructed positions (harnessScene, forced.rs/constructed.rs), built at the start
+# of each home turn through the engine's public API; run with --no-cache (scenes are played live only).
+# chain: a 3-wide block up to six deep behind the blocked player (pushchain: chains past four, answer maps,
+# the root held). crowd / crowdregen: a multiple block on the sideline whose pushes go into the crowd (a
+# fourth result; several Regenerations and the re-roll offer with regenreroll).
+human_sk orc_sk 91801-91840 opts=harnessScene=chain@3,harnessForce=pushchain@3   # m37s scene chain human v orc
+orc_sk dwarf_sk 91841-91880 opts=harnessScene=chain@3,harnessForce=pushchain@3   # m37s scene chain orc v dwarf
+human_sk orc_sk 91881-91920 opts=harnessScene=crowd@3,harnessForce=pushchain@3   # m37s scene crowd human v orc
+necromantic_sk human_sk 91921-91960 opts=harnessScene=crowd@3,harnessForce=pushchain@3   # m37s scene crowd necromantic v human (raise dead)
+orc_sk human_sk 91961-92000 opts=harnessScene=crowdregen@3,harnessForce=pushchain+regenreroll@3   # m37s scene crowdregen orc v human
