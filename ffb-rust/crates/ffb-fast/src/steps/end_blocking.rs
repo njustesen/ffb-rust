@@ -584,10 +584,14 @@ fn rest<D: Dice>(
     // step); without one it is a debug assertion and goes on as "no".
     debug_assert!(pile != 2 || pile_target != NO_SLOT, "EndBlocking: Pile Driver used without a target");
     if pile == 2 && pile_target != NO_SLOT {
-        // Used: the action is FOUL and the Pile Driver sequence fouls the target. (The fouls
-        // count of the player's result and the dice decorations are not held.)
+        // Used: the action is FOUL and the Pile Driver sequence fouls the target. (The dice
+        // decorations are not held; the fouls count is a record for the host carry, F17.2 W2.)
         let jumping = pos.acting.flag(ap::JUMPING);
         change_player_action_held(pos, &mut ctx.dice, attacker, PlayerAction::Foul, jumping);
+        if D::RECORDS {
+            use crate::report::{stat, Rep, Res};
+            ctx.dice.report(Rep::Res(Res::Add { slot: attacker, stat: stat::FOULS, n: 1 }));
+        }
         seqs::pile_driver(fx, pile_target);
         return Flow::Next;
     }

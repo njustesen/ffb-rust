@@ -22,7 +22,7 @@ pub const FIELDS: &[Field] = &[Field::new("number", INCREMENT, FieldKind::Int, 0
 pub const UNSET: &[&str] = &[];
 
 /// `start`.
-pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
+pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
     if pos.acting.slot == NO_SLOT {
         return Flow::Next;
@@ -31,6 +31,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
         pos.acting.set_flag(ap::HAS_BLOCKED, true);
         pos.active_turn().set_flag(td::TURN_STARTED, true);
         pos.g.concession_possible = false;
+        // (F17.2 W2) `playerResult.blocks += increment`, for the host carry.
+        if D::RECORDS {
+            use crate::report::{stat, Rep, Res};
+            ctx.dice.report(Rep::Res(Res::Add { slot: pos.acting.slot, stat: stat::BLOCKS, n: e.p[INCREMENT] + 1 }));
+        }
     }
     Flow::Next
 }

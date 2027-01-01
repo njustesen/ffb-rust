@@ -2,7 +2,8 @@
 //!
 //! The last step of the Pass sequence: decides whether the turn or the action ends and pushes
 //! the EndPlayerAction sequence, or lets a thrower who may move after his pass or hand-off move
-//! on. The statistics (completions, catches, passing yards) and the range ruler are not held.
+//! on. The range ruler is not held; the statistics (completions, catches, passing yards,
+//! interceptions) are records for the host carry (F17.2 W2).
 //!
 //! The bomb: the end of a bomb action pushes the EndPlayerAction sequence; the bombardier's
 //! move after a quick bomb is recorded; a bomb turn pushes the Bomb sequence (the interceptor
@@ -12,8 +13,7 @@
 //! Move sequence). Unported at its branch: the animosity re-try (a new Pass sequence for the
 //! same player). A ball snatcher (a player id, not "") makes the
 //! stored catcher, not the player under the ball, decide the thrower's turnover. A
-//! successful interception puts the ball on the interceptor and stops it (the statistic is not
-//! held).
+//! successful interception puts the ball on the interceptor and stops it.
 //!
 //! Payload: the interceptor and the catcher (slot + 1, 0 = none), one word of flags, the
 //! passing distance (discriminant + 1, 0 = none), the blood-lust action (discriminant + 1) and
@@ -97,6 +97,37 @@ fn end(e: &Entry, fx: &mut Fx) -> Flow {
     Flow::Next
 }
 
+/// (F17.2 W2) The completions and passing statistic (step_end_passing.rs :285-349), for the
+/// host carry: a catcher holding the ball catches (`Res::Catch`: the catch SPP of a prayer
+/// team); held by him or snatched, on the pass square, for the thrower's team, the thrower gets
+/// the completion when the pass was accurate (`Res::Completion`) and the yards towards the end
+/// zone (east is forward for the home team, the other way in a dump-off).
+fn record_pass_statistics<D: Dice>(pos: &crate::state::Position, e: &Entry, dice: &mut D) {
+    use crate::report::{stat, Rep, Res};
+    let thrower = pos.g.thrower;
+    if thrower == NO_SLOT || e.p[CATCHER] == 0 {
+        return;
+    }
+    let catcher = (e.p[CATCHER] - 1) as Slot;
+    let holds = crate::select::has_ball(pos, catcher);
+    if holds {
+        dice.report(Rep::Res(Res::Catch { slot: catcher }));
+    }
+    let snatched = e.p[SNATCHER] != 0;
+    let end = pos.board.coord(catcher);
+    if (holds || snatched) && is_home_slot(thrower) == is_home_slot(catcher) && end != Coord::NONE && end == pos.g.pass_coordinate {
+        if flag(e, F_PASS_ACCURATE) {
+            dice.report(Rep::Res(Res::Completion { slot: thrower, prayer_spp: true }));
+        }
+        let start = pos.board.coord(thrower);
+        if start != Coord::NONE {
+            let east = if pos.g.turn_mode == crate::enums::TurnMode::DumpOff { !pos.g.home_playing } else { pos.g.home_playing };
+            let dx = if east { end.x - start.x } else { start.x - end.x };
+            dice.report(Rep::Res(Res::Add { slot: thrower, stat: stat::PASSING, n: dx as i16 }));
+        }
+    }
+}
+
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
@@ -155,6 +186,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         seqs::pass(fx, &seqs::PassParams { target_coordinate: Coord::NONE });
         return Flow::Next;
     }
+    if D::RECORDS {
+        record_pass_statistics(pos, e, &mut ctx.dice);
+    }
     let thrower_is_acting = thrower == pos.acting.slot;
     let other_team = |s: Slot| thrower != NO_SLOT && s != NO_SLOT && is_home_slot(s) != is_home_slot(thrower);
     if flag(e, F_END_TURN) || end_player_action || (thrower_is_acting && blood_lust && !pos.acting.flag(ap::HAS_FED)) {
@@ -168,9 +202,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         }
         return end(e, fx);
     }
-    // The interception (the statistic is not held): the ball with the interceptor unless a
-    // ball snatcher is set (also to "", see [`PH_SNATCHER_SET`]), stopped.
+    // The interception: the ball with the interceptor unless a ball snatcher is set (also to "",
+    // see [`PH_SNATCHER_SET`]), stopped. (The statistic is a record for the host carry.)
     if e.p[INTERCEPTOR] != 0 && action != Some(PlayerAction::ThrowBomb) && flag(e, F_INTERCEPTED) {
+        if D::RECORDS {
+            use crate::report::{stat, Rep, Res};
+            ctx.dice.report(Rep::Res(Res::Add { slot: (e.p[INTERCEPTOR] - 1) as Slot, stat: stat::INTERCEPTIONS, n: 1 }));
+        }
         let c = pos.board.coord((e.p[INTERCEPTOR] - 1) as Slot);
         if c.is_some() && e.phase & PH_SNATCHER_SET == 0 {
             pos.g.ball = c;

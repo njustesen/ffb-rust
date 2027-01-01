@@ -68,6 +68,9 @@ pub struct RecCarry {
     /// `injuryContexts`: StepPro ended without SUCCESSFUL_PRO (`Rep::ProNotPublished`): the next
     /// alternate not used stays, as the engine keeps the modified context.
     pub pro_unpublished: bool,
+    /// (F17.2 W2) The host carry: the game result and inducement data no rule reads, from the
+    /// `Rep::Res` records (`host/carry.rs`).
+    pub host: crate::host::carry::HostCarry,
 }
 
 // The ChompRemovalObserver's records (`ffb_fast::report::chomp_rec`): the board hands them to
@@ -391,6 +394,7 @@ impl<D: Dice + Clone> Dice for Rec<D> {
                 }
             }
             Rep::ProNotPublished => self.carry.pro_unpublished = true,
+            Rep::Res(x) => self.carry.host.apply(x),
             Rep::InjuryAlternate { defender, mode, used } => {
                 // A PRO sequence that published nothing: the engine keeps the modified context
                 // (reported as a declined one later).
@@ -796,6 +800,8 @@ pub fn kind(r: &Rep) -> &'static str {
         Rep::ModifiedPassResult { .. } => "modifiedPassResult",
         Rep::OldProDice { .. } | Rep::OldPro { .. } => "oldPro",
         Rep::ChompRemoved { .. } | Rep::ChompAdded { .. } => "chompRemoved",
+        // (F17.2 W2) The host carry's, no report kind (the recorder keeps it in its carry).
+        Rep::Res(_) => "hostCarry",
     }
 }
 
@@ -1180,7 +1186,7 @@ pub fn engine_json(recs: &[Rep], map: &SlotMap) -> Result<Vec<EngineReport>, Str
                 continue;
             }
             // (RecCarry only: the recorder keeps none in its records.)
-            Rep::KoBonusBugmans { .. } | Rep::InjuryAlternate { .. } | Rep::InducementsBoughtSet { .. } | Rep::OldProDice { .. } | Rep::ChompAdded { .. } | Rep::ProNotPublished => continue,
+            Rep::KoBonusBugmans { .. } | Rep::InjuryAlternate { .. } | Rep::InducementsBoughtSet { .. } | Rep::OldProDice { .. } | Rep::ChompAdded { .. } | Rep::ProNotPublished | Rep::Res(_) => continue,
             Rep::ModifiedPassResult { skill, result } => {
                 use ffb_fast::report::pass_mod::result as c;
                 let name = match result as u64 {

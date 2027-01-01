@@ -6,7 +6,7 @@
 //! fouled waits; else the game's defender is set and the foul is booked), and the commands
 //! `Action::EndTurn`, `Action::EndPlayerAction` and (m37 r11) `Action::Foul` (`act::FOUL`).
 //!
-//! Not carried: the fouls count of the player's result (statistics).
+//! The fouls count of the player's result is a record for the host carry (F17.2 W2).
 //!
 //! Unported: every other command (`FoulWithChainsaw`, `ChangePlayerAction`, and the
 //! commands the engine step ignores and then runs `execute_step` for).
@@ -89,6 +89,11 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     pos.acting.set_flag(ap::HAS_FOULED, true);
     pos.active_turn().set_flag(td::TURN_STARTED, true);
     pos.g.concession_possible = false;
+    // (F17.2 W2) The fouler's `playerResult.fouls += 1`, for the host carry.
+    if D::RECORDS {
+        use crate::report::{stat, Rep, Res};
+        ctx.dice.report(Rep::Res(Res::Add { slot: fouler, stat: stat::FOULS, n: 1 }));
+    }
     if !pos.players[fouler as usize].has_skill(SkillId::SneakiestOfTheLot) {
         pos.active_turn().set_flag(td::FOUL_USED, true);
     }

@@ -10,6 +10,8 @@
 //!
 //! - [`match_static`] (W1): the static table of a match, `MatchStatic`.
 //! - [`model_probe`] (W0): the measurement mode `fast-bench --model-probe`.
+//! - [`carry`] (W2): the host carry (class B), filled from the fast core's `Rep::Res` records.
 
+pub mod carry;
 pub mod match_static;
 pub mod model_probe;

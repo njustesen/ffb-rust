@@ -505,9 +505,10 @@ fn diff_run(
     }
     // (F17.1) The report comparison: its file, and its total and kind lines in the summary.
     if ffb_fast_bridge::reports::on() {
-        let r = ffb_fast_bridge::reports::report();
+        // (F17.2 W2) The host carry's comparison follows (`RESULT*` lines; never a failure yet).
+        let r = ffb_fast_bridge::reports::report() + &ffb_fast_bridge::host::carry::report();
         std::fs::write(format!("{out_dir}/reports.txt"), &r).expect("write reports.txt");
-        let kept = ["REPORTS ", "REPORTKIND ", "REPORTMODELVIEW ", "REPORTFAIL ", "REPORTPREGAME ", "REPORTPREGAMEKIND "];
+        let kept = ["REPORTS ", "REPORTKIND ", "REPORTMODELVIEW ", "REPORTFAIL ", "REPORTPREGAME ", "REPORTPREGAMEKIND ", "RESULTS ", "RESULTFIELD "];
         for line in r.lines().filter(|l| kept.iter().any(|k| l.starts_with(k))) {
             writeln!(text, "{line}").unwrap();
         }

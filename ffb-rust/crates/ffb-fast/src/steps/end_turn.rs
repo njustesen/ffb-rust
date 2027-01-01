@@ -534,9 +534,30 @@ pub(crate) fn start_turn(pos: &mut Position) {
     pos.g.last_defender = NO_SLOT;
 }
 
+/// (F17.2 W2) The turns-played half of `mark_played_and_secret_weapons`, for the host carry: in
+/// REGULAR mode every player of the playing team whose state can be set up next drive and is
+/// not RESERVE gets `playerResult.turnsPlayed += 1`. Only on recording dice, before the mark.
+fn record_turns_played<D: Dice>(pos: &Position, dice: &mut D) {
+    use crate::report::{stat, Rep, Res};
+    if pos.g.turn_mode != TurnMode::Regular {
+        return;
+    }
+    let mut left = pos.board.state_slots();
+    while left != 0 {
+        let s = left.trailing_zeros() as usize;
+        left &= left - 1;
+        if let Some(ps) = pos.board.state(s as Slot) {
+            if ps.can_be_set_up_next_drive() && ps.base() != RESERVE && is_home_slot(s as Slot) == pos.g.home_playing {
+                dice.report(Rep::Res(Res::Add { slot: s as Slot, stat: stat::TURNS_PLAYED, n: 1 }));
+            }
+        }
+    }
+}
+
 /// `UtilServerGame::mark_played_and_secret_weapons`: in REGULAR and KICKOFF mode every player
 /// whose state can be set up next drive and is not RESERVE, with `getsSentOffAtEndOfDrive`,
-/// is marked as having used a secret weapon. (Turns played: a statistic, not held.)
+/// is marked as having used a secret weapon. (Turns played: a record for the host carry,
+/// [`record_turns_played`].)
 pub(crate) fn mark_played_and_secret_weapons(pos: &mut Position) {
     if !matches!(pos.g.turn_mode, TurnMode::Regular | TurnMode::Kickoff) {
         return;
@@ -699,6 +720,9 @@ fn rest<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, mut s: State, tou
     // `isHomeTurnEnding`: the team whose turn ends (the Star of the Show re-roll is its own),
     // captured at the start (`start`); the play has not changed since.
     let ending_home = ending_home(e).unwrap_or(pos.g.home_playing);
+    if D::RECORDS {
+        record_turns_played(pos, &mut ctx.dice);
+    }
     mark_played_and_secret_weapons(pos);
     let mut new_half = pos.turn[0].turn_nr >= 8 && pos.turn[1].turn_nr >= 8;
     let scorer_home = touchdown && is_home_slot(scorer);
@@ -770,7 +794,11 @@ fn rest<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, mut s: State, tou
     // `active_shadowers.clear()`: at every end of a turn the skipped modes do not take.
     pos.clear_shadowers();
     if touchdown {
-        // (The scorer's touchdown count is a statistic, not held.)
+        // (F17.2 W2) The scorer's `playerResult.touchdowns += 1`, for the host carry.
+        if D::RECORDS && scorer != NO_SLOT {
+            use crate::report::{stat, Rep, Res};
+            ctx.dice.report(Rep::Res(Res::Add { slot: scorer, stat: stat::TOUCHDOWNS, n: 1 }));
+        }
         pos.g.score[!scorer_home as usize] += 1;
         pos.g.home_playing = scorer_home;
         if off_turn_touchdown {

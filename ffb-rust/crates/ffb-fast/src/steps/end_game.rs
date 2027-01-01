@@ -346,6 +346,10 @@ pub mod mvp {
     fn report<D: Dice>(ctx: &mut Ctx<D>, e: &Entry) {
         if D::RECORDS {
             let slots = |w: i16| [0, 1].map(|i| match pair_at(w, i) { 0 => crate::board::NO_SLOT, s => (s - 1) as crate::board::Slot });
+            // (F17.2 W2) Each MVP's result (`mvp`, an award, its SPP), for the host carry.
+            for s in slots(e.p[HOME_MVP]).into_iter().chain(slots(e.p[AWAY_MVP])).filter(|&s| s != crate::board::NO_SLOT) {
+                ctx.dice.report(crate::report::Rep::Res(crate::report::Res::Mvp { slot: s }));
+            }
             ctx.dice.report(crate::report::Rep::MostValuablePlayers { home: slots(e.p[HOME_MVP]), away: slots(e.p[AWAY_MVP]) });
         }
     }

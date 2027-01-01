@@ -7,7 +7,7 @@
 //! is published.
 //!
 //! Left out (no state a rule reads): the track number, the dice decorations, the sound, the
-//! rushing statistic, the `PlayerMoved` event.
+//! `PlayerMoved` event. The rushing statistic is a record for the host carry (F17.2 W2).
 //!
 //! Payload: COORDINATE_FROM, COORDINATE_TO, the size of the rest of the move stack. `phase`
 //! bit 0: COORDINATE_TO was written by a parameter. A new entry's payload is all zero and
@@ -106,6 +106,13 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let ball_position_updated = !pos.g.ball_moving && old.is_some() && old == pos.g.ball;
     if ball_position_updated {
         pos.g.ball = to;
+        // (F17.2 W2) The carrier's `playerResult.rushing += delta_x` (towards the playing
+        // team's end zone), for the host carry.
+        if D::RECORDS {
+            use crate::report::{stat, Rep, Res};
+            let dx = if pos.g.home_playing { to.x - old.x } else { old.x - to.x };
+            ctx.dice.report(Rep::Res(Res::Add { slot, stat: stat::RUSHING, n: dx as i16 }));
+        }
     }
     pos.board.set_coord(slot, to);
     let rush = is_next_move_going_for_it(pos);

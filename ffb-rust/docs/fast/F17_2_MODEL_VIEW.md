@@ -683,3 +683,91 @@ done
 
 (`nurgle_sk` stands in for k1_scope as in SPEED.md's `--speed` rows.) The go / no-go of the
 W0 plan item 2 is read from the `TIMING_NS` medians of the five rounds.
+
+## 8. W2: the result and inducement write sites (01-01)
+
+The bb2025 engine's writes to `PlayerResult`, `TeamResult` and the turn `InducementSet`, on steps
+the bb2025 dispatch reaches (grep over `crates/ffb-engine/src` outside `bb2016/`, `bb2020/`,
+`agent/` and test modules; `pr.` is the player result, `tr.` the team result, `set` the inducement
+set). **Fast** is the fast step or helper that runs the same code. **Record**: the W2 record
+(`Rep::Res`, decision 5: a record at the write site, not derived from the reports), "held" when
+`Position` holds the value (the view reads it there), or "todo". Sites the fast core refuses are
+marked "refused".
+
+### 8.1 Player results
+
+| engine site | writes | fast | record |
+|---|---|---|---|
+| `action/block/step_block_statistics.rs:86` | `pr.blocks += increment` | `steps/block_statistics.rs` `start` | `Res::Add` BLOCKS |
+| `bb2025/move_/step_move.rs:154` | `pr.rushing += dx` (carrier moving with the ball) | `steps/move_.rs` `start` | `Res::Add` RUSHING |
+| `util/util_server_game.rs:249-252` `mark_played_and_secret_weapons` | `pr.has_used_secret_weapon`, `pr.turns_played += 1` | `steps/end_turn.rs` `rest` (and `fastpath.rs:1622`, off while recording) | secret weapon held; `Res::Add` TURNS_PLAYED |
+| `bb2025/step_end_turn.rs:999` | `pr.touchdowns += 1` | `steps/end_turn.rs` | `Res::Add` TOUCHDOWNS |
+| `bb2025/pass/step_end_passing.rs:300-307` | catcher's `catches_with_additional_spp` (`add_catch`, prayer teams) | `steps/end_passing.rs` | `Res::Catch` |
+| `bb2025/pass/step_end_passing.rs:337-346` | `pr.completions`, `_with_additional_spp`, `spp_gained`, `passing += dx` | `steps/end_passing.rs` | `Res::Completion` (prayer SPP), `Res::Add` PASSING |
+| `bb2025/pass/step_end_passing.rs:429` | `pr.interceptions += 1` | `steps/end_passing.rs` | `Res::Add` INTERCEPTIONS |
+| `bb2025/ttm/step_right_stuff.rs:536-561` | `pr.landings`, thrower's `completions`, `spp_gained` | `steps/right_stuff.rs` | `Res::Add` LANDINGS, SPP_GAINED; `Res::Completion` (no prayer SPP) |
+| `bb2025/block/step_end_blocking.rs:722`, `bb2025/foul/step_init_fouling.rs:164` | `pr.fouls += 1` | `steps/end_blocking.rs`, `steps/init_fouling.rs` | `Res::Add` FOULS |
+| `injury_result.rs:113-230` `apply_to` (every injury result) | `has_used_secret_weapon`; `serious_injury` / `_decay`; `send_to_box_*`; `tr.suffer_injury`; attacker's `casualties`, `_with_additional_spp` | `injury.rs` `apply` (the injury context's SI kind, box reason, `suffered`, `is_worth_spps` are not in `Injury`) | secret weapon held; the rest todo (needs the context in the record) |
+| `step/util_server_injury.rs:382` `handle_regeneration_with_state` | `pr.serious_injury = None`, decay | `injury.rs` `regenerate` | todo |
+| `bb2025/shared/step_apothecary.rs`, `bb2025/mutliblock/step_apothecary_multiple.rs:645` | SI cleared on a healed player | `steps/apothecary.rs`, `steps/multi_block.rs` | todo |
+| `step/util_server_injury.rs:853-855` `raise_player` | raised player's `send_to_box_*` | `steps/apothecary.rs` (raise) | todo |
+| `skill_behaviour/bb2025/sneaky_git_behaviour.rs:121-133` | `send_to_box_*` (ejection) | `steps/eject_player.rs` | todo |
+| `bb2025/step_end_turn.rs:797-800` `remove_used_secret_weapon` | `send_to_box_*` (secret weapon ban) | `steps/end_turn.rs` | todo |
+| `bb2025/end/step_mvp.rs:226-234` | `pr.mvp`, `player_awards`, `spp_gained` | `steps/end_game.rs` (Mvp) | `Res::Mvp` |
+| `bb2025/end/step_player_loss.rs:124` | `pr.defecting` | `steps/end_game.rs` (PlayerLoss) | todo (only on a concession: refused) |
+| `bb2025/end/step_init_end_game.rs:92,99` | `clear_spp` of the conceding team | `steps/end_game.rs` | refused (concession) |
+
+`deflections`, `current_spps`, `gained_hatred` (in `PlayerResult`), `fame`, `spectators`,
+`petty_cash_transferred`, `spiralling_expenses`: no bb2025 write site (they stay as loaded).
+
+### 8.2 Team results
+
+| engine site | writes | fast | record |
+|---|---|---|---|
+| `bb2025/step_end_turn.rs:1002-1005`, `mixed/end/step_penalty_shootout.rs:72` | `score`, `penalty_score` | | held |
+| `mixed/start/step_spectators.rs:20-23`, `mixed/start/step_petty_cash.rs:26-45` | `fan_factor`, `team_value`, `petty_cash_from_tv_diff` | `steps/spectators.rs`, `steps/petty_cash.rs` | held (`team_value`: todo, check) |
+| `bb2025/shared/stalling_extension.rs:180-182` | `stalled = true` | `steps/stalling_player.rs` | `RecCarry::stalled` (from `ThrowAtStallingPlayer`); to move to a `Res` record |
+| `step/driver.rs:2198-2199` | `conceded` | none (a concession is refused at the end) | refused |
+| `bb2025/end/step_winnings.rs:51-52` | `winnings` | `steps/end_game.rs` (Winnings) | todo |
+| `mixed/end/step_dedicated_fans.rs:84-85` | `dedicated_fans_modifier` | `steps/end_game.rs` (DedicatedFans) | todo |
+| `bb2025/start/step_buy_inducements.rs:685-725` | `treasury_spent_on_inducements`, `petty_cash_used` | `steps/buy_inducements.rs` | todo |
+| `step/util_server_injury.rs:832` `raise_player` | `raised_dead += 1` | `steps/apothecary.rs` (raise; `Scalars::raised` is a bool) | todo |
+| `injury_result.rs:212` | `badly_hurt_suffered`, `serious_injury_suffered`, `rip_suffered` | `injury.rs` `apply` | todo (with the injury context) |
+
+### 8.3 Inducement sets and prayers
+
+| engine site | writes | fast | record |
+|---|---|---|---|
+| `bb2025/start/step_buy_inducements.rs:83-125` `grant_special_rule_inducements`, `replace_bugman_inducement` | adds the special-rule inducements, swaps Bugman's | `steps/buy_inducements.rs` | todo |
+| `bb2025/start/step_buy_inducements.rs:403-439` `apply_purchase`, `:636` `remove_duplicate_player_inducements` | the purchase (type, value, usages), prayers removed, double hires | `steps/buy_inducements.rs` (`InducementsBoughtSet` holds four sums) | todo |
+| `util/util_server_inducement_use.rs:60` `use_inducement_in_set`, `InducementSet::use_one_of` / `use_one_for_usage` (`step_bribes.rs:318,334`, `step_end_turn.rs:632,708`, `step_wizard.rs:111`, `step_apothecary.rs:383`, `step_apothecary_multiple.rs:1204`) | one use spent | `steps/bribes.rs`, `steps/end_turn.rs`, `steps/wizard.rs`, `steps/apothecary.rs`, `steps/multi_block.rs` | todo |
+| `bb2025/kickoff/step_apply_kickoff_result.rs:457` `handle_get_the_ref`, `mechanic/bb2025/state_mechanic.rs:199`, `mixed/inducements/step_weather_mage.rs:153`, `inducements/bb2025/prayers/throw_a_rock_handler.rs:39` | an inducement added or its value changed | `steps/kickoff.rs`, `steps/end_turn.rs`, `steps/weather_mage.rs`, `steps/prayer.rs` | todo |
+| `bb2025/step_prayer.rs:155` | `add_prayer` | `steps/prayer.rs` | todo |
+| the Perfect Passing / Fan Interaction / Blessed Statue prayer handlers (`prayer_state` additional SPP team sets) | `add_get_additional_*_spp`, removed at the prayer's end | `steps/prayer.rs`, `steps/end_turn.rs` | carried (`HostCarry::spp_teams`, seeded at entry); records todo |
+| `bb2025/inducements/step_throw_a_rock.rs:93`, `factory/mixed/prayer_handler_factory.rs:181` | `remove_prayer` | `steps/throw_a_rock.rs`, `steps/end_turn.rs` (prayer end) | todo |
+| `step/game/start/util_inducement_catalog.rs:90` | catalog purchase (agents and the start) | `ffb-fast-start` | todo (the start's path) |
+
+### 8.4 The host carry and its check (built 01-01)
+
+- `Rep::Res(Res)` (`crates/ffb-fast/src/report.rs`): `Add { slot, stat, n }` (a `PlayerResult`
+  counter, `report::stat` codes), `Completion { slot, prayer_spp }`, `Catch { slot }`,
+  `Mvp { slot }`. Emitted only inside `if D::RECORDS {}`, like the F17.1 records; the recorder
+  routes them into `RecCarry::host` and never into its records (`engine_json` skips them).
+  `report.rs` and the step files are outside the conversion closure.
+- `HostCarry` (`crates/ffb-fast-bridge/src/host/carry.rs`): per slot the 16 counters, the `mvp`
+  bits, the prayer state's three additional-SPP team sets. Seeded from the engine's game at
+  every entry (`from_game`), empty for a game the fast core starts. Codec `to_json` /
+  `from_json` (version 1, canonical form checked on read) with round-trip tests.
+- The check: `fast-bench --diff --reports` compares the carry with the engine's game after
+  every recorded apply (live engine only: a cache replay holds no engine game) and writes
+  `RESULTS` / `RESULTFIELD` / `RESULTDIFF` lines to `reports.txt` and the summary. Counted, not
+  a failure yet (it becomes one at W6).
+
+First runs (release, `--no-cache`, one thread; logs `D:/ffb_fast/f17_2_w2/`):
+
+| set | decisions | all equal | differing fields |
+|---|---|---|---|
+| lineman:lineman, human:orc, seeds 1-4, both agents (`b/`) | 11,881 | 9,931 | `casualties` only (1,950) |
+| Morg v Varag stars, necromantic:undead, skaven:dwarf, wood_elf:amazon, seeds 1-3, both (`c/`) | 18,154 | 15,674 | `casualties` only (2,480) |
+
+Every recorded counter agrees at every decision; `casualties` waits for the injury record.

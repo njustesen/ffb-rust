@@ -856,6 +856,49 @@ pub enum Rep {
     /// No report: for the recorder's carry (`chompOrder`). `FieldModel::add_chomp` added the
     /// chomp (a new one) at the end of the chomper's list.
     ChompAdded { chomper: Slot, chompee: Slot },
+    /// (F17.2 W2) No report: a write of the engine to the game result or the inducement set
+    /// that no rule reads, for the host carry (`ffb-fast-bridge` `host/carry.rs`), at the write
+    /// site (`docs/fast/F17_2_MODEL_VIEW.md` section 8). The recorder keeps it in its carry.
+    Res(Res),
+}
+
+/// (F17.2 W2) The host carry's records ([`Rep::Res`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Res {
+    /// `PlayerResult.<stat> += n` for the player in `slot` (`stat`: a [`stat`] code).
+    Add { slot: Slot, stat: u8, n: i16 },
+    /// A completion of the thrower in `slot` (`completions`, its SPP); for a team the Perfect
+    /// Passing prayer names (the prayer set, the carry's) also `completionsWithAdditionalSpp`
+    /// and, when `prayer_spp`, its SPP (StepEndPassing adds it, StepRightStuff does not).
+    Completion { slot: Slot, prayer_spp: bool },
+    /// A catch of the player in `slot` holding the ball (`SppMechanic::add_catch`: only
+    /// `catchesWithAdditionalSpp`, for a team in the carry's prayer set).
+    Catch { slot: Slot },
+    /// The player in `slot` is a most valuable player (StepMvp: `mvp`, `playerAwards + 1`,
+    /// `sppGained + 4`).
+    Mvp { slot: Slot },
+}
+
+/// The `PlayerResult` counters of [`Res::Add`], in `state_hash`'s order first.
+pub mod stat {
+    pub const TOUCHDOWNS: u8 = 0;
+    pub const COMPLETIONS: u8 = 1;
+    pub const CASUALTIES: u8 = 2;
+    pub const INTERCEPTIONS: u8 = 3;
+    pub const DEFLECTIONS: u8 = 4;
+    pub const LANDINGS: u8 = 5;
+    pub const BLOCKS: u8 = 6;
+    pub const FOULS: u8 = 7;
+    pub const RUSHING: u8 = 8;
+    pub const PASSING: u8 = 9;
+    pub const PLAYER_AWARDS: u8 = 10;
+    pub const TURNS_PLAYED: u8 = 11;
+    pub const SPP_GAINED: u8 = 12;
+    pub const CATCHES_WITH_ADDITIONAL_SPP: u8 = 13;
+    pub const COMPLETIONS_WITH_ADDITIONAL_SPP: u8 = 14;
+    pub const CASUALTIES_WITH_ADDITIONAL_SPP: u8 = 15;
+    /// The number of codes (the last + 1).
+    pub const COUNT: usize = 16;
 }
 
 /// (F17.1) The records of the bb2025 `ChompRemovalObserver` (`Rep::ChompRemoved`). The board

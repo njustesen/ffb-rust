@@ -3973,6 +3973,10 @@ pub(crate) fn diff_game_core<S: EngineSide + ReportSide>(
                     ledger.entered += 1;
                     fast = Some(f);
                     rec_carry = crate::reports::RecCarry::entered(engine_stalled);
+                    // (F17.2 W2) The host carry starts from the engine's game result.
+                    if let Some(g) = s.game() {
+                        rec_carry.host = crate::host::carry::HostCarry::from_game(&g.game, mp);
+                    }
                 }
                 Err(why) => {
                     // `FFB_FAST_OUT_DETAIL`: where the refused FallDown step lies and what it holds.
@@ -4122,6 +4126,11 @@ pub(crate) fn diff_game_core<S: EngineSide + ReportSide>(
                 // game after it.
                 let after = if s.covers(mp)? { None } else { s.slot_map()? };
                 let _ = crate::reports::compare(seed, d, recs, &engine, after.as_ref().unwrap_or(mp));
+                // (F17.2 W2) The host carry against the engine's game after the apply (a live
+                // engine only; counted, not a failure yet).
+                if let Some(g) = s.game() {
+                    crate::host::carry::compare(seed, d, &rec_carry.host, &g.game, after.as_ref().unwrap_or(mp));
+                }
             }
         }
         if let Err((e, prompt)) = applied {

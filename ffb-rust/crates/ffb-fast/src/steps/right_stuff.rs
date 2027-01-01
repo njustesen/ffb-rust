@@ -25,8 +25,8 @@
 //! the two re-roll answers runs the step again with the team re-roll the offer named, as the
 //! engine does; Pro is the acting player's only.)
 //!
-//! Not held: the landing and completion statistics (no rule reads them), the selected
-//! modifier skills.
+//! Not held: the selected modifier skills. The landing and completion statistics are records
+//! for the host carry (F17.2 W2).
 //!
 //! Payload: the success label, the state before the throw (`PlayerState` id, held when
 //! `PH_OLD` is set), the thrown player (slot + 1), the flags, and the roll state as
@@ -69,6 +69,7 @@ pub const F_KICKED: i16 = 1 << 3;
 pub const F_USING_SWOOP: i16 = 1 << 4;
 const RESULT_SHIFT: u8 = 5;
 const RESULT_MASK: i16 = 3 << RESULT_SHIFT;
+const R_ACCURATE: i16 = 1;
 const R_INACCURATE: i16 = 2;
 const R_FUMBLE: i16 = 3;
 
@@ -203,6 +204,16 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             ctx.dice.report(crate::report::Rep::Roll { id: crate::report::RollId::RightStuff, slot: thrown, ok: successful, roll, minimum: minimum as i8, re_rolled, mods });
         }
         if successful {
+            // (F17.2 W2) The landing (`addLanding`: landings and its SPP) and, after an accurate
+            // throw, the thrower's completion (no prayer SPP here), for the host carry.
+            if D::RECORDS {
+                use crate::report::{stat as rs, Rep, Res};
+                ctx.dice.report(Rep::Res(Res::Add { slot: thrown, stat: rs::LANDINGS, n: 1 }));
+                ctx.dice.report(Rep::Res(Res::Add { slot: thrown, stat: rs::SPP_GAINED, n: 1 }));
+                if result == R_ACCURATE && thrower != NO_SLOT {
+                    ctx.dice.report(Rep::Res(Res::Completion { slot: thrower, prayer_spp: false }));
+                }
+            }
             fx.publish(ParamKey::ThrownPlayerCoordinate, Coord::NONE.pack() as i32);
             if has_ball {
                 if check_touchdown(pos) {
