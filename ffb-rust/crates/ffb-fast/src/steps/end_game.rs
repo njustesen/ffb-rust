@@ -363,6 +363,7 @@ pub mod mvp {
 /// computed, not rolled, and are part of the game result, which is not held: nothing to do.
 /// (F17.1) On recording dice the report (`Rep::Winnings`: the scores and the attendance, the
 /// two teams' fan factors; whether a team stalled is the recorder's carry, `stalledTeams`).
+/// (F17.2 W2) The winnings themselves: `Res::Winnings` (host carry, which holds the marks).
 pub mod winnings {
     use super::*;
 
@@ -375,6 +376,8 @@ pub mod winnings {
             // (A concession is refused at entry: `end_unheld`.)
             let attendance = g.fan_factor[0] as i16 + g.fan_factor[1] as i16;
             ctx.dice.report(crate::report::Rep::Winnings { score: [g.score[0], g.score[1]], attendance, stalled: 0 });
+            // (F17.2 W2) `game_result.*.winnings` (host carry).
+            ctx.dice.report(crate::report::Rep::Res(crate::report::Res::Winnings { score: [g.score[0], g.score[1]], attendance }));
         }
         Flow::Next
     }
@@ -414,6 +417,10 @@ pub mod dedicated_fans {
             // the bridge's model-view needs).
             let winner = if home_total > away_total { 1 } else if away_total > home_total { 2 } else { 0 };
             ctx.dice.report(crate::report::Rep::DedicatedFans { rolls, winner });
+            // (F17.2 W2) `game_result.*.dedicated_fans_modifier` (host carry; a draw sets none).
+            if winner != 0 {
+                ctx.dice.report(crate::report::Rep::Res(crate::report::Res::DedicatedFans { rolls, winner }));
+            }
         }
         Flow::Next
     }

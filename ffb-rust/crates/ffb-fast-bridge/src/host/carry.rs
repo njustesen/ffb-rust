@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 /// The codec's version: a save with another one is refused.
-pub const HOST_CARRY_VERSION: u64 = 2;
+pub const HOST_CARRY_VERSION: u64 = 3;
 
 /// The `PlayerResult` counters by [`stat`] code, as the engine's JSON names them.
 pub const STAT_NAMES: [&str; stat::COUNT] = [
@@ -91,7 +91,29 @@ pub struct HostCarry {
     pub suffered: [[i32; 3]; 2],
     /// Per team `TeamResult::raised_dead`.
     pub raised_dead: [i32; 2],
+    /// Per team the `TeamResult` money and end-of-game fields, in [`TEAM_NAMES`] order:
+    /// winnings, dedicated_fans_modifier, treasury_spent_on_inducements, petty_cash_used,
+    /// team_value.
+    pub team: [[i32; TEAM_FIELDS]; 2],
+    /// `TeamResult::stalled` (bit 0 home, bit 1 away).
+    pub stalled: u8,
+    /// Roster data, not compared: the teams' `dedicated_fans` (the dedicated-fans modifier
+    /// reads it), from the engine's game at the entry.
+    pub dedicated_fans: [i32; 2],
 }
+
+/// The number of [`HostCarry::team`] fields.
+pub const TEAM_FIELDS: usize = 5;
+/// The names of [`HostCarry::team`] (engine JSON: `dedicatedFans` is `dedicated_fans_modifier`,
+/// `treasuryUsedOnInducements` is `treasury_spent_on_inducements`).
+pub const TEAM_NAMES: [&str; TEAM_FIELDS] = ["winnings", "dedicatedFans", "treasuryUsedOnInducements", "pettyCashUsed", "teamValue"];
+/// The name of [`HostCarry::stalled`] (engine JSON).
+pub const STALLED: &str = "stalling";
+const WINNINGS: usize = 0;
+const FANS_MODIFIER: usize = 1;
+const TREASURY_SPENT: usize = 2;
+const PETTY_CASH_USED: usize = 3;
+const TEAM_VALUE: usize = 4;
 
 /// The send-to-box reason of a `report::box_reason` code.
 fn box_reason(code: u8) -> Option<SendToBoxReason> {
@@ -181,7 +203,7 @@ impl HostCarry {
                 self.add(slot, stat::SPP_GAINED, MVP_SPP);
             }
             // The recorder turns these into `apply_injury` (they need its injury contexts).
-            Res::Injury { .. } | Res::ApothecarySecond { .. } | Res::Rolled { .. } | Res::RolledDone => debug_assert!(false, "{r:?} reached HostCarry::apply"),
+            Res::Injury { .. } | Res::ApothecarySecond { .. } | Res::Rolled { .. } | Res::RolledDone | Res::InjuryTurn { .. } => debug_assert!(false, "{r:?} reached HostCarry::apply"),
             Res::Regenerated { slot } => {
                 let b = self.boxes.entry(slot).or_default();
                 b.serious = None;
@@ -199,6 +221,35 @@ impl HostCarry {
                 self.drop_empty_box(slot);
             }
             Res::RaisedDead { home } => self.raised_dead[!home as usize] += 1,
+            Res::Stalled { home } => self.stalled |= 1 << (!home as u8),
+            Res::Winnings { score, attendance } => {
+                // bb2025 `StepWinnings` without a concession (refused at entry).
+                let att = attendance as f64;
+                for t in 0..2 {
+                    let not_stalled = if self.stalled >> t & 1 == 0 { 1.0 } else { 0.0 };
+                    self.team[t][WINNINGS] = ((score[t] as f64 + not_stalled + att / 2.0) * 10_000.0) as i32;
+                }
+            }
+            Res::DedicatedFans { rolls, winner } => {
+                // `StepDedicatedFans::modifier` without a concession.
+                for t in 0..2 {
+                    let (roll, fans) = (rolls[t] as i32, self.dedicated_fans[t]);
+                    let winning = winner as usize == t + 1;
+                    self.team[t][FANS_MODIFIER] = if winning { (roll >= fans) as i32 } else if roll >= fans { 0 } else { -1 };
+                }
+            }
+            Res::Treasury { home, spent, petty_used, underdog } => {
+                let t = &mut self.team[!home as usize];
+                t[TREASURY_SPENT] = spent;
+                if underdog {
+                    t[PETTY_CASH_USED] = petty_used;
+                }
+            }
+            Res::TeamValue { tv } => {
+                for t in 0..2 {
+                    self.team[t][TEAM_VALUE] = self.team[t][TEAM_VALUE].max(tv[t]);
+                }
+            }
         }
     }
 
@@ -270,7 +321,9 @@ impl HostCarry {
 
     /// The carry of a fast game entered from the engine's `game`.
     pub fn from_game(game: &Game, map: &SlotMap) -> HostCarry {
-        HostCarry::from_parts(&game.game_result, &game.prayer_state, map)
+        let mut h = HostCarry::from_parts(&game.game_result, &game.prayer_state, map);
+        h.dedicated_fans = [game.team_home.dedicated_fans, game.team_away.dedicated_fans];
+        h
     }
 
     /// The carry of a fast game entered from the engine's game: what its result `r` and its
@@ -281,6 +334,8 @@ impl HostCarry {
             mvp: engine_mvp(r, map),
             suffered: [engine_suffered(&r.home), engine_suffered(&r.away)],
             raised_dead: [r.home.raised_dead, r.away.raised_dead],
+            team: [engine_team(&r.home), engine_team(&r.away)],
+            stalled: r.home.stalled as u8 | (r.away.stalled as u8) << 1,
             ..HostCarry::default()
         };
         for s in 0..SLOTS.min(map.ids.len()) {
@@ -323,6 +378,9 @@ impl HostCarry {
         v["mvp"] = json!((0..SLOTS).filter(|&s| self.mvp >> s & 1 != 0).collect::<Vec<_>>());
         v["suffered"] = json!(self.suffered);
         v["raisedDead"] = json!(self.raised_dead);
+        v["team"] = json!(self.team);
+        v[STALLED] = json!(self.stalled);
+        v["dedicatedFansRoster"] = json!(self.dedicated_fans);
         let boxes: Vec<Value> = self
             .boxes
             .iter()
@@ -390,6 +448,18 @@ impl HostCarry {
         for (t, n) in raised.iter().enumerate() {
             h.raised_dead[t] = n.as_i64().and_then(|n| i32::try_from(n).ok()).ok_or("host carry: raisedDead is no i32")?;
         }
+        let team = v.get("team").and_then(Value::as_array).filter(|a| a.len() == 2).ok_or("host carry: no team")?;
+        for (t, row) in team.iter().enumerate() {
+            let row = row.as_array().filter(|r| r.len() == TEAM_FIELDS).ok_or("host carry: a bad team row")?;
+            for (i, n) in row.iter().enumerate() {
+                h.team[t][i] = n.as_i64().and_then(|n| i32::try_from(n).ok()).ok_or("host carry: a team field is no i32")?;
+            }
+        }
+        h.stalled = v.get(STALLED).and_then(Value::as_u64).filter(|&b| b < 4).ok_or("host carry: no stalling")? as u8;
+        let fans = v.get("dedicatedFansRoster").and_then(Value::as_array).filter(|a| a.len() == 2).ok_or("host carry: no dedicatedFansRoster")?;
+        for (t, n) in fans.iter().enumerate() {
+            h.dedicated_fans[t] = n.as_i64().and_then(|n| i32::try_from(n).ok()).ok_or("host carry: dedicatedFansRoster is no i32")?;
+        }
         for p in v.get("boxes").and_then(Value::as_array).ok_or("host carry: no boxes")? {
             let slot = p.get(0).and_then(Value::as_u64).filter(|&s| (s as usize) < SLOTS).ok_or("host carry: a bad box slot")? as Slot;
             let mut b = BoxFields::default();
@@ -434,6 +504,16 @@ impl HostCarry {
             if tr.raised_dead != self.raised_dead[t] {
                 out.push((team_slot(t), "raisedDead", tr.raised_dead.to_string(), self.raised_dead[t].to_string()));
             }
+            let e = engine_team(tr);
+            for i in 0..TEAM_FIELDS {
+                if e[i] != self.team[t][i] {
+                    out.push((team_slot(t), TEAM_NAMES[i], e[i].to_string(), self.team[t][i].to_string()));
+                }
+            }
+            let c = self.stalled >> t & 1 != 0;
+            if tr.stalled != c {
+                out.push((team_slot(t), STALLED, tr.stalled.to_string(), c.to_string()));
+            }
             let e = engine_suffered(tr);
             for i in 0..3 {
                 if e[i] != self.suffered[t][i] {
@@ -463,6 +543,11 @@ impl HostCarry {
         }
         out
     }
+}
+
+/// A team result's money and end-of-game fields, as [`HostCarry::team`].
+fn engine_team(tr: &ffb_model::model::game_result::TeamResult) -> [i32; TEAM_FIELDS] {
+    [tr.winnings, tr.dedicated_fans_modifier, tr.treasury_spent_on_inducements, tr.petty_cash_used, tr.team_value]
 }
 
 /// A team result's suffered counters, as [`HostCarry::suffered`].
@@ -541,6 +626,8 @@ struct Tally {
     /// Of those, the results whose state the step changed (a `Res::Rolled` taken: regeneration,
     /// apothecary, pastries).
     multiple_changed: u64,
+    /// The team-result records applied, by [`TEAM_SITES`] kind.
+    team_sites: [u64; 5],
 }
 
 static TALLY: Mutex<Option<Tally>> = Mutex::new(None);
@@ -556,14 +643,42 @@ pub(crate) fn count_multiple_apply(changed: bool) {
 
 /// Every name [`HostCarry::differences`] reports under.
 fn compared_names() -> impl Iterator<Item = &'static str> {
-    STAT_NAMES.into_iter().chain(["mvp"]).chain(BOX_NAMES).chain(PRAYER_SETS).chain(SUFFERED).chain(["raisedDead"])
+    STAT_NAMES.into_iter().chain(["mvp"]).chain(BOX_NAMES).chain(PRAYER_SETS).chain(SUFFERED).chain(["raisedDead"]).chain(TEAM_NAMES).chain([STALLED])
+}
+
+/// The team-result records by kind, as [`count_team_site`] counts them (`RESULTSITE team`).
+pub const TEAM_SITES: [&str; 5] = ["stalled", "winnings", "dedicatedFans", "treasury", "teamValue"];
+
+/// Counts one team-result record the recorder applied (its index in [`TEAM_SITES`]), so that the
+/// team fields' zero differences are seen to have been reached.
+pub(crate) fn count_team_site(r: &Res) {
+    let i = match r {
+        Res::Stalled { .. } => 0,
+        Res::Winnings { .. } => 1,
+        Res::DedicatedFans { .. } => 2,
+        Res::Treasury { .. } => 3,
+        Res::TeamValue { .. } => 4,
+        _ => return,
+    };
+    let mut t = TALLY.lock().unwrap_or_else(|e| e.into_inner());
+    t.get_or_insert_with(Tally::default).team_sites[i] += 1;
 }
 
 /// The fields whose records are not all written yet (`docs/fast/F17_2_MODEL_VIEW.md` section
 /// 8.5): a difference on one of them is counted only. A difference on any other field is a
 /// `RESULTFAIL` line, which fails the `fast-bench` run. The commit that finishes a field takes
 /// it out of this list.
-pub const OPEN_FIELDS: &[&str] = &[];
+pub const OPEN_FIELDS: &[&str] = &[
+    // The prayer sets' records (`add_get_additional_*_spp` at the prayer, removed at its end) are
+    // not written yet, and the counters they feed follow them (W2 part 3, item 2).
+    "additionalCompletionSppTeams",
+    "additionalCatchSppTeams",
+    "additionalCasSppTeams",
+    "completionsWithAdditionalSpp",
+    "catchesWithAdditionalSpp",
+    "casualtiesWithAdditionalSpp",
+    "sppGained",
+];
 
 const EXAMPLES: usize = 40;
 
@@ -580,10 +695,12 @@ pub(crate) fn compare(seed: u64, d: usize, h: &HostCarry, game: &Game, map: &Slo
         let bad = diffs.iter().any(|x| x.1 == name);
         t.fields.entry(name).or_default()[bad as usize] += 1;
     }
-    // The example shown is a failing field's when there is one.
-    let first = diffs.iter().find(|x| !OPEN_FIELDS.contains(&x.1)).or(diffs.first());
-    if let Some((s, name, e, c)) = first {
-        if t.examples.len() < EXAMPLES {
+    // The example shown is a failing field's when there is one; an open field's take at most a
+    // quarter of the examples, so that a failing field always finds room.
+    let failing = diffs.iter().find(|x| !OPEN_FIELDS.contains(&x.1));
+    let room = if failing.is_some() { EXAMPLES } else { EXAMPLES / 4 };
+    if let Some((s, name, e, c)) = failing.or(diffs.first()) {
+        if t.examples.len() < room {
             t.examples.push(format!("seed {seed} decision {d}: slot {s} ({}) {name}: engine {e} carry {c}", map.id(*s).unwrap_or("?")));
         }
     }
@@ -602,6 +719,11 @@ fn render(t: &Tally) -> String {
     let mut s = String::new();
     writeln!(s, "RESULTS decisions={} equal={}", t.decisions, t.equal).unwrap();
     writeln!(s, "RESULTSITE apothecaryMultiple applies={} changed={}", t.multiple_applies, t.multiple_changed).unwrap();
+    write!(s, "RESULTSITE team").unwrap();
+    for (name, n) in TEAM_SITES.iter().zip(t.team_sites) {
+        write!(s, " {name}={n}").unwrap();
+    }
+    writeln!(s).unwrap();
     let mut fails = Vec::new();
     for name in compared_names() {
         let v = t.fields.get(name).copied().unwrap_or_default();
@@ -700,6 +822,47 @@ mod tests {
         h.apply(Res::Add { slot: 5, stat: stat::RUSHING, n: 2 });
         h.apply(Res::Add { slot: 5, stat: stat::RUSHING, n: -2 });
         assert_eq!(h, HostCarry::default());
+    }
+
+    /// The team results: the stalled mark takes the winnings' +1 (`StepWinnings`), the
+    /// dedicated-fans modifier compares the roll with the roster's fans (`StepDedicatedFans`:
+    /// winner +1 at or above, loser -1 below), the treasury bookkeeping writes the petty cash
+    /// used for the underdog only, the team value keeps the larger (`StepPettyCash`); the codec
+    /// keeps all of it, and the comparison names them.
+    #[test]
+    fn the_team_results_follow_the_engines_steps() {
+        let mut h = HostCarry { dedicated_fans: [4, 3], ..HostCarry::default() };
+        h.apply(Res::TeamValue { tv: [1_100_000, 1_000_000] });
+        h.apply(Res::TeamValue { tv: [1_050_000, 1_200_000] });
+        h.apply(Res::Treasury { home: true, spent: 0, petty_used: 0, underdog: false });
+        h.apply(Res::Treasury { home: false, spent: 20_000, petty_used: 70_000, underdog: true });
+        h.apply(Res::Stalled { home: false });
+        h.apply(Res::Winnings { score: [2, 1], attendance: 9 });
+        h.apply(Res::DedicatedFans { rolls: [4, 2], winner: 1 });
+        // (2 + 1 + 4.5) and (1 + 0 + 4.5) times 10,000; home won with 4 >= 4, away lost with 2 < 3.
+        assert_eq!(h.team, [[75_000, 1, 0, 0, 1_100_000], [55_000, -1, 20_000, 70_000, 1_200_000]]);
+        assert_eq!(h.stalled, 0b10);
+        h.apply(Res::DedicatedFans { rolls: [1, 5], winner: 2 });
+        assert_eq!((h.team[0][FANS_MODIFIER], h.team[1][FANS_MODIFIER]), (-1, 1));
+        assert_eq!(HostCarry::from_json(&h.to_json()).unwrap(), h);
+        let mut r = GameResult::default();
+        r.home.winnings = 75_000;
+        r.home.dedicated_fans_modifier = -1;
+        r.home.team_value = 1_100_000;
+        r.away.winnings = 55_000;
+        r.away.dedicated_fans_modifier = 1;
+        r.away.treasury_spent_on_inducements = 20_000;
+        r.away.petty_cash_used = 70_000;
+        r.away.team_value = 1_200_000;
+        r.away.stalled = true;
+        let (p, m) = (PrayerState::default(), map());
+        assert!(h.differences(&r, &p, &m).is_empty());
+        let e = HostCarry::from_parts(&r, &p, &m);
+        assert_eq!((e.team, e.stalled), (h.team, h.stalled));
+        r.home.stalled = true;
+        r.away.petty_cash_used = 0;
+        let d = |s: Slot, n: &'static str, e: &str, c: &str| (s, n, e.to_string(), c.to_string());
+        assert_eq!(h.differences(&r, &p, &m), vec![d(0, STALLED, "true", "false"), d(32, "pettyCashUsed", "0", "70000")]);
     }
 
     /// The carry of an entered game is the engine's; the comparison names what differs.

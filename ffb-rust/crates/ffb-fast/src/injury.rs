@@ -1423,6 +1423,19 @@ pub(crate) fn report_rolls<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, mode: Apot
         cas_mods: r.cas.mods,
         reducible,
     });
+    if r.alt == 0 {
+        // (F17.2 W2) `evaluate_injury_context`: the send-to-box turn and half are the roll's
+        // (`send_to_box_turn_data`: the acting team's, the bombardier's in a bomb turn), kept by
+        // the context until its result is applied, whatever turn the apply comes in.
+        let pos = &ctx.pos;
+        let team = if is_bomb_turn(pos.g.turn_mode) && pos.g.original_bombardier != crate::board::NO_SLOT {
+            !crate::board::is_home_slot(pos.g.original_bombardier)
+        } else {
+            !pos.g.home_playing
+        };
+        let (turn, half) = (pos.turn[team as usize].turn_nr, pos.g.half);
+        ctx.dice.report(crate::report::Rep::Res(crate::report::Res::InjuryTurn { turn, half }));
+    }
 }
 
 /// bb2025 `can_be_reduced` of each stat of the player (`report::reducible`): above 0 and not at

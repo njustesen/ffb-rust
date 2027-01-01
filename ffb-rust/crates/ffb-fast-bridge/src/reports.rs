@@ -55,9 +55,6 @@ pub struct RecCarry {
     /// staff, stars, mercenaries: `Rep::InducementsBoughtSet`), from its answer to the purchase
     /// report (the leave's in parallel mode, a later apply). None: an empty set.
     pub bought: [Option<[i16; 4]>; 2],
-    /// `stalledTeams`: the teams a stalling player was thrown at (bit 0 home, bit 1 away), as
-    /// `game_result.*.stalled`; read by the winnings report at the end of the game.
-    pub stalled: u8,
     /// `oldProDice`: per modified context (defender, apothecary mode) Old Pro's armour dice
     /// (`Rep::OldProDice`), until the successful PRO reports them (`Rep::OldPro`).
     pub old_pro: Vec<Rep>,
@@ -104,32 +101,6 @@ fn take_chomp_queue() -> Vec<Rep> {
             std::mem::take(&mut *q)
         }
     })
-}
-
-impl RecCarry {
-    /// The carry of a fast game entered from the engine: `stalledTeams` from what the engine did
-    /// before the entry (`engine_stalled`, [`stalled_teams`] over the game so far), as the
-    /// position comes from the engine there; from the entry on only the fast game's own
-    /// `Rep::ThrowAtStallingPlayer` adds to it.
-    pub fn entered(engine_stalled: u8) -> RecCarry {
-        RecCarry { stalled: engine_stalled, ..RecCarry::default() }
-    }
-}
-
-/// The teams (bit 0 home, bit 1 away) a stalling player was thrown at in the engine's reports
-/// `engine`: the engine's `game_result.*.stalled`, set by every `throwAtStallingPlayer`.
-pub fn stalled_teams(engine: &[EngineReport], map: &crate::convert::SlotMap) -> u8 {
-    let mut bits = 0u8;
-    for (id, json) in engine {
-        if id != "throwAtStallingPlayer" {
-            continue;
-        }
-        let slot = json.as_ref().and_then(|j| j.get("playerId")).and_then(Value::as_str).and_then(|p| map.slot(p));
-        if let Some(slot) = slot {
-            bits |= 1 << (!ffb_fast::board::is_home_slot(slot) as u8);
-        }
-    }
-    bits
 }
 
 impl RecCarry {
@@ -181,6 +152,8 @@ pub struct InjuryCarry {
     /// in flight at once (the attacker of a Multiple Block falling against both defenders) are
     /// told apart by their attacker.
     pub bound: Option<ffb_fast::board::Slot>,
+    /// (F17.2 W2) The context's send-to-box turn and half, the roll's (`Res::InjuryTurn`).
+    pub at: Option<(i16, i8)>,
 }
 
 impl InjuryCarry {
@@ -293,12 +266,14 @@ impl RecCarry {
             matches!(c.ctx, Rep::InjuryRolls { defender, mode, kind, .. }
                 if defender == injury.defender && mode == injury.mode && result_kind(kind) == result_kind(injury.kind))
         };
-        let ctx = self
+        let at = self
             .injuries
             .iter()
             .position(|c| of_key(c) && c.bound == Some(injury.attacker))
-            .or_else(|| self.injuries.iter().rposition(of_key))
-            .map(|i| self.injuries[i].ctx);
+            .or_else(|| self.injuries.iter().rposition(of_key));
+        // The send-to-box turn and half of the context's roll (the apply's when not recorded).
+        let (turn, half) = at.and_then(|i| self.injuries[i].at).unwrap_or((turn, half));
+        let ctx = at.map(|i| self.injuries[i].ctx);
         let apo = self.apo_rolls.iter().position(|a| a.0 == injury.defender).map(|i| self.apo_rolls.remove(i));
         let mut out = crate::host::carry::Applied {
             injury,
@@ -461,13 +436,10 @@ impl<D: Dice + Clone> Dice for Rec<D> {
                 }
                 self.recs.push(r);
             }
-            Rep::ThrowAtStallingPlayer { slot, .. } => {
-                // `stalledTeams`: the staller's team stalled (`game_result.*.stalled`).
-                self.carry.stalled |= 1 << (!ffb_fast::board::is_home_slot(slot) as u8);
-                self.recs.push(r);
-            }
             Rep::Winnings { score, attendance, .. } => {
-                self.recs.push(Rep::Winnings { score, attendance, stalled: self.carry.stalled });
+                // `stalledTeams`: `game_result.*.stalled`, the host carry's (`Res::Stalled`, with
+                // every `throwAtStallingPlayer`; the engine's marks at the entry).
+                self.recs.push(Rep::Winnings { score, attendance, stalled: self.carry.host.stalled });
             }
             Rep::PrayersAndInducementsBought { team, gold, new_tv, .. } => {
                 let [other, staff, stars, mercs] = self.carry.bought[team as usize & 1].unwrap_or([0, -1, -1, 0]);
@@ -483,7 +455,7 @@ impl<D: Dice + Clone> Dice for Rec<D> {
                     // A new context: it replaces the reported ones of its key and goes beside one
                     // not reported yet (two results of one key in flight).
                     self.carry.injuries.retain(|c| !(InjuryCarry::key(&c.ctx) == key && c.bound.is_some()));
-                    self.carry.injuries.push(InjuryCarry { ctx: r, alt: None, modification: 0, reported: false, bound: None });
+                    self.carry.injuries.push(InjuryCarry { ctx: r, alt: None, modification: 0, reported: false, bound: None, at: None });
                 } else if let Some(c) = self.carry.injuries.iter_mut().rev().find(|c| InjuryCarry::key(&c.ctx) == key) {
                     // An alternate follows its context.
                     c.alt = Some(r);
@@ -500,6 +472,12 @@ impl<D: Dice + Clone> Dice for Rec<D> {
                 self.carry.rolled.push(injury);
             }
             Rep::Res(ffb_fast::report::Res::RolledDone) => self.carry.rolled.clear(),
+            Rep::Res(ffb_fast::report::Res::InjuryTurn { turn, half }) => {
+                // The context its `Rep::InjuryRolls` just pushed.
+                if let Some(c) = self.carry.injuries.last_mut() {
+                    c.at = Some((turn, half));
+                }
+            }
             Rep::Res(ffb_fast::report::Res::Injury { injury, rolled, choice, turn, half, multi }) => {
                 let taken = self.carry.take_rolled(injury);
                 if multi {
@@ -508,7 +486,10 @@ impl<D: Dice + Clone> Dice for Rec<D> {
                 let applied = self.carry.injury_applied(injury, taken.unwrap_or(rolled), choice, turn, half);
                 self.carry.host.apply_injury(applied);
             }
-            Rep::Res(x) => self.carry.host.apply(x),
+            Rep::Res(x) => {
+                crate::host::carry::count_team_site(&x);
+                self.carry.host.apply(x);
+            }
             Rep::ApothecaryRoll { slot, .. } => {
                 self.carry.apo_rolls.retain(|a| a.0 != slot);
                 self.carry.apo_rolls.push((slot, r, false));
@@ -2267,6 +2248,9 @@ pub fn compare_pregame(seed: u64, spec: &crate::jobs::GameSpec) {
         return refuse(format!("the recording start differs from the plain start: {what}"));
     }
     let _ = compare_at(seed, PREGAME, &rctx.dice.recs, &engine, &map);
+    // (F17.2 W2) The host carry of the fast start (from the empty carry: the pregame's records,
+    // the team values of StepPettyCash) against the engine's game at its first decision.
+    crate::host::carry::compare(seed, 0, &rctx.dice.carry.host, &g.game, &map);
 }
 
 #[derive(Default)]
@@ -3932,6 +3916,7 @@ mod tests {
         d.report(bought(0));
         d.report(bought(1));
         d.report(Rep::ThrowAtStallingPlayer { slot: 40, roll: 6, ok: true });
+        d.report(Rep::Res(ffb_fast::report::Res::Stalled { home: false }));
         d.report(Rep::Winnings { score: [1, 1], attendance: 8, stalled: 0 });
         assert_eq!(
             d.recs,
@@ -3947,24 +3932,23 @@ mod tests {
     }
 
     /// (m39 t_bncrush) A fast game entered again: a rock the engine threw before the entry is
-    /// carried into the winnings (the engine's reports seed the carry at the entry only), and a
-    /// rock the fast game throws itself sets its team without help.
+    /// carried into the winnings (the engine's `stalled` marks seed the host carry at the entry
+    /// only), and a rock the fast game throws itself sets its team without help.
     #[test]
     fn a_stall_before_an_entry_is_carried_and_a_native_one_needs_no_help() {
-        let engine = vec![
-            ("turnEnd".to_string(), None),
-            json(&ffb_model::report::mixed::report_throw_at_stalling_player::ReportThrowAtStallingPlayer::new(Some("away_01".into()), 0, false)),
-        ];
-        assert_eq!(stalled_teams(&engine, &map()), 0b10);
-        assert_eq!(stalled_teams(&engine[..1], &map()), 0);
+        let mut result = ffb_model::model::game_result::GameResult::default();
+        result.away.stalled = true;
+        let prayers = ffb_model::model::prayer_state::PrayerState::default();
         let winnings = Rep::Winnings { score: [1, 1], attendance: 8, stalled: 0 };
         // Before the entry: the away team stalled in the engine.
-        let mut d = Rec::with_carry(SeededDice::new(1), RecCarry::entered(stalled_teams(&engine, &map())));
+        let entered = RecCarry { host: crate::host::carry::HostCarry::from_parts(&result, &prayers, &map()), ..RecCarry::default() };
+        let mut d = Rec::with_carry(SeededDice::new(1), entered);
         d.report(winnings);
         assert_eq!(d.recs, vec![Rep::Winnings { score: [1, 1], attendance: 8, stalled: 0b10 }]);
         // Natively: an entry with nothing from the engine, the fast game's own throw at home.
-        let mut d = Rec::with_carry(SeededDice::new(1), RecCarry::entered(0));
+        let mut d = Rec::with_carry(SeededDice::new(1), RecCarry::default());
         d.report(Rep::ThrowAtStallingPlayer { slot: 0, roll: 1, ok: false });
+        d.report(Rep::Res(ffb_fast::report::Res::Stalled { home: true }));
         d.report(winnings);
         assert_eq!(d.recs[1], Rep::Winnings { score: [1, 1], attendance: 8, stalled: 0b01 });
     }

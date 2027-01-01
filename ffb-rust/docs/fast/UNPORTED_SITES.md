@@ -87,7 +87,7 @@ generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; p
 | Animosity | 0 | 167 |  |
 | Apothecary | 0 | 207 |  |
 | ApothecaryMultiple | 0 | 238 |  |
-| ApplyKickoffResult | 0 | 250 |  |
+| ApplyKickoffResult | 0 | 251 |  |
 | AssignTouchdowns | 0 | 2 |  |
 | AutoGazeZoat | 0 | 219 |  |
 | BalefulHex | 0 | 246 |  |
@@ -106,7 +106,7 @@ generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; p
 | BothDown | 0 | 120 |  |
 | BreatheFire | 0 | 280 |  |
 | Bribes | 0 | 47 |  |
-| BuyInducements | 0 | 86 |  |
+| BuyInducements | 0 | 88 |  |
 | CatchOfTheDay | 0 | 182 |  |
 | CatchScatterThrowIn | 0 | 314 |  |
 | Chomp | 0 | 173 |  |
@@ -120,12 +120,12 @@ generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; p
 | DispatchScatterPlayer | 0 | 89 |  |
 | DivingTackle | 0 | 64 |  |
 | DoubleStrength | 0 | 18 |  |
-| DropActingPlayer | 0 | 216 |  |
-| DropDivingTackler | 0 | 225 |  |
+| DropActingPlayer | 0 | 217 |  |
+| DropDivingTackler | 0 | 226 |  |
 | DropFallingPlayers | 0 | 221 |  |
 | DumpOff | 0 | 97 |  |
 | DwarfenWisdom | 0 | 154 |  |
-| EatTeamMate | 0 | 15 |  |
+| EatTeamMate | 0 | 17 |  |
 | EjectPlayer | 0 | 151 |  |
 | EndBlocking | 0 | 301 |  |
 | EndBomb | 0 | 273 |  |
@@ -144,10 +144,10 @@ generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; p
 | EndThrowKeg | 0 | 50 |  |
 | EndThrowTeamMate | 0 | 158 |  |
 | EndTurn | 0 | 260 |  |
-| FallDown | 0 | 102 |  |
+| FallDown | 0 | 103 |  |
 | FirstMoveFuriousOutburst | 0 | 167 |  |
 | Followup | 0 | 151 |  |
-| ForgoneStalling | 0 | 97 |  |
+| ForgoneStalling | 0 | 98 |  |
 | Foul | 0 | 122 |  |
 | FoulAppearance | 0 | 177 |  |
 | FoulAppearanceMultiple | 0 | 161 |  |
@@ -157,7 +157,7 @@ generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; p
 | GotoLabel | 0 | 3 |  |
 | HailMaryPass | 0 | 192 |  |
 | HandOver | 0 | 24 |  |
-| HandleDropPlayerContext | 0 | 230 |  |
+| HandleDropPlayerContext | 0 | 231 |  |
 | HitAndRun | 0 | 166 |  |
 | Horns | 0 | 13 |  |
 | HypnoticGaze | 0 | 170 |  |
@@ -165,7 +165,7 @@ generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; p
 | InitBlocking | 0 | 236 |  |
 | InitBomb | 0 | 49 |  |
 | InitEndGame | 0 | 4 |  |
-| InitFeeding | 0 | 226 |  |
+| InitFeeding | 0 | 227 |  |
 | InitFouling | 0 | 21 |  |
 | InitFuriousOutburst | 0 | 58 |  |
 | InitInducement | 0 | 38 |  |
@@ -213,8 +213,8 @@ generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; p
 | ProjectileVomit | 0 | 208 |  |
 | PuntDirection | 0 | 190 |  |
 | PuntDistance | 0 | 180 |  |
-| Pushback | 0 | 265 |  |
-| QuickBite | 0 | 98 |  |
+| Pushback | 0 | 266 |  |
+| QuickBite | 0 | 99 |  |
 | RaidingParty | 0 | 192 |  |
 | ReallyStupid | 0 | 193 |  |
 | ReceiveChoice | 0 | 3 |  |
@@ -235,8 +235,8 @@ generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; p
 | Shadowing | 0 | 64 |  |
 | SpecialEffect | 0 | 243 |  |
 | Spectators | 0 | 2 |  |
-| Stab | 0 | 94 |  |
-| StallingPlayer | 0 | 81 |  |
+| Stab | 0 | 95 |  |
+| StallingPlayer | 0 | 82 |  |
 | StandUp | 0 | 202 |  |
 | SteadyFooting | 0 | 277 |  |
 | Swarming | 0 | 149 |  |
@@ -244,12 +244,12 @@ generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; p
 | TakeRoot | 0 | 242 |  |
 | Tentacles | 0 | 58 |  |
 | ThenIStartedBlastin | 0 | 107 |  |
-| ThrowARock | 0 | 73 |  |
+| ThrowARock | 0 | 74 |  |
 | ThrowKeg | 0 | 205 |  |
 | ThrowTeamMate | 0 | 200 |  |
 | Touchback | 0 | 44 |  |
 | TrapDoor | 0 | 203 |  |
-| Treacherous | 0 | 116 |  |
+| Treacherous | 0 | 117 |  |
 | Trickster | 0 | 174 |  |
 | UnchannelledFury | 0 | 182 |  |
 | Weather | 0 | 3 |  |
@@ -257,7 +257,7 @@ generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; p
 | Winnings | 0 | 2 |  |
 | WisdomOfTheWhiteDwarf | 0 | 79 |  |
 | Wizard | 0 | 65 |  |
-| Wrestle | 0 | 221 |  |
+| Wrestle | 0 | 222 |  |
 
 ## Undecided helpers
 
@@ -545,11 +545,11 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/init_selecting.rs | execute_step | 1340 | flow | post-die | own | a | `if target == NO_PLAYER { debug_assert!(false, "a keg dispatched without its target"); return Flow::Unported;` |  |
 | src/init_selecting.rs | execute_step | 1352 | flow | post-die | own | a | `if target == NO_PLAYER { debug_assert!(false, "a gaze dispatched without its victim"); return Flow::Unported;` |  |
 | src/init_selecting.rs | execute_step | 1400 | flow | post-die | own | a | `Err(Unported(_)) => { debug_assert!(false, "no_step refused"); return Flow::Unported;` |  |
-| src/injury.rs | drop_player | 4366 | err | post-die | helper | a | `let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else { debug_assert!(false, "drop_player: a Ball and Chain player off the slots"); return Err(Unported("ball and chain placed prone"));` | m37 r7, debug assert: handle_ball_and_chain is total on the slots in every mode (THROWN_PLAYER ported: a Fanatic named as the thrown player, StepInitThrowTeamMate takes any id), and the dropped player has a state, so a slot |
-| src/injury.rs | stun_player | 4429 | err | post-die | helper | a | `let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else { debug_assert!(false, "stun_player: a Ball and Chain player off the slots"); return Err(Unported("ball and chain stunned"));` | m37 r7, debug assert: the same |
-| src/injury.rs | update_state_dependent_properties | 4498 | err | post-die | own | c (asserted) | `if !crate::steps::kickoff::update_player_state_dependent_properties(pos, dice) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a knock-out or casualty"));` | m37: the partner of Two for One (reducesLonerRollIfPartnerIsHurt, a bb2020 star skill) when a player goes to a box: refused at entry |
-| src/injury.rs | apply | 4542 | err | post-die | own | c (asserted) | `if boxed && !state_dependent_properties_held(pos) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a knock-out or casualty"));` | m37: the same (Two for One), refused at entry |
-| src/injury.rs | regenerate | 4567 | err | post-die | own | c (asserted) | `if !state_dependent_properties_held(pos) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a regeneration"));` | m37: the same (Two for One) at a regeneration, refused at entry |
+| src/injury.rs | drop_player | 4379 | err | post-die | helper | a | `let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else { debug_assert!(false, "drop_player: a Ball and Chain player off the slots"); return Err(Unported("ball and chain placed prone"));` | m37 r7, debug assert: handle_ball_and_chain is total on the slots in every mode (THROWN_PLAYER ported: a Fanatic named as the thrown player, StepInitThrowTeamMate takes any id), and the dropped player has a state, so a slot |
+| src/injury.rs | stun_player | 4442 | err | post-die | helper | a | `let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else { debug_assert!(false, "stun_player: a Ball and Chain player off the slots"); return Err(Unported("ball and chain stunned"));` | m37 r7, debug assert: the same |
+| src/injury.rs | update_state_dependent_properties | 4511 | err | post-die | own | c (asserted) | `if !crate::steps::kickoff::update_player_state_dependent_properties(pos, dice) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a knock-out or casualty"));` | m37: the partner of Two for One (reducesLonerRollIfPartnerIsHurt, a bb2020 star skill) when a player goes to a box: refused at entry |
+| src/injury.rs | apply | 4555 | err | post-die | own | c (asserted) | `if boxed && !state_dependent_properties_held(pos) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a knock-out or casualty"));` | m37: the same (Two for One), refused at entry |
+| src/injury.rs | regenerate | 4580 | err | post-die | own | c (asserted) | `if !state_dependent_properties_held(pos) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a regeneration"));` | m37: the same (Two for One) at a regeneration, refused at entry |
 | src/machine.rs | set_param_cont | 321 | recv | other | own | a | `fn set_param_cont(_ctx: &mut Self::Ctx, _e: &mut Entry, _cont: &mut Entry, _p: &Param) -> Recv { Recv::Unknown` | m37 r15: the trait's default; only a step whose set_param answers Recv::Spill is asked (ApothecaryMultiple, rules.rs) |
 | src/rules.rs | set_param_cont | 381 | recv | other | own | a | `_ => Recv::Unknown,` | m37 r15: only ApothecaryMultiple's set_param answers Recv::Spill |
 | src/select.rs | is_considered_stalling | 129 | err | post-die | own | c (asserted) | `if p.has_prop(prop::REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION) { debug_assert!(false, "Squig Rage is refused at entry (entry::class_c)"); return Err(Unported("squig rage carrier stalling"));` | Squig Rage: no bb2025 position or star has it (ffb-fast-start data25.rs), so the entry refuses a team with it |
@@ -639,14 +639,14 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/bribes.rs | execute | 279 | flow | post-die | helper | a | `if s.bribes_choice.is_none() && ask_for_bribes(&ctx.pos, s).is_err() { debug_assert!(false, "{}", BRIBES_UNHELD); return Flow::Unported;` |  |
 | src/steps/bribes.rs | execute | 286 | flow | post-die | helper | a | `None => { debug_assert!(false, "{}", BRIBES_UNHELD); return Flow::Unported;` |  |
 | src/steps/bribes.rs | execute | 300 | flow | post-die | helper | a | `if !only_one && !successful && ask_for_bribes(&ctx.pos, s).is_err() { debug_assert!(false, "{}", BRIBES_UNHELD); return Flow::Unported;` |  |
-| src/steps/buy_inducements.rs | start | 151 | flow | post-die | own | a | `if e.p[PHASE] != INIT \|\| e.phase & (PH_GOLD_HOME \| PH_GOLD_AWAY) != 0 { debug_assert!(false, "a Buy Inducements step started twice"); return Flow::Unported;` |  |
-| src/steps/buy_inducements.rs | start | 192 | flow | post-die | own | a | `if !set_gold(&mut next, overdog_home, available) { return Flow::Unported;` | a capacity of the fast state: available gold that is no whole thousand or beyond i16 thousands |
-| src/steps/buy_inducements.rs | start | 195 | flow | post-die | own | a | `if pos.g.pregame.min_inducement_cost[t] > available && !swap_team(pos, &mut next) { return Flow::Unported;` | a capacity of the fast state: available gold that is no whole thousand or beyond i16 thousands |
-| src/steps/buy_inducements.rs | command | 225 | flow | decision | own | d | `if a.kind != act::BUY_NOTHING && a.kind != act::BUY_INDUCEMENTS { return Flow::Unported;` |  |
-| src/steps/buy_inducements.rs | command | 229 | flow | decision | own | d | `if e.p[PHASE] != HOME && e.p[PHASE] != AWAY { return Flow::Unported;` |  |
-| src/steps/buy_inducements.rs | command | 238 | flow | decision | helper | d | `None => return Flow::Unported,` |  |
-| src/steps/buy_inducements.rs | command | 242 | flow | decision | own | d | `if !swap_team(&pos, &mut next) { return Flow::Unported;` |  |
-| src/steps/buy_inducements.rs | command | 245 | flow | decision | own | d | `if next.p[PHASE] == DONE && !leave_holds(&pos, &next) { return Flow::Unported;` |  |
+| src/steps/buy_inducements.rs | start | 152 | flow | post-die | own | a | `if e.p[PHASE] != INIT \|\| e.phase & (PH_GOLD_HOME \| PH_GOLD_AWAY) != 0 { debug_assert!(false, "a Buy Inducements step started twice"); return Flow::Unported;` |  |
+| src/steps/buy_inducements.rs | start | 193 | flow | post-die | own | a | `if !set_gold(&mut next, overdog_home, available) { return Flow::Unported;` | a capacity of the fast state: available gold that is no whole thousand or beyond i16 thousands |
+| src/steps/buy_inducements.rs | start | 196 | flow | post-die | own | a | `if pos.g.pregame.min_inducement_cost[t] > available && !swap_team(pos, &mut next) { return Flow::Unported;` | a capacity of the fast state: available gold that is no whole thousand or beyond i16 thousands |
+| src/steps/buy_inducements.rs | command | 226 | flow | decision | own | d | `if a.kind != act::BUY_NOTHING && a.kind != act::BUY_INDUCEMENTS { return Flow::Unported;` |  |
+| src/steps/buy_inducements.rs | command | 230 | flow | decision | own | d | `if e.p[PHASE] != HOME && e.p[PHASE] != AWAY { return Flow::Unported;` |  |
+| src/steps/buy_inducements.rs | command | 239 | flow | decision | helper | d | `None => return Flow::Unported,` |  |
+| src/steps/buy_inducements.rs | command | 243 | flow | decision | own | d | `if !swap_team(&pos, &mut next) { return Flow::Unported;` |  |
+| src/steps/buy_inducements.rs | command | 246 | flow | decision | own | d | `if next.p[PHASE] == DONE && !leave_holds(&pos, &next) { return Flow::Unported;` |  |
 | src/steps/catch_of_the_day.rs | execute | 89 | flow | post-die | own | a | `if failure == Label::None { debug_assert!(false, "a star-skill step without its failure label"); return Flow::Unported;` |  |
 | src/steps/catch_scatter_throw_in.rs | spiked_ball | 878 | flow | post-die | helper | c (asserted) | `let Some(injury) = crate::injury::handle_spiked_ball(ctx, under) else { debug_assert!(false, "Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)"); return Flow::Unported;` | m37 r8: injury::handle_spiked_ball refuses only Dwarfen Grit or a bb2016 card property (entry::class_c); debug-asserted in the source |
 | src/steps/catch_scatter_throw_in.rs | start | 915 | flow | post-die | own | a | `Ask::Unported => return Flow::Unported,` | m37 r5: ask_for_diving_catch refuses only a divers count that differs from the list's; the list is made in the step's first run with the mode and nothing moves a player while the step waits between the questions (debug assertion in the source) |
@@ -715,9 +715,9 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/end_game.rs | mvp::execute | 299 | flow | post-die | own | c (asserted) | `if !push(&mut e.p[list], slot + 1) { debug_assert!(false, "a third MVP"); return Flow::Unported;` |  |
 | src/steps/end_game.rs | mvp::execute | 315 | flow | post-die | own | a | `if !push(&mut e.p[list], pick) { debug_assert!(false, "a third MVP pick"); return Flow::Unported;` |  |
 | src/steps/end_game.rs | mvp::execute | 331 | flow | post-die | own | a | `if !push(&mut e.p[list], slot + 1) { debug_assert!(false, "a third MVP pick"); return Flow::Unported;` |  |
-| src/steps/end_game.rs | dedicated_fans::start | 402 | flow | post-die | own | c (asserted) | `if g.end_unheld { debug_assert!(false, "a conceded or admin-mode game is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
-| src/steps/end_game.rs | player_loss::start | 439 | flow | post-die | own | c (asserted) | `if ctx.pos.g.end_unheld { debug_assert!(false, "a conceded or admin-mode game is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
-| src/steps/end_game.rs | end_game::start | 460 | flow | post-die | own | c (asserted) | `if ctx.pos.g.end_unheld { debug_assert!(false, "a conceded or admin-mode game is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
+| src/steps/end_game.rs | dedicated_fans::start | 405 | flow | post-die | own | c (asserted) | `if g.end_unheld { debug_assert!(false, "a conceded or admin-mode game is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
+| src/steps/end_game.rs | player_loss::start | 446 | flow | post-die | own | c (asserted) | `if ctx.pos.g.end_unheld { debug_assert!(false, "a conceded or admin-mode game is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
+| src/steps/end_game.rs | end_game::start | 467 | flow | post-die | own | c (asserted) | `if ctx.pos.g.end_unheld { debug_assert!(false, "a conceded or admin-mode game is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
 | src/steps/end_moving.rs | dispatch | 119 | flow | post-die | helper | a | `let Some(action) = action_of_word(e.p[DISPATCH]) else { return Flow::Unported };` | DISPATCH holds only words set_param wrote from a PlayerAction |
 | src/steps/end_moving.rs | set_param | 444 | recv | post-die | own | a | `} else { return Recv::Unknown;` | BLOOD_LUST_ACTION / DISPATCH_PLAYER_ACTION are published by the fast core only, a PlayerAction or NONE |
 | src/steps/end_moving.rs | set_param | 454 | recv | post-die | own | a | `} else { return Recv::Unknown;` | BLOOD_LUST_ACTION / DISPATCH_PLAYER_ACTION are published by the fast core only, a PlayerAction or NONE |
@@ -1162,7 +1162,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/spectators.rs | start | 33 | flow | post-die | own | a | `if fan_home > i8::MAX as i32 \|\| fan_away > i8::MAX as i32 \|\| fan_home < 0 \|\| fan_away < 0 { return Flow::Unported;` | a capacity of the fast state: fan factors beyond i8 |
 | src/steps/stab.rs | start | 72 | flow | post-die | own | c (asserted) | `if furious_unfielded { debug_assert!(false, "a Furious Outburst stab for SPP or with an alternate result is refused at entry (entry::class_c)"); return Flow::Unported;` | m37: a Furious Outburst stab by a player with grantsSppFromSpecialActionsCas, Toxin Connoisseur or Master Assassin; Swiftvine Glimmershard, the one bb2025 player with Furious Outburst, has none (refuse at entry: Furious Outburst with one of them) |
 | src/steps/stab.rs | start | 81 | flow | post-die | helper | c (asserted) | `let Some((mut injury, alternate)) = crate::injury::stab_modified(ctx, slot, defender, rec_kind) else { debug_assert!(false, "handle_stab_modified: Dwarfen Grit and the bb2016 properties are refused at entry (entry::class` | m37 r11, debug assert: handle_stab_modified is None only for the defender's unused Dwarfen Grit (category 9, never gained in play; entry::player_gate) or a bb2016 card property (injury::unfielded_props); the modification pairs (Old Pro, Savage Mauling, A Sneaky Pair with one) are asserted in the helper. Proof (m37 r12): Dwarfen Grit is held by no bb2025 row (data25.rs); test stab::a_stab_on_dwarfen_grit_is_refused_at_entry |
-| src/steps/stalling_player.rs | handle_staller | 67 | flow | post-die | helper | c (asserted) | `let Some(injury) = handle_rock(ctx, slot) else { debug_assert!(false, "Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)"); return Flow::Unported;` |  |
+| src/steps/stalling_player.rs | handle_staller | 71 | flow | post-die | helper | c (asserted) | `let Some(injury) = handle_rock(ctx, slot) else { debug_assert!(false, "Dwarfen Grit and the bb2016 properties are refused at entry (entry::class_c)"); return Flow::Unported;` |  |
 | src/steps/stand_up.rs | start | 125 | flow | post-die | own | a | `if slot == NO_SLOT { debug_assert!(false, "StandUp: standing up without an acting player"); return Flow::Unported;` |  |
 | src/steps/stand_up.rs | start | 139 | flow | post-die | own | a | `Answered::Unknown => { debug_assert!(false, "StandUp: reroll::answered never answers Unknown since m37"); return Flow::Unported;` |  |
 | src/steps/stand_up.rs | start | 174 | flow | post-die | helper | a | `Offer::Unknown => { debug_assert!(false, "StandUp: reroll::ask never answers Unknown since m37"); Flow::Unported` |  |

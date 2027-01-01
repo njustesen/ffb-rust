@@ -89,7 +89,7 @@ exist. The model view needs three of them for the `Game` itself, not only for re
 | injuryContexts | `injuries` | reports only |
 | missedPassRolls | `scatter_rolls` | reports only |
 | inducementsBought | `bought` | the inducement set of `TurnData` (only four sums per team today: not enough, see 1.4.4) |
-| stalledTeams | `stalled` | `TeamResult::stalled` (in `state_hash`) |
+| stalledTeams | `host.stalled` (W2 part 3: moved from `RecCarry::stalled` into the host carry, `Res::Stalled`) | `TeamResult::stalled` (in `state_hash`) |
 | oldProDice | `old_pro` | reports only |
 | chompOrder | `chomps` | `FieldModel::chomped` list order (JSON, and `state_hash` writes "chompees in list order", `state_hash.rs:348`) |
 
@@ -215,7 +215,7 @@ Wisdom of the White Dwarf form. The view writes `skills_granted_by` back as
 | `fan_factor` | Srv, H | `Scalars::fan_factor` | held |
 | `petty_cash_from_tv_diff` | Srv, H | `Pregame` | held |
 | `raised_dead` | Srv, H | a bool per team (`Scalars::raised`) | held as a bool; the count is B |
-| `stalled` | Srv, H | missing | B (`RecCarry::stalled`) |
+| `stalled` | Srv, H | missing | B (`HostCarry::stalled`) |
 | `conceded` | Srv, H | refused at the end (`end_unheld`) | B once a concession is played |
 | `winnings`, `fan_factor_modifier`, `dedicated_fans_modifier`, `fame`, `spectators`, `team_value`, `petty_cash_transferred`, `petty_cash_used`, `spiralling_expenses`, `badly_hurt_suffered`, `serious_injury_suffered`, `rip_suffered`, `treasury_spent_on_inducements` | Srv, H | missing | B |
 | `PlayerResult::has_used_secret_weapon` | Ag, H | `Scalars::secret_weapon_used` | held |
@@ -728,12 +728,13 @@ marked "refused".
 | engine site | writes | fast | record |
 |---|---|---|---|
 | `bb2025/step_end_turn.rs:1002-1005`, `mixed/end/step_penalty_shootout.rs:72` | `score`, `penalty_score` | | held |
-| `mixed/start/step_spectators.rs:20-23`, `mixed/start/step_petty_cash.rs:26-45` | `fan_factor`, `team_value`, `petty_cash_from_tv_diff` | `steps/spectators.rs`, `steps/petty_cash.rs` | held (`team_value`: todo, check) |
-| `bb2025/shared/stalling_extension.rs:180-182` | `stalled = true` | `steps/stalling_player.rs` | `RecCarry::stalled` (from `ThrowAtStallingPlayer`); to move to a `Res` record |
+| `mixed/start/step_spectators.rs:20-23`, `mixed/start/step_petty_cash.rs:26-45` | `fan_factor`, `petty_cash_from_tv_diff` | `steps/spectators.rs`, `steps/petty_cash.rs` | held |
+| `mixed/start/step_petty_cash.rs:26-27` | `team_value = max(team_value, tv)` | `steps/petty_cash.rs` | `Res::TeamValue` (the fast start's pregame; checked by `--pregame-reports`) |
+| `bb2025/shared/stalling_extension.rs:180-182` | `stalled = true` | `steps/stalling_player.rs` `handle_staller` | `Res::Stalled` (with each `ThrowAtStallingPlayer`); the winnings report reads the host carry's marks, seeded from the engine's at the entry (m39 t_bncrush) |
 | `step/driver.rs:2198-2199` | `conceded` | none (a concession is refused at the end) | refused |
-| `bb2025/end/step_winnings.rs:51-52` | `winnings` | `steps/end_game.rs` (Winnings) | todo |
-| `mixed/end/step_dedicated_fans.rs:84-85` | `dedicated_fans_modifier` | `steps/end_game.rs` (DedicatedFans) | todo |
-| `bb2025/start/step_buy_inducements.rs:685-725` | `treasury_spent_on_inducements`, `petty_cash_used` | `steps/buy_inducements.rs` | todo |
+| `bb2025/end/step_winnings.rs:51-52` | `winnings` | `steps/end_game.rs` (Winnings) | `Res::Winnings` (score, attendance; the host carry adds the stalled marks) |
+| `mixed/end/step_dedicated_fans.rs:84-85` | `dedicated_fans_modifier` (with a winner only) | `steps/end_game.rs` (DedicatedFans) | `Res::DedicatedFans` (the rolls, the winner; the modifiers read the teams' dedicated fans, roster data the host carry takes from the engine's game at the entry) |
+| `bb2025/start/step_buy_inducements.rs:679-726` | `treasury_spent_on_inducements`, the underdog's `petty_cash_used` | `steps/buy_inducements.rs` `leave_step` | `Res::Treasury` (`treasury_records`: the underdog's treasury share is its own dialog's, the last shown) |
 | `step/util_server_injury.rs:832` `raise_player` | `raised_dead += 1` | `steps/apothecary.rs` (raise; `Scalars::raised` is a bool) | `Res::RaisedDead` |
 | `injury.rs:549` (`apply_to_with_stats`) | `badly_hurt_suffered`, `serious_injury_suffered`, `rip_suffered` | `steps/apothecary.rs`, `steps/multi_block.rs` | `Res::Injury` |
 
@@ -757,7 +758,8 @@ marked "refused".
   `Mvp { slot }`, `Injury { injury, rolled, choice, turn, half, multi }`, `Rolled { injury }`,
   `RolledDone`, `ApothecarySecond { slot }`,
   `Regenerated { slot }`, `SendToBox { slot, reason, turn, half, clear_by }` (`box_reason`
-  codes), `RaisedDead { home }`. Emitted only inside `if D::RECORDS {}`, like the F17.1
+  codes), `RaisedDead { home }`; since the team results also `Stalled`, `Winnings`,
+  `DedicatedFans`, `Treasury`, `TeamValue`, `InjuryTurn`. Emitted only inside `if D::RECORDS {}`, like the F17.1
   records; the recorder routes them into `RecCarry::host` and never into its records
   (`engine_json` skips them). `report.rs`, `injury.rs` and the step files are outside the
   conversion closure.
@@ -787,7 +789,7 @@ marked "refused".
   bits and the injury fields (`BoxFields`: serious injury, decay, send-to-box reason, turn,
   half, by-player); per team the three suffered counters and `raised_dead`; the prayer state's
   three additional-SPP team sets. Seeded from the engine's game at every entry (`from_game`),
-  empty for a game the fast core starts. Codec `to_json` / `from_json` (version 2, canonical
+  empty for a game the fast core starts. Codec `to_json` / `from_json` (version 3, canonical
   form checked on read) with round-trip tests.
 - The check: `fast-bench --diff --reports` compares the carry with the engine's game after
   every recorded apply (live engine only: a cache replay holds no engine game) and writes
@@ -828,6 +830,24 @@ whose re-rolled Regeneration saved the player set the result to RESERVE before `
 `execute` took RESERVE as the rolled state and counted neither the badly hurt nor the
 attacker's casualty; the re-rolled and induced Regenerations now record `Res::Rolled` too.
 
+The team results (W2 part 3 item 1): `Res::Stalled`, `Res::Winnings`, `Res::DedicatedFans`,
+`Res::Treasury`, `Res::TeamValue`; `HostCarry::team` (winnings, dedicated-fans modifier,
+treasury spent, petty cash used, team value), `HostCarry::stalled` (moved from
+`RecCarry::stalled`: seeded from the engine's `stalled` marks at the entry, so only what the
+engine did before an entry comes from it, the m39 t_bncrush rule), and the roster's dedicated
+fans (not compared). Codec version 3. `RESULTSITE team` counts the records applied. The
+`--pregame-reports` window now compares the fast start's host carry with the engine's game at
+its first decision (StepPettyCash's team values run there). The send-to-box turn and half are
+now the injury roll's (`Res::InjuryTurn` after each context's `Rep::InjuryRolls`, the
+engine's `evaluate_injury_context`), not the apply's: a wizard's fireball at the kick-off
+(seed 40671, applied after the turn changed) showed the difference.
+
+| set (release, `--no-cache --coverage-bias 1 --inducement-cash 2000000`, both agents) | decisions | all equal | RESULTSITE team | team-field differences | RESULTFAIL |
+|---|---|---|---|---|---|
+| `m37s_r17e_inducement.txt` with `--pregame-reports` (`t4_ind/`) | 137,167 | 101,947 | stalled=2 winnings=200 dedicatedFans=30 treasury=400 teamValue=200 | 0 | none (differences on the open prayer fields only) |
+| `docs/fast/matchups/f17_stall.txt` with `--pregame-reports` (`t4_stall/`) | 225,209 | 162,156 | stalled=39 winnings=322 dedicatedFans=36 treasury=644 teamValue=322 | 0 | none (the same) |
+| `multi_full.txt` (the `m4` set above, no coverage bias, no pregame window; `t5_m4/`) | 761,413 | 761,413 | stalled=8 winnings=1039 dedicatedFans=174 treasury=2080 teamValue=0 | 0 | none (StepApothecaryMultiple applies 2,682, changed 83, as in `m4`) |
+
 ### 8.5 Open fields (kept in step with `host::carry::OPEN_FIELDS`)
 
 A difference on a field in this list is counted only (`RESULTFIELD ... open`). A difference
@@ -837,10 +857,16 @@ out of both lists.
 
 | open field | waits for |
 |---|---|
-| (none) | |
+| `additionalCompletionSppTeams`, `additionalCatchSppTeams`, `additionalCasSppTeams` | the prayer-set records (`add_get_additional_*_spp` at the prayer, removed at its end: 8.3, W2 part 3 item 2) |
+| `completionsWithAdditionalSpp`, `catchesWithAdditionalSpp`, `casualtiesWithAdditionalSpp`, `sppGained` | the same: they count by the prayer sets (`Res::Completion`, `Res::Catch`, the casualty) |
 
-Finished (hard fail): all 30 compared fields: the 16 counters, `mvp`, the six injury fields
-(`seriousInjury`, `seriousInjuryDecay`, `sendToBoxReason`, `sendToBoxTurn`, `sendToBoxHalf`,
-`sendToBoxByPlayerId`), the three additional-SPP prayer sets, the three suffered counters,
-`raisedDead`. The eleven fields StepApothecaryMultiple writes were open from 69a41ac42 until
-the commit that records it.
+Finished (hard fail): the other 29 of the 37 compared fields: the 13 other counters, `mvp`,
+the six injury fields (`seriousInjury`, `seriousInjuryDecay`, `sendToBoxReason`,
+`sendToBoxTurn`, `sendToBoxHalf`, `sendToBoxByPlayerId`), the three suffered counters,
+`raisedDead`, and the team results `winnings`, `dedicatedFans` (`dedicated_fans_modifier`),
+`treasuryUsedOnInducements` (`treasury_spent_on_inducements`), `pettyCashUsed`, `teamValue`,
+`stalling`. The eleven fields StepApothecaryMultiple writes were open from 69a41ac42 until
+the commit that records it. The prayer sets and the four counters were listed as finished
+until the team-results commit: no set before it reached a prayer (the inducement and stalling
+sets with `--inducement-cash 2000000` do, and showed them failing); they are open again until
+the prayer records.

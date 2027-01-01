@@ -5,8 +5,9 @@
 //! when its value is lower, the away team when it is higher; nothing with equal values. No die,
 //! nothing published. Next step.
 //!
-//! Not carried: `game_result.*.team_value` (no step of the fast core reads it). (F17.1) The free
-//! petty cash report is a record (`Rep::FreePettyCash`), on recording dice only.
+//! Not held: `game_result.*.team_value` (no step of the fast core reads it); (F17.2 W2) it is a
+//! host-carry record (`Res::TeamValue`). (F17.1) The free petty cash report is a record
+//! (`Rep::FreePettyCash`), on recording dice only.
 //!
 //! Payload: none.
 
@@ -33,6 +34,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, _fx: &mut Fx) -> Flow {
         None
     };
     if D::RECORDS {
+        // (F17.2 W2) `game_result.*.team_value = max(team_value, tv)` (host carry).
+        ctx.dice.report(crate::report::Rep::Res(crate::report::Res::TeamValue { tv: pg.team_value }));
         // `ReportFreePettyCash(underdog, pettyCashFromTvDiff)`, only without
         // INDUCEMENTS_ALWAYS_USE_TREASURY.
         if let Some(t) = underdog.filter(|_| pg.flags & crate::state::pg::ALWAYS_USE_TREASURY == 0) {

@@ -903,6 +903,23 @@ pub enum Res {
     SendToBox { slot: Slot, reason: u8, turn: i16, half: i8, clear_by: bool },
     /// `raise_player`: the team's `raised_dead` count goes up by one.
     RaisedDead { home: bool },
+    /// `StallingExtension::handle_staller`: the team's `stalled` mark.
+    Stalled { home: bool },
+    /// StepWinnings (bb2025, no concession): each team's `winnings` from the score, the
+    /// attendance (the two fan factors) and its `stalled` mark (the host carry holds it).
+    Winnings { score: [i16; 2], attendance: i16 },
+    /// StepDedicatedFans with a winner (`winner` 1 home, 2 away; a draw sets nothing): the two
+    /// rolls; each team's `dedicated_fans_modifier` also reads its dedicated fans (roster data
+    /// the host carry holds).
+    DedicatedFans { rolls: [u8; 2], winner: u8 },
+    /// StepBuyInducements' leave: the team's `treasury_spent_on_inducements`, and with
+    /// `underdog` (`setUnderDogCashValues`) its `petty_cash_used` too.
+    Treasury { home: bool, spent: i32, petty_used: i32, underdog: bool },
+    /// StepPettyCash: each team's `team_value` becomes the larger of it and the team's value.
+    TeamValue { tv: [i32; 2] },
+    /// Right after a context's `Rep::InjuryRolls` (not an alternate's): the send-to-box turn and
+    /// half of `evaluate_injury_context`, the roll's, which its result's apply writes.
+    InjuryTurn { turn: i16, half: i8 },
 }
 
 /// The send-to-box reasons of [`Res::SendToBox`] (0: none).

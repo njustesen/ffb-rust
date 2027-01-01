@@ -54,7 +54,8 @@
 //! held words cannot count.
 //!
 //! Not carried: the dialogs, the treasury and petty-cash bookkeeping of the game result
-//! (`set_under_dog_cash_values`: not held, no rule of the game reads it), the STAR, LONER and
+//! (`set_under_dog_cash_values`: not held, no rule of the game reads it; (F17.2 W2) a host-carry
+//! record at the leave, `record_treasury`), the STAR, LONER and
 //! STAFF inducements (only the purchase report counts them; so a double hire's
 //! `remove_duplicate_player_inducements` changes nothing held), the hired players' ids, names
 //! and shirt numbers, the added and removed player commands. (F17.1) The purchase report and the
@@ -824,6 +825,38 @@ pub fn available_gold(pos: &Position, home: bool, unlimited: bool, other_used: i
     }
 }
 
+/// (F17.2 W2) The leave's treasury and petty-cash bookkeeping (`Res::Treasury`, host carry): a
+/// team without petty cash, or INDUCEMENTS_ALWAYS_USE_TREASURY, spent its used gold above the
+/// free cash from its treasury; the underdog `setUnderDogCashValues` with the treasury share of
+/// the last dialog shown, which is its own (the overdog is asked first; none shown: 0).
+fn record_treasury<D: Dice>(dice: &mut D, pos: &Position, e: &Entry) {
+    for r in treasury_records(pos, e) {
+        dice.report(crate::report::Rep::Res(r));
+    }
+}
+
+/// The two teams' `Res::Treasury` of [`record_treasury`], home first.
+fn treasury_records(pos: &Position, e: &Entry) -> [crate::report::Res; 2] {
+    let pg = &pos.g.pregame;
+    let free_cash = pg.free_cash;
+    let always = pg.flags & pg::ALWAYS_USE_TREASURY != 0;
+    [(0usize, USED_HOME, GOLD_HOME, PH_GOLD_HOME), (1, USED_AWAY, GOLD_AWAY, PH_GOLD_AWAY)].map(|(t, used_at, gold_at, set)| {
+        let used = e.p[used_at] as i32 * 1000;
+        if pg.petty_cash_from_tv_diff[t] == 0 || always {
+            crate::report::Res::Treasury { home: t == 0, spent: (used - free_cash).max(0), petty_used: 0, underdog: false }
+        } else {
+            let shown = e.phase & set != 0;
+            let available = if shown { e.p[gold_at] as i32 * 1000 } else { 0 };
+            let allowance = if pg.flags & pg::ALLOW_UNDERDOG_SPENDING != 0 { MAX_UNDERDOG_ALLOWANCE } else { 0 };
+            let share = if shown { allowance.min(pg.treasury[t]) } else { 0 };
+            let unspent = available - used;
+            let spent = share - unspent.min(share);
+            let petty_used = (used - spent - free_cash).min(available - free_cash);
+            crate::report::Res::Treasury { home: t == 0, spent, petty_used, underdog: true }
+        }
+    })
+}
+
 /// `leave_step`.
 fn leave_step<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, fx: &mut Fx) -> Flow {
     let new_tv_home = pos.g.pregame.team_value[0] + e.p[USED_HOME] as i32 * 1000;
@@ -832,6 +865,9 @@ fn leave_step<D: Dice>(pos: &mut Position, dice: &mut D, e: &mut Entry, fx: &mut
         // Parallel: `ReportPrayersAndInducementsBought` of the home team, then of the away team.
         report_bought(dice, pos, e, 0);
         report_bought(dice, pos, e, 1);
+    }
+    if D::RECORDS {
+        record_treasury(dice, pos, e);
     }
     // The opening kick-off (`opening_kickoff_sequence_for`, `apply_ask_for_kick_after_roll`,
     // `apply_dwarfen_wisdom`).
@@ -901,6 +937,33 @@ mod tests {
 
     fn nothing() -> Action {
         Action::new(act::BUY_NOTHING, 0, 0)
+    }
+
+    /// (F17.2 W2) The leave's bookkeeping (`leave_step` + `set_under_dog_cash_values`): the
+    /// overdog spent its used gold above the free cash from its treasury; the underdog's unspent
+    /// gold comes off its treasury share first, the rest of its spend is petty cash.
+    #[test]
+    fn the_treasury_records_are_the_engines_bookkeeping() {
+        use crate::report::Res;
+        let mut pos = Position::blank();
+        pos.g.pregame.treasury = [80_000, 400_000];
+        pos.g.pregame.petty_cash_from_tv_diff = [100_000, 0];
+        let mut e = Entry::new(StepId::BuyInducements);
+        e.p[GOLD_HOME] = 150;
+        e.p[GOLD_AWAY] = 400;
+        e.phase |= PH_GOLD_HOME | PH_GOLD_AWAY;
+        e.p[USED_HOME] = 120;
+        e.p[USED_AWAY] = 30;
+        assert_eq!(
+            treasury_records(&pos, &e),
+            [Res::Treasury { home: true, spent: 20_000, petty_used: 100_000, underdog: true }, Res::Treasury { home: false, spent: 30_000, petty_used: 0, underdog: false }]
+        );
+        // All of it unspent: no treasury; INDUCEMENTS_ALWAYS_USE_TREASURY: the used gold.
+        e.p[USED_HOME] = 0;
+        assert_eq!(treasury_records(&pos, &e)[0], Res::Treasury { home: true, spent: 0, petty_used: 0, underdog: true });
+        e.p[USED_HOME] = 120;
+        pos.g.pregame.flags |= pg::ALWAYS_USE_TREASURY;
+        assert_eq!(treasury_records(&pos, &e)[0], Res::Treasury { home: true, spent: 120_000, petty_used: 0, underdog: false });
     }
 
     /// `get_available_gold`: unlimited → free cash + treasury, no petty cash; otherwise the

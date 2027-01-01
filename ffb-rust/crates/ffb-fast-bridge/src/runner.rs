@@ -3867,11 +3867,6 @@ pub(crate) fn diff_game_core<S: EngineSide + ReportSide>(
     // The recorder's carry from one recorded apply to the next (`reports::RecCarry`); a new fast
     // game starts a new one.
     let mut rec_carry = crate::reports::RecCarry::default();
-    // `stalledTeams` over the whole game, from the engine's own reports: a fast game entered
-    // again starts its carry from what the engine did before the entry (as its position comes
-    // from the engine there); from the entry on only the fast game's own rock throws set it
-    // (m39 t_bncrush).
-    let mut engine_stalled: u8 = 0;
     let standalone = first.is_some();
     if standalone {
         ledger.entered += 1;
@@ -3972,8 +3967,11 @@ pub(crate) fn diff_game_core<S: EngineSide + ReportSide>(
                 Ok(f) => {
                     ledger.entered += 1;
                     fast = Some(f);
-                    rec_carry = crate::reports::RecCarry::entered(engine_stalled);
-                    // (F17.2 W2) The host carry starts from the engine's game result.
+                    rec_carry = crate::reports::RecCarry::default();
+                    // (F17.2 W2) The host carry starts from the engine's game result: with it
+                    // `stalledTeams`, the engine's `stalled` marks from before the entry (as the
+                    // position comes from the engine there); from the entry on only the fast
+                    // game's own rock throws set it (`Res::Stalled`; m39 t_bncrush).
                     if let Some(g) = s.game() {
                         rec_carry.host = crate::host::carry::HostCarry::from_game(&g.game, mp);
                     }
@@ -4117,8 +4115,6 @@ pub(crate) fn diff_game_core<S: EngineSide + ReportSide>(
         let applied = s.apply(side, action)?;
         if reports_on && applied.is_ok() {
             let engine = s.reports_since(mark)?;
-            // Read at the next entry only: the carry of a fast game in play is never set from it.
-            engine_stalled |= crate::reports::stalled_teams(&engine, mp);
             if let Some(recs) = recorded.as_ref() {
                 // A difference is the report comparison's own (`reports.txt`); the state
                 // comparison goes on. A player the apply added (a mercenary bought in the

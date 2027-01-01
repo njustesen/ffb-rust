@@ -9,7 +9,8 @@
 //! `injury::handle_rock` does not hold (after the d6 and the x coordinate).
 //!
 //! Not carried: the "did not stall after all" report; the team's `stalled` mark (the game
-//! result, which only the winnings read, is not held).
+//! result, which only the winnings read, is not held; (F17.2 W2) a host-carry record,
+//! `Res::Stalled`, with the throw's report).
 //!
 //! Payload: nothing.
 
@@ -33,7 +34,7 @@ const LAST_STALLING_TURN: i32 = 6;
 ///
 /// 1. after turn 6 nothing is rolled (the rock misses); else a **D6**, which hits on the turn
 ///    number or more;
-/// 2. the team's `stalled` mark (not held, see the module comment);
+/// 2. the team's `stalled` mark (not held, see the module comment; `Res::Stalled`);
 /// 3. a miss, or a player without a square: nothing more;
 /// 4. a hit: the rock's start square, an x coordinate (**D26**) on the nearer touchline (the
 ///    animation only); the injury (`injury::handle_rock`); DROP_PLAYER_CONTEXT, the
@@ -50,6 +51,8 @@ pub fn handle_staller<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, fx: &mut Fx) -> Flo
         // `ReportThrowAtStallingPlayer(player, 0, false)`: nothing rolled.
         if D::RECORDS {
             ctx.dice.report(crate::report::Rep::ThrowAtStallingPlayer { slot, roll: 0, ok: false });
+            // (F17.2 W2) The team's `stalled` mark (host carry).
+            ctx.dice.report(crate::report::Rep::Res(crate::report::Res::Stalled { home: crate::board::is_home_slot(slot) }));
         }
         return Flow::Next;
     }
@@ -57,6 +60,7 @@ pub fn handle_staller<D: Dice>(ctx: &mut Ctx<D>, slot: Slot, fx: &mut Fx) -> Flo
     // `ReportThrowAtStallingPlayer(player, roll, successful)`, right after the roll.
     if D::RECORDS {
         ctx.dice.report(crate::report::Rep::ThrowAtStallingPlayer { slot, roll: roll as i8, ok: roll >= turn_nr });
+        ctx.dice.report(crate::report::Rep::Res(crate::report::Res::Stalled { home: crate::board::is_home_slot(slot) }));
     }
     if roll < turn_nr || ctx.pos.board.coord(slot) == crate::geom::Coord::NONE {
         return Flow::Next;
