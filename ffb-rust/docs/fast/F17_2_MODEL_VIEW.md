@@ -483,7 +483,7 @@ took the skill as an advance.
 | # | item | depends on | days |
 |---|---|---|---|
 | W0 | Read the bb2025 steps for the unverified fields of 1.5, and decide held / B / C for each | none | 0.5-1 |
-| W1 | `MatchStatic` in `ffb-fast-host`: teams, candidates' `Player`s, options, rules, revision, slot map. Built from an engine `Game` at entry (bridge) and from caller-given `Team`s (server join, harness `make_team`). Serves the 7 report needs (1.2). | none | 1-1.5 |
+| W1 | `MatchStatic` in `ffb-fast-host`: teams, candidates' `Player`s, options, rules, revision, slot map. Built from an engine `Game` at entry (bridge) and from caller-given `Team`s (server join, harness `make_team`). Serves the 7 report needs (1.2). Built 01-01 in `crates/ffb-fast-bridge/src/host/match_static.rs` (not a crate yet: W7); not wired into `reports.rs` or the runner | none | 1-1.5 |
 | W2 | Host carry (B): player and team results and SPP, inducement set with uses, prayers and prayer sets, raised count, blood spots, dialog key and counter; sound and animation records (B-out). New `Rep` records at each engine write site not yet recorded; codec with a self-check. | F17.1 sink | 3-5 |
 | W3 | `view.rs`: the inverse of `position_of` for every held field, players from A + table + temporaries + used + zaps, team membership, move squares expanded, chomp order from the carry, memoized per apply. L0 check in every fast run. | W1, W0 | 3-4 |
 | W4 | C from the machine: dialog parameter per waiting step kind, pushback squares, dice decorations, track numbers, range ruler, current step id | W3 | 2-4 |

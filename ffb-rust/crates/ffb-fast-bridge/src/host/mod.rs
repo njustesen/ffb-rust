@@ -8,6 +8,8 @@
 //! is named by `convert.rs`, `codec.rs`, `enum_maps.rs` or the slow bridge files, so neither key
 //! moves. It can be split out into its own crate in one key move later.
 //!
+//! - [`match_static`] (W1): the static table of a match, `MatchStatic`.
 //! - [`model_probe`] (W0): the measurement mode `fast-bench --model-probe`.
 
+pub mod match_static;
 pub mod model_probe;
