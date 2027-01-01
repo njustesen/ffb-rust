@@ -70,6 +70,8 @@
 //!   trap door while a player stands on the other one. See [`bnc_rush`] and [`trap_doors`].
 //! - (F17.1) `stripball`: a block on a ball carrier who stands firm, is rooted or chomped (the
 //!   pushback hooks' strip-ball events). See [`strip_ball`].
+//! - (F17.1) `oldprofoul`: a foul against four or five defensive assists by the star with Old
+//!   Pro (the Old Pro alternate's armour with negative assists). See [`old_pro_foul`].
 //!
 //! Interface (for a new scene): a [`Scene`] is a function of the engine's game at the home
 //! team's activation prompt that changes the game and returns the activation the home coach then
@@ -113,6 +115,9 @@ pub mod scene {
     pub const TRAP_FAN: u32 = 1 << 18;
     /// (F17.1) `stripball`: a block on a ball carrier who stands firm, is rooted or chomped.
     pub const STRIP_BALL: u32 = 1 << 19;
+    /// (F17.1) `oldprofoul`: a foul against more defensive than offensive assists by the star
+    /// with Old Pro (the Old Pro alternate's armour with negative assists).
+    pub const OLD_PRO_FOUL: u32 = 1 << 20;
 }
 
 /// The scenes of a job (0: none). Panics on a name it does not know or on another version.
@@ -141,6 +146,7 @@ pub fn scenes(spec: &GameSpec) -> u32 {
                 "trapdoors" => scene::TRAP_DOORS,
                 "trapfan" => scene::TRAP_FAN,
                 "stripball" => scene::STRIP_BALL,
+                "oldprofoul" => scene::OLD_PRO_FOUL,
                 other => panic!("{KEY}: unknown scene {other:?}"),
             };
         }
@@ -175,6 +181,9 @@ fn scene_list(f: u32) -> Vec<Scene> {
     }
     if f & scene::STRIP_BALL != 0 {
         v.push(strip_ball);
+    }
+    if f & scene::OLD_PRO_FOUL != 0 {
+        v.push(old_pro_foul);
     }
     v
 }
@@ -265,7 +274,7 @@ pub fn diff_game_scene(seed: u64, spec: &GameSpec, agent: AgentKind, ledger: &mu
 /// game and for its replays (`search`).
 fn make_tweak<'a>(f: u64, flags: u32, planned: &'a RefCell<Option<EngineAction>>) -> impl Fn(&GameState, usize, EngineAction) -> EngineAction + 'a {
     let straight = flags & scene::CHAIN != 0;
-    let sideline = flags & !(scene::CHAIN | scene::BNC_RUSH | scene::TRAP_DOORS) != 0;
+    let sideline = flags & !(scene::CHAIN | scene::BNC_RUSH | scene::TRAP_DOORS | scene::OLD_PRO_FOUL) != 0;
     let searched = !goal_list(flags).is_empty();
     let root = flags & scene::ROOT != 0;
     let guffle = flags & scene::GUFFLE != 0;
@@ -1090,6 +1099,54 @@ fn strip_ball(gs: &mut GameState) -> Option<EngineAction> {
     Some(EngineAction::ActivatePlayer { player_id: attacker, player_action: PlayerActionChoice::Block, block_defender_id: Some(defender) })
 }
 
+/// (F17.1) `oldprofoul`: the home player with Old Pro (a star: Helmut Wulf; the fast entry
+/// refuses Old Pro on any other player) offered a foul stands at (12, 7); the first opposing
+/// player on the pitch lies prone at (13, 7) (his armour 8); four or five more opposing players
+/// (by the home team's turn number: five on an even turn) stand at (11, 6), (11, 8), (11, 7),
+/// (12, 6) and (12, 8), next to the fouler and to no other home player, so the foul has four or
+/// five defensive assists and no offensive one (more than a chainsaw's 3 and the Foul 1 make
+/// up). Every other player stands apart. The armour the foul does not break is where Old Pro
+/// re-rolls a die; the alternate's armour then holds the negative assists (the dice alone may
+/// reach the armour while the total does not). He declares the foul on that player.
+fn old_pro_foul(gs: &mut GameState) -> Option<EngineAction> {
+    let fouler = offered(gs, PlayerAction::Foul).into_iter().find(|id| gs.game.player(id).is_some_and(|p| p.has_skill(SkillId::OldPro)))?;
+    let g = &mut gs.game;
+    let (home, away) = on_pitch(g);
+    let helpers = if g.turn_data_home.turn_nr % 2 == 0 { 5 } else { 4 };
+    if away.len() < 1 + helpers {
+        return None;
+    }
+    let sq = |x, y| FieldCoordinate::new(x, y);
+    let defender = away[0].clone();
+    let mut at = vec![(fouler.clone(), sq(12, 7)), (defender.clone(), sq(13, 7))];
+    for (id, c) in away.iter().skip(1).zip([sq(11, 6), sq(11, 8), sq(11, 7), sq(12, 6), sq(12, 8)].iter().take(helpers)) {
+        at.push((id.clone(), *c));
+    }
+    let others: Vec<String> = home.iter().filter(|id| **id != fouler).chain(away.iter().skip(1 + helpers)).cloned().collect();
+    let mut used = Vec::new();
+    for dx in -3..=3 {
+        for dy in -3..=3 {
+            used.push(sq(12 + dx, 7 + dy));
+        }
+    }
+    let rest = apart(others.len(), &used);
+    if rest.len() != others.len() {
+        return None;
+    }
+    for (id, c) in others.iter().zip(rest.iter()) {
+        at.push((id.clone(), *c));
+    }
+    place(g, &at, sq(3, 7));
+    let fm = &mut g.field_model;
+    if let Some(s) = fm.player_state(&defender) {
+        fm.set_player_state(&defender, s.change_base(PS_PRONE));
+    }
+    if let Some(p) = g.player_mut(&defender) {
+        p.armour = 8;
+    }
+    Some(EngineAction::ActivatePlayer { player_id: fouler, player_action: PlayerActionChoice::Foul, block_defender_id: Some(defender) })
+}
+
 fn crowd(gs: &mut GameState) -> Option<EngineAction> {
     crowd_with(gs, false)
 }
@@ -1127,5 +1184,27 @@ mod tests {
         diff_game_scene(11, &spec, AgentKind::Random, &mut l);
         assert!(l.differences.is_empty(), "{:?}", l.differences);
         assert!(l.entered > 1, "{l:?}");
+    }
+
+    /// (F17.1 close-out) `oldprofoul`: Helmut Wulf fouls against four or five defensive
+    /// assists; his Old Pro re-rolls an armour die of the held armour, and the alternate's
+    /// armour is judged with the assists only (`OldProModification` clears the modifiers, then
+    /// `foul_armour_roll(roll = false)` re-adds them). The seeds are the games where the fast
+    /// core broke an alternate whose dice alone reached the armour 8 while the total did not
+    /// (an injury roll the engine never made: "dice calls: engine 22 fast 24"); both engines now
+    /// agree over the whole game.
+    #[test]
+    fn an_old_pro_foul_against_defensive_assists_runs_without_a_difference() {
+        for (home, away, seed) in [("human+star.helmut_wulf", "orc", 50012u64), ("imperial_nobility+star.helmut_wulf", "dwarf", 50187)] {
+            let spec = GameSpec {
+                home: crate::jobs::Side::parse(home).unwrap(),
+                away: crate::jobs::Side::parse(away).unwrap(),
+                opts: vec![(KEY.into(), format!("oldprofoul@{VERSION}"))],
+            };
+            let mut l = Ledger::default();
+            diff_game_scene(seed, &spec, AgentKind::Heuristic { temp_scale: 1.0 }, &mut l);
+            assert!(l.differences.is_empty(), "{home} v {away} seed {seed}: {:?}", l.differences);
+            assert!(l.entered > 1, "{l:?}");
+        }
     }
 }

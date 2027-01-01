@@ -1,0 +1,8 @@
+# (01-01, F17.1 close-out) The foul Old Pro alternate against defensive assists: the constructed
+# scene oldprofoul (constructed.rs) has Helmut Wulf foul a prone defender (armour 8) with four or
+# five defensive helpers, so the net modifier stays negative despite the chainsaw and the Foul +1.
+# Without the fix of 80cc7e3c9, 10 of these 480 games differ (an injury roll the engine never
+# makes). Live only (--no-cache): a constructed scene has no recording.
+human+star.helmut_wulf orc 49961-50040 opts=harnessScene=oldprofoul@3
+bretonnian+star.helmut_wulf skaven 50041-50120 opts=harnessScene=oldprofoul@3
+imperial_nobility+star.helmut_wulf dwarf 50121-50200 opts=harnessScene=oldprofoul@3
