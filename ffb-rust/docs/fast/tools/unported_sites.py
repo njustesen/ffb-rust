@@ -277,8 +277,9 @@ def parse_file(rel, text):
     for f in fns:
         body = m[f.start : f.end]
         f.body = body
-        # (12-29) The function draws a die itself (any use of a `dice` value).
-        f.rolls = re.search(r"\bdice\b", body) is not None
+        # (12-29) The function draws a die itself (F17.1 close-out: a `dice` method other than
+        # `report`, outside the report blocks; `draws_die`).
+        f.rolls = draws_die(body)
         for cm in CALL.finditer(body):
             segs = [x for x in re.split(r"\s*::\s*", cm.group(1)) if x]
             q, name = (segs[-1] if segs else None), cm.group(2)
@@ -1007,6 +1008,44 @@ def render_rs(early, n_blocking):
     return "\n".join(L)
 
 
+RECORDS_IF = re.compile(r"\bif\s+D::RECORDS\b")
+DICE_DRAW = re.compile(r"\bdice\s*\.\s*(?!report\b)[A-Za-z_]")
+
+
+def without_records(text):
+    """(F17.1 close-out) The text without its `if D::RECORDS { .. }` blocks (report sites: they
+    draw no die, `Dice::report` only records)."""
+    out, at = [], 0
+    for m in RECORDS_IF.finditer(text):
+        if m.start() < at:
+            continue
+        open_at = text.find("{", m.end())
+        if open_at < 0:
+            break
+        depth, i = 0, open_at
+        while i < len(text):
+            if text[i] == "{":
+                depth += 1
+            elif text[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        out.append(text[at : m.start()])
+        at = i + 1
+    out.append(text[at:])
+    return "".join(out)
+
+
+def draws_die(text):
+    """(F17.1 close-out) The text draws a die itself: a method of a `dice` value other than
+    `report`, outside the report blocks. Passing `dice` on to a helper is not a draw here; the
+    call graph carries the helper's own draws to its callers (`d_after_die`, `rolls`). Until
+    F17.1 any use of `dice` counted, and the report sites' `dice` arguments (`check_for_staller_rec`,
+    `declare_targetless`, ..) flagged 29 class-d sites whose helpers draw nothing."""
+    return DICE_DRAW.search(without_records(text)) is not None
+
+
 RETURN_TAIL = re.compile(r"(?:^|[;}])\s*return\b[^;]*;?\s*$", re.S)
 RETURN_ARM = re.compile(r"=>\s*return\b[^,;{}]*(?:\([^;{}]*\))?[^,;{}]*,")
 
@@ -1064,7 +1103,7 @@ def d_after_die(fns, sites):
         rolling_names = {by_id[b].name for b in edges.get(id(s.fn), ()) if b in rolls}
         prefix = drop_returning_blocks(s.fn.body[: max(0, s.off - s.fn.start)])
         why = None
-        if re.search(r"\bdice\b", prefix):
+        if draws_die(prefix):
             why = "draws a die before the site"
         else:
             for cm in list(CALL.finditer(prefix)) + list(METHOD.finditer(prefix)):

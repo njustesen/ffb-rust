@@ -60,3 +60,8 @@ enums::StepId::from_u8
 game::Status::decision  # a search-facing accessor of game::Status; ffb-fast-start game_start tests
 players::Players::trainable  # ffb-fast-start game_start tests
 steps::end_selecting::dispatch_word  # the bridge's runner tests (production: init_selecting::dispatch_word)
+
+# (F17.1) Plain entries kept for the unit tests ported from the engine; production calls the recording form.
+injury::armour_roll  # production: the recorded armour roll of injury.rs (F17.1 report sink)
+injury::block_armour  # production: injury::block_armour_listed (the modifier list of the report)
+injury::handle_stab  # production: injury::handle_stab_modified
