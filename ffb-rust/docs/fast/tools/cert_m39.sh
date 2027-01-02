@@ -113,9 +113,15 @@ M39D_SETS=(
   star full
   table
 )
+# (m39f) The bias variants the F17.2 model-tree agent runs and the cert lacked (star seed 1134, a
+# ball_moving difference, showed only with --coverage-bias 1): star, wisdom_forced, pg_cov and
+# stall with the bias and no inducement cash, and the W2 apothecary-multiple set; release, and the
+# smaller ones in debug too. `bash cert_m39.sh E D T m39f_gap` runs just these.
+GAP_SETS="star_bias wisdom_bias f17_pg_cov_nocash f17_stall_nocash f17_multi_full
+  dbg_wisdom_bias f17_dbg_pg_cov_nocash f17_dbg_stall_nocash f17_dbg_multi_full"
 # The diff and self-play sets, in the table's order.
 TABLE_SETS=(
-  full star options skill_dir forced2 forced bias forced3 options2 inducement inducement_same
+  full star $GAP_SETS options skill_dir forced2 forced bias forced3 options2 inducement inducement_same
   scenes wisdom_forced setup bc1 rg1
   t_bnc t_bnc2 t_feed t_options t_fo t_lashout t_lashany t_lashmate t_zapwisdom t_zap2 t_mercvi t_mercvll
   t_bncrush t_live46031 t_skill_dir_m36 t_forced2_m36 f17_stall $F17_SETS t_legal_skill_dir t_dialog_skill_dir t_dialog_k1
@@ -287,6 +293,16 @@ set_line() {
     t_dbg_forced2) diff_set $s "$D" --ledger --no-cache --legal --cert $BIAS $CASH --agent both --matchups $MR/forced2.txt ;;
     t_dbg_bncrush) diff_set $s "$D" --no-cache --legal-oracle --cert $BIAS --agent both --matchups "$MT/m37t_bncrush.txt" ;;
     t_dbg_eng_f1) diff_set $s "$D" --legal-engine-selfplay --cert --no-cache --agent random --matchups $ML/f1_matchups18.txt ;;
+    # --- (m39f) the bias variants the cert lacked ---
+    star_bias) diff_set $s "$E" --cache "$C" $ORA $BIAS --agent both --matchups $MS/m37s_r17e_star.txt ;;
+    wisdom_bias) diff_set $s "$E" --cache "$C" $ORA $BIAS --agent both --matchups $MS/m37s_r18_wisdom_forced.txt ;;
+    f17_pg_cov_nocash) diff_set $s "$E" --cache "$C" $ORA $BIAS --agent both --matchups "$MT/f17_pg_cov.txt" ;;
+    f17_stall_nocash) diff_set $s "$E" --no-cache $ORA $BIAS --agent both --matchups "$MT/f17_stall.txt" ;;
+    f17_multi_full) diff_set $s "$E" --cache "$C" $ORA $BIAS --agent both --matchups "$MT/f17_multi_full.txt" ;;
+    dbg_wisdom_bias) diff_set $s "$D" --no-cache --legal-oracle --cert $BIAS --agent both --matchups $MS/m37s_r18_wisdom_forced.txt ;;
+    f17_dbg_pg_cov_nocash) diff_set $s "$D" --no-cache --legal-oracle --cert $BIAS --agent both --matchups "$MT/f17_pg_cov.txt" ;;
+    f17_dbg_stall_nocash) diff_set $s "$D" --no-cache --legal-oracle --cert $BIAS --agent both --matchups "$MT/f17_stall.txt" ;;
+    f17_dbg_multi_full) diff_set $s "$D" --no-cache --legal-oracle --cert $BIAS --agent both --matchups "$MT/f17_multi_full.txt" ;;
     # --- the table ---
     table)
       targs=()
@@ -315,7 +331,7 @@ preflight() {
   for s in bnc bnc2 feed options fo lashout lashany lashmate zapwisdom zap2 mercvi mercvll; do
     if [ ! -e "$MT/m37t_$s.txt" ]; then echo "MISSING $MT/m37t_$s.txt"; bad=1; fi
   done
-  for s in f17_stall $F17_SETS; do
+  for s in f17_stall f17_multi_full $F17_SETS; do
     if [ ! -e "$MT/$s.txt" ]; then echo "MISSING $MT/$s.txt"; bad=1; fi
   done
   return $bad
@@ -332,6 +348,7 @@ echo "HEAD $(git -C "$REPO" rev-parse HEAD)"
 sets=("$@")
 if [ ${#sets[@]} -eq 0 ]; then sets=("${ALL_SETS[@]}"); fi
 if [ "${sets[0]}" = m39d ]; then sets=("${M39D_SETS[@]}"); fi
+if [ "${sets[0]}" = m39f_gap ]; then sets=($GAP_SETS); fi
 for s in "${sets[@]}"; do
   set_line "$s"
 done
