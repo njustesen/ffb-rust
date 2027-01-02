@@ -121,8 +121,15 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     match (e.p[FLAGS] & SWOOP_MASK) >> SWOOP_SHIFT {
-        // The skill-use question.
-        0 => Flow::Continue,
+        // The skill-use question: `DialogSkillUseParameter(thrown, Swoop, 0)`, the timer stopped
+        // when he is not of the acting team.
+        0 => {
+            if D::RECORDS {
+                let stop = crate::board::is_home_slot((e.p[THROWN] - 1) as Slot) != ctx.pos.g.home_playing;
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, stop);
+            }
+            Flow::Continue
+        }
         1 => {
             fx.publish(ParamKey::UsingSwoop, 0);
             Flow::Next
@@ -279,6 +286,9 @@ fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         debug_assert!(offer != Offer::Unknown, "an undecided offer");
         if offer == Offer::Asked {
             e.p[FLAGS] |= F_SOURCE_TEAM;
+            if D::RECORDS {
+                crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, player);
+            }
             return Flow::Continue;
         }
     }

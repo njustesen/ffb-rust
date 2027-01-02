@@ -91,7 +91,7 @@ A table test names more than 25 distinct `StepId::` (or `SkillId::`) values, its
 | `END_SCATTER_PLAYER` | ported | 4 | 4 | `seqs::the_scatter_player_sequence_has_the_engines_shape`, `end_scatter_player::a_player_with_a_coordinate_scatters_on`, `end_scatter_player::three_parameters_are_consumed` +1 | `bb2025/ttm/StepEndScatterPlayer.java` |
 | `END_SELECTING` | ported | 46 | 46 | `block_class::only_block_choice_takes_the_faces`, `seqs::the_select_sequence_has_the_engines_shape`, `end_feeding::the_end_of_an_action_pushes_the_select_sequence` +43 | `bb2025/shared/StepEndSelecting.java` |
 | `END_THEN_I_STARTED_BLASTIN` | ported | 2 | 2 | `seqs::the_then_i_started_blastin_sequence_has_the_engines_shape`, `then_i_started_blastin::the_end_pushes_end_player_action_when_the_action_is_over` | `mixed/StepEndThenIStartedBlastin.java` |
-| `END_THROW_KEG` | ported | 2 | 2 | `seqs::the_throw_keg_sequence_has_the_engines_shape`, `throw_keg_steps::the_end_pushes_end_player_action_with_the_end_of_the_turn` | `mixed/StepEndThrowKeg.java` |
+| `END_THROW_KEG` | ported | 6 | 6 | `seqs::the_throw_keg_sequence_has_the_engines_shape`, `throw_keg_steps::a_failed_keg_offers_the_team_re_roll`, `throw_keg_steps::a_fumbled_keg_hits_the_thrower_and_ends_the_turn` +3 | `mixed/StepEndThrowKeg.java` |
 | `END_THROW_TEAM_MATE` | ported | 5 | 5 | `seqs::the_throw_team_mate_sequence_has_the_engines_shape`, `end_selecting::a_dispatched_throw_team_mate_pushes_its_sequence_with_the_thrown_player`, `end_throw_team_mate::other_parameters_pass_and_the_blood_lust_move_is_unported` +2 | `bb2025/ttm/StepEndThrowTeamMate.java` |
 | `END_TURN` | ported | 63 | 63 | `fastpath::the_action_tail_equals_the_machine_on_random_positions`, `fastpath::the_block_command_at_a_declared_block_equals_the_machine_on_random_positions`, `fastpath::the_block_declarations_equal_the_machine_on_random_positions` +60 | `bb2025/StepEndTurn.java` |
 | `FALL_DOWN` | ported | 10 | 10 | `seqs::the_blitz_move_sequence_has_the_engines_shape`, `seqs::the_move_sequence_has_the_engines_shape`, `stack::a_pushed_sequence_pops_in_its_own_order` +7 | `bb2025/move/StepFallDown.java` |
@@ -456,7 +456,7 @@ A table test names more than 25 distinct `StepId::` (or `SkillId::`) values, its
 | Willow Rosebark | Woodland Fury | WoodlandFury | 1 | 1 | `block_roll::woodland_fury_re_rolls_a_block_die_that_would_knock_her_down` |
 | Withergrasp Doubledrool | Watch Out! | WatchOut | 7 | 5 | `block_class::the_classes_follow_the_skills`, `block_choice::an_unused_watch_out_dodges_a_stumble`, `block_dodge::dodge_is_used_without_a_question_in_the_open` +2 |
 | Zolcath the Zoat | Excuse Me, Are You a Zoat? | ExcuseMeAreYouAZoat | 6 | 6 | `auto_gaze_zoat::a_trickster_target_moves_first`, `auto_gaze_zoat::the_choice_confuses_the_target`, `auto_gaze_zoat::the_empty_choice_restores_the_old_state_unless_he_acted` +3 |
-| Zzharg Madeye | Blastin' Solves Everything | BlastinSolvesEverything | 2 | 2 | `then_i_started_blastin::a_successful_blast_hits_the_target`, `then_i_started_blastin::the_star_enters_the_turn_mode_and_waits` |
+| Zzharg Madeye | Blastin' Solves Everything | BlastinSolvesEverything | 6 | 6 | `then_i_started_blastin::a_failed_blast_lets_the_opponent_pick`, `then_i_started_blastin::a_fumbled_blast_and_the_re_roll`, `then_i_started_blastin::a_successful_blast_hits_the_target` +3 |
 
 ## Inducements
 

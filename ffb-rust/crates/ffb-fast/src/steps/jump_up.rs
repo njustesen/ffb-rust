@@ -72,6 +72,11 @@ fn is_block_action(a: PlayerAction) -> bool {
 
 /// `start` (`execute_step`, then the hook).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    // The 1121 `execute_step` sets `game.dialog_parameter = None` on every run (and
+    // `fail_jump_up` again): the id stays, nothing is counted.
+    if D::RECORDS {
+        crate::report::dialog_op(&mut ctx.dice, crate::report::dlg_op::CLEAR_PARAMETER, false);
+    }
     let pos = &mut ctx.pos;
     let slot = pos.acting.slot;
     if e.p[END_PLAYER_ACTION] != 0 {
@@ -159,6 +164,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     e.p[AWAITING_RESCUE] = 1;
     reroll::set_source(&mut e.p[RR], 0, source::TEAM);
+    if D::RECORDS {
+        crate::report::show_modifier_choice_dialog(&mut ctx.dice, &ctx.pos, slot);
+    }
     Flow::Continue
 }
 

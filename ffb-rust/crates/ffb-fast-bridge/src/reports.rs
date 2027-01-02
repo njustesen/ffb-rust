@@ -160,6 +160,10 @@ pub struct InjuryCarry {
     pub at: Option<(i16, i8)>,
     /// (F17.2 W2) The defender's square at the roll (`defender_coordinate`, `Res::InjuryTurn`).
     pub spot: Option<ffb_fast::geom::Coord>,
+    /// (F17.2 W2) The serious injury of the apothecary's casualty roll the coach took
+    /// (`handle_apothecary_choice` writes it into the context; its casualty roll stays): a second
+    /// apply of the context (the stalling rock's drop context) keeps it.
+    pub apo_serious: Option<Option<ffb_model::enums::SeriousInjuryKind>>,
 }
 
 impl InjuryCarry {
@@ -318,11 +322,18 @@ impl RecCarry {
                 }
             }
             if injury.base == SERIOUS_INJURY {
-                let parts = match apo {
-                    Some((_, Rep::ApothecaryRoll { d16, d6, cas_mods, reducible, .. }, true)) => casualty_parts(d16, d6, cas_mods, reducible),
-                    _ => casualty_parts(cas_d16, cas_d6, cas_mods, reducible),
+                let kept = at.and_then(|i| self.injuries[i].apo_serious);
+                out.serious = match (apo, kept) {
+                    (Some((_, Rep::ApothecaryRoll { d16, d6, cas_mods, reducible, .. }, true)), _) => {
+                        let s = casualty_parts(d16, d6, cas_mods, reducible).ok().and_then(|p| p.1);
+                        if let Some(i) = at {
+                            self.injuries[i].apo_serious = Some(s);
+                        }
+                        s
+                    }
+                    (_, Some(s)) => s,
+                    _ => casualty_parts(cas_d16, cas_d6, cas_mods, reducible).ok().and_then(|p| p.1),
                 };
-                out.serious = parts.ok().and_then(|p| p.1);
             }
         }
         out
@@ -474,7 +485,7 @@ impl<D: Dice + Clone> Dice for Rec<D> {
                     // A new context: it replaces the reported ones of its key and goes beside one
                     // not reported yet (two results of one key in flight).
                     self.carry.injuries.retain(|c| !(InjuryCarry::key(&c.ctx) == key && c.bound.is_some()));
-                    self.carry.injuries.push(InjuryCarry { ctx: r, alt: None, modification: 0, reported: false, bound: None, at: None, spot: None });
+                    self.carry.injuries.push(InjuryCarry { ctx: r, alt: None, modification: 0, reported: false, bound: None, at: None, spot: None, apo_serious: None });
                 } else if let Some(c) = self.carry.injuries.iter_mut().rev().find(|c| InjuryCarry::key(&c.ctx) == key) {
                     // An alternate follows its context.
                     c.alt = Some(r);
@@ -3494,6 +3505,51 @@ mod tests {
             states.push(v["playerState"].clone());
         }
         assert!(states[0] != states[1] && states[1] != states[2] && states[0] != states[2]);
+    }
+
+    /// (F17.2 W2) The serious injury of the apothecary's casualty roll the coach took stays on its
+    /// context: a second apply of that context (the stalling rock, star seed 612) reuses it. It
+    /// does not go back to the context's first roll (the engine's `handle_apothecary_choice` wrote
+    /// it into the context).
+    #[test]
+    fn a_second_apply_keeps_the_apothecary_roll_the_coach_took() {
+        use ffb_fast::pstate::SERIOUS_INJURY;
+        let injury = ffb_fast::injury::Injury {
+            defender: 5,
+            mode: ffb_fast::enums::ApothecaryMode::Defender,
+            base: SERIOUS_INJURY,
+            armor_broken: true,
+            attacker: NO_SLOT,
+            request: true,
+            kind: ffb_fast::injury::kind::THROW_A_ROCK,
+        };
+        let ctx = Rep::InjuryRolls {
+            defender: 5,
+            mode: ffb_fast::enums::ApothecaryMode::Defender,
+            kind: ffb_fast::injury::kind::THROW_A_ROCK,
+            ty: 0,
+            alt: 0,
+            armour: 0,
+            armour_mods: 0,
+            injury: 0,
+            injury_mods: 0,
+            cas_d16: 12,
+            cas_d6: 2,
+            cas_mods: 0,
+            reducible: 0,
+        };
+        let first = casualty_parts(12, 2, 0, 0).unwrap().1;
+        let taken = casualty_parts(9, 2, 0, 0).unwrap().1;
+        assert!(first.is_some() && taken.is_some() && first != taken);
+        let mut c = RecCarry::default();
+        c.injuries.push(InjuryCarry { ctx, alt: None, modification: 0, reported: true, bound: Some(NO_SLOT), at: None, spot: None, apo_serious: None });
+        c.apo_rolls.push((5, Rep::ApothecaryRoll { slot: 5, d16: 9, d6: 2, cas_mods: 0, reducible: 0 }, true));
+        assert_eq!(c.injury_applied(injury, SERIOUS_INJURY, true, 2, 1).serious, taken);
+        assert!(c.apo_rolls.is_empty());
+        assert_eq!(c.injury_applied(injury, SERIOUS_INJURY, true, 2, 1).serious, taken);
+        // A context the apothecary did not roll for reads its own roll.
+        c.injuries[0].apo_serious = None;
+        assert_eq!(c.injury_applied(injury, SERIOUS_INJURY, true, 2, 1).serious, first);
     }
 
     /// Dauntless and Foul Appearance records: the single block's form without a target, the

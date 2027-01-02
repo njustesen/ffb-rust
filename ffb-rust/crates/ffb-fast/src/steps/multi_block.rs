@@ -1063,11 +1063,19 @@ pub mod block_roll_multiple {
         let re_roll_left = (0..n).any(|r| e.p[ROLL + r] & src::ALL != 0);
         if e.p[ROLL + 1] & DEFENDER_SELECTS == 0 {
             if (0..n).any(|r| needs_selection(e, r) && own(e, r)) || re_roll_left {
+                // `ask_for_block_dice(attacker)`: the attacker's dialog, no timer stop.
+                if D::RECORDS {
+                    crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::RE_ROLL_BLOCK_FOR_TARGETS_PROPERTIES, false);
+                }
                 return Flow::Continue;
             }
             e.p[ROLL + 1] |= DEFENDER_SELECTS;
         }
         if (0..n).any(|r| needs_selection(e, r) && !own(e, r)) {
+            // `ask_for_block_dice(defender)`: the defending coach's dialog, the timer stopped.
+            if D::RECORDS {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::OPPONENT_BLOCK_SELECTION_PROPERTIES, true);
+            }
             return Flow::Continue;
         }
         next_step(ctx, e, fx)

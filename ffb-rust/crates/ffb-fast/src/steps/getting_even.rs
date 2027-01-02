@@ -133,6 +133,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
             // spends it in `reroll::use_team` (the command's source first).
             reroll::set_action(&mut e.p[RR], 0, action::GETTING_EVEN);
             reroll::set_source(&mut e.p[RR], 0, source::TEAM);
+            if D::RECORDS {
+                crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, slot);
+            }
             Flow::Continue
         }
     }

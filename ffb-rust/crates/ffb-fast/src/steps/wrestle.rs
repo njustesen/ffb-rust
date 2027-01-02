@@ -56,6 +56,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // The attacker is asked first.
     if e.p[USING_ATTACKER] == 0 {
         if has(pos, attacker) {
+            // `DialogSkillUseParameter(attacker, Wrestle, 0)`, no timer stop.
+            if D::RECORDS {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, false);
+            }
             return Flow::Continue;
         }
         e.p[USING_ATTACKER] = 1;
@@ -70,6 +74,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             && defender_has
             && pos.players[attacker as usize].has_prop(prop::CANCELS_CAN_TAKE_DOWN_PLAYERS_WITH_HIM_ON_BOTH_DOWN);
         if e.p[USING_ATTACKER] == 1 && can_use && !prevented {
+            // `DialogSkillUseParameter(defender, Wrestle, 0)`, the timer stopped.
+            if D::RECORDS {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, true);
+            }
             return Flow::Continue;
         }
         // `ReportSkillUse(attacker, the cancelling skill, true, CANCEL_WRESTLE)`.

@@ -149,6 +149,9 @@ pub mod blastin {
                 Offer::Asked => {
                     reroll::set_action(&mut e.p[RR], 0, BLASTIN);
                     reroll::set_source(&mut e.p[RR], 0, reroll::source::TEAM);
+                    if D::RECORDS {
+                        crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, slot);
+                    }
                     return Flow::Continue;
                 }
                 // (a): Unknown is never produced since m37 (every offer is decided).

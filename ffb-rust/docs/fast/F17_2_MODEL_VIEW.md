@@ -996,6 +996,29 @@ block window, feeding, blood lust, Juggernaut, Steady Footing, Shadowing, Tentac
 Tackle, Pick-me-up, the Zoat's gaze, Wisdom of the White Dwarf, the end turn's argue, bribes and
 Star of the Show questions, and the modified-injury question (measured in the next chunk).
 
+Second chunk: the skill questions of Saboteur, Dodge at a block (with its hide first), Wrestle,
+Swoop and the Blast It! scatter, the prayer step (its hide, the player and Intensive Training
+choices, the hide before the second run), the re-roll offers of Getting Even, the keg, the trap
+door, Then I Started Blastin', Always Hungry's escape and the swoop distance, the Bullseye and
+thrown-player scatter offers, Jump Up's modifier choice, the TTM hide, the Multiple Block
+choices (RE_ROLL_BLOCK_FOR_TARGETS for the attacker, OPPONENT_BLOCK_SELECTION for the
+defender) and the Dwarfen Wisdom use-inducement dialog. Jump Up writes
+`dialog_parameter = None` directly, with no count and the id kept (`step_jump_up.rs` 56 and
+119), so the hide that follows does not count; the fast step records it as op CLEAR_PARAMETER.
+`INVALID_SOLID_DEFENCE` is not ported: the fast core refuses an invalid Solid Defence move
+(`kickoff.rs`), so the dialog cannot be shown. Measured (release, `--no-cache --reports
+--pregame-reports --coverage-bias 1 --agent both`): the inducement set (200 games,
+`--inducement-cash 2000000`) went from 5 / 13,651 / 0 / 16 differences (id / count / waiting /
+parameter) to 0 on all four, and `m37s_r18_wisdom_forced` (120 games) is 0 on all four. The star
+set (`m37s_r17e_star`, 6,560 games) still has differences on all four, so the fields stay open.
+
+The same star run found a carry bug in `seriousInjuryDecay` (a finished field; seed 612, random
+agent). The stalling rock applies the apothecary's context a second time. The recorder had used the
+apothecary's casualty roll only once, at the first apply, and at the second it read the
+context's first roll (SERIOUS_INJURY in place of the SERIOUSLY_HURT the coach took). Now the
+`InjuryCarry` keeps the serious injury the apothecary's roll gave, and a second apply of the
+context reuses it. The star set then had 0 `seriousInjuryDecay` differences, down from 1,123.
+
 Finished (hard fail): all 40 other compared fields: the field model's `bloodspots`, the inducement
 sets' `inducements` and `prayers` (each finished in the commit that records it) and the 37 of the result: the 16 counters, `mvp`, the six injury fields
 (`seriousInjury`, `seriousInjuryDecay`, `sendToBoxReason`, `sendToBoxTurn`, `sendToBoxHalf`,

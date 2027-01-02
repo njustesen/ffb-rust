@@ -321,7 +321,11 @@ pub mod dwarfen_wisdom {
             if receiving(e) {
                 ctx.pos.g.home_playing = !ctx.pos.g.home_playing;
             }
-            // The use-inducement dialog.
+            // The use-inducement dialog: the engine writes the id, the parameter and the count
+            // directly (a show without the timer stop).
+            if D::RECORDS {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::USE_INDUCEMENT, false);
+            }
             return Flow::Continue;
         }
         if e.p[STATE] & S_TYPE == 0 {

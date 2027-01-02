@@ -284,6 +284,10 @@ fn scatter_thrown_player<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, start: Coord)
     set_scatter_from(e, from);
     if reduction_undecided(e, bullseye) {
         ctx.pos.move_squares.add(MoveSq { c: from, dodge: 0, gfi: 0 });
+        // `DialogSkillUseParameter(thrower, Bullseye, 0, REDUCE_TTM_SCATTER)`, no timer stop.
+        if D::RECORDS {
+            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, false);
+        }
         return None;
     }
     let scatters = if bullseye_choice(e) == 2 { REDUCED_THROW_SCATTERS } else { THROW_SCATTERS };
@@ -312,6 +316,11 @@ fn scatter_thrown_player<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, start: Coord)
             }
             if end.is_on_pitch() {
                 ctx.pos.move_squares.add(MoveSq { c: end, dodge: 0, gfi: 0 });
+            }
+            // `offer_scatter_re_roll`: `DialogSkillUseParameter(thrower, Bullseye, 0,
+            // RE_ROLL_DIRECTION)`, no timer stop.
+            if D::RECORDS {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, false);
             }
             return None;
         }
@@ -370,11 +379,16 @@ fn bullseye_command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &m
             return Flow::Unported;
         }
         e.p[FLAGS] = e.p[FLAGS] & !BULLSEYE_MASK | (1 + used as i16) << BULLSEYE_SHIFT;
-        // `ReportSkillUse(acting, Bullseye, used, REDUCE_TTM_SCATTER)`.
+        // `hideDialog`, then `ReportSkillUse(acting, Bullseye, used, REDUCE_TTM_SCATTER)`.
         if D::RECORDS {
+            crate::report::hide_dialog(&mut ctx.dice);
             ctx.dice.report(crate::report::Rep::SkillUse { slot: ctx.pos.acting.slot, skill: s, used, use_: crate::report::su::REDUCE_TTM_SCATTER, null_skill: false });
         }
     } else {
+        // `hideDialog` before the answer is taken.
+        if D::RECORDS {
+            crate::report::hide_dialog(&mut ctx.dice);
+        }
         if used {
             e.p[SCATTER_COUNT] |= RE_ROLLING;
             let thrower = ctx.pos.acting.slot;
@@ -449,6 +463,9 @@ fn swoop<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, thrown: Slot, start: Coord) -
             debug_assert!(offer != Offer::Unknown, "an undecided offer");
             if offer == Offer::Asked {
                 e.p[FLAGS] |= F_RE_ROLLED | F_SOURCE_TEAM;
+                if D::RECORDS {
+                    crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, ctx.pos.acting.slot);
+                }
                 return None;
             }
         }

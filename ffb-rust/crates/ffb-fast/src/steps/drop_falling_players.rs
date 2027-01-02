@@ -167,7 +167,13 @@ fn saboteur_hook<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry) -> bool {
     let defender_base = defender_state.map(|s| s.base());
     if attacker_eligible(pos, e) {
         match using(e.p[SABOTEUR], S_USING_ATTACKER) {
-            None => return true,
+            None => {
+                // `DialogSkillUseParameter(attacker, Saboteur, 0)`, no timer stop.
+                if D::RECORDS {
+                    crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, false);
+                }
+                return true;
+            }
             Some(true) => {
                 let roll = ctx.dice.d6(RollKind::Other);
                 // `ReportSaboteurRoll(attacker, success, roll, 4, false)`.
@@ -189,7 +195,13 @@ fn saboteur_hook<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry) -> bool {
     }
     if defender_eligible(&ctx.pos, e, defender_base) {
         match using(e.p[SABOTEUR], S_USING_DEFENDER) {
-            None => return true,
+            None => {
+                // `DialogSkillUseParameter(defender, Saboteur, 0)`, the timer stopped.
+                if D::RECORDS {
+                    crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, true);
+                }
+                return true;
+            }
             Some(true) => {
                 let roll = ctx.dice.d6(RollKind::Other);
                 // `ReportSaboteurRoll(defender, success, roll, 4, false)`.

@@ -315,6 +315,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         Offer::Asked => {
             reroll::set_action(&mut e.p[FLAGS], RR_SHIFT, TRAP_DOOR);
             reroll::set_source(&mut e.p[FLAGS], RR_SHIFT, source::TEAM);
+            if D::RECORDS {
+                crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, slot);
+            }
             Flow::Continue
         }
     }

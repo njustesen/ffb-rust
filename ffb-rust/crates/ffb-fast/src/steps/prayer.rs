@@ -127,6 +127,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         debug_assert!(false, "a prayer step without its team");
         return Flow::Unported;
     }
+    // `hideDialog` first, on every run.
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     // The second run: the dialog's answer as the step holds it.
     if e.p[FIRST_RUN] == 0 {
         return second_run(&mut ctx.pos, &mut ctx.dice, e);
@@ -191,6 +195,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
             let mut s = t * TEAM_SLOTS;
             while s < t * TEAM_SLOTS + ctx.pos.g.team_players[t] as usize {
                 if dialog_eligible(&ctx.pos, s as Slot, e.p[ROLL]) {
+                    // `DialogPlayerChoiceParameter(team, mode, players, null, 1, 1)`, no timer stop.
+                    if D::RECORDS {
+                        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PLAYER_CHOICE, false);
+                    }
                     return Flow::Continue;
                 }
                 s += 1;
@@ -241,6 +249,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
                 if n != 0 {
                     e.p[FIRST_RUN] = 0;
                     e.p[PLAYER] = picked[0] as i16 + 1;
+                    // `DialogSelectSkillParameter(player, skills, INTENSIVE_TRAINING)`, no timer stop.
+                    if D::RECORDS {
+                        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SELECT_SKILL, false);
+                    }
                     return Flow::Continue;
                 }
                 // Nothing to learn: wasted, naming him.
@@ -285,6 +297,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, _fx: &mut F
         }
         act::SELECT_SKILL if (0..SkillId::COUNT as i16).contains(&a.a) => e.p[SKILL] = a.a + 1,
         _ => return Flow::Unported,
+    }
+    // `execute_step`: `hideDialog` first.
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
     }
     let flow = second_run(&mut ctx.pos, &mut ctx.dice, e);
     if flow == Flow::Unported {

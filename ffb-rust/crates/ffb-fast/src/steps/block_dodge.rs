@@ -122,11 +122,18 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // end label), and the multiple block publishes each target's before its BlockEvaluation.
     debug_assert!(!dodging || e.p[OLD_DEFENDER_STATE] != 0, "BlockDodge without an old defender state");
     let old = word_state(e.p[OLD_DEFENDER_STATE]);
+    // `hideDialog` before the hooks.
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     let mut using = e.p[USING_DODGE];
     if using == 0 && dodging {
         if ask && old.has_tacklezones() {
             e.p[ASK_FOR_SKILL] = 2;
-            // The skill-use question.
+            // The skill-use question: `DialogSkillUseParameter(defender, skill, 0)`, the timer stopped.
+            if D::RECORDS {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, true);
+            }
             return Flow::Continue;
         }
         using = old.has_tacklezones() as i16 + 1;

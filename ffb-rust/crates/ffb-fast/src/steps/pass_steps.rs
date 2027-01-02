@@ -1693,6 +1693,9 @@ pub mod missed_pass {
                         if !end.is_on_pitch() {
                             ctx.dice.report(crate::report::Rep::Event { code: crate::report::event::BALL_WOULD_LAND_OUT });
                         }
+                        // `DialogSkillUseParameter(thrower, Blast It, 0, usingBlastIt == null)`,
+                        // no timer stop.
+                        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, false);
                     }
                     return Flow::Continue;
                 }
