@@ -298,7 +298,7 @@ set_line() {
     wisdom_bias) diff_set $s "$E" --cache "$C" $ORA $BIAS --agent both --matchups $MS/m37s_r18_wisdom_forced.txt ;;
     f17_pg_cov_nocash) diff_set $s "$E" --cache "$C" $ORA $BIAS --agent both --matchups "$MT/f17_pg_cov.txt" ;;
     f17_stall_nocash) diff_set $s "$E" --no-cache $ORA $BIAS --agent both --matchups "$MT/f17_stall.txt" ;;
-    f17_multi_full) diff_set $s "$E" --cache "$C" $ORA $BIAS --agent both --matchups "$MT/f17_multi_full.txt" ;;
+    f17_multi_full) diff_set $s "$E" --no-cache $ORA $BIAS --agent both --matchups "$MT/f17_multi_full.txt" ;;
     dbg_wisdom_bias) diff_set $s "$D" --no-cache --legal-oracle --cert $BIAS --agent both --matchups $MS/m37s_r18_wisdom_forced.txt ;;
     f17_dbg_pg_cov_nocash) diff_set $s "$D" --no-cache --legal-oracle --cert $BIAS --agent both --matchups "$MT/f17_pg_cov.txt" ;;
     f17_dbg_stall_nocash) diff_set $s "$D" --no-cache --legal-oracle --cert $BIAS --agent both --matchups "$MT/f17_stall.txt" ;;
