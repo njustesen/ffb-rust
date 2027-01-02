@@ -40,11 +40,12 @@
 //! Trickster): `rescue_other`, which with no re-roll of any kind for him is the failure.
 //!
 //! The picker is the player on the ball (PLAYER_ON_BALL_ID, which Trickster publishes), else
-//! the acting player.
+//! the thrown player (THROWN_PLAYER_ID: the team-mate Raiding Party moved, whose PickUp
+//! `raiding_party::pick_up` pushes), else the acting player.
 //!
-//! Payload: the failure label, ignore with the player on the ball, secure the ball, optional,
-//! attempt, and one word for the roll (3 bits), re-roll used, awaiting rescue and the re-roll
-//! state. Not held: the thrown player and the selected modifier skills.
+//! Payload: the failure label, ignore with the player on the ball, secure the ball with the
+//! thrown player, optional, attempt, and one word for the roll (3 bits), re-roll used, awaiting
+//! rescue and the re-roll state. Not held: the selected modifier skills.
 
 use crate::board::{is_home_slot, NO_SLOT};
 use crate::dice::{Dice, RollKind};
@@ -63,7 +64,11 @@ pub const GOTO_ON_FAILURE: usize = 0;
 pub const IGNORE: usize = 1;
 pub const ON_BALL_SHIFT: u8 = 1;
 const IGNORE_BIT: i16 = 1;
+/// Bit 0 `secureTheBallUsed`; bits 1-7 `thrownPlayerId` (slot + 1, 0 = none) from
+/// [`THROWN_SHIFT`].
 pub const SECURE_THE_BALL: usize = 2;
+pub const THROWN_SHIFT: u8 = 1;
+const SECURE_BIT: i16 = 1;
 pub const OPTIONAL: usize = 3;
 pub const ATTEMPT: usize = 4;
 /// Bits 0-2 the kept roll (0 = none), bit 3 re-roll used, bit 4 awaiting rescue, the re-roll
@@ -81,7 +86,8 @@ pub const FIELDS: &[Field] = &[
     Field::label("gotoLabelOnFailure", GOTO_ON_FAILURE),
     Field::bit("ignore", IGNORE, 0),
     Field::new("playerOnBallId", IGNORE, FieldKind::Player, 0).plus_one().packed(ON_BALL_SHIFT, 7),
-    Field::flag("secureTheBallUsed", SECURE_THE_BALL),
+    Field::bit("secureTheBallUsed", SECURE_THE_BALL, 0),
+    Field::new("thrownPlayerId", SECURE_THE_BALL, FieldKind::Player, 0).plus_one().packed(THROWN_SHIFT, 7),
     Field::flag("pickUpOptional", OPTIONAL),
     Field::flag("attemptPickup", ATTEMPT),
     Field::new("pickupRoll", STATE, FieldKind::Int, 0).packed(0, 3),
@@ -90,7 +96,7 @@ pub const FIELDS: &[Field] = &[
     reroll::action_field(STATE, RR_SHIFT),
     reroll::source_field(STATE, RR_SHIFT),
 ];
-pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "thrownPlayerId", "selectedAgilityModifierSkills"];
+pub const UNSET: &[&str] = &["playerIdSingleUseReRoll", "selectedAgilityModifierSkills"];
 
 /// The player of `playerOnBallId`, `NO_SLOT` for none.
 fn on_ball(e: &Entry) -> u8 {
@@ -102,14 +108,28 @@ fn on_ball(e: &Entry) -> u8 {
     }
 }
 
-/// `pickup_player_id`: the player on the ball, else the acting player (a thrown player is not
-/// held).
+/// The player of `thrownPlayerId`, `NO_SLOT` for none.
+fn thrown(e: &Entry) -> u8 {
+    let w = (e.p[SECURE_THE_BALL] >> THROWN_SHIFT) & 0x7f;
+    if w == 0 {
+        NO_SLOT
+    } else {
+        (w - 1) as u8
+    }
+}
+
+/// `pickup_player_id` (ffb-engine/src/step/bb2025/move_/step_pick_up.rs:184-188): the player on
+/// the ball, else the thrown player, else the acting player.
 fn picker(pos: &Position, e: &Entry) -> u8 {
     let s = on_ball(e);
-    if s == NO_SLOT {
-        pos.acting.slot
+    if s != NO_SLOT {
+        return s;
+    }
+    let t = thrown(e);
+    if t != NO_SLOT {
+        t
     } else {
-        s
+        pos.acting.slot
     }
 }
 
@@ -162,7 +182,7 @@ pub fn minimum_roll(agility: i32, modifier_sum: i32) -> i32 {
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let pos = &mut ctx.pos;
     let secure = pos.acting.action == Some(PlayerAction::SecureTheBall);
-    e.p[SECURE_THE_BALL] = secure as i16;
+    e.p[SECURE_THE_BALL] = e.p[SECURE_THE_BALL] & !SECURE_BIT | secure as i16;
     if e.p[OPTIONAL] != 0 && e.p[ATTEMPT] == 0 {
         return Flow::Next;
     }
@@ -497,16 +517,19 @@ pub fn set_param(e: &mut Entry, p: &Param) -> Recv {
             }
             e.p[IGNORE] = e.p[IGNORE] & IGNORE_BIT | ((p.v as i16 + 1) << ON_BALL_SHIFT);
         }
-        // (m37 round 4, class a) A thrown player never reaches a PickUp in the fast core: the
-        // PickUp steps sit in the Move, Blitz Move, Block, Blitz Block and Multiple Block Fork
-        // sequences, and the one bb2025 publisher with such a sequence below it is InitMoving's
-        // CLIENT_THROW_TEAM_MATE / CLIENT_KICK_TEAM_MATE arm, which the fast InitMoving does not
-        // have (refused at the decision). The team-mate throw's steps, Swoop, PlaceCarriedPlayer
-        // and RaidingParty run in sequences without a PickUp. A debug assertion (off in the unit
-        // tests); the player is ignored.
+        // step_pick_up.rs:170 stores the id, and `pickup_player_id` (:184-188) makes him the
+        // picker ahead of the acting player. Raiding Party's own PickUp carries the moved
+        // team-mate (step_raiding_party.rs:233-235, `raiding_party::pick_up`): he picks up the
+        // loose ball he was moved onto. `NO_PLAYER` is `None`.
         ParamKey::ThrownPlayerId => {
-            #[cfg(not(test))]
-            debug_assert!(p.v as i16 == NO_PLAYER, "PickUp: THROWN_PLAYER_ID {}", p.v);
+            let w = if p.v as i16 == NO_PLAYER {
+                0
+            } else if p.v < 0 || p.v >= crate::board::SLOTS as i32 {
+                return Recv::Unknown;
+            } else {
+                p.v as i16 + 1
+            };
+            e.p[SECURE_THE_BALL] = e.p[SECURE_THE_BALL] & SECURE_BIT | (w << THROWN_SHIFT);
         }
         _ => {}
     }
@@ -1013,6 +1036,60 @@ mod tests {
         assert_eq!(command(&mut c, &mut e, &Action::new(act::PICK_UP_CHOICE, 1, 0), &mut Fx::new()), Flow::Continue);
         assert_eq!(answer(&mut c, &mut e, act::DECLINE_RE_ROLL).0, Flow::Next);
         assert_eq!(c.dice.main_calls(), 1);
+    }
+
+    /// step_pick_up.rs :170 (THROWN_PLAYER_ID stored) and `pickup_player_id` :184-188 (the
+    /// override, then the thrown player, then the acting player): the team-mate Raiding Party
+    /// moved onto a loose ball (step_raiding_party.rs :233-235) picks it up, though the acting
+    /// player stands elsewhere (seed 1134 of old_world_alliance v dwarf, coverage bias 1).
+    #[test]
+    fn the_thrown_player_picks_up() {
+        const MATE: i32 = 4;
+        let thrown_entry = |v: i32| {
+            let mut e = entry();
+            set_param(&mut e, &Param { key: ParamKey::ThrownPlayerId, v });
+            e
+        };
+        let rig = |rolls| {
+            let mut c = ctx(rolls, PlayerAction::Move);
+            c.pos.board.set_coord(3, Coord::new(9, 9));
+            c.pos.board.set_coord(MATE as u8, Coord::new(5, 5));
+            c.pos.board.set_state(MATE as u8, PState(STANDING | BIT_ACTIVE));
+            c.pos.players[MATE as usize].base_agility = 3;
+            c
+        };
+        // No thrown player: the acting player is not on the ball, the next step without a die.
+        let mut c = rig(&[]);
+        assert_eq!(run(&mut c, &mut entry()), Flow::Next);
+        assert!(c.pos.g.ball_moving);
+        // NO_PLAYER is `None`.
+        let mut c = rig(&[]);
+        assert_eq!(run(&mut c, &mut thrown_entry(NO_PLAYER as i32)), Flow::Next);
+        assert_eq!(c.dice.main_calls(), 0);
+        // The thrown player, a 3: picked up, the ball stops moving.
+        let mut c = rig(&[3]);
+        let mut e = thrown_entry(MATE);
+        assert_eq!(run(&mut c, &mut e), Flow::Next);
+        assert_eq!((c.dice.main_calls(), c.pos.g.ball_moving), (1, false));
+        // secureTheBallUsed shares the word and leaves the thrown player alone.
+        assert_eq!(thrown(&e), MATE as u8);
+        assert_eq!(e.p[SECURE_THE_BALL] & SECURE_BIT, 0);
+        // A 2 without any re-roll: the failure, END_TURN, to the failure label.
+        let mut c = rig(&[2]);
+        let mut fx = Box::new(Fx::new());
+        assert_eq!(start(&mut c, &mut thrown_entry(MATE), &mut fx), Flow::Goto(Label::SCATTER_BALL));
+        assert_eq!((c.dice.main_calls(), c.pos.g.ball_moving), (1, true));
+        assert_eq!(fx.published(1), Some(Param { key: ParamKey::EndTurn, v: 1 }));
+        // The player on the ball comes first: here the acting player, who is not on it.
+        let mut c = rig(&[]);
+        let mut e = thrown_entry(MATE);
+        set_param(&mut e, &Param { key: ParamKey::PlayerOnBallId, v: 3 });
+        assert_eq!(run(&mut c, &mut e), Flow::Next);
+        assert_eq!(c.dice.main_calls(), 0);
+        // Cleared again with NO_PLAYER.
+        let mut e = thrown_entry(MATE);
+        set_param(&mut e, &Param { key: ParamKey::ThrownPlayerId, v: NO_PLAYER as i32 });
+        assert_eq!(thrown(&e), NO_SLOT);
     }
 
     /// (m37 ledger) bb2025 Big Hand (`ignoreTacklezonesWhenPickingUp`,
