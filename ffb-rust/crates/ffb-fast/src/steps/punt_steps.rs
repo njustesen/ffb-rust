@@ -75,7 +75,7 @@ fn re_roll_head<D: Dice>(ctx: &mut Ctx<D>, w: i16, a: i16, answered: Option<Skil
 
 /// The tail of a re-rolling punt step: `if reRolledAction == null { reRolledAction = a; if
 /// askForReRollIfAvailable(a) { reRollSource = TRR; wait } }`. `Some(true)`: the step waits.
-fn re_roll_tail<D: Dice>(ctx: &Ctx<D>, w: &mut i16, a: i16) -> Option<bool> {
+fn re_roll_tail<D: Dice>(ctx: &mut Ctx<D>, w: &mut i16, a: i16) -> Option<bool> {
     if reroll::action_of(*w, 0) != reroll::action::NONE {
         return Some(false);
     }
@@ -83,6 +83,9 @@ fn re_roll_tail<D: Dice>(ctx: &Ctx<D>, w: &mut i16, a: i16) -> Option<bool> {
     match reroll::offer(&ctx.pos, a, false) {
         Offer::Asked => {
             reroll::set_source(w, 0, reroll::source::TEAM);
+            if D::RECORDS {
+                crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, ctx.pos.acting.slot);
+            }
             Some(true)
         }
         // (a): Unknown is never produced since m37 (every offer is decided).
@@ -262,7 +265,10 @@ pub mod init_punt {
             e.phase = e.phase & !PH_CROWD | PH_CROWD_SET;
         }
         if e.phase & PH_CROWD_SET == 0 {
-            // The punt-to-crowd question.
+            // The punt-to-crowd question (`DialogPuntToCrowdParameter`, no timer stop).
+            if D::RECORDS {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PUNT_TO_CROWD, false);
+            }
             return Flow::Continue;
         }
         if e.phase & PH_CROWD != 0 {
@@ -636,6 +642,10 @@ pub mod end_punt {
 
     /// `start` (`execute_step`).
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+        // `UtilServerDialog.hideDialog`.
+        if D::RECORDS {
+            crate::report::hide_dialog(&mut ctx.dice);
+        }
         if check_touchdown(&ctx.pos) {
             e.p[FLAGS] |= F_END_TURN;
         }

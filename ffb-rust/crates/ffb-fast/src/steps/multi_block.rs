@@ -386,7 +386,11 @@ fn run_hook<D: Dice>(ctx: &mut Ctx<D>, m: Modifier, e: &mut Entry, fx: &mut Fx) 
         return Flow::Unported;
     };
     if team || pro || single || blind_rage(pos, m, actor) {
-        // The re-roll dialog for the targets left (`build_reroll_prompt`).
+        // The re-roll dialog for the targets left (`build_reroll_prompt`):
+        // DialogReRollForTargetsParameter with its re-roll properties, no timer stop.
+        if D::RECORDS {
+            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::RE_ROLL_FOR_TARGETS_PROPERTIES, false);
+        }
         return Flow::Continue;
     }
     hook_next_step(ctx, m, e, fx)
@@ -2212,6 +2216,11 @@ pub mod apothecary_multiple {
             record_done(&mut ctx.dice);
             return Flow::Next;
         }
+        // `UtilServerDialog.hideDialog` once the working list is known not to be empty (the
+        // first run: any result; a later run: the check above).
+        if D::RECORDS && (0..MAX).any(|i| result(e, i).is_some()) {
+            crate::report::hide_dialog(&mut ctx.dice);
+        }
         if e.phase & PH_REGEN_DONE == 0 && !regeneration(ctx, e) {
             // (m37 r13, class c) Only `injury::regenerate`'s partner refusal is left.
             debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
@@ -2244,7 +2253,24 @@ pub mod apothecary_multiple {
                 }
             }
         }
-        if regen_question(&ctx.pos, e).is_some() {
+        if let Some(q) = regen_question(&ctx.pos, e) {
+            // `ask_for_regeneration_re_rolls`' dialogs: the timer stops when the coach asked is
+            // the opponent's; the single re-roll offer is the player's re-roll dialog.
+            if D::RECORDS {
+                let opponent_asked = home != ctx.pos.g.home_playing;
+                match q {
+                    RegenAsk::Inducement(..) => {
+                        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::USE_INDUCEMENT, opponent_asked);
+                    }
+                    RegenAsk::Offer(i) => {
+                        let player = result(e, i).map_or(NO_SLOT, |r| r.defender);
+                        crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, player);
+                    }
+                    RegenAsk::Several(..) => {
+                        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::RE_ROLL_REGENERATION_MULTIPLE, opponent_asked);
+                    }
+                }
+            }
             return Flow::Continue;
         }
         // The results that went on reported after their regeneration (the cas part; the
@@ -2292,6 +2318,10 @@ pub mod apothecary_multiple {
         }
         if asked {
             offer_alone(&ctx.pos, e, &no_apothecary, &mut offered);
+            // `show_apothecaries_dialog`: DialogUseApothecariesParameter, the timer stopped.
+            if D::RECORDS {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::USE_APOTHECARIES, true);
+            }
             return Flow::Continue;
         }
         // The USE_APOTHECARY group: `roll_apothecary` each; a new casualty result the coach may
@@ -2308,6 +2338,10 @@ pub mod apothecary_multiple {
                 crate::steps::apothecary::report_apothecary_roll(ctx, r.defender, d16, lasting);
                 if d16 + crate::injury::casualty_modifier(&ctx.pos.players[r.defender as usize]) >= 9 {
                     put(e, i, r, status::WAIT_FOR_APOTHECARY_CHOICE);
+                    // DialogApothecaryChoiceParameter, the timer stopped.
+                    if D::RECORDS {
+                        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::APOTHECARY_CHOICE, true);
+                    }
                     return Flow::Continue;
                 }
             }
@@ -2325,6 +2359,10 @@ pub mod apothecary_multiple {
         // (m37 r12) Once the chosen apothecaries are rolled, the knocked-out players left are
         // offered the pastries on their own (:546-553).
         if offer_alone(&ctx.pos, e, &no_apothecary, &mut offered) {
+            // `show_apothecaries_dialog` with the pastries alone, the timer stopped.
+            if D::RECORDS {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::USE_APOTHECARIES, true);
+            }
             return Flow::Continue;
         }
         // (m37 r12) In a double attacker down with every result treated by the apothecary or

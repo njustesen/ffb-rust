@@ -257,6 +257,10 @@ fn execute<D: Dice>(pos: &mut Position, e: &mut Entry, fx: &mut Fx, dice: &mut D
             if !prepare_client_data(pos, e, &all[..n]) {
                 return Flow::Unported;
             }
+            // `DialogPlayerChoiceParameter(acting team, RAIDING_PARTY, ..)`, no timer stop.
+            if D::RECORDS {
+                crate::report::show_dialog(dice, crate::report::dialog_id::PLAYER_CHOICE, false);
+            }
             return Flow::Continue;
         }
     }

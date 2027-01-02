@@ -798,6 +798,15 @@ fn leap_body<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool, 
         }
         if option || rescue_offered(pos) {
             set_status(e, WAITING_FOR_RE_ROLL);
+            // With the option the re-roll modifier choice, else the re-roll dialog.
+            if D::RECORDS {
+                let slot = ctx.pos.acting.slot;
+                if option {
+                    crate::report::show_modifier_choice_dialog(&mut ctx.dice, &ctx.pos, slot);
+                } else {
+                    crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, slot);
+                }
+            }
             return Flow::Continue;
         }
     } else if option {
@@ -805,6 +814,9 @@ fn leap_body<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, roll: bool, 
         // (the modifier choice without re-rolls).
         e.p[RR] |= 1 << MCO_SHIFT;
         set_status(e, WAITING_FOR_RE_ROLL);
+        if D::RECORDS {
+            crate::report::show_modifier_choice_dialog(&mut ctx.dice, &ctx.pos, ctx.pos.acting.slot);
+        }
         return Flow::Continue;
     }
     handle_failure(pos, e, fx)

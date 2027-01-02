@@ -229,6 +229,11 @@ fn rush<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 reroll::set_source(&mut e.p[RR], 0, source::TEAM);
                 if D::RECORDS {
                     crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, slot);
+                    // With the modifier-ignoring skill the engine shows the dialog a second
+                    // time, the skill listed (step_go_for_it.rs :362-366).
+                    if ignoring.is_some() {
+                        crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, slot);
+                    }
                 }
                 return Flow::Continue;
             }

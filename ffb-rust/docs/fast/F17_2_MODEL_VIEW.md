@@ -1019,6 +1019,28 @@ context's first roll (SERIOUS_INJURY in place of the SERIOUSLY_HURT the coach to
 `InjuryCarry` keeps the serious injury the apothecary's roll gave, and a second apply of the
 context reuses it. The star set then had 0 `seriousInjuryDecay` differences, down from 1,123.
 
+Third chunk, from the star set's first differing count per game: the skill questions of Animal
+Savagery (the Primal question, the target choice), Trickster (its question, the pick-up choice,
+the hides after the answers), Dump-Off (the hide first, the question, the defender action),
+Fury of the Blood God, the bomb's explode questions, Indomitable at Dauntless, Black Ink, Baleful
+Hex, Raiding Party and Furious Outburst (their player choices), the punt (the crowd question,
+the direction and distance re-roll offers, the hide at the end), the Animosity re-roll, Jump's
+re-roll or modifier choice, the Strong Passing Game question (both sites), the Dauntless for
+targets dialog of the Multiple Block, the interception's modifier choice, and StepApothecaryMultiple
+(its hide, the regeneration questions, the apothecaries dialog, the apothecary choice). Three
+engine paths show a dialog with no decision: with a skill that ignores the rush modifiers the Go
+For It re-roll dialog is shown twice (`step_go_for_it.rs` 362-366), and with Strong Passing Game
+so is the pass re-roll dialog (`step_pass.rs` 460-466); a Diving Catch question on a re-run of
+the catch step is shown and the step dropped (JD-013), and the next step's hide clears it. The
+fast StepEndPassing had no hide; the engine hides first (a Blood Lust change from a Pass jumps
+there with its dialog up). The Hail Mary pass hides at the top of its hook (PassBehaviour :80).
+Measured (release, `--no-cache --reports --pregame-reports --coverage-bias 1 --agent both`, two
+threads): the star set (6,560 games, 4,476,521 results) went from 2,148 / 523,919 / 441 / 1,118
+differences (id / count / waiting / parameter) to 0 on all four; its one state difference is seed
+1134 (the pick-up's THROWN_PLAYER_ID, fixed on `fast-core-start`). The inducement set stays at 0
+on all four. The fields stay open until the other sets are measured and the Getting Even and
+Raise Dead questions of StepApothecaryMultiple (SELECT_KEYWORD, SELECT_POSITION) are recorded.
+
 Finished (hard fail): all 40 other compared fields: the field model's `bloodspots`, the inducement
 sets' `inducements` and `prayers` (each finished in the commit that records it) and the 37 of the result: the 16 counters, `mvp`, the six injury fields
 (`seriousInjury`, `seriousInjuryDecay`, `sendToBoxReason`, `sendToBoxTurn`, `sendToBoxHalf`,

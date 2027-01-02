@@ -224,6 +224,9 @@ pub mod animosity {
                     Offer::Asked => {
                         reroll::set_action(&mut e.p[RR], 0, action::ANIMOSITY);
                         reroll::set_source(&mut e.p[RR], 0, source::TEAM);
+                        if D::RECORDS {
+                            crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, thrower);
+                        }
                         return Flow::Continue;
                     }
                 }
@@ -960,6 +963,10 @@ pub mod pass {
                 }
                 if modifying_skill(pos, thrower, e.p[ROLL] as i32, d, modifiers, current) {
                     fx.publish(ParamKey::PassingDistance, d);
+                    // `showUseModifyingSkillDialog`, no timer stop.
+                    if D::RECORDS {
+                        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, false);
+                    }
                     return Flow::Continue;
                 }
             }
@@ -1083,6 +1090,11 @@ pub mod pass {
                     // The question of the modifying skill alone, while not answered.
                     if mod_state == SAFE_NONE && modifying {
                         fx.publish(ParamKey::PassingDistance, d);
+                        // `showUseModifyingSkillDialog`: DialogSkillUseParameter(thrower,
+                        // modifying skill, 0), no timer stop.
+                        if D::RECORDS {
+                            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, false);
+                        }
                         return Flow::Continue;
                     }
                 } else if !stands && reroll::action_of(e.p[RR], 0) == action::NONE && pa > 0 && dump_off {
@@ -1136,12 +1148,18 @@ pub mod pass {
                         o @ (Offer::None | Offer::Unknown) if !modifying => {
                             debug_assert!(o != Offer::Unknown, "an undecided offer")
                         }
-                        _ => {
+                        o => {
                             reroll::set_action(&mut e.p[RR], 0, action::PASS);
                             reroll::set_source(&mut e.p[RR], 0, source::TEAM);
                             fx.publish(ParamKey::PassingDistance, d);
                             if D::RECORDS {
                                 crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, thrower);
+                                // A real offer with the modifying skill: the engine's
+                                // `ask_for_reroll_if_available_for` showed the dialog, then the
+                                // skill shows it again (step_pass.rs :460-466).
+                                if o == Offer::Asked && modifying {
+                                    crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, thrower);
+                                }
                             }
                             return Flow::Continue;
                         }
@@ -1384,6 +1402,10 @@ pub mod hail_mary_pass {
         if pos.players[thrower as usize].has_prop(prop::CAN_ADD_STRENGTH_TO_PASS) {
             debug_assert!(false, "Strong Passing Game with Hail Mary Pass is refused at entry (entry::class_c)");
             return Flow::Unported;
+        }
+        // PassBehaviour (bb2025) :80, at the top of the hook: `UtilServerDialog.hideDialog`.
+        if D::RECORDS {
+            crate::report::hide_dialog(&mut ctx.dice);
         }
         pos.g.ball_moving = true;
         // The re-roll block: a spent re-roll rolls afresh and forgets its source; a declined or
@@ -2141,6 +2163,10 @@ pub mod intercept {
             _ => {
                 e.p[STATE] |= AWAITING;
                 reroll::set_source(&mut e.p[STATE], RR_SHIFT, reroll::source::TEAM);
+                // `DialogReRollModifierChoiceParameter` for the interceptor.
+                if D::RECORDS {
+                    crate::report::show_modifier_choice_dialog(&mut ctx.dice, &ctx.pos, interceptor);
+                }
                 Some(false)
             }
         }

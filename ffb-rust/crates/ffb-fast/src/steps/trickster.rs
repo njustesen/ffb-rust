@@ -216,7 +216,14 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         set_tri(e, USING_SHIFT, NO);
     }
     match tri(e, USING_SHIFT) {
-        0 => offer(&ctx.pos, e),
+        0 => {
+            let flow = offer(&ctx.pos, e);
+            // `DialogSkillUseParameter(defender, Trickster, 0)`, the timer stopped.
+            if D::RECORDS && flow == Flow::Continue {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, true);
+            }
+            flow
+        }
         YES => used(ctx, e, fx),
         _ => Flow::Next,
     }
@@ -313,8 +320,11 @@ fn used<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     let pick_up = !with_ball && pos.g.ball == to && pos.g.ball_moving;
     if pick_up && tri(&entry, PICK_UP_SHIFT) == 0 {
-        // The pick-up dialog to the defender's coach, before the leave.
+        // The pick-up dialog to the defender's coach, before the leave (the timer stopped).
         (ctx.pos, *e) = (pos, entry);
+        if D::RECORDS {
+            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PICK_UP_CHOICE, true);
+        }
         return Flow::Continue;
     }
     if !leave(&mut pos, &entry) {
@@ -369,10 +379,18 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if e.p[STATUS] == SKILL_CHOICE_YES {
         if a.kind == act::PICK_UP_CHOICE {
             set_tri(e, PICK_UP_SHIFT, if a.a != 0 { YES } else { NO });
+            if D::RECORDS {
+                crate::report::hide_dialog(&mut ctx.dice);
+            }
         }
     } else {
         match a.kind {
-            act::USE_SKILL => set_tri(e, USING_SHIFT, if a.a != 0 { YES } else { NO }),
+            act::USE_SKILL => {
+                set_tri(e, USING_SHIFT, if a.a != 0 { YES } else { NO });
+                if D::RECORDS {
+                    crate::report::hide_dialog(&mut ctx.dice);
+                }
+            }
             act::TRICKSTER_MOVE => {
                 let c = Coord::unpack(a.a);
                 if e.p[FLAGS] & F_SQUARES != 0 {

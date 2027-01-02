@@ -928,7 +928,15 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 }
                 return Flow::Continue;
             }
-            Ask::Drop => return Flow::Next,
+            Ask::Drop => {
+                // JD-013: the engine shows the catch choice, then drops the step with it open
+                // (the next step's `hideDialog` clears it).
+                if D::RECORDS {
+                    let stop = e.p[PHASE] & PHASE_MASK == phase::ASK_PASSIVE;
+                    crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PLAYER_CHOICE, stop);
+                }
+                return Flow::Next;
+            }
             Ask::Unported => return Flow::Unported,
         }
     }

@@ -70,6 +70,10 @@ fn can_use_dump_off(pos: &Position, e: &Entry) -> bool {
 
 /// `start` (`execute_step` → `dump_off_behaviour::execute`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    // `UtilServerDialog.hideDialog` first.
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     let pos = &mut ctx.pos;
     // Pass blockers moving during a dump-off trigger no second one.
     if pos.g.turn_mode == TurnMode::DumpOffPassBlock {
@@ -86,7 +90,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     match e.p[USING] {
         NOT_ASKED => {
             if can_use_dump_off(pos, e) {
-                // The offer to the defender's coach.
+                // The offer to the defender's coach (`DialogSkillUseParameter`, the timer stopped).
+                if D::RECORDS {
+                    crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, true);
+                }
                 return Flow::Continue;
             }
             e.p[USING] = NOT_USING;
@@ -118,6 +125,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             pos.g.thrower = thrower;
             pos.g.thrower_action = Some(PlayerAction::DumpOff);
             pos.g.defender_action = Some(PlayerAction::DumpOff);
+            // `DialogDefenderActionParameter`, the timer stopped.
+            if D::RECORDS {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::DEFENDER_ACTION, true);
+            }
             fx.push_self();
             crate::seqs::pass(fx, &crate::seqs::PassParams { target_coordinate: Coord::NONE });
             Flow::Next

@@ -125,7 +125,10 @@ pub mod init_bomb {
         if e.p[CATCHER] != 0 {
             if e.phase & PH_ASKED == 0 {
                 if has_explode_skill {
-                    // The skill-use question to the thrower.
+                    // The skill-use question to the thrower (no timer stop).
+                    if D::RECORDS {
+                        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, false);
+                    }
                     return Flow::Continue;
                 }
                 e.phase |= PH_ASKED;
@@ -269,7 +272,10 @@ pub mod recheck_explode_skill {
             let acting = pos.acting.slot;
             if acting != NO_SLOT && has_unused_skill_with(pos, acting, prop::CAN_FORCE_BOMB_EXPLOSION) {
                 if e.phase & PH_ASKED == 0 {
-                    // The skill-use question to the thrower.
+                    // The skill-use question to the thrower (no timer stop).
+                    if D::RECORDS {
+                        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, false);
+                    }
                     return Flow::Continue;
                 }
             } else if e.phase & PH_ASKED == 0 {

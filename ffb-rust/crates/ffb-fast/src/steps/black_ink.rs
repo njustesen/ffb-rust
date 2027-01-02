@@ -78,6 +78,8 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // DISTRACT_OPPONENT)`.
     if D::RECORDS && flow == Flow::Continue {
         ctx.dice.report(crate::report::Rep::SkillUse { slot: ctx.pos.acting.slot, skill: SkillId::BlackInk, used: true, use_: crate::report::su::DISTRACT_OPPONENT, null_skill: false });
+        // `DialogPlayerChoiceParameter(acting team, BLACK_INK, ..)`, no timer stop.
+        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PLAYER_CHOICE, false);
     }
     flow
 }

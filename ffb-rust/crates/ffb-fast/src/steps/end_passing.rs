@@ -130,6 +130,11 @@ fn record_pass_statistics<D: Dice>(pos: &crate::state::Position, e: &Entry, dice
 
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    // `UtilServerDialog.hideDialog` (a Blood Lust change from a Pass jumps here with the
+    // BLOODLUST_ACTION dialog up).
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     let pos = &mut ctx.pos;
     pos.g.out_of_bounds = false;
     let action = pos.acting.action;

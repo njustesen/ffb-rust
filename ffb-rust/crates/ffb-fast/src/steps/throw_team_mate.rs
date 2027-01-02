@@ -145,7 +145,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         crate::report::hide_dialog(&mut ctx.dice);
     }
     let pos = &mut ctx.pos;
-    let answered =reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, rerolled);
+    let answered = reroll::answered(pos, &mut ctx.dice, e.p[RR], 0, rerolled);
     // (a): `use_source_of` is total since m37.
     debug_assert!(answered != Answered::Unknown, "an undecided re-roll");
     let first = match answered {

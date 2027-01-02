@@ -356,6 +356,10 @@ fn failure<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             let unused = skill.is_some_and(|s| !pos.acting.used_skills.has(s) && !pos.used[slot as usize].has(s));
             if unused && adjacent_targets(pos, at, !home) != 0 {
                 e.phase |= PH_PRIMAL;
+                // `DialogSkillUseParameter(acting, the lash-out skill, 0)`, no timer stop.
+                if D::RECORDS {
+                    crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, false);
+                }
                 return Flow::Continue;
             }
         }
@@ -382,6 +386,10 @@ fn failure<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     // `state.player_ids = players`, the choice prompt.
     e.p[END_TURN] = (e.p[END_TURN] & !(IDS_MASK << IDS_SHIFT)) | (targets.count_ones() as i16) << IDS_SHIFT;
+    // `DialogPlayerChoiceParameter(acting team, ANIMAL_SAVAGERY, ..)`, no timer stop.
+    if D::RECORDS {
+        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PLAYER_CHOICE, false);
+    }
     Flow::Continue
 }
 

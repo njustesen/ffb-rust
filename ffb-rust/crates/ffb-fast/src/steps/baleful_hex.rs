@@ -191,6 +191,10 @@ fn execute<D: Dice>(pos: &mut Position, e: &mut Entry, dice: &mut D) -> Flow {
         if n == 1 {
             e.p[PLAYER] = t as i16 + 1;
         } else {
+            // `DialogPlayerChoiceParameter(acting team, BALEFUL_HEX, ..)`, no timer stop.
+            if D::RECORDS {
+                crate::report::show_dialog(dice, crate::report::dialog_id::PLAYER_CHOICE, false);
+            }
             return Flow::Continue;
         }
     }

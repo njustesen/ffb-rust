@@ -196,6 +196,12 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                     if pos.players[slot as usize].has_skill(SkillId::Indomitable) && !pos.used[slot as usize].has(SkillId::Indomitable) {
                         e.p[STATE] |= WAITING;
                         waiting = true;
+                        // `DialogSkillUseParameter(player, Indomitable, 0)`, the timer stopped when
+                        // the player is on the active team.
+                        if D::RECORDS {
+                            let stop = crate::board::is_home_slot(slot) == pos.g.home_playing;
+                            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, stop);
+                        }
                     }
                 } else if !re_rolled && !reported_re_rolled {
                     // `ask_for_reroll_if_available`: the one skill that re-rolls the action is

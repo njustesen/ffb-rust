@@ -180,8 +180,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         r @ (Answered::Failed | Answered::Unknown) => {
             debug_assert!(r != Answered::Unknown, "an undecided re-roll");
             if unused_fury(pos) && pos.acting.action == Some(PlayerAction::Block) {
-                // The Fury of the Blood God dialog (12-26).
+                // The Fury of the Blood God dialog (12-26), the timer stopped.
                 e.phase |= PH_FURY;
+                if D::RECORDS {
+                    crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, true);
+                }
                 return Flow::Continue;
             }
             return fail(pos, e, fx);
@@ -216,8 +219,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     // `has_unused_fury_of_blood_god` on a block action: the skill-use dialog.
     if unused_fury(pos) && action.is_some_and(is_block_action) {
-        // The Fury of the Blood God dialog (12-26).
+        // The Fury of the Blood God dialog (12-26), the timer stopped.
         e.phase |= PH_FURY;
+        if D::RECORDS {
+            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, true);
+        }
         return Flow::Continue;
     }
     fail(pos, e, fx)
