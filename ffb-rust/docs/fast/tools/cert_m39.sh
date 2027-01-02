@@ -354,6 +354,8 @@ sets=("$@")
 if [ ${#sets[@]} -eq 0 ]; then sets=("${ALL_SETS[@]}"); fi
 if [ "${sets[0]}" = m39d ]; then sets=("${M39D_SETS[@]}"); fi
 if [ "${sets[0]}" = m39f_gap ]; then sets=($GAP_SETS); fi
+# (m39g) The full rerun after the m39f fixes (ffb-fast changed: every set, the gap sets before the table).
+if [ "${sets[0]}" = m39g ]; then sets=("${ALL_SETS[@]/table/}" $GAP_SETS table); fi
 for s in "${sets[@]}"; do
   set_line "$s"
 done
