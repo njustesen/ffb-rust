@@ -1,0 +1,4 @@
+# m39: runnable copy of D:/ffb_fast/runs_start/matchups/m37s_r15_scene_chain.txt; scene version @1 became @3 (constructed.rs VERSION).
+# m37 lane S round 15: the chain lines of m37s_r15_scene only (same seeds).
+human_sk orc_sk 91801-91840 opts=harnessScene=chain@3,harnessForce=pushchain@3   # m37s scene chain human v orc
+orc_sk dwarf_sk 91841-91880 opts=harnessScene=chain@3,harnessForce=pushchain@3   # m37s scene chain orc v dwarf

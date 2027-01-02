@@ -118,8 +118,8 @@ src/steps/jump.rs	handle_failure	update_move_squares	b	helper: moves::update_mov
 src/steps/pick_up.rs	start	None => return Flow::Unported,	b	helper: reroll use of the source undecided (reroll.rs lane)
 src/steps/pick_up.rs	pick_up	None => return Flow::Unported,	b	helper: reroll::use_skill undecided (reroll.rs lane)
 src/steps/pick_up.rs	rescue_other	None => return Flow::Unported,	b	helper: reroll::use_skill (Sure Hands) undecided (reroll.rs lane)
-src/steps/pick_up.rs	set_param	p.v >= crate::board::SLOTS	a	PLAYER_ON_BALL_ID is published by the fast core only, a slot
-# m37 r4 closed (a), debug assert in the source: pick_up.rs set_param THROWN_PLAYER_ID (its one publisher above a PickUp is InitMoving's team-mate throw arm, refused at the decision)
+src/steps/pick_up.rs	set_param	p.v >= crate::board::SLOTS	a	PLAYER_ON_BALL_ID and THROWN_PLAYER_ID are published by the fast core only, a slot (THROWN_PLAYER_ID also NO_PLAYER for none)
+# m37 r4 closed (a) pick_up.rs set_param THROWN_PLAYER_ID with a debug assert; 01-02 reopened and ported: Raiding Party's own PickUp carries the moved team-mate (seed 1134 old_world_alliance v dwarf), the picker ahead of the acting player
 # m37 r5 closed (a), debug assert in the source: end_moving.rs execute_step a move stack without a path (MOVE_STACK is published with the path's length) or a move start off the pitch (the mover's square at the selection or InitMoving)
 src/steps/end_moving.rs	execute_step	update_move_squares	b	helper: moves::update_move_squares refusals (moves.rs lane)
 src/steps/end_moving.rs	dispatch	action_of_word	a	DISPATCH holds only words set_param wrote from a PlayerAction

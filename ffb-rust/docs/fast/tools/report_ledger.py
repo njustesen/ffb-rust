@@ -89,6 +89,15 @@ def compared_refresh(args):
                     totals[key] = totals.get(key, 0) + int(mv.group(1))
                     if int(mv.group(1)):
                         where.setdefault(key, []).append(name)
+                # (m39d) The kind's reports accepted by the one hash-order tolerance
+                # (`hashorder=`, reports::HASH_ORDER_PAIR; older runs write none): not compared
+                # equal, in their own column.
+                for field, prefix in ((" hashorder=", "kindhashorder:"), (" hashorderabsent=", "kindhashorderabsent:")):
+                    ho = re.search(re.escape(field) + r"(\d+)", line) if m.group(1) == "REPORTKIND" else None
+                    if ho and int(ho.group(1)):
+                        key = prefix + m.group(2)
+                        totals[key] = totals.get(key, 0) + int(ho.group(1))
+                        where.setdefault(key, []).append(name)
     dropped = compared_drops(totals)
     if dropped:
         for p in dropped:
@@ -226,7 +235,9 @@ def ledger_text():
             n_partial += 1
         else:
             status = "not yet"
-        rows.append(f"| {k} | {n} | {compared.get(k, 0)} | {mv} | {', '.join(where) or '-'} | {status} |")
+        ho = compared.get("kindhashorder:" + k, 0)
+        ha = compared.get("kindhashorderabsent:" + k, 0)
+        rows.append(f"| {k} | {n} | {compared.get(k, 0)} | {mv} | {ho} | {ha} | {', '.join(where) or '-'} | {status} |")
     out = [
         "# F17.1 report ledger",
         "",
@@ -243,12 +254,16 @@ def ledger_text():
         "(`--compared`); *model view*: the reports equal but for roster data the model view holds",
         "(`REPORTMODELVIEW`), compared too; a ported kind with neither is not done. A count lower",
         "than the committed `report_compared.tsv` fails the build unless `docs/fast/report_drops.tsv`",
-        "states why.",
+        "states why. *hash order* and *hash order absent* (m39d): the reports accepted by the",
+        "comparison's one tolerance, the engine's process-random order of the Take Root and Monstrous",
+        "Mouth strip-ball events (`reports::HASH_ORDER_PAIR`, `REPORTHASHORDER`): the engine's",
+        "\"rooted\" text against the fast \"chomped\" one, and, with the ball moving, no engine event",
+        "against the fast \"chomped\" one; neither is counted as compared.",
         "",
         f"**{n_ported} ported, {n_partial} partial, {len(kinds) - n_ported - n_partial} not yet, of {len(kinds)} kinds.**",
         "",
-        "| kind | engine count | compared | model view | fast modules | status |",
-        "|---|---|---|---|---|---|",
+        "| kind | engine count | compared | model view | hash order | hash order absent | fast modules | status |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     out += rows
     m = re.search(r"pub const PORTED_INJURY: &\[&str\] = &\[(.*?)\];", open(BRIDGE, encoding="utf-8").read(), re.S)

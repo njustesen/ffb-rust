@@ -23,19 +23,19 @@ end and hold it to the same verdict.
 
 ## Totals
 
-744 sites; 95 class-c sites asserted at entry.
+745 sites; 95 class-c sites asserted at entry.
 
 | phase | a | b | c | d | unclassified | total |
 |---|---|---|---|---|---|---|
-| post-die | 314 | 0 | 88 | 9 | 0 | 411 |
+| post-die | 315 | 0 | 88 | 9 | 0 | 412 |
 | decision | 79 | 1 | 7 | 242 | 0 | 329 |
 | other | 4 | 0 | 0 | 0 | 0 | 4 |
-| all | 397 | 1 | 95 | 251 | 0 | 744 |
+| all | 398 | 1 | 95 | 251 | 0 | 745 |
 
 | kind | count |
 |---|---|
 | flow | 639 |
-| recv | 88 |
+| recv | 89 |
 | err | 17 |
 
 Form (`helper`: the site answers a helper's `None` / `Err` / `Unknown` / failed store and
@@ -43,7 +43,7 @@ goes when the helper's own sites go; `own`: the step's own condition):
 
 | phase | own | helper |
 |---|---|---|
-| post-die | 268 | 143 |
+| post-die | 269 | 143 |
 | decision | 284 | 45 |
 | other | 3 | 1 |
 
@@ -202,7 +202,7 @@ generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; p
 | PenaltyShootout | 0 | 3 |  |
 | PettyCash | 0 | 2 |  |
 | PickMeUp | 0 | 60 |  |
-| PickUp | 0 | 210 |  |
+| PickUp | 0 | 211 |  |
 | PileDriver | 0 | 14 |  |
 | PlaceBall | 0 | 69 |  |
 | PlaceCarriedPlayer | 0 | 2 |  |
@@ -333,6 +333,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | TargetCoordinate | 1 | 4 | `at.pack() as i32`; `params.target_coordinate.pack() as i32`; `self.target_coordinate.pack() as i32`; `target.pack() as i32` |
 | TargetPlayerId | 1 | 3 | `t as i32`; `target as i32` |
 | ThrowInCoordinate | 1 | 5 | `end.pack() as i32`; `square.pack() as i32`; `target.pack() as i32`; `throw_in_square(ctx.pos.g.ball)` |
+| ThrownPlayerId | 1 | 8 | `params.thrown_player as i32`; `target as i32`; `thrown as i32` |
 
 ## Sites per file
 
@@ -353,10 +354,10 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/handle_drop_player_context.rs | 12 | 1 | 0 | 13 | 9 | 4 | 0 | 9 | 0 | 0 | 4 | 0 |
 | src/steps/end_game.rs | 11 | 1 | 0 | 12 | 11 | 1 | 0 | 2 | 0 | 9 | 1 | 0 |
 | src/steps/init_moving.rs | 11 | 1 | 0 | 12 | 2 | 10 | 0 | 6 | 0 | 0 | 6 | 0 |
+| src/steps/pick_up.rs | 9 | 2 | 0 | 11 | 7 | 4 | 0 | 5 | 0 | 2 | 4 | 0 |
 | src/steps/punt_steps.rs | 8 | 3 | 0 | 11 | 9 | 2 | 0 | 8 | 0 | 0 | 3 | 0 |
 | src/steps/special_effect.rs | 9 | 2 | 0 | 11 | 11 | 0 | 0 | 8 | 0 | 3 | 0 | 0 |
 | src/steps/drop_falling_players.rs | 9 | 1 | 0 | 10 | 9 | 1 | 0 | 4 | 0 | 5 | 1 | 0 |
-| src/steps/pick_up.rs | 9 | 1 | 0 | 10 | 6 | 4 | 0 | 4 | 0 | 2 | 4 | 0 |
 | src/steps/end_blocking.rs | 6 | 3 | 0 | 9 | 7 | 2 | 0 | 8 | 0 | 0 | 1 | 0 |
 | src/steps/select_blitz_target.rs | 9 | 0 | 0 | 9 | 5 | 4 | 0 | 4 | 0 | 3 | 2 | 0 |
 | src/steps/block_roll.rs | 8 | 0 | 0 | 8 | 2 | 6 | 0 | 2 | 0 | 0 | 6 | 0 |
@@ -473,7 +474,7 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | b | a rule of the engine not ported (said so at the site) | 0 |
 | b | a skill's rule not ported (the skill or property the condition names) | 0 |
 | b | a re-roll offer or choice the fast core does not decide (`reroll.rs` `Offer::Unknown` / `Choice::Unknown`) | 0 |
-| (any) | by hand (`docs/fast/tools/unported_classes.tsv`) | 296 |
+| (any) | by hand (`docs/fast/tools/unported_classes.tsv`) | 297 |
 | unclassified | (none matched) | 0 |
 
 ## Sites
@@ -1031,16 +1032,17 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/pass_steps.rs | resolve_pass::set_param | 2442 | recv | post-die | own | a | `} else { debug_assert!(false, "CATCHER_ID that is no slot"); return Recv::Unknown;` |  |
 | src/steps/pass_steps.rs | resolve_pass::set_param | 2454 | recv | post-die | own | a | `} else { debug_assert!(false, "INTERCEPTOR_ID that is no slot"); return Recv::Unknown;` |  |
 | src/steps/pass_steps.rs | hand_over::set_param | 2520 | recv | post-die | own | a | `if p.key == ParamKey::CatcherId && !put_slot(e, CATCHER, p.v) { debug_assert!(false, "CATCHER_ID that is no slot"); return Recv::Unknown;` |  |
-| src/steps/pick_up.rs | start | 199 | flow | post-die | helper | a | `None => { debug_assert!(false, "PickUp: a recorded re-roll source undecided"); return Flow::Unported;` |  |
-| src/steps/pick_up.rs | pick_up | 274 | flow | post-die | own | c (asserted) | `if pos.players[slot as usize].has_skill(SkillId::ConsummateProfessional) { debug_assert!(false, "Consummate Professional is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
-| src/steps/pick_up.rs | pick_up | 294 | flow | post-die | own | a | `Choice::Unknown => { #[cfg(not(test))] debug_assert!(false, "PickUp: a picker off the playing team"); return Flow::Unported;` | m37 r6, debug assert (not in unit tests): reroll::choice is Unknown only for an acting player off the playing team, which play never makes |
-| src/steps/pick_up.rs | rescue_other | 331 | flow | post-die | own | c (asserted) | `if pos.players[slot as usize].has_skill(SkillId::ConsummateProfessional) { debug_assert!(false, "Consummate Professional is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
-| src/steps/pick_up.rs | rescue_other | 350 | flow | post-die | own | a | `Choice::Unknown => { debug_assert!(false, "reroll::other_choice undecided"); return Flow::Unported;` | m37 r6, debug assert: reroll::other_choice never answers Unknown |
-| src/steps/pick_up.rs | command | 446 | flow | decision | own | d | `if e.p[STATE] & AWAITING == 0 \|\| reroll::action_of(e.p[STATE], RR_SHIFT) != action::PICK_UP { return Flow::Unported;` | 12-29 before any die: the start() calls above (the pick-up choice, any other command, the other picker's dialog) return; every check precedes the command's own start() |
-| src/steps/pick_up.rs | command | 463 | flow | decision | own | d | `_ => return Flow::Unported,` | 12-29 before any die: the start() calls above (the pick-up choice, any other command, the other picker's dialog) return; every check precedes the command's own start() |
-| src/steps/pick_up.rs | command | 482 | flow | decision | own | d | `if !team { return Flow::Unported;` | 12-29 before any die: the start() calls above (the pick-up choice, any other command, the other picker's dialog) return; every check precedes the command's own start() |
-| src/steps/pick_up.rs | command | 486 | flow | decision | own | d | `_ => return Flow::Unported,` | 12-29 before any die: the start() calls above (the pick-up choice, any other command, the other picker's dialog) return; every check precedes the command's own start() |
-| src/steps/pick_up.rs | set_param | 510 | recv | post-die | own | a | `if p.v < 0 \|\| p.v >= crate::board::SLOTS as i32 { return Recv::Unknown;` | PLAYER_ON_BALL_ID is published by the fast core only, a slot |
+| src/steps/pick_up.rs | start | 219 | flow | post-die | helper | a | `None => { debug_assert!(false, "PickUp: a recorded re-roll source undecided"); return Flow::Unported;` |  |
+| src/steps/pick_up.rs | pick_up | 294 | flow | post-die | own | c (asserted) | `if pos.players[slot as usize].has_skill(SkillId::ConsummateProfessional) { debug_assert!(false, "Consummate Professional is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
+| src/steps/pick_up.rs | pick_up | 314 | flow | post-die | own | a | `Choice::Unknown => { #[cfg(not(test))] debug_assert!(false, "PickUp: a picker off the playing team"); return Flow::Unported;` | m37 r6, debug assert (not in unit tests): reroll::choice is Unknown only for an acting player off the playing team, which play never makes |
+| src/steps/pick_up.rs | rescue_other | 351 | flow | post-die | own | c (asserted) | `if pos.players[slot as usize].has_skill(SkillId::ConsummateProfessional) { debug_assert!(false, "Consummate Professional is refused at entry (entry::class_c)"); return Flow::Unported;` |  |
+| src/steps/pick_up.rs | rescue_other | 370 | flow | post-die | own | a | `Choice::Unknown => { debug_assert!(false, "reroll::other_choice undecided"); return Flow::Unported;` | m37 r6, debug assert: reroll::other_choice never answers Unknown |
+| src/steps/pick_up.rs | command | 466 | flow | decision | own | d | `if e.p[STATE] & AWAITING == 0 \|\| reroll::action_of(e.p[STATE], RR_SHIFT) != action::PICK_UP { return Flow::Unported;` | 12-29 before any die: the start() calls above (the pick-up choice, any other command, the other picker's dialog) return; every check precedes the command's own start() |
+| src/steps/pick_up.rs | command | 483 | flow | decision | own | d | `_ => return Flow::Unported,` | 12-29 before any die: the start() calls above (the pick-up choice, any other command, the other picker's dialog) return; every check precedes the command's own start() |
+| src/steps/pick_up.rs | command | 502 | flow | decision | own | d | `if !team { return Flow::Unported;` | 12-29 before any die: the start() calls above (the pick-up choice, any other command, the other picker's dialog) return; every check precedes the command's own start() |
+| src/steps/pick_up.rs | command | 506 | flow | decision | own | d | `_ => return Flow::Unported,` | 12-29 before any die: the start() calls above (the pick-up choice, any other command, the other picker's dialog) return; every check precedes the command's own start() |
+| src/steps/pick_up.rs | set_param | 530 | recv | post-die | own | a | `if p.v < 0 \|\| p.v >= crate::board::SLOTS as i32 { return Recv::Unknown;` | PLAYER_ON_BALL_ID and THROWN_PLAYER_ID are published by the fast core only, a slot (THROWN_PLAYER_ID also NO_PLAYER for none) |
+| src/steps/pick_up.rs | set_param | 542 | recv | post-die | own | a | `} else if p.v < 0 \|\| p.v >= crate::board::SLOTS as i32 { return Recv::Unknown;` | PLAYER_ON_BALL_ID and THROWN_PLAYER_ID are published by the fast core only, a slot (THROWN_PLAYER_ID also NO_PLAYER for none) |
 | src/steps/pile_driver.rs | set_param | 86 | recv | post-die | own | a | `if p.v != Label::SKIP_PILE_DRIVER as i32 { debug_assert!(false, "PileDriver: an end label other than SKIP_PILE_DRIVER"); return Recv::Unknown;` |  |
 | src/steps/place_ball.rs | start | 148 | flow | post-die | own | a | `if e.phase & PH_OWN == 0 \|\| e.p[PLAYER] == 0 { return Flow::Unported;` | a later phase exists only for an offer this machine made |
 | src/steps/place_ball.rs | start | 170 | flow | post-die | own | a | `_ => Flow::Unported,` | PLACE runs from the command only |

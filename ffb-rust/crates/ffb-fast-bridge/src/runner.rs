@@ -4034,6 +4034,8 @@ pub(crate) fn diff_game_core<S: EngineSide + ReportSide>(
         let mut ended: Option<Fast> = None;
         // (F17.1) The records of this apply, when the fast core played it natively.
         let mut recorded: Option<Vec<ffb_fast::report::Rep>> = None;
+        // (m39d) `reports::strip_state_fast` on the fast position before this apply.
+        let mut fast_strip_state = crate::reports::StripState::default();
         if let Some(f) = fast.as_mut() {
             let mapped = action_of(&action, mp);
             // F13: the legal-action differential (`legal_probe.rs`), when a run turned it on.
@@ -4049,6 +4051,9 @@ pub(crate) fn diff_game_core<S: EngineSide + ReportSide>(
             let halt = match mapped {
                 Some(a) => {
                     let copy = rec_fx.as_deref_mut().map(|rfx| crate::reports::play(f, a, rfx, &rec_carry));
+                    if copy.is_some() {
+                        fast_strip_state = crate::reports::strip_state_fast(&f.ctx.pos);
+                    }
                     let h = f.m.apply::<Rules>(&mut f.ctx, a, &mut fx);
                     if let Some((ch, cm, cctx)) = copy {
                         rec_carry = cctx.dice.carry.clone();
@@ -4112,6 +4117,9 @@ pub(crate) fn diff_game_core<S: EngineSide + ReportSide>(
             }
         }
         let mark = if reports_on { s.report_mark() } else { 0 };
+        // (m39d) The hash-order tolerance's state condition on the engine's game before the
+        // apply, when it is live.
+        let engine_strip_state = if recorded.is_some() { s.game().map(crate::reports::strip_state_engine) } else { None };
         let applied = s.apply(side, action)?;
         if reports_on && applied.is_ok() {
             let engine = s.reports_since(mark)?;
@@ -4121,7 +4129,15 @@ pub(crate) fn diff_game_core<S: EngineSide + ReportSide>(
                 // pre-game, whom Intensive Training reports at once) is named by the map of the
                 // game after it.
                 let after = if s.covers(mp)? { None } else { s.slot_map()? };
-                let _ = crate::reports::compare(seed, d, recs, &engine, after.as_ref().unwrap_or(mp));
+                // (m39d) The state condition of the one hash-order tolerance
+                // (`reports::HASH_ORDER_PAIR`), as the hooks saw it: BEFORE the apply, on the
+                // engine's game when it is live, else on the fast position (equal to the engine's
+                // at the last compared decision). Not after it: the apply goes on past the hook (a
+                // second block, a knock-down, a bounce), and the fk_strip run with Take Root first
+                // had 73 of 154 pairs whose carrier no longer held a still ball, rooted and
+                // chomped, at the end of the apply.
+                let mut strip_state = || engine_strip_state.unwrap_or(fast_strip_state);
+                let _ = crate::reports::compare_with_state(seed, d, recs, &engine, after.as_ref().unwrap_or(mp), &mut strip_state);
                 // (F17.2 W2) The host carry against the engine's game after the apply (a live
                 // engine only; counted, not a failure yet).
                 if let Some(g) = s.game() {

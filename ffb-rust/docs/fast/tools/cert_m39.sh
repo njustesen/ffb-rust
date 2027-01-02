@@ -8,6 +8,14 @@
 # record the bridge cannot rebuild, a pregame window refused or none compared), and every --diff
 # set must print its REPORTS line.
 #
+# (m39d) The report comparison's one tolerance: the engine's process-random order of the Take
+# Root and Monstrous Mouth strip-ball events (reports::HASH_ORDER_PAIR; m39c's f17_fk_strip red).
+# It is counted (REPORTS ... hash_order=N, REPORTHASHORDER, REPORTKIND event hashorder=N) and does
+# not fail a set; any other report difference still does. m39d reruns, with the m39d pair, the
+# source checks, both unit suites and every set that compares reports (every --diff set); the
+# six sets that never enter the report comparison (fastpath_lineman, fastpath_nurgle, selfplay,
+# debug_selfplay, t_selfplay_f1, t_dbg_selfplay_f1) keep their m39c verdict: M39D_SETS below.
+#
 # Before it (by hand, on the frozen commit):
 #   RUSTFLAGS=-Awarnings cargo build --profile fast -j 4 --target-dir $TARGET -p ffb-fast-bridge --bin fast-bench
 #   RUSTFLAGS=-Awarnings cargo build --profile debugopt -j 4 --target-dir $TARGET -p ffb-fast-bridge --bin fast-bench
@@ -86,9 +94,34 @@ ALL_SETS=(
   $F17_SETS
   table
 )
+# (m39d) The rerun: ALL_SETS without the six sets that compare no reports, the m39c red first.
+M39D_SETS=(
+  chk_unported chk_accepted chk_ledger chk_test_only chk_source chk_source_bridge
+  unit_release unit_debug
+  f17_fk_strip
+  f17_cov_trap2 f17_cov_stall
+  t_legal_skill_dir t_dialog_skill_dir t_dialog_k1 t_eng_k1 t_eng_f1
+  debug_scenes debug_wisdom_forced t_dbg_zap2 t_dbg_lashmate t_dbg_mercvi t_dbg_forced2 t_dbg_bncrush
+  t_dbg_eng_f1 f17_dbg_oldprofoul
+  inducement_same inducement options2 bias forced3 forced forced2 skill_dir options
+  scenes wisdom_forced setup bc1 rg1
+  t_bnc t_bnc2 t_feed t_options t_fo t_lashout t_lashany t_lashmate t_zapwisdom t_zap2 t_mercvi t_mercvll
+  t_bncrush t_live46031 t_skill_dir_m36 t_forced2_m36 f17_stall
+  f17_oldprofoul f17_cov_apo f17_cov_apo2 f17_fk_overtime f17_fk_blastit f17_l5_oldpro f17_l5_pregame
+  f17_pg_cov f17_pg_cov2 f17_pg_cov3 f17_cov_trapfan f17_cov_armbar f17_cov_ttm f17_cov_vi f17_cov_mascot
+  f17_cov_mascot_nobias f17_cov_rare f17_cov_trap
+  star full
+  table
+)
+# (m39f) The bias variants the F17.2 model-tree agent runs and the cert lacked (star seed 1134, a
+# ball_moving difference, showed only with --coverage-bias 1): star, wisdom_forced, pg_cov and
+# stall with the bias and no inducement cash, and the W2 apothecary-multiple set; release, and the
+# smaller ones in debug too. `bash cert_m39.sh E D T m39f_gap` runs just these.
+GAP_SETS="star_bias wisdom_bias f17_pg_cov_nocash f17_stall_nocash f17_multi_full
+  dbg_wisdom_bias f17_dbg_pg_cov_nocash f17_dbg_stall_nocash f17_dbg_multi_full"
 # The diff and self-play sets, in the table's order.
 TABLE_SETS=(
-  full star options skill_dir forced2 forced bias forced3 options2 inducement inducement_same
+  full star $GAP_SETS options skill_dir forced2 forced bias forced3 options2 inducement inducement_same
   scenes wisdom_forced setup bc1 rg1
   t_bnc t_bnc2 t_feed t_options t_fo t_lashout t_lashany t_lashmate t_zapwisdom t_zap2 t_mercvi t_mercvll
   t_bncrush t_live46031 t_skill_dir_m36 t_forced2_m36 f17_stall $F17_SETS t_legal_skill_dir t_dialog_skill_dir t_dialog_k1
@@ -260,6 +293,16 @@ set_line() {
     t_dbg_forced2) diff_set $s "$D" --ledger --no-cache --legal --cert $BIAS $CASH --agent both --matchups $MR/forced2.txt ;;
     t_dbg_bncrush) diff_set $s "$D" --no-cache --legal-oracle --cert $BIAS --agent both --matchups "$MT/m37t_bncrush.txt" ;;
     t_dbg_eng_f1) diff_set $s "$D" --legal-engine-selfplay --cert --no-cache --agent random --matchups $ML/f1_matchups18.txt ;;
+    # --- (m39f) the bias variants the cert lacked ---
+    star_bias) diff_set $s "$E" --cache "$C" $ORA $BIAS --agent both --matchups $MS/m37s_r17e_star.txt ;;
+    wisdom_bias) diff_set $s "$E" --cache "$C" $ORA $BIAS --agent both --matchups $MS/m37s_r18_wisdom_forced.txt ;;
+    f17_pg_cov_nocash) diff_set $s "$E" --cache "$C" $ORA $BIAS --agent both --matchups "$MT/f17_pg_cov.txt" ;;
+    f17_stall_nocash) diff_set $s "$E" --no-cache $ORA $BIAS --agent both --matchups "$MT/f17_stall.txt" ;;
+    f17_multi_full) diff_set $s "$E" --cache "$C" $ORA $BIAS --agent both --matchups "$MT/f17_multi_full.txt" ;;
+    dbg_wisdom_bias) diff_set $s "$D" --no-cache --legal-oracle --cert $BIAS --agent both --matchups $MS/m37s_r18_wisdom_forced.txt ;;
+    f17_dbg_pg_cov_nocash) diff_set $s "$D" --no-cache --legal-oracle --cert $BIAS --agent both --matchups "$MT/f17_pg_cov.txt" ;;
+    f17_dbg_stall_nocash) diff_set $s "$D" --no-cache --legal-oracle --cert $BIAS --agent both --matchups "$MT/f17_stall.txt" ;;
+    f17_dbg_multi_full) diff_set $s "$D" --no-cache --legal-oracle --cert $BIAS --agent both --matchups "$MT/f17_multi_full.txt" ;;
     # --- the table ---
     table)
       targs=()
@@ -288,7 +331,7 @@ preflight() {
   for s in bnc bnc2 feed options fo lashout lashany lashmate zapwisdom zap2 mercvi mercvll; do
     if [ ! -e "$MT/m37t_$s.txt" ]; then echo "MISSING $MT/m37t_$s.txt"; bad=1; fi
   done
-  for s in f17_stall $F17_SETS; do
+  for s in f17_stall f17_multi_full $F17_SETS; do
     if [ ! -e "$MT/$s.txt" ]; then echo "MISSING $MT/$s.txt"; bad=1; fi
   done
   return $bad
@@ -304,6 +347,8 @@ echo "CERT m39 exe=$E debug=$D threads=$T repo=$REPO out=$O cache=$C $(date '+%Y
 echo "HEAD $(git -C "$REPO" rev-parse HEAD)"
 sets=("$@")
 if [ ${#sets[@]} -eq 0 ]; then sets=("${ALL_SETS[@]}"); fi
+if [ "${sets[0]}" = m39d ]; then sets=("${M39D_SETS[@]}"); fi
+if [ "${sets[0]}" = m39f_gap ]; then sets=($GAP_SETS); fi
 for s in "${sets[@]}"; do
   set_line "$s"
 done

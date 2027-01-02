@@ -1,0 +1,16 @@
+# (m39f) The F17.2 W2 StepApothecaryMultiple set, certified with --coverage-bias 1: the m37s_r12_multi,
+# m37s_r13_regen lines, the multiple block lines of m37s_r14_raise and the crowd scenes of m37s_r15_scene
+# (scene version @3), all seeds. Copied from D:/ffb_fast/f17_2_w2/multi_full.txt.
+undead_sk khemri_sk 79001-79040 opts=harnessForce=multiblock+pastries@3,enableGettingEven=true,inducementBretonnianPastriesMax=2
+khemri_sk undead_sk 79041-79080 opts=harnessForce=multiblock+pastries@3,enableGettingEven=true,inducementBretonnianPastriesMax=2
+nippon_sk undead_sk 79081-79120 opts=harnessForce=multiblock+pastries@3,enableGettingEven=true,inducementBretonnianPastriesMax=2
+undead_sk nippon_sk 79121-79160 opts=harnessForce=multiblock+pastries@3,enableGettingEven=true,inducementBretonnianPastriesMax=2
+undead_sk khemri_sk 79161-79200 opts=harnessForce=multiblock+pastries+regenreroll@3,enableGettingEven=true,inducementBretonnianPastriesMax=2
+khemri_sk undead_sk 79201-79240 opts=harnessForce=multiblock+pastries+regenreroll@3,enableGettingEven=true,inducementBretonnianPastriesMax=2
+nippon_sk undead_sk 79241-79280 opts=harnessForce=multiblock+pastries+regenreroll@3,enableGettingEven=true,inducementBretonnianPastriesMax=2
+undead_sk nippon_sk 79281-79320 opts=harnessForce=multiblock+pastries+regenreroll@3,enableGettingEven=true,inducementBretonnianPastriesMax=2
+renegades_sk+star.guffle_pusmaw halfling_sk 79681-79720 opts=harnessForce=multiblock@3
+renegades_sk+star.guffle_pusmaw goblin_sk 79721-79760 opts=harnessForce=multiblock@3
+human_sk orc_sk 91881-91920 opts=harnessScene=crowd@3,harnessForce=pushchain@3
+necromantic_sk human_sk 91921-91960 opts=harnessScene=crowd@3,harnessForce=pushchain@3
+orc_sk human_sk 91961-92000 opts=harnessScene=crowdregen@3,harnessForce=pushchain+regenreroll@3
