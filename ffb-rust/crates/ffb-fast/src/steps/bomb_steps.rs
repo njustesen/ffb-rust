@@ -339,6 +339,11 @@ pub mod resolve_bomb {
         }
         pos.g.bomb_moving = false;
         pos.g.bomb = Coord::NONE;
+        if D::RECORDS {
+            // (F17.2 W2) `BloodSpot(bomb_coordinate, HIT_BY_BOMB)`.
+            ctx.dice.report(crate::report::Rep::Res(crate::report::Res::BloodSpot { at, state: crate::pstate::HIT_BY_BOMB as u8 }));
+        }
+        let pos = &mut ctx.pos;
         let mut hit = [(NO_SLOT, false); 9];
         let mut n = 0;
         for dy in -1..=1 {

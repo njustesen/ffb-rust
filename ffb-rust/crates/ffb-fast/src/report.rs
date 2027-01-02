@@ -918,8 +918,13 @@ pub enum Res {
     /// StepPettyCash: each team's `team_value` becomes the larger of it and the team's value.
     TeamValue { tv: [i32; 2] },
     /// Right after a context's `Rep::InjuryRolls` (not an alternate's): the send-to-box turn and
-    /// half of `evaluate_injury_context`, the roll's, which its result's apply writes.
-    InjuryTurn { turn: i16, half: i8 },
+    /// half of `evaluate_injury_context`, the roll's, which its result's apply writes; `at` the
+    /// defender's square then (`defender_coordinate`: the apply's blood spot).
+    InjuryTurn { turn: i16, half: i8, at: crate::geom::Coord },
+    /// A blood spot not of an injury apply (`FieldModel::bloodspots`): the bomb's square
+    /// (HIT_BY_BOMB) and the wizard's target (HIT_BY_FIREBALL, else HIT_BY_LIGHTNING); `state`
+    /// the `pstate` base.
+    BloodSpot { at: crate::geom::Coord, state: u8 },
     /// StepApothecaryMultiple's main apply is done (no host-carry change, a reach count for the
     /// engine's double-attacker branch, step_apothecary_multiple.rs:623-657): `double` two
     /// results of the acting team, `regen` a result's player can roll to save from injury,

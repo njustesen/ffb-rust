@@ -94,6 +94,9 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         if D::RECORDS {
             // (F17.2 W2) The use in the team's set.
             crate::report::inducement(&mut ctx.dice, home_team, crate::state::ity::WIZARD, crate::report::ind_op::USE, 1, 0);
+            // `BloodSpot(target, FIREBALL ? HIT_BY_FIREBALL : HIT_BY_LIGHTNING)` (a Zap too).
+            let state = if spell == special_effect_key::FIREBALL { crate::pstate::HIT_BY_FIREBALL } else { crate::pstate::HIT_BY_LIGHTNING };
+            ctx.dice.report(crate::report::Rep::Res(crate::report::Res::BloodSpot { at: target, state: state as u8 }));
         }
         let pos = &mut ctx.pos;
         let mut hit = [NO_SLOT; 9];

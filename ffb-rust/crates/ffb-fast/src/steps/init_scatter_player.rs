@@ -490,7 +490,7 @@ fn to_crowd<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, thrown: Slot,
     ctx.pos.board.set_state(thrown, PState(FALLING));
     // (m37, class c) `handle_ttm_crowd`'s only `None` left: a defender property no bb2025 player
     // has (`injury::unfielded_props`). Debug-asserted; a reserve stands in.
-    let injury = handle_ttm_crowd(ctx, thrown);
+    let injury = handle_ttm_crowd(ctx, thrown, end);
     debug_assert!(injury.is_some(), "a crowd injury of a player not fielded in bb2025");
     let injury = injury.unwrap_or(Injury { defender: thrown, mode: ApothecaryMode::ThrownPlayer, base: crate::pstate::RESERVE, ..Injury::FALL });
     fx.publish(ParamKey::InjuryResult, injury.pack());

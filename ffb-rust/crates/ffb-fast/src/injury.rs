@@ -1402,6 +1402,16 @@ pub(crate) struct Rolls {
 
 /// Records the injury context `r` of `defender` and `mode` (`report::Rep::InjuryRolls`).
 pub(crate) fn report_rolls<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, mode: ApothecaryMode, r: Rolls) {
+    if !D::RECORDS || r.ty == 0 {
+        return;
+    }
+    let at = ctx.pos.board.coord(defender);
+    report_rolls_at(ctx, defender, mode, r, at);
+}
+
+/// [`report_rolls`] with the context's `defender_coordinate` `at` (the defender's square unless
+/// the handler is given another).
+pub(crate) fn report_rolls_at<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, mode: ApothecaryMode, r: Rolls, at: Coord) {
     // (Type 0: a context whose type the reports do not name yet.)
     if !D::RECORDS || r.ty == 0 {
         return;
@@ -1434,7 +1444,7 @@ pub(crate) fn report_rolls<D: Dice>(ctx: &mut Ctx<D>, defender: Slot, mode: Apot
             !pos.g.home_playing
         };
         let (turn, half) = (pos.turn[team as usize].turn_nr, pos.g.half);
-        ctx.dice.report(crate::report::Rep::Res(crate::report::Res::InjuryTurn { turn, half }));
+        ctx.dice.report(crate::report::Rep::Res(crate::report::Res::InjuryTurn { turn, half, at }));
     }
 }
 
@@ -1908,13 +1918,20 @@ pub fn handle_crowd_push<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Sl
 /// result: the roll of [`handle_crowd_push`], its rolls recorded (no armour roll; the injury
 /// modifiers are the defender's alone, CROWD_INJURY_NO_ATTACKER_MODIFIERS).
 fn crowd_injury<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, mode: ApothecaryMode, k: u8, ty: u8) -> Option<Injury> {
+    crowd_injury_at(ctx, attacker, defender, mode, k, ty, Coord::NONE)
+}
+
+/// [`crowd_injury`] with the context's square `at` (recorded only; `Coord::NONE` for the
+/// defender's).
+fn crowd_injury_at<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot, mode: ApothecaryMode, k: u8, ty: u8, at: Coord) -> Option<Injury> {
     debug_assert!((defender as usize) < SLOTS, "a crowd push off the slots");
     let (ball_and_chain, convert_stun) = ball_and_chain_props(&ctx.pos.players[defender as usize])?;
     let (rolled, dice, cas) = injury_roll_full(ctx, defender, 0);
     if D::RECORDS {
         let mods = defender_injury_mods(&ctx.pos.players[defender as usize], dice.0 + dice.1);
         let rolls = Rolls { kind: k, ty, alt: 0, armour: None, armour_mods: 0, injury: Some(dice), injury_mods: mods, cas };
-        report_rolls(ctx, defender, mode, rolls);
+        let at = if at == Coord::NONE { ctx.pos.board.coord(defender) } else { at };
+        report_rolls_at(ctx, defender, mode, rolls, at);
     }
     let base = if rolled == KNOCKED_OUT || matches!(rolled, BADLY_HURT | SERIOUS_INJURY | RIP) { rolled } else { RESERVE };
     evaluated_converting(
@@ -1985,8 +2002,10 @@ pub fn handle_bitten<D: Dice>(ctx: &mut Ctx<D>, attacker: Slot, defender: Slot) 
 
 /// `TtmToCrowdHandler::handle`'s `handle_injury`: `InjuryTypeCrowdPush` for a thrown player who
 /// left the pitch, no attacker, in the mode THROWN_PLAYER. `None` as [`handle_crowd_push`].
-pub fn handle_ttm_crowd<D: Dice>(ctx: &mut Ctx<D>, thrown: Slot) -> Option<Injury> {
-    crowd_injury(ctx, NO_SLOT, thrown, ApothecaryMode::ThrownPlayer, kind::CROWD_PUSH, crate::report::ity::CROWD_PUSH)
+/// `end`, the last square on the pitch, is the context's `defender_coordinate` (the handler's
+/// `coordinate`; the thrown player still stands where he was thrown from).
+pub fn handle_ttm_crowd<D: Dice>(ctx: &mut Ctx<D>, thrown: Slot, end: Coord) -> Option<Injury> {
+    crowd_injury_at(ctx, NO_SLOT, thrown, ApothecaryMode::ThrownPlayer, kind::CROWD_PUSH, crate::report::ity::CROWD_PUSH, end)
 }
 
 /// `handle_injury` for `InjuryTypeThrowARockStalling` (`StallingExtension::handle_staller`, no
@@ -5842,7 +5861,7 @@ mod tests {
         assert_eq!(handle_crowd_push(&mut c, 40, P).map(|i| (i.base, i.request)), Some((KNOCKED_OUT, false)));
         let mut c = ctx(&[3, 3], 9);
         with_skill(&mut c, SkillId::BallAndChain);
-        assert_eq!(handle_ttm_crowd(&mut c, P).map(|i| (i.base, i.mode)), Some((RESERVE, ApothecaryMode::ThrownPlayer)));
+        assert_eq!(handle_ttm_crowd(&mut c, P, Coord::new(0, 3)).map(|i| (i.base, i.mode)), Some((RESERVE, ApothecaryMode::ThrownPlayer)));
         let mut c = ctx(&[4, 4], 9);
         with_skill(&mut c, SkillId::BallAndChain);
         assert_eq!(handle_trap_door(&mut c, NO_SLOT, P).map(|i| (i.base, i.request)), Some((KNOCKED_OUT, false)));

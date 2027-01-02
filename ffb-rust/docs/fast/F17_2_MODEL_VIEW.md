@@ -796,6 +796,14 @@ StepApothecaryMultiple applies and no double attacker down.
 | `bb2025/inducements/step_throw_a_rock.rs:93`, `factory/mixed/prayer_handler_factory.rs:181` | `remove_prayer` | `steps/throw_a_rock.rs` (`Res::Prayer { add: false }`, with the rock's use); the factory's is `deactivate_prayers_for_duration`, never a bb2025 prayer's duration (all `UntilEndOfGame`): no site | item 2 |
 | `step/game/start/util_inducement_catalog.rs:90` | catalog purchase (agents and the start) | `ffb-fast-start` | todo (the start's path) |
 
+Blood spots (`FieldModel::bloodspots`, item 3):
+
+| engine site | writes | fast | record |
+|---|---|---|---|
+| `injury.rs:568` `InjuryResult::apply_to_with_stats` | a spot of `suffered_injury` (the state `handle_injury` evaluated: a knock-out or a casualty, before a regeneration, an apothecary or the coach's choice changed it) at `defender_coordinate`, on every apply that updates the stats (the fast revision always does) | the applies of `steps/apothecary.rs` and `steps/multi_block.rs` | none new: the square comes from `Res::InjuryTurn { at }` (the roll's), the state from the pre-regeneration `Rep::Injury` (StepApothecary's and StepApothecaryMultiple's first pass), kept per player until the next one |
+| `bb2025/special/step_resolve_bomb.rs:89` | the bomb's square, HIT_BY_BOMB | `steps/bomb_steps.rs` `resolve_bomb` | `Res::BloodSpot { at, state }` |
+| `mixed/step_wizard.rs:197` | the spell's target, HIT_BY_FIREBALL or HIT_BY_LIGHTNING | `steps/wizard.rs` | `Res::BloodSpot` |
+
 ### 8.4 The host carry and its check (built 01-01)
 
 - `Rep::Res(Res)` (`crates/ffb-fast/src/report.rs`): `Add { slot, stat, n }` (a `PlayerResult`
@@ -940,6 +948,31 @@ both sets as `type:value:uses`). `RESULTSITE inducement` counts the records by c
 | `docs/fast/matchups/f17_pg_cov.txt` (double hires, Josef Bugman and Dwarfen Wisdom, the pastries; `t9_pgcov_b/`) | 230,604 | 230,604 | 8,400 | 160 | 58 | 2,776 | 560 | 160 | 0 |
 | `multi_full.txt` (the `m4` set: StepApothecaryMultiple's regeneration and pastries uses; no coverage bias; `t9_m4/`) | 761,413 | 761,413 | 1,600 | 0 | 124 | 636 | 2,078 | 0 | 0 |
 
+The blood spots (item 3, first commit): `Res::BloodSpot { at, state }` at the bomb and the spell;
+`Res::InjuryTurn` gains the defender's square `at`; the recorder keeps, per result (defender,
+attacker, kind and mode: a double attacker down gives one player two results), the state of its
+last pre-regeneration injury report (`RecCarry::evaluated`, the engine's `suffered_injury`:
+a RIP the apothecary's second roll made a serious injury keeps its RIP spot, a knock-out the
+apothecary healed keeps its knock-out spot) and passes it with the square to the apply
+(`Applied::evaluated`, `Applied::spot`). It is not dropped at the apply: the stalling rock's
+result is applied twice, with one pre-regeneration report, and the engine pushes a spot each
+time (seed 40671); keyed by the player alone, the double attacker down of seed 91884 gave the
+knock-out the prone state of the other result. The square is the handler's `coordinate`, the
+defender's square at the roll for every type but the thrown player in the crowd: `TtmToCrowdHandler`
+passes the last square on the pitch while the player still stands where he was thrown from
+(seed 91885), so `handle_ttm_crowd` takes it (`report_rolls_at`). `HostCarry::bloodspots` (x, y, state id, in the engine's order; seeded from
+the field model at the entry; codec version 6) and the compared field `bloodspots` (40 fields;
+a difference shows both lists from the first spot that differs). `RESULTSITE bloodspot` counts
+the spots added by source.
+
+| set (release, `--no-cache --inducement-cash 2000000`, both agents, two threads) | decisions | all equal | injury | bomb | spell | `bloodspots` differences |
+|---|---|---|---|---|---|---|
+| `m37s_r17e_inducement.txt` (`--coverage-bias 1 --pregame-reports`, 200/200 windows; `t10_ind/`) | 137,167 | 137,167 | 1,039 | 251 | 400 | 0 |
+| `f17_stall.txt` (the same flags, 322/322 windows; `t10_stall/`) | 225,209 | 225,209 | 1,353 | 188 | 644 | 0 |
+| `f17_pg_cov.txt` (the same flags, 280/280 windows; `t10_pgcov/`) | 230,604 | 230,604 | 1,174 | 0 | 560 | 0 |
+| `prayer_heavy.txt` (the same flags, 1,200/1,200 windows; `t10_prayer/`) | 831,042 | 831,042 | 4,640 | 1,046 | 2,400 | 0 |
+| `multi_full.txt` (the `m4` set: no coverage bias, no pregame window; StepApothecaryMultiple applies 2,682, changed 83; `t10_m4/`) | 761,413 | 761,413 | 4,280 | 150 | 0 | 0 |
+
 ### 8.5 Open fields (kept in step with `host::carry::OPEN_FIELDS`)
 
 A difference on a field in this list is counted only (`RESULTFIELD ... open`). A difference
@@ -951,8 +984,8 @@ out of both lists.
 |---|---|
 | (none) | |
 
-Finished (hard fail): all 39 compared fields: the inducement sets' `inducements` and `prayers`
-(each finished in the commit that records it) and the 37 of the result: the 16 counters, `mvp`, the six injury fields
+Finished (hard fail): all 40 compared fields: the field model's `bloodspots`, the inducement
+sets' `inducements` and `prayers` (each finished in the commit that records it) and the 37 of the result: the 16 counters, `mvp`, the six injury fields
 (`seriousInjury`, `seriousInjuryDecay`, `sendToBoxReason`, `sendToBoxTurn`, `sendToBoxHalf`,
 `sendToBoxByPlayerId`), the three prayer sets, the three suffered counters, `raisedDead`, and
 the team results `winnings`, `dedicatedFans` (`dedicated_fans_modifier`),

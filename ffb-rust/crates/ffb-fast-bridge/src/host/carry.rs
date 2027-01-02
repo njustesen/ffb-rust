@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 /// The codec's version: a save with another one is refused.
-pub const HOST_CARRY_VERSION: u64 = 5;
+pub const HOST_CARRY_VERSION: u64 = 6;
 
 /// The `PlayerResult` counters by [`stat`] code, as the engine's JSON names them.
 pub const STAT_NAMES: [&str; stat::COUNT] = [
@@ -106,6 +106,42 @@ pub struct HostCarry {
     /// Per team the inducements of its inducement set (`InducementSet::inducements`): type name
     /// to (value, uses).
     pub inducements: [Inducements; 2],
+    /// `FieldModel::bloodspots` in order: (x, y, the injury's state id); (-1, -1) for none, state
+    /// 0 for none.
+    pub bloodspots: Vec<Spot>,
+}
+
+/// One [`HostCarry::bloodspots`] entry: x, y, state id.
+pub type Spot = (i8, i8, u32);
+
+/// The name of [`HostCarry::bloodspots`] (engine JSON: the field model's `bloodspotArray`).
+pub const BLOODSPOTS: &str = "bloodspots";
+
+/// The field model's blood spots as [`HostCarry::bloodspots`].
+fn engine_bloodspots(f: &ffb_model::model::field_model::FieldModel) -> Vec<Spot> {
+    f.bloodspots
+        .iter()
+        .map(|b| {
+            let (x, y) = b.coordinate.map_or((-1, -1), |c| (c.x as i8, c.y as i8));
+            (x, y, b.injury.map_or(0, |s| s.0))
+        })
+        .collect()
+}
+
+/// A [`Spot`] of the fast core's square `at` (none or off the board: (-1, -1)).
+fn spot_of(at: Option<ffb_fast::geom::Coord>, state: u32) -> Spot {
+    match at {
+        Some(c) if !c.is_none() => (c.x, c.y, state),
+        _ => (-1, -1, state),
+    }
+}
+
+/// [`HostCarry::bloodspots`] as a text (`x,y:state` in order, `-` for none).
+fn spots_text(v: &[Spot]) -> String {
+    if v.is_empty() {
+        return "-".into();
+    }
+    v.iter().map(|(x, y, s)| format!("{x},{y}:{s:#x}")).collect::<Vec<_>>().join(" ")
 }
 
 /// [`HostCarry::inducements`] of a team: type name to (value, uses).
@@ -191,6 +227,11 @@ pub struct Applied {
     pub choice: bool,
     pub turn: i16,
     pub half: i8,
+    /// The defender's square at the roll (`defender_coordinate`), when the context was found.
+    pub spot: Option<ffb_fast::geom::Coord>,
+    /// The result's state at its first report (`suffered_injury`, before an apothecary or a
+    /// regeneration changed it), when known: the blood spot's.
+    pub evaluated: Option<u32>,
     /// The result's context was found (its injury type is known).
     pub typed: bool,
     /// The injury type's `is_caused_by_opponent`, `is_worth_spps`, and its send-to-box reason
@@ -305,6 +346,10 @@ impl HostCarry {
                     *p &= !bit;
                 }
             }
+            Res::BloodSpot { at, state } => {
+                count_bloodspot_site(if state as u32 == ffb_fast::pstate::HIT_BY_BOMB { 1 } else { 2 });
+                self.bloodspots.push(spot_of(Some(at), state as u32));
+            }
             Res::Inducement { home, kind, op, n, m } => {
                 use ffb_fast::report::ind_op;
                 let Some(name) = ffb_fast::state::ity::NAMES.get(kind as usize) else {
@@ -372,6 +417,13 @@ impl HostCarry {
         }
         self.drop_empty_box(defender);
         let suffered = a.rolled == KNOCKED_OUT || PState(a.rolled).is_casualty();
+        // The blood spot of the suffered injury (`suffered_injury`: the evaluated state, a knock-out
+        // or a casualty) at the defender's square of the roll.
+        let evaluated = a.evaluated.unwrap_or(a.rolled);
+        if evaluated == KNOCKED_OUT || PState(evaluated).is_casualty() {
+            count_bloodspot_site(0);
+            self.bloodspots.push(spot_of(a.spot, evaluated));
+        }
         if suffered && a.opponent {
             let counted = if a.choice && base == RESERVE { BADLY_HURT } else { base };
             if let Some(i) = [BADLY_HURT, ffb_fast::pstate::SERIOUS_INJURY, RIP].iter().position(|&s| s == counted) {
@@ -422,6 +474,7 @@ impl HostCarry {
         h.dedicated_fans = [game.team_home.dedicated_fans, game.team_away.dedicated_fans];
         h.prayers = [engine_prayers(&game.turn_data_home.inducement_set), engine_prayers(&game.turn_data_away.inducement_set)];
         h.inducements = [engine_inducements(&game.turn_data_home.inducement_set), engine_inducements(&game.turn_data_away.inducement_set)];
+        h.bloodspots = engine_bloodspots(&game.field_model);
         h
     }
 
@@ -440,6 +493,12 @@ impl HostCarry {
             if e != self.inducements[t] {
                 out.push((team_slot(t), INDUCEMENTS, inducements_text(&e), inducements_text(&self.inducements[t])));
             }
+        }
+        let e = engine_bloodspots(&game.field_model);
+        if e != self.bloodspots {
+            // The first spot that differs and the lists from there.
+            let i = e.iter().zip(&self.bloodspots).take_while(|(a, b)| a == b).count();
+            out.push((0, BLOODSPOTS, format!("[{i}..] {}", spots_text(&e[i..])), format!("[{i}..] {}", spots_text(&self.bloodspots[i..]))));
         }
         out
     }
@@ -500,6 +559,7 @@ impl HostCarry {
         v[STALLED] = json!(self.stalled);
         v["dedicatedFansRoster"] = json!(self.dedicated_fans);
         v[PRAYERS] = json!(self.prayers);
+        v[BLOODSPOTS] = json!(self.bloodspots.iter().map(|&(x, y, s)| json!([x, y, s])).collect::<Vec<_>>());
         v[INDUCEMENTS] = json!(self.inducements.iter().map(|m| m.iter().map(|(k, &(v, u))| (k.clone(), json!([v, u]))).collect::<serde_json::Map<_, _>>()).collect::<Vec<_>>());
         let boxes: Vec<Value> = self
             .boxes
@@ -583,6 +643,12 @@ impl HostCarry {
         let prayers = v.get(PRAYERS).and_then(Value::as_array).filter(|a| a.len() == 2).ok_or("host carry: no prayers")?;
         for (t, n) in prayers.iter().enumerate() {
             h.prayers[t] = n.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or("host carry: prayers is no u32")?;
+        }
+        for b in v.get(BLOODSPOTS).and_then(Value::as_array).ok_or("host carry: no bloodspots")? {
+            let a = b.as_array().filter(|a| a.len() == 3).ok_or("host carry: a bad blood spot")?;
+            let xy = |i: usize| a[i].as_i64().and_then(|n| i8::try_from(n).ok()).ok_or("host carry: a blood spot square is no i8");
+            let s = a[2].as_u64().and_then(|n| u32::try_from(n).ok()).ok_or("host carry: a blood spot state is no u32")?;
+            h.bloodspots.push((xy(0)?, xy(1)?, s));
         }
         let inducements = v.get(INDUCEMENTS).and_then(Value::as_array).filter(|a| a.len() == 2).ok_or("host carry: no inducements")?;
         for (t, m) in inducements.iter().enumerate() {
@@ -768,6 +834,8 @@ struct Tally {
     prayer_sites: [u64; 7],
     /// The inducement-set records, by [`INDUCEMENT_SITES`] kind.
     inducement_sites: [u64; 6],
+    /// The blood spots added, by [`BLOODSPOT_SITES`] kind.
+    bloodspot_sites: [u64; 3],
 }
 
 /// The prayer sites, as [`count_prayer_site`] counts them (`RESULTSITE prayer`): the two
@@ -820,7 +888,17 @@ pub(crate) fn count_multiple_apply(changed: bool) {
 
 /// Every name [`HostCarry::differences`] reports under.
 fn compared_names() -> impl Iterator<Item = &'static str> {
-    STAT_NAMES.into_iter().chain(["mvp"]).chain(BOX_NAMES).chain(PRAYER_SETS).chain(SUFFERED).chain(["raisedDead"]).chain(TEAM_NAMES).chain([STALLED]).chain([PRAYERS]).chain([INDUCEMENTS])
+    STAT_NAMES.into_iter().chain(["mvp"]).chain(BOX_NAMES).chain(PRAYER_SETS).chain(SUFFERED).chain(["raisedDead"]).chain(TEAM_NAMES).chain([STALLED]).chain([PRAYERS]).chain([INDUCEMENTS]).chain([BLOODSPOTS])
+}
+
+/// The blood-spot records by kind, as [`count_bloodspot_site`] counts them (`RESULTSITE
+/// bloodspot`): of an injury apply, of a bomb, of a spell.
+pub const BLOODSPOT_SITES: [&str; 3] = ["injury", "bomb", "spell"];
+
+/// Counts one blood spot the carry added (its index in [`BLOODSPOT_SITES`]).
+fn count_bloodspot_site(i: usize) {
+    let mut t = TALLY.lock().unwrap_or_else(|e| e.into_inner());
+    t.get_or_insert_with(Tally::default).bloodspot_sites[i] += 1;
 }
 
 /// The inducement-set records by change, as [`count_inducement_site`] counts them (`RESULTSITE
@@ -918,6 +996,11 @@ fn render(t: &Tally, open_fields: &[&str]) -> String {
     writeln!(s).unwrap();
     write!(s, "RESULTSITE inducement").unwrap();
     for (name, n) in INDUCEMENT_SITES.iter().zip(t.inducement_sites) {
+        write!(s, " {name}={n}").unwrap();
+    }
+    writeln!(s).unwrap();
+    write!(s, "RESULTSITE bloodspot").unwrap();
+    for (name, n) in BLOODSPOT_SITES.iter().zip(t.bloodspot_sites) {
         write!(s, " {name}={n}").unwrap();
     }
     writeln!(s).unwrap();
@@ -1105,7 +1188,7 @@ mod tests {
 
     fn applied(defender: Slot, attacker: Slot, base: u32, rolled: u32) -> Applied {
         let injury = ffb_fast::injury::Injury { defender, attacker, base, ..ffb_fast::injury::Injury::FALL };
-        Applied { injury, rolled, choice: false, turn: 4, half: 2, typed: true, opponent: true, worth_spp: true, reason: Some(SendToBoxReason::Blocked), serious: None }
+        Applied { injury, rolled, choice: false, turn: 4, half: 2, spot: None, evaluated: None, typed: true, opponent: true, worth_spp: true, reason: Some(SendToBoxReason::Blocked), serious: None }
     }
 
     /// `InjuryResult::apply_to`: the box fields, the suffered counter (a healed casualty counts
@@ -1281,6 +1364,30 @@ mod tests {
         });
         assert_eq!(HostCarry::from_json(&h.to_json()).unwrap(), h);
         assert_eq!(inducements_text(&h.inducements[1]), "bribes:3:2,teamMascot:1:0,throwARock:1:0");
+    }
+
+    /// The blood spots: an applied knock-out or casualty at the defender's square of the roll
+    /// (`InjuryResult::apply_to`), none for a stun; the bomb's and the spell's from their records;
+    /// in the engine's order and form (`FieldModel::bloodspots`).
+    #[test]
+    fn the_blood_spots_follow_the_engines() {
+        use ffb_fast::geom::Coord;
+        use ffb_fast::pstate::{BADLY_HURT, HIT_BY_BOMB, KNOCKED_OUT, SERIOUS_INJURY, STUNNED};
+        use ffb_model::model::blood_spot::BloodSpot;
+        use ffb_model::types::FieldCoordinate;
+        let mut h = HostCarry::default();
+        h.apply_injury(Applied { spot: Some(Coord::new(7, 3)), ..applied(40, 3, KNOCKED_OUT, KNOCKED_OUT) });
+        h.apply_injury(Applied { spot: Some(Coord::new(8, 3)), ..applied(41, 3, STUNNED, STUNNED) });
+        // The apothecary's better result applied: the spot keeps the evaluated serious injury.
+        h.apply_injury(Applied { spot: Some(Coord::new(9, 3)), evaluated: Some(SERIOUS_INJURY), ..applied(42, 3, BADLY_HURT, BADLY_HURT) });
+        h.apply(Res::BloodSpot { at: Coord::new(12, 9), state: HIT_BY_BOMB as u8 });
+        let mut f = ffb_model::model::field_model::FieldModel::default();
+        f.bloodspots.push(BloodSpot::new(FieldCoordinate::new(7, 3), ffb_model::enums::PlayerState(KNOCKED_OUT)));
+        f.bloodspots.push(BloodSpot::new(FieldCoordinate::new(9, 3), ffb_model::enums::PlayerState(SERIOUS_INJURY)));
+        f.bloodspots.push(BloodSpot::new(FieldCoordinate::new(12, 9), ffb_model::enums::PlayerState(HIT_BY_BOMB)));
+        assert_eq!(h.bloodspots, engine_bloodspots(&f));
+        assert_eq!(spots_text(&h.bloodspots), "7,3:0x5 9,3:0x7 12,9:0x13");
+        assert_eq!(HostCarry::from_json(&h.to_json()).unwrap(), h);
     }
 
     /// The recorder keeps a `Res` record in its carry, not in its records.

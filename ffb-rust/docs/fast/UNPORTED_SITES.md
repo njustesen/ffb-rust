@@ -83,18 +83,18 @@ generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; p
 |---|---|---|---|
 | AllYouCanEat | 0 | 167 |  |
 | AlwaysHungry | 0 | 176 |  |
-| AnimalSavagery | 0 | 300 |  |
+| AnimalSavagery | 0 | 301 |  |
 | Animosity | 0 | 168 |  |
 | Apothecary | 0 | 208 |  |
 | ApothecaryMultiple | 0 | 238 |  |
-| ApplyKickoffResult | 0 | 269 |  |
+| ApplyKickoffResult | 0 | 270 |  |
 | AssignTouchdowns | 0 | 2 |  |
 | AutoGazeZoat | 0 | 219 |  |
 | BalefulHex | 0 | 247 |  |
 | BlackInk | 0 | 219 |  |
 | BlitzTurn | 0 | 163 |  |
 | BlockBallAndChain | 0 | 134 |  |
-| BlockChainsaw | 0 | 219 |  |
+| BlockChainsaw | 0 | 220 |  |
 | BlockChoice | 0 | 137 |  |
 | BlockDodge | 0 | 142 |  |
 | BlockRoll | 0 | 197 |  |
@@ -104,11 +104,11 @@ generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; p
 | Bombardier | 0 | 11 |  |
 | BoneHead | 0 | 181 |  |
 | BothDown | 0 | 120 |  |
-| BreatheFire | 0 | 281 |  |
+| BreatheFire | 0 | 282 |  |
 | Bribes | 0 | 48 |  |
 | BuyInducements | 0 | 90 |  |
 | CatchOfTheDay | 0 | 183 |  |
-| CatchScatterThrowIn | 0 | 315 |  |
+| CatchScatterThrowIn | 0 | 316 |  |
 | Chomp | 0 | 174 |  |
 | CoinChoice | 0 | 5 |  |
 | ConsumeParameter | 0 | 2 |  |
@@ -120,12 +120,12 @@ generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; p
 | DispatchScatterPlayer | 0 | 89 |  |
 | DivingTackle | 0 | 64 |  |
 | DoubleStrength | 0 | 18 |  |
-| DropActingPlayer | 0 | 217 |  |
-| DropDivingTackler | 0 | 226 |  |
-| DropFallingPlayers | 0 | 221 |  |
+| DropActingPlayer | 0 | 218 |  |
+| DropDivingTackler | 0 | 227 |  |
+| DropFallingPlayers | 0 | 222 |  |
 | DumpOff | 0 | 97 |  |
 | DwarfenWisdom | 0 | 155 |  |
-| EatTeamMate | 0 | 17 |  |
+| EatTeamMate | 0 | 21 |  |
 | EjectPlayer | 0 | 151 |  |
 | EndBlocking | 0 | 301 |  |
 | EndBomb | 0 | 273 |  |
@@ -144,20 +144,20 @@ generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; p
 | EndThrowKeg | 0 | 50 |  |
 | EndThrowTeamMate | 0 | 158 |  |
 | EndTurn | 0 | 261 |  |
-| FallDown | 0 | 103 |  |
+| FallDown | 0 | 105 |  |
 | FirstMoveFuriousOutburst | 0 | 167 |  |
 | Followup | 0 | 151 |  |
-| ForgoneStalling | 0 | 98 |  |
-| Foul | 0 | 122 |  |
+| ForgoneStalling | 0 | 99 |  |
+| Foul | 0 | 123 |  |
 | FoulAppearance | 0 | 178 |  |
 | FoulAppearanceMultiple | 0 | 161 |  |
-| FoulChainsaw | 0 | 212 |  |
+| FoulChainsaw | 0 | 213 |  |
 | GettingEven | 0 | 162 |  |
 | GoForIt | 0 | 208 |  |
 | GotoLabel | 0 | 3 |  |
 | HailMaryPass | 0 | 193 |  |
 | HandOver | 0 | 24 |  |
-| HandleDropPlayerContext | 0 | 231 |  |
+| HandleDropPlayerContext | 0 | 232 |  |
 | HitAndRun | 0 | 166 |  |
 | Horns | 0 | 13 |  |
 | HypnoticGaze | 0 | 171 |  |
@@ -165,7 +165,7 @@ generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; p
 | InitBlocking | 0 | 236 |  |
 | InitBomb | 0 | 49 |  |
 | InitEndGame | 0 | 4 |  |
-| InitFeeding | 0 | 227 |  |
+| InitFeeding | 0 | 228 |  |
 | InitFouling | 0 | 21 |  |
 | InitFuriousOutburst | 0 | 58 |  |
 | InitInducement | 0 | 38 |  |
@@ -174,7 +174,7 @@ generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; p
 | InitMoving | 0 | 137 |  |
 | InitPassing | 0 | 31 |  |
 | InitPunt | 0 | 56 |  |
-| InitScatterPlayer | 0 | 248 |  |
+| InitScatterPlayer | 0 | 251 |  |
 | InitSelecting | 0 | 87 |  |
 | InitStartGame | 0 | 2 |  |
 | InitThrowTeamMate | 0 | 230 |  |
@@ -210,11 +210,11 @@ generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; p
 | Prayer | 0 | 109 |  |
 | Prayers | 0 | 23 |  |
 | Pro | 0 | 157 |  |
-| ProjectileVomit | 0 | 209 |  |
+| ProjectileVomit | 0 | 212 |  |
 | PuntDirection | 0 | 191 |  |
 | PuntDistance | 0 | 181 |  |
-| Pushback | 0 | 266 |  |
-| QuickBite | 0 | 99 |  |
+| Pushback | 0 | 267 |  |
+| QuickBite | 0 | 100 |  |
 | RaidingParty | 0 | 192 |  |
 | ReallyStupid | 0 | 194 |  |
 | ReceiveChoice | 0 | 3 |  |
@@ -225,7 +225,7 @@ generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; p
 | ResetToMove | 0 | 256 |  |
 | ResolveBomb | 0 | 61 |  |
 | ResolvePass | 0 | 39 |  |
-| RightStuff | 0 | 237 |  |
+| RightStuff | 0 | 238 |  |
 | RiotousRookies | 0 | 145 |  |
 | SecondMoveFuriousOutburst | 0 | 158 |  |
 | SelectBlitzTarget | 0 | 161 |  |
@@ -233,23 +233,23 @@ generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; p
 | SetDefender | 0 | 2 |  |
 | Setup | 0 | 108 |  |
 | Shadowing | 0 | 64 |  |
-| SpecialEffect | 0 | 244 |  |
+| SpecialEffect | 0 | 245 |  |
 | Spectators | 0 | 2 |  |
-| Stab | 0 | 95 |  |
-| StallingPlayer | 0 | 82 |  |
+| Stab | 0 | 96 |  |
+| StallingPlayer | 0 | 83 |  |
 | StandUp | 0 | 203 |  |
-| SteadyFooting | 0 | 278 |  |
+| SteadyFooting | 0 | 279 |  |
 | Swarming | 0 | 149 |  |
 | Swoop | 0 | 188 |  |
 | TakeRoot | 0 | 243 |  |
 | Tentacles | 0 | 58 |  |
-| ThenIStartedBlastin | 0 | 107 |  |
-| ThrowARock | 0 | 75 |  |
-| ThrowKeg | 0 | 206 |  |
+| ThenIStartedBlastin | 0 | 108 |  |
+| ThrowARock | 0 | 76 |  |
+| ThrowKeg | 0 | 207 |  |
 | ThrowTeamMate | 0 | 201 |  |
 | Touchback | 0 | 44 |  |
-| TrapDoor | 0 | 204 |  |
-| Treacherous | 0 | 117 |  |
+| TrapDoor | 0 | 205 |  |
+| Treacherous | 0 | 118 |  |
 | Trickster | 0 | 174 |  |
 | UnchannelledFury | 0 | 183 |  |
 | Weather | 0 | 3 |  |
@@ -257,7 +257,7 @@ generator pushes it; `--check` fails on any other. Wired: 174; not reached: 4; p
 | Winnings | 0 | 2 |  |
 | WisdomOfTheWhiteDwarf | 0 | 79 |  |
 | Wizard | 0 | 66 |  |
-| Wrestle | 0 | 222 |  |
+| Wrestle | 0 | 223 |  |
 
 ## Undecided helpers
 
@@ -545,11 +545,11 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/init_selecting.rs | execute_step | 1340 | flow | post-die | own | a | `if target == NO_PLAYER { debug_assert!(false, "a keg dispatched without its target"); return Flow::Unported;` |  |
 | src/init_selecting.rs | execute_step | 1352 | flow | post-die | own | a | `if target == NO_PLAYER { debug_assert!(false, "a gaze dispatched without its victim"); return Flow::Unported;` |  |
 | src/init_selecting.rs | execute_step | 1400 | flow | post-die | own | a | `Err(Unported(_)) => { debug_assert!(false, "no_step refused"); return Flow::Unported;` |  |
-| src/injury.rs | drop_player | 4379 | err | post-die | helper | a | `let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else { debug_assert!(false, "drop_player: a Ball and Chain player off the slots"); return Err(Unported("ball and chain placed prone"));` | m37 r7, debug assert: handle_ball_and_chain is total on the slots in every mode (THROWN_PLAYER ported: a Fanatic named as the thrown player, StepInitThrowTeamMate takes any id), and the dropped player has a state, so a slot |
-| src/injury.rs | stun_player | 4442 | err | post-die | helper | a | `let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else { debug_assert!(false, "stun_player: a Ball and Chain player off the slots"); return Err(Unported("ball and chain stunned"));` | m37 r7, debug assert: the same |
-| src/injury.rs | update_state_dependent_properties | 4511 | err | post-die | own | c (asserted) | `if !crate::steps::kickoff::update_player_state_dependent_properties(pos, dice) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a knock-out or casualty"));` | m37: the partner of Two for One (reducesLonerRollIfPartnerIsHurt, a bb2020 star skill) when a player goes to a box: refused at entry |
-| src/injury.rs | apply | 4555 | err | post-die | own | c (asserted) | `if boxed && !state_dependent_properties_held(pos) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a knock-out or casualty"));` | m37: the same (Two for One), refused at entry |
-| src/injury.rs | regenerate | 4580 | err | post-die | own | c (asserted) | `if !state_dependent_properties_held(pos) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a regeneration"));` | m37: the same (Two for One) at a regeneration, refused at entry |
+| src/injury.rs | drop_player | 4398 | err | post-die | helper | a | `let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else { debug_assert!(false, "drop_player: a Ball and Chain player off the slots"); return Err(Unported("ball and chain placed prone"));` | m37 r7, debug assert: handle_ball_and_chain is total on the slots in every mode (THROWN_PLAYER ported: a Fanatic named as the thrown player, StepInitThrowTeamMate takes any id), and the dropped player has a state, so a slot |
+| src/injury.rs | stun_player | 4461 | err | post-die | helper | a | `let Some(injury) = handle_ball_and_chain(ctx, slot, mode) else { debug_assert!(false, "stun_player: a Ball and Chain player off the slots"); return Err(Unported("ball and chain stunned"));` | m37 r7, debug assert: the same |
+| src/injury.rs | update_state_dependent_properties | 4530 | err | post-die | own | c (asserted) | `if !crate::steps::kickoff::update_player_state_dependent_properties(pos, dice) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a knock-out or casualty"));` | m37: the partner of Two for One (reducesLonerRollIfPartnerIsHurt, a bb2020 star skill) when a player goes to a box: refused at entry |
+| src/injury.rs | apply | 4574 | err | post-die | own | c (asserted) | `if boxed && !state_dependent_properties_held(pos) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a knock-out or casualty"));` | m37: the same (Two for One), refused at entry |
+| src/injury.rs | regenerate | 4599 | err | post-die | own | c (asserted) | `if !state_dependent_properties_held(pos) { debug_assert!(false, "Two for One is refused at entry (entry::class_c)"); return Err(Unported("partner at a regeneration"));` | m37: the same (Two for One) at a regeneration, refused at entry |
 | src/machine.rs | set_param_cont | 321 | recv | other | own | a | `fn set_param_cont(_ctx: &mut Self::Ctx, _e: &mut Entry, _cont: &mut Entry, _p: &Param) -> Recv { Recv::Unknown` | m37 r15: the trait's default; only a step whose set_param answers Recv::Spill is asked (ApothecaryMultiple, rules.rs) |
 | src/rules.rs | set_param_cont | 381 | recv | other | own | a | `_ => Recv::Unknown,` | m37 r15: only ApothecaryMultiple's set_param answers Recv::Spill |
 | src/select.rs | is_considered_stalling | 129 | err | post-die | own | c (asserted) | `if p.has_prop(prop::REQUIRES_RAGE_ROLL_BEFORE_DECLARING_ACTION) { debug_assert!(false, "Squig Rage is refused at entry (entry::class_c)"); return Err(Unported("squig rage carrier stalling"));` | Squig Rage: no bb2025 position or star has it (ffb-fast-start data25.rs), so the entry refuses a team with it |
@@ -621,12 +621,12 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/blood_lust.rs | command | 273 | flow | decision | own | d | `_ => return Flow::Unported,` |  |
 | src/steps/bomb_steps.rs | init_bomb::set_param | 193 | recv | post-die | own | a | `if !put_slot(e, CATCHER, p.v) { debug_assert!(false, "CATCHER_ID that is no slot"); return Recv::Unknown;` |  |
 | src/steps/bomb_steps.rs | recheck_explode_skill::set_param | 301 | recv | post-die | own | a | `if !put_slot(e, CATCHER, p.v) { debug_assert!(false, "CATCHER_ID that is no slot"); return Recv::Unknown;` |  |
-| src/steps/bomb_steps.rs | resolve_bomb::set_param | 369 | recv | post-die | own | a | `if p.key == ParamKey::CatcherId && !put_slot(e, CATCHER, p.v) { debug_assert!(false, "CATCHER_ID that is no slot"); return Recv::Unknown;` |  |
-| src/steps/bomb_steps.rs | end_bomb::start | 479 | flow | post-die | own | a | `if bomber == NO_SLOT { debug_assert!(false, "a bomb ended without its bombardier"); return Flow::Unported;` |  |
-| src/steps/bomb_steps.rs | end_bomb::start | 483 | flow | post-die | helper | c (asserted) | `if change_player_action_to_none(pos).is_err() { debug_assert!(false, "a Squig Rage retire, refused at entry (entry::class_c)"); return Flow::Unported;` |  |
-| src/steps/bomb_steps.rs | end_bomb::set_param | 523 | recv | post-die | own | a | `if !put_slot(e, CATCHER, p.v) { debug_assert!(false, "CATCHER_ID that is no slot"); return Recv::Unknown;` |  |
-| src/steps/bomb_steps.rs | all_you_can_eat::start | 588 | flow | post-die | own | a | `if player != ctx.pos.acting.slot { debug_assert!(false, "All You Can Eat for a bombardier who is not the acting player"); return Flow::Unported;` |  |
-| src/steps/bomb_steps.rs | all_you_can_eat::command | 634 | flow | decision | own | d | `if !reroll::answer(&mut e.p[RR], 0, a.kind) { return Flow::Unported;` |  |
+| src/steps/bomb_steps.rs | resolve_bomb::set_param | 374 | recv | post-die | own | a | `if p.key == ParamKey::CatcherId && !put_slot(e, CATCHER, p.v) { debug_assert!(false, "CATCHER_ID that is no slot"); return Recv::Unknown;` |  |
+| src/steps/bomb_steps.rs | end_bomb::start | 484 | flow | post-die | own | a | `if bomber == NO_SLOT { debug_assert!(false, "a bomb ended without its bombardier"); return Flow::Unported;` |  |
+| src/steps/bomb_steps.rs | end_bomb::start | 488 | flow | post-die | helper | c (asserted) | `if change_player_action_to_none(pos).is_err() { debug_assert!(false, "a Squig Rage retire, refused at entry (entry::class_c)"); return Flow::Unported;` |  |
+| src/steps/bomb_steps.rs | end_bomb::set_param | 528 | recv | post-die | own | a | `if !put_slot(e, CATCHER, p.v) { debug_assert!(false, "CATCHER_ID that is no slot"); return Recv::Unknown;` |  |
+| src/steps/bomb_steps.rs | all_you_can_eat::start | 593 | flow | post-die | own | a | `if player != ctx.pos.acting.slot { debug_assert!(false, "All You Can Eat for a bombardier who is not the acting player"); return Flow::Unported;` |  |
+| src/steps/bomb_steps.rs | all_you_can_eat::command | 639 | flow | decision | own | d | `if !reroll::answer(&mut e.p[RR], 0, a.kind) { return Flow::Unported;` |  |
 | src/steps/bone_head.rs | command | 158 | flow | decision | own | d | `if !reroll::answer(&mut e.p[RR], 0, a.kind) { return Flow::Unported;` |  |
 | src/steps/both_down.rs | set_param | 63 | recv | post-die | helper | a | `None => return Recv::Unknown,` | OLD_DEFENDER_STATE is published by the fast core only, a held state |
 | src/steps/breathe_fire.rs | start | 122 | flow | post-die | own | a | `{ debug_assert!(false, "a Breathe Fire step without the skill, the defender or its labels"); return Flow::Unported;` |  |
@@ -1221,6 +1221,6 @@ every publisher's value passes is (a). Expressions are cut at 60 characters.
 | src/steps/wisdom_of_the_white_dwarf.rs | command | 194 | flow | decision | own | a | `if a.a < 0 \|\| a.a as usize >= crate::board::SLOTS { return Flow::Unported;` |  |
 | src/steps/wisdom_of_the_white_dwarf.rs | command | 200 | flow | decision | own | a | `if a.a < 0 \|\| a.a as usize >= SkillId::COUNT { return Flow::Unported;` |  |
 | src/steps/wizard.rs | execute | 72 | flow | post-die | own | a | `if pos.g.turn_mode_null { debug_assert!(false, "a game without a turn mode"); return Flow::Unported;` |  |
-| src/steps/wizard.rs | command | 149 | flow | decision | own | d | `if !(special_effect_key::LIGHTNING..=special_effect_key::ZAP).contains(&(a.a as i32)) { return Flow::Unported;` |  |
+| src/steps/wizard.rs | command | 152 | flow | decision | own | d | `if !(special_effect_key::LIGHTNING..=special_effect_key::ZAP).contains(&(a.a as i32)) { return Flow::Unported;` |  |
 | src/steps/wrestle.rs | command | 144 | flow | decision | own | d | `if a.kind != act::USE_SKILL { return Flow::Unported;` |  |
 | src/steps/wrestle.rs | set_param | 156 | recv | post-die | helper | a | `None => return Recv::Unknown,` | OLD_DEFENDER_STATE is published by the fast core only, a held state |

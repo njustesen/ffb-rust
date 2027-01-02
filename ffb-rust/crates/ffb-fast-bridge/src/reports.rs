@@ -74,6 +74,10 @@ pub struct RecCarry {
     /// (F17.2 W2) The results a step changed on a call before the one that applies them, as
     /// rolled (`Res::Rolled`), until the apply (`Res::Injury`): their `suffered_injury`.
     pub rolled: Vec<ffb_fast::injury::Injury>,
+    /// (F17.2 W2) Per result (defender, attacker, kind and mode) its report before the
+    /// regeneration (StepApothecary's, StepApothecaryMultiple's first pass): its state is the
+    /// evaluated `suffered_injury`, the blood spot's. A newer report of the result replaces it.
+    pub evaluated: Vec<ffb_fast::injury::Injury>,
 }
 
 // The ChompRemovalObserver's records (`ffb_fast::report::chomp_rec`): the board hands them to
@@ -154,6 +158,8 @@ pub struct InjuryCarry {
     pub bound: Option<ffb_fast::board::Slot>,
     /// (F17.2 W2) The context's send-to-box turn and half, the roll's (`Res::InjuryTurn`).
     pub at: Option<(i16, i8)>,
+    /// (F17.2 W2) The defender's square at the roll (`defender_coordinate`, `Res::InjuryTurn`).
+    pub spot: Option<ffb_fast::geom::Coord>,
 }
 
 impl InjuryCarry {
@@ -198,6 +204,13 @@ impl RecCarry {
     /// context the carry does not hold (an injury type not ported) gives the report alone, its
     /// skip 0.
     fn report_injury(&mut self, injury: ffb_fast::injury::Injury, pre_regen: bool, reset: bool, out: &mut Vec<Rep>) {
+        if pre_regen {
+            // (F17.2 W2) The report before the regeneration: the state the context
+            // evaluated (`suffered_injury`, before the regeneration, the apothecary or the
+            // coach's choice change it), the blood spot's.
+            self.evaluated.retain(|e| !same_result(e, &injury));
+            self.evaluated.push(injury);
+        }
         let of_key = |c: &InjuryCarry| {
             matches!(c.ctx, Rep::InjuryRolls { defender, mode, kind, .. }
                 if defender == injury.defender && mode == injury.mode && result_kind(kind) == result_kind(injury.kind))
@@ -273,6 +286,10 @@ impl RecCarry {
             .or_else(|| self.injuries.iter().rposition(of_key));
         // The send-to-box turn and half of the context's roll (the apply's when not recorded).
         let (turn, half) = at.and_then(|i| self.injuries[i].at).unwrap_or((turn, half));
+        let spot = at.and_then(|i| self.injuries[i].spot);
+        // Kept after the apply: a result applied twice (the stalling rock's drop context applies
+        // its result again, as the engine does) has one pre-regeneration report.
+        let evaluated = self.evaluated.iter().find(|e| same_result(e, &injury)).map(|e| e.base);
         let ctx = at.map(|i| self.injuries[i].ctx);
         let apo = self.apo_rolls.iter().position(|a| a.0 == injury.defender).map(|i| self.apo_rolls.remove(i));
         let mut out = crate::host::carry::Applied {
@@ -281,6 +298,8 @@ impl RecCarry {
             choice,
             turn,
             half,
+            spot,
+            evaluated,
             typed: false,
             opponent: false,
             worth_spp: false,
@@ -455,7 +474,7 @@ impl<D: Dice + Clone> Dice for Rec<D> {
                     // A new context: it replaces the reported ones of its key and goes beside one
                     // not reported yet (two results of one key in flight).
                     self.carry.injuries.retain(|c| !(InjuryCarry::key(&c.ctx) == key && c.bound.is_some()));
-                    self.carry.injuries.push(InjuryCarry { ctx: r, alt: None, modification: 0, reported: false, bound: None, at: None });
+                    self.carry.injuries.push(InjuryCarry { ctx: r, alt: None, modification: 0, reported: false, bound: None, at: None, spot: None });
                 } else if let Some(c) = self.carry.injuries.iter_mut().rev().find(|c| InjuryCarry::key(&c.ctx) == key) {
                     // An alternate follows its context.
                     c.alt = Some(r);
@@ -471,14 +490,18 @@ impl<D: Dice + Clone> Dice for Rec<D> {
                 self.carry.rolled.retain(|r| !same_result(r, &injury));
                 self.carry.rolled.push(injury);
             }
-            Rep::Res(ffb_fast::report::Res::RolledDone) => self.carry.rolled.clear(),
+            Rep::Res(ffb_fast::report::Res::RolledDone) => {
+                self.carry.rolled.clear();
+                self.carry.evaluated.clear();
+            }
             Rep::Res(ffb_fast::report::Res::MultipleEnd { double, regen, pair_left }) => {
                 crate::host::carry::count_multiple_end(double, regen, pair_left);
             }
-            Rep::Res(ffb_fast::report::Res::InjuryTurn { turn, half }) => {
+            Rep::Res(ffb_fast::report::Res::InjuryTurn { turn, half, at }) => {
                 // The context its `Rep::InjuryRolls` just pushed.
                 if let Some(c) = self.carry.injuries.last_mut() {
                     c.at = Some((turn, half));
+                    c.spot = Some(at);
                 }
             }
             Rep::Res(ffb_fast::report::Res::Injury { injury, rolled, choice, turn, half, multi }) => {
