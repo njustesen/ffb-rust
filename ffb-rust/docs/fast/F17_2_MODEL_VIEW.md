@@ -982,10 +982,12 @@ out of both lists.
 
 | open field | waits for |
 |---|---|
-| `dialogId` | the dialog carry (item 3(b)): every show and hide site of the engine recorded |
-| `dialogSetCount` | the same; the count also needs the pregame's shows |
-| `waitingForOpponent` | the same, and the engine's direct writes (`Res::Dialog` op WAITING) |
-| `dialogParameter` | the same, and the engine's direct parameter writes (ops CLEAR / SET_PARAMETER) |
+| (none) | the list is empty since the fourth dialog chunk; every compared field is finished |
+
+Until the fourth chunk the list held the dialog carry's four fields (`dialogId`,
+`dialogSetCount`, `waitingForOpponent`, `dialogParameter`), open until every show and hide site
+of the engine was recorded, with the engine's direct writes (op WAITING, ops CLEAR /
+SET_PARAMETER) and the pregame's shows.
 
 The dialog carry is ported site by site, most frequent first (`RESULTSITE dialog` counts the
 records by op). First chunk: the re-roll and modifier-choice offers, the block chain, the pass,
@@ -1041,7 +1043,26 @@ differences (id / count / waiting / parameter) to 0 on all four; its one state d
 on all four. The fields stay open until the other sets are measured and the Getting Even and
 Raise Dead questions of StepApothecaryMultiple (SELECT_KEYWORD, SELECT_POSITION) are recorded.
 
-Finished (hard fail): all 40 other compared fields: the field model's `bloodspots`, the inducement
+Fourth chunk, which closes the four fields: StepApothecaryMultiple's position question
+(SELECT_POSITION, timer stopped, asked first) and keyword question (SELECT_KEYWORD, the timer
+stopped when the player is not of the acting team), each answer hiding first and showing the
+next question (`checkRaiseDead` → `checkGettingEven`); and Dwarfen Wisdom's player choice
+(PLAYER_CHOICE, the timer running) and the hide at the end of `leave`. Measured on the same flags
+(two threads; the inducement-cash sets with `--inducement-cash 2000000`): `f17_multi_full` (1,040
+games) went from 23 / 3,328 / 23 / 23 differences (id / count / waiting / parameter) to 0 on all
+four; `f17_pg_cov` (280 games, the Dwarfen Wisdom of the pastries line) from 560 / 52,409 / 0 /
+80 to 0; `f17_stall` (322 games), the prayer-heavy set (1,200 games), the inducement set and
+`m37s_r18_wisdom_forced` are 0 on all four; the star set was 0 before this chunk and reaches
+none of its sites (no Dwarfen Wisdom roll, no keyword or position question: each would have
+differed). The one other difference of `f17_multi_full` (seed 91922, an injury report's
+`skipInjuryParts`) is a report difference outside the carry; the cert tree reproduces it and it
+is fixed on `fast-core-start`'s side. The
+four fields leave `OPEN_FIELDS` in this commit, which is now empty: a difference on any of them
+fails the run.
+
+Finished (hard fail): every compared field (the 43 `RESULTFIELD` lines of a run): the four
+dialog fields (fourth chunk above), and
+the field model's `bloodspots`, the inducement
 sets' `inducements` and `prayers` (each finished in the commit that records it) and the 37 of the result: the 16 counters, `mvp`, the six injury fields
 (`seriousInjury`, `seriousInjuryDecay`, `sendToBoxReason`, `sendToBoxTurn`, `sendToBoxHalf`,
 `sendToBoxByPlayerId`), the three prayer sets, the three suffered counters, `raisedDead`, and

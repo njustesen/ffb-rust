@@ -2139,7 +2139,7 @@ pub mod apothecary_multiple {
             return position_answer(ctx, e, a);
         }
         if e.phase & PH_KEYWORD_ASKED != 0 {
-            return if a.kind == act::KEYWORD_SELECTION { keyword_answer(e, a, fx) } else { Flow::Unported };
+            return if a.kind == act::KEYWORD_SELECTION { keyword_answer(ctx, e, a, fx) } else { Flow::Unported };
         }
         let home = team_home(&ctx.pos, e);
         match a.kind {
@@ -2567,6 +2567,11 @@ pub mod apothecary_multiple {
         }
         if raise_asked {
             e.phase |= PH_RAISE_ASKED;
+            // `checkRaiseDead`'s DialogSelectPositionParameter (`show_raise_dead_dialog`, the
+            // timer stopped), asked before the keyword questions.
+            if D::RECORDS {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SELECT_POSITION, true);
+            }
         }
         if asked > 0 {
             keep_keyword_questions(e);
@@ -2586,6 +2591,9 @@ pub mod apothecary_multiple {
                 }
             }
             e.phase |= PH_KEYWORD_ASKED;
+            if !raise_asked {
+                show_keyword_question(pos, &mut ctx.dice, e);
+            }
             return Flow::Continue;
         }
         if raise_asked {
@@ -2602,11 +2610,17 @@ pub mod apothecary_multiple {
     fn position_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut W, a: &Action) -> Flow {
         let t = raising_team(&ctx.pos, e);
         let n = ctx.pos.players.raise().n[t] as i16;
+        // CLIENT_POSITION_SELECTION hides the dialog first.
+        if D::RECORDS && a.kind == act::POSITION_SELECTION {
+            crate::report::hide_dialog(&mut ctx.dice);
+        }
         if a.kind != act::POSITION_SELECTION || a.b != (t == 0) as i16 || !(0..n).contains(&a.a) || !raise_player(&mut ctx.pos, &mut ctx.dice, t, a.a as usize) {
             return Flow::Unported;
         }
         e.phase &= !PH_RAISE_ASKED;
         if e.phase & PH_KEYWORD_ASKED != 0 {
+            // `checkRaiseDead` → `checkGettingEven`.
+            show_keyword_question(&ctx.pos, &mut ctx.dice, e);
             Flow::Continue
         } else {
             Flow::Next
@@ -2634,6 +2648,18 @@ pub mod apothecary_multiple {
         for (i, &(defender, attacker)) in waiting[..n].iter().enumerate() {
             put(e, i, keyword_result(defender, attacker), status::WAIT_FOR_GETTING_EVEN);
         }
+    }
+
+    /// (F17.2 W2) `checkGettingEven`'s DialogSelectKeywordParameter for the first result waiting
+    /// as WAIT_FOR_GETTING_EVEN (`show_getting_even_dialog`): the timer stops when the player is
+    /// not of the acting team. Nothing when no result waits. Records only.
+    fn show_keyword_question<R: Res + ?Sized, D: Dice>(pos: &Position, dice: &mut D, e: &R) {
+        if !D::RECORDS {
+            return;
+        }
+        let Some(r) = (0..MAX).find(|&i| status_of(e, i) == status::WAIT_FOR_GETTING_EVEN).and_then(|i| result(e, i)) else { return };
+        let stop = is_home_slot(r.defender) != pos.g.home_playing;
+        crate::report::show_dialog(dice, crate::report::dialog_id::SELECT_KEYWORD, stop);
     }
 
     /// A result waiting in the keyword question: the player's serious injury by the attacker,
@@ -2749,17 +2775,22 @@ pub mod apothecary_multiple {
     /// GETTING_EVEN step for the keyword (the engine takes it from the command unchecked), then
     /// the next question (`checkGettingEven`) or the next step. Another player's answer (the
     /// engine then runs the step again) is not ported.
-    fn keyword_answer(e: &mut W, a: &Action, fx: &mut Fx) -> Flow {
+    fn keyword_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut W, a: &Action, fx: &mut Fx) -> Flow {
         let Some(i) = (0..MAX).find(|&i| status_of(e, i) == status::WAIT_FOR_GETTING_EVEN) else { return Flow::Unported };
         let Some(r) = result(e, i) else { return Flow::Unported };
         if e.phase & PH_KEYWORD_ASKED == 0 || a.a != r.defender as i16 || a.b < 0 || a.b as usize >= keyword::COUNT {
             return Flow::Unported;
+        }
+        // CLIENT_KEYWORD_SELECTION hides the dialog first.
+        if D::RECORDS {
+            crate::report::hide_dialog(&mut ctx.dice);
         }
         fx.push(&[crate::steps::getting_even::entry(r.defender, a.b as u8)]);
         // The answered player leaves the list (`gettingEvenResults.remove(0)`).
         put(e, i, r, status::DO_NOT_USE_APOTHECARY);
         keep_keyword_questions(e);
         if (0..MAX).any(|i| status_of(e, i) == status::WAIT_FOR_GETTING_EVEN) {
+            show_keyword_question(&ctx.pos, &mut ctx.dice, e);
             return Flow::Continue;
         }
         e.phase &= !PH_KEYWORD_ASKED;

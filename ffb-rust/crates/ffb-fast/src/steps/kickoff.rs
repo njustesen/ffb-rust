@@ -278,7 +278,11 @@ pub mod dwarfen_wisdom {
                 e.p[STATE] &= !S_END_TURN;
                 // `validDwarfenWisdom` holds (see the module text): the setup decides.
                 if check_setup(pos, pos.g.home_playing, 0) {
-                    return leave(pos, e, home);
+                    // `leave` ends with the hide (no record reads the board it changes).
+                    if D::RECORDS {
+                        crate::report::hide_dialog(&mut ctx.dice);
+                    }
+                    return leave(&mut ctx.pos, e, home);
                 }
             } else {
                 // `use_inducement`: the one use of Dwarfen Wisdom.
@@ -348,7 +352,10 @@ pub mod dwarfen_wisdom {
         }
         set_bits(e, ELIGIBLE, found);
         if found == 0 {
-            return leave(pos, e, home);
+            if D::RECORDS {
+                crate::report::hide_dialog(&mut ctx.dice);
+            }
+            return leave(&mut ctx.pos, e, home);
         }
         let roll = ctx.dice.d3(RollKind::Kickoff);
         let allowed = roll.min(found.count_ones() as i32);
@@ -357,8 +364,9 @@ pub mod dwarfen_wisdom {
             | (allowed as i16 & 7) << ALLOWED_SHIFT;
         if D::RECORDS {
             ctx.dice.report(crate::report::Rep::DwarfenWisdomRoll { team: !home as u8, roll: roll as i8, amount: allowed as i8 });
+            // (F17.2 W2) The DWARFEN_WISDOM player choice, the timer running.
+            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PLAYER_CHOICE, false);
         }
-        // The DWARFEN_WISDOM player choice.
         Flow::Continue
     }
 

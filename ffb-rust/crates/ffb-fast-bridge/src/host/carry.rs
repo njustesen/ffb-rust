@@ -1028,8 +1028,8 @@ pub(crate) fn count_team_site(r: &Res) {
 /// 8.5): a difference on one of them is counted only. A difference on any other field is a
 /// `RESULTFAIL` line, which fails the `fast-bench` run. The commit that finishes a field takes
 /// it out of this list.
-/// The dialog carry's four fields, until their show and hide sites are all recorded.
-pub const OPEN_FIELDS: &[&str] = &["dialogId", "dialogSetCount", "waitingForOpponent", "dialogParameter"];
+/// Empty since the dialog carry's four fields were finished (F17.2 W2 item 3(b)).
+pub const OPEN_FIELDS: &[&str] = &[];
 
 const EXAMPLES: usize = 40;
 
