@@ -398,7 +398,8 @@ pub mod pass_block {
             return Flow::Next;
         }
         let (mut pos, mut en) = (ctx.pos, *e);
-        let flow = if is_pass_block(pos.g.turn_mode) {
+        let opening = !is_pass_block(pos.g.turn_mode);
+        let flow = if !opening {
             window(&mut pos, &mut en, home, blockers)
         } else {
             open(&mut pos, &mut en, home, blockers)
@@ -407,6 +408,10 @@ pub mod pass_block {
             Some(f) => {
                 (ctx.pos, *e) = (pos, en);
                 if f == Flow::Continue {
+                    // The window opens: `DialogPassBlockParameter`, no timer stop.
+                    if D::RECORDS && opening {
+                        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PASS_BLOCK, false);
+                    }
                     // The Select sequence over this step.
                     crate::seqs::select(fx, &crate::seqs::SelectParams { update_persistence: false, is_blitz_move: false });
                     fx.push_self();
@@ -1097,12 +1102,20 @@ pub mod pass {
                     if !pos.g.pass_skill_used && p.has_skill(SkillId::Pass) {
                         pos.g.pass_skill_used = true;
                         fx.publish(ParamKey::PassingDistance, d);
+                        // `showDialog(DialogSkillUseParameter(thrower, Pass, ..), actingTeam.hasPlayer(thrower))`.
+                        if D::RECORDS {
+                            let stop = crate::board::is_home_slot(thrower) == ctx.pos.g.home_playing;
+                            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, stop);
+                        }
                         return Flow::Continue;
                     }
                     if reroll::other_offer(pos, thrower) == Offer::Asked {
                         reroll::set_action(&mut e.p[RR], 0, action::PASS);
                         reroll::set_source(&mut e.p[RR], 0, source::TEAM);
                         fx.publish(ParamKey::PassingDistance, d);
+                        if D::RECORDS {
+                            crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, thrower);
+                        }
                         return Flow::Continue;
                     }
                 } else if !stands && reroll::action_of(e.p[RR], 0) == action::NONE && pa > 0 {
@@ -1111,6 +1124,10 @@ pub mod pass {
                     if !pos.g.pass_skill_used && p.has_skill(SkillId::Pass) {
                         pos.g.pass_skill_used = true;
                         fx.publish(ParamKey::PassingDistance, d);
+                        if D::RECORDS {
+                            let stop = crate::board::is_home_slot(thrower) == ctx.pos.g.home_playing;
+                            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, stop);
+                        }
                         return Flow::Continue;
                     }
                     match reroll::offer_with(pos, reroll::unused_pass_skill(pos)) {
@@ -1123,14 +1140,20 @@ pub mod pass {
                             reroll::set_action(&mut e.p[RR], 0, action::PASS);
                             reroll::set_source(&mut e.p[RR], 0, source::TEAM);
                             fx.publish(ParamKey::PassingDistance, d);
+                            if D::RECORDS {
+                                crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, thrower);
+                            }
                             return Flow::Continue;
                         }
                     }
                 }
                 if result == PassOutcome::SavedFumble {
                     if safe_pass(e) == SAFE_NONE {
-                        // The Safe Pass question.
+                        // The Safe Pass question: `showDialog(.., teamHome.hasPlayer(thrower))`.
                         fx.publish(ParamKey::PassingDistance, d);
+                        if D::RECORDS {
+                            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, crate::board::is_home_slot(thrower));
+                        }
                         return Flow::Continue;
                     }
                     reroll::mark_skill_used(pos, thrower, SkillId::SafePass);
@@ -1426,11 +1449,18 @@ pub mod hail_mary_pass {
             if e.p[PASS_SKILL_USED] == 0 && pos.g.turn_mode == TurnMode::Regular && reroll::unused_pass_skill(pos) {
                 e.p[PASS_SKILL_USED] = 1;
                 pos.g.pass_skill_used = true;
+                if D::RECORDS {
+                    let stop = crate::board::is_home_slot(thrower) == ctx.pos.g.home_playing;
+                    crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, stop);
+                }
                 return wait(e, saved);
             }
             match reroll::offer_with(pos, reroll::unused_pass_skill(pos)) {
                 Offer::Asked => {
                     reroll::set_source(&mut e.p[RR], 0, source::TEAM);
+                    if D::RECORDS {
+                        crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, thrower);
+                    }
                     return wait(e, saved);
                 }
                 // (a): Unknown is never produced since m37 (every offer is decided).
@@ -1996,6 +2026,10 @@ pub mod intercept {
             // The interception question (`enter_interception_mode`).
             pos.g.pass_old_turn_mode = Some(pos.g.turn_mode);
             set_turn_mode(pos, TurnMode::Interception);
+            // `showDialog(DialogInterceptionParameter(thrower[, skill]), true)`.
+            if D::RECORDS {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::INTERCEPTION, true);
+            }
             return Flow::Continue;
         }
         let interceptor = if rerolled_away { NO_SLOT } else { pos.g.interceptor };
@@ -3413,7 +3447,9 @@ mod tests {
         let mut c = thrower(&[SkillId::StrongPassingGame], &[2]);
         let mut e = pass_step();
         assert_eq!(pass::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
-        assert!(matches!(c.dice.1[..], [Rep::Roll { id: crate::report::RollId::Pass, .. }, r] if r == spg));
+        // (The dialog carry's records aside.)
+        let reports: Vec<Rep> = c.dice.1.iter().copied().filter(|r| !matches!(r, Rep::Res(crate::report::Res::Dialog { .. }))).collect();
+        assert!(matches!(reports[..], [Rep::Roll { id: crate::report::RollId::Pass, .. }, r] if r == spg));
         assert_eq!(pass::command(&mut c, &mut e, &Action::new(act::USE_RE_ROLL, 0, 0), &mut Fx::new()), Flow::Continue);
         assert_eq!(modified(&c), [spg, spg]);
         assert_eq!(pass::command(&mut c, &mut e, &use_skill(SkillId::StrongPassingGame, true), &mut Fx::new()), Flow::Goto(Label::INTERCEPT));

@@ -468,6 +468,8 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, multi: Option<(i16
         let home_chooses = ctx.pos.g.home_playing != defender_picks;
         let n = (e.p[NR_OF_DICE].unsigned_abs() as i8).min(5);
         ctx.dice.report(Rep::BlockRoll { home_chooses, dice: e.p[BLOCK_ROLL], n });
+        // Its `DialogBlockRollPropertiesParameter`, the timer stopped for dice against.
+        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::BLOCK_ROLL_PROPERTIES, e.p[NR_OF_DICE] < 0);
     }
     Flow::Continue
 }

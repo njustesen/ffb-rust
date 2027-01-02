@@ -982,9 +982,21 @@ out of both lists.
 
 | open field | waits for |
 |---|---|
-| (none) | |
+| `dialogId` | the dialog carry (item 3(b)): every show and hide site of the engine recorded |
+| `dialogSetCount` | the same; the count also needs the pregame's shows |
+| `waitingForOpponent` | the same, and the engine's direct writes (`Res::Dialog` op WAITING) |
+| `dialogParameter` | the same, and the engine's direct parameter writes (ops CLEAR / SET_PARAMETER) |
 
-Finished (hard fail): all 40 compared fields: the field model's `bloodspots`, the inducement
+The dialog carry is ported site by site, most frequent first (`RESULTSITE dialog` counts the
+records by op). First chunk: the re-roll and modifier-choice offers, the block chain, the pass,
+the catch, the pick-up, the apothecary, the bribes, the inducement windows, the coin and receive
+choice, the MVP and the end of the game (measured: on the inducement set, 200 games, `dialogId`
+went from 15,323 differences to 1,648); then, in the same commit, the kick-off steps, the pass
+block window, feeding, blood lust, Juggernaut, Steady Footing, Shadowing, Tentacles, Diving
+Tackle, Pick-me-up, the Zoat's gaze, Wisdom of the White Dwarf, the end turn's argue, bribes and
+Star of the Show questions, and the modified-injury question (measured in the next chunk).
+
+Finished (hard fail): all 40 other compared fields: the field model's `bloodspots`, the inducement
 sets' `inducements` and `prayers` (each finished in the commit that records it) and the 37 of the result: the 16 counters, `mvp`, the six injury fields
 (`seriousInjury`, `seriousInjuryDecay`, `sendToBoxReason`, `sendToBoxTurn`, `sendToBoxHalf`,
 `sendToBoxByPlayerId`), the three prayer sets, the three suffered counters, `raisedDead`, and

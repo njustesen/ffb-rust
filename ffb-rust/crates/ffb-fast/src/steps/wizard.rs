@@ -65,6 +65,9 @@ fn use_wizard(pos: &mut Position, home_team: bool) {
 
 /// `execute_step`.
 fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     let pos = &mut ctx.pos;
     if pos.g.turn_mode_null {
         // (a) Only the bridge's converter sets it; a fast game always has a turn mode.
@@ -134,7 +137,10 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         e.p[OLD_TURN_MODE] = pos.g.turn_mode as i16 + 1;
     }
     set_turn_mode(pos, TurnMode::Wizard);
-    // The spell dialog.
+    // The spell dialog: `showDialog(DialogWizardSpellParameter(team), false)`.
+    if D::RECORDS {
+        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::WIZARD_SPELL, false);
+    }
     Flow::Continue
 }
 

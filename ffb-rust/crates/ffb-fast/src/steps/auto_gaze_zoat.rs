@@ -99,6 +99,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     // DISTRACT_OPPONENT)`.
     if D::RECORDS && flow == Flow::Continue {
         report_use(ctx, true);
+        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PLAYER_CHOICE, false);
     }
     flow
 }

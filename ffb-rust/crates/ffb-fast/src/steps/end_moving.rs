@@ -302,6 +302,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 
 /// `execute_step`.
 fn execute_step<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    // `UtilServerDialog.hideDialog`.
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     let pos = &mut ctx.pos;
     // END_MOVING_CLEARS_DEFENDER
     pos.g.defender = NO_SLOT;

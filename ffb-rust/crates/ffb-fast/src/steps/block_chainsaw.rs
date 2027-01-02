@@ -182,7 +182,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             return Flow::Next;
         }
         if !re_rolled {
-            match reroll::ask(&ctx.pos, &mut e.p[RR], 0, action::CHAINSAW) {
+            match reroll::ask_shown(&ctx.pos, &mut ctx.dice, &mut e.p[RR], 0, action::CHAINSAW) {
                 // (Not produced since m37.)
                 Offer::Unknown => debug_assert!(false, "reroll::ask: Unknown"),
                 Offer::Asked => return Flow::Continue,

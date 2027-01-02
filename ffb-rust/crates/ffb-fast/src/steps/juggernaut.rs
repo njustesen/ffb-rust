@@ -51,6 +51,9 @@ pub const UNSET: &[&str] = &[];
 
 /// `start` (`execute_step`, the hook).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     let pos = &mut ctx.pos;
     let slot = pos.acting.slot;
     if slot == NO_SLOT {
@@ -63,7 +66,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     match e.p[USING] {
         // Not answered: the dialog.
-        0 => Flow::Continue,
+        0 => {
+            if D::RECORDS {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, false);
+            }
+            Flow::Continue
+        }
         // Not used: `ReportSkillUse(acting, Juggernaut, false, null)`.
         1 => {
             if D::RECORDS {

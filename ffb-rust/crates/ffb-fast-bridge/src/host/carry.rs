@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 /// The codec's version: a save with another one is refused.
-pub const HOST_CARRY_VERSION: u64 = 6;
+pub const HOST_CARRY_VERSION: u64 = 7;
 
 /// The `PlayerResult` counters by [`stat`] code, as the engine's JSON names them.
 pub const STAT_NAMES: [&str; stat::COUNT] = [
@@ -109,6 +109,29 @@ pub struct HostCarry {
     /// `FieldModel::bloodspots` in order: (x, y, the injury's state id); (-1, -1) for none, state
     /// 0 for none.
     pub bloodspots: Vec<Spot>,
+    /// The dialog carry (`UtilServerDialog`): `Game::dialog_id` as a `DialogId` ordinal (the
+    /// last dialog shown and not hidden), `Game::dialog_set_count` (the shows, and the hides of a
+    /// shown dialog) and `Game::waiting_for_opponent` (set by a show that stops the turn timer,
+    /// cleared by a hide).
+    pub dialog: Option<u8>,
+    pub dialog_set_count: u64,
+    pub waiting_for_opponent: bool,
+    /// `Game::dialog_parameter` is set (a few engine sites clear or set it without the id; a
+    /// hide counts only when it is set).
+    pub dialog_parameter: bool,
+}
+
+/// The names of the dialog carry's fields (the engine's `Game` field names).
+pub const DIALOG_NAMES: [&str; 4] = ["dialogId", "dialogSetCount", "waitingForOpponent", "dialogParameter"];
+
+/// `Game::dialog_id` as a `DialogId` ordinal.
+fn engine_dialog(game: &ffb_model::model::game::Game) -> Option<u8> {
+    game.dialog_id.map(|d| ffb_model::dialog::dialog_id::DialogId::VALUES.iter().position(|&v| v == d).expect("a DialogId value") as u8)
+}
+
+/// A dialog ordinal by its `DialogId` name (`-` for none).
+fn dialog_text(d: Option<u8>) -> String {
+    d.and_then(|i| ffb_model::dialog::dialog_id::DialogId::VALUES.get(i as usize)).map_or("-".into(), |v| v.get_name().to_string())
 }
 
 /// One [`HostCarry::bloodspots`] entry: x, y, state id.
@@ -350,6 +373,32 @@ impl HostCarry {
                 count_bloodspot_site(if state as u32 == ffb_fast::pstate::HIT_BY_BOMB { 1 } else { 2 });
                 self.bloodspots.push(spot_of(Some(at), state as u32));
             }
+            Res::Dialog { op, id, flag } => {
+                use ffb_fast::report::dlg_op;
+                count_dialog_site(op);
+                match op {
+                    dlg_op::SHOW => {
+                        self.dialog = Some(id);
+                        self.dialog_parameter = true;
+                        self.dialog_set_count += 1;
+                        if flag {
+                            self.waiting_for_opponent = true;
+                        }
+                    }
+                    dlg_op::HIDE => {
+                        // The counter moves only when a parameter was set.
+                        self.dialog = None;
+                        if std::mem::take(&mut self.dialog_parameter) {
+                            self.dialog_set_count += 1;
+                        }
+                        self.waiting_for_opponent = false;
+                    }
+                    dlg_op::CLEAR_PARAMETER => self.dialog_parameter = false,
+                    dlg_op::SET_PARAMETER => self.dialog_parameter = true,
+                    dlg_op::WAITING => self.waiting_for_opponent = flag,
+                    _ => debug_assert!(false, "Res::Dialog: op {op}"),
+                }
+            }
             Res::Inducement { home, kind, op, n, m } => {
                 use ffb_fast::report::ind_op;
                 let Some(name) = ffb_fast::state::ity::NAMES.get(kind as usize) else {
@@ -475,6 +524,10 @@ impl HostCarry {
         h.prayers = [engine_prayers(&game.turn_data_home.inducement_set), engine_prayers(&game.turn_data_away.inducement_set)];
         h.inducements = [engine_inducements(&game.turn_data_home.inducement_set), engine_inducements(&game.turn_data_away.inducement_set)];
         h.bloodspots = engine_bloodspots(&game.field_model);
+        h.dialog = engine_dialog(game);
+        h.dialog_set_count = game.dialog_set_count;
+        h.waiting_for_opponent = game.waiting_for_opponent;
+        h.dialog_parameter = game.dialog_parameter.is_some();
         h
     }
 
@@ -499,6 +552,19 @@ impl HostCarry {
             // The first spot that differs and the lists from there.
             let i = e.iter().zip(&self.bloodspots).take_while(|(a, b)| a == b).count();
             out.push((0, BLOODSPOTS, format!("[{i}..] {}", spots_text(&e[i..])), format!("[{i}..] {}", spots_text(&self.bloodspots[i..]))));
+        }
+        let e = engine_dialog(game);
+        if e != self.dialog {
+            out.push((0, DIALOG_NAMES[0], dialog_text(e), dialog_text(self.dialog)));
+        }
+        if game.dialog_set_count != self.dialog_set_count {
+            out.push((0, DIALOG_NAMES[1], game.dialog_set_count.to_string(), self.dialog_set_count.to_string()));
+        }
+        if game.waiting_for_opponent != self.waiting_for_opponent {
+            out.push((0, DIALOG_NAMES[2], game.waiting_for_opponent.to_string(), self.waiting_for_opponent.to_string()));
+        }
+        if game.dialog_parameter.is_some() != self.dialog_parameter {
+            out.push((0, DIALOG_NAMES[3], game.dialog_parameter.is_some().to_string(), self.dialog_parameter.to_string()));
         }
         out
     }
@@ -560,6 +626,10 @@ impl HostCarry {
         v["dedicatedFansRoster"] = json!(self.dedicated_fans);
         v[PRAYERS] = json!(self.prayers);
         v[BLOODSPOTS] = json!(self.bloodspots.iter().map(|&(x, y, s)| json!([x, y, s])).collect::<Vec<_>>());
+        v[DIALOG_NAMES[0]] = json!(self.dialog);
+        v[DIALOG_NAMES[1]] = json!(self.dialog_set_count);
+        v[DIALOG_NAMES[2]] = json!(self.waiting_for_opponent);
+        v[DIALOG_NAMES[3]] = json!(self.dialog_parameter);
         v[INDUCEMENTS] = json!(self.inducements.iter().map(|m| m.iter().map(|(k, &(v, u))| (k.clone(), json!([v, u]))).collect::<serde_json::Map<_, _>>()).collect::<Vec<_>>());
         let boxes: Vec<Value> = self
             .boxes
@@ -644,6 +714,13 @@ impl HostCarry {
         for (t, n) in prayers.iter().enumerate() {
             h.prayers[t] = n.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or("host carry: prayers is no u32")?;
         }
+        h.dialog = match v.get(DIALOG_NAMES[0]).ok_or("host carry: no dialogId")? {
+            Value::Null => None,
+            d => Some(d.as_u64().and_then(|n| u8::try_from(n).ok()).filter(|&n| (n as usize) < ffb_fast::report::dialog_id::COUNT).ok_or("host carry: a bad dialogId")?),
+        };
+        h.dialog_set_count = v.get(DIALOG_NAMES[1]).and_then(Value::as_u64).ok_or("host carry: no dialogSetCount")?;
+        h.waiting_for_opponent = v.get(DIALOG_NAMES[2]).and_then(Value::as_bool).ok_or("host carry: no waitingForOpponent")?;
+        h.dialog_parameter = v.get(DIALOG_NAMES[3]).and_then(Value::as_bool).ok_or("host carry: no dialogParameter")?;
         for b in v.get(BLOODSPOTS).and_then(Value::as_array).ok_or("host carry: no bloodspots")? {
             let a = b.as_array().filter(|a| a.len() == 3).ok_or("host carry: a bad blood spot")?;
             let xy = |i: usize| a[i].as_i64().and_then(|n| i8::try_from(n).ok()).ok_or("host carry: a blood spot square is no i8");
@@ -836,6 +913,8 @@ struct Tally {
     inducement_sites: [u64; 6],
     /// The blood spots added, by [`BLOODSPOT_SITES`] kind.
     bloodspot_sites: [u64; 3],
+    /// The dialog records, by [`DIALOG_SITES`] op.
+    dialog_sites: [u64; 5],
 }
 
 /// The prayer sites, as [`count_prayer_site`] counts them (`RESULTSITE prayer`): the two
@@ -888,7 +967,19 @@ pub(crate) fn count_multiple_apply(changed: bool) {
 
 /// Every name [`HostCarry::differences`] reports under.
 fn compared_names() -> impl Iterator<Item = &'static str> {
-    STAT_NAMES.into_iter().chain(["mvp"]).chain(BOX_NAMES).chain(PRAYER_SETS).chain(SUFFERED).chain(["raisedDead"]).chain(TEAM_NAMES).chain([STALLED]).chain([PRAYERS]).chain([INDUCEMENTS]).chain([BLOODSPOTS])
+    STAT_NAMES.into_iter().chain(["mvp"]).chain(BOX_NAMES).chain(PRAYER_SETS).chain(SUFFERED).chain(["raisedDead"]).chain(TEAM_NAMES).chain([STALLED]).chain([PRAYERS]).chain([INDUCEMENTS]).chain([BLOODSPOTS]).chain(DIALOG_NAMES)
+}
+
+/// The dialog records by [`ffb_fast::report::dlg_op`], as [`count_dialog_site`] counts them
+/// (`RESULTSITE dialog`).
+pub const DIALOG_SITES: [&str; 5] = ["show", "hide", "clearParameter", "setParameter", "waiting"];
+
+/// Counts one dialog record (`RESULTSITE dialog`).
+fn count_dialog_site(op: u8) {
+    let mut t = TALLY.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(n) = t.get_or_insert_with(Tally::default).dialog_sites.get_mut(op as usize) {
+        *n += 1;
+    }
 }
 
 /// The blood-spot records by kind, as [`count_bloodspot_site`] counts them (`RESULTSITE
@@ -937,9 +1028,8 @@ pub(crate) fn count_team_site(r: &Res) {
 /// 8.5): a difference on one of them is counted only. A difference on any other field is a
 /// `RESULTFAIL` line, which fails the `fast-bench` run. The commit that finishes a field takes
 /// it out of this list.
-/// Empty since item 2 (the prayer sets' records, `Res::PrayerSpp`), which closed the seven
-/// prayer fields.
-pub const OPEN_FIELDS: &[&str] = &[];
+/// The dialog carry's four fields, until their show and hide sites are all recorded.
+pub const OPEN_FIELDS: &[&str] = &["dialogId", "dialogSetCount", "waitingForOpponent", "dialogParameter"];
 
 const EXAMPLES: usize = 40;
 
@@ -1001,6 +1091,11 @@ fn render(t: &Tally, open_fields: &[&str]) -> String {
     writeln!(s).unwrap();
     write!(s, "RESULTSITE bloodspot").unwrap();
     for (name, n) in BLOODSPOT_SITES.iter().zip(t.bloodspot_sites) {
+        write!(s, " {name}={n}").unwrap();
+    }
+    writeln!(s).unwrap();
+    write!(s, "RESULTSITE dialog").unwrap();
+    for (name, n) in DIALOG_SITES.iter().zip(t.dialog_sites) {
         write!(s, " {name}={n}").unwrap();
     }
     writeln!(s).unwrap();
@@ -1387,6 +1482,49 @@ mod tests {
         f.bloodspots.push(BloodSpot::new(FieldCoordinate::new(12, 9), ffb_model::enums::PlayerState(HIT_BY_BOMB)));
         assert_eq!(h.bloodspots, engine_bloodspots(&f));
         assert_eq!(spots_text(&h.bloodspots), "7,3:0x5 9,3:0x7 12,9:0x13");
+        assert_eq!(HostCarry::from_json(&h.to_json()).unwrap(), h);
+    }
+
+    /// `UtilServerDialog`: a show sets the id and counts, and with the timer stopped sets
+    /// `waiting_for_opponent`; a hide clears both and counts only when a dialog was set. The
+    /// fast core's ordinals are the engine's `DialogId` order.
+    #[test]
+    fn the_dialog_carry_follows_show_and_hide() {
+        use ffb_fast::report::dialog_id as d;
+        use ffb_model::dialog::dialog_id::DialogId;
+        assert_eq!(DialogId::VALUES.len(), d::COUNT);
+        for (i, id) in [(d::RE_ROLL, DialogId::RE_ROLL), (d::SKILL_USE, DialogId::SKILL_USE), (d::USE_APOTHECARY, DialogId::USE_APOTHECARY), (d::RE_ROLL_FOR_TARGETS_PROPERTIES, DialogId::RE_ROLL_FOR_TARGETS_PROPERTIES)] {
+            assert_eq!(DialogId::VALUES[i as usize], id);
+        }
+        use ffb_fast::report::dlg_op;
+        let show = |id, stop| Res::Dialog { op: dlg_op::SHOW, id, flag: stop };
+        let op = |op, flag| Res::Dialog { op, id: 0, flag };
+        let mut h = HostCarry::default();
+        h.apply(show(d::RE_ROLL, false));
+        assert_eq!((h.dialog, h.dialog_set_count, h.waiting_for_opponent, h.dialog_parameter), (Some(d::RE_ROLL), 1, false, true));
+        h.apply(show(d::SKILL_USE, true));
+        assert_eq!((h.dialog, h.dialog_set_count, h.waiting_for_opponent), (Some(d::SKILL_USE), 2, true));
+        h.apply(op(dlg_op::HIDE, false));
+        assert_eq!((h.dialog, h.dialog_set_count, h.waiting_for_opponent, h.dialog_parameter), (None, 3, false, false));
+        h.apply(op(dlg_op::HIDE, false));
+        assert_eq!(h.dialog_set_count, 3, "a hide without a dialog does not count");
+        h.apply(show(d::RE_ROLL, false));
+        h.apply(op(dlg_op::CLEAR_PARAMETER, false));
+        assert_eq!((h.dialog, h.dialog_parameter), (Some(d::RE_ROLL), false), "the id stays");
+        h.apply(op(dlg_op::HIDE, false));
+        assert_eq!((h.dialog, h.dialog_set_count), (None, 4), "a hide without a parameter does not count");
+        h.apply(op(dlg_op::SET_PARAMETER, false));
+        h.apply(op(dlg_op::WAITING, true));
+        assert_eq!((h.dialog, h.dialog_parameter, h.waiting_for_opponent), (None, true, true));
+        h.apply(op(dlg_op::HIDE, false));
+        assert_eq!(h.dialog_set_count, 5);
+        let mut g = ffb_model::model::game::Game::new(Default::default(), Default::default(), ffb_model::enums::Rules::Bb2025);
+        g.dialog_id = Some(DialogId::SKILL_USE);
+        g.dialog_parameter = Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(Default::default()));
+        g.dialog_set_count = 5;
+        h.apply(show(d::SKILL_USE, false));
+        let dialog: Vec<_> = h.game_differences(&g).into_iter().filter(|x| DIALOG_NAMES.contains(&x.1)).map(|x| (x.1, x.2, x.3)).collect();
+        assert_eq!(dialog, [("dialogSetCount", "5".to_string(), "6".to_string())]);
         assert_eq!(HostCarry::from_json(&h.to_json()).unwrap(), h);
     }
 

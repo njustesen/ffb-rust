@@ -944,6 +944,156 @@ pub enum Res {
     /// A change of the team's inducement set (`InducementSet::inducements`): the inducement of
     /// type `kind` (a `state::ity` index) by [`ind_op`] `op` with the numbers `n` and `m`.
     Inducement { home: bool, kind: u8, op: u8, n: i16, m: i16 },
+    /// A change of the engine's dialog (`Game::dialog_id`, `dialog_parameter`,
+    /// `dialog_set_count`, `waiting_for_opponent`) by [`dlg_op`] `op`: `id` a [`dialog_id`]
+    /// ordinal, `flag` the op's boolean.
+    Dialog { op: u8, id: u8, flag: bool },
+}
+
+/// The changes of [`Res::Dialog`].
+pub mod dlg_op {
+    /// `UtilServerDialog::show_dialog`: the dialog `id`, counted; `flag` the turn timer stopped
+    /// (`waiting_for_opponent` set).
+    pub const SHOW: u8 = 0;
+    /// `UtilServerDialog::hide_dialog`: no dialog, counted when a parameter was set,
+    /// `waiting_for_opponent` cleared.
+    pub const HIDE: u8 = 1;
+    /// `game.dialog_parameter = None` alone (the id stays, nothing counted).
+    pub const CLEAR_PARAMETER: u8 = 2;
+    /// `game.dialog_parameter = Some(..)` alone (the id stays, nothing counted).
+    pub const SET_PARAMETER: u8 = 3;
+    /// `game.waiting_for_opponent = flag` alone.
+    pub const WAITING: u8 = 4;
+}
+
+/// [`Res::Dialog`] of a shown dialog (call inside `if D::RECORDS`).
+#[inline]
+pub fn show_dialog<D: crate::dice::Dice>(dice: &mut D, id: u8, stop: bool) {
+    dice.report(Rep::Res(Res::Dialog { op: dlg_op::SHOW, id, flag: stop }));
+}
+
+/// [`Res::Dialog`] of `hide_dialog` (call inside `if D::RECORDS`).
+#[inline]
+pub fn hide_dialog<D: crate::dice::Dice>(dice: &mut D) {
+    dice.report(Rep::Res(Res::Dialog { op: dlg_op::HIDE, id: 0, flag: false }));
+}
+
+/// bb2025 `show_re_roll_properties_dialog_full` for a re-roll of `slot` (call inside
+/// `if D::RECORDS`): `DialogReRollPropertiesParameter`, the timer stopped when the player is
+/// not on the playing team; no dialog without a player.
+#[inline]
+pub fn show_re_roll_dialog<D: crate::dice::Dice>(dice: &mut D, pos: &crate::state::Position, slot: crate::board::Slot) {
+    if slot != crate::board::NO_SLOT {
+        show_dialog(dice, dialog_id::RE_ROLL_PROPERTIES, crate::board::is_home_slot(slot) != pos.g.home_playing);
+    }
+}
+
+/// bb2025 `ask_for_re_roll_modifier_choice`'s dialog for `slot` (call inside `if D::RECORDS`):
+/// `DialogReRollModifierChoiceParameter`, the timer stopped when the player is not on the
+/// playing team.
+#[inline]
+pub fn show_modifier_choice_dialog<D: crate::dice::Dice>(dice: &mut D, pos: &crate::state::Position, slot: crate::board::Slot) {
+    if slot != crate::board::NO_SLOT {
+        show_dialog(dice, dialog_id::RE_ROLL_MODIFIER_CHOICE, crate::board::is_home_slot(slot) != pos.g.home_playing);
+    }
+}
+
+/// A [`Res::Dialog`] record of `op` with no id (call inside `if D::RECORDS`).
+#[inline]
+pub fn dialog_op<D: crate::dice::Dice>(dice: &mut D, op: u8, flag: bool) {
+    dice.report(Rep::Res(Res::Dialog { op, id: 0, flag }));
+}
+
+/// The engine's `DialogId` by its ordinal (Java `DialogId.values()` order).
+pub mod dialog_id {
+    pub const INFORMATION: u8 = 0;
+    pub const YES_OR_NO_QUESTION: u8 = 1;
+    pub const GAME_COACH_PASSWORD: u8 = 2;
+    pub const TEAM_CHOICE: u8 = 3;
+    pub const COIN_CHOICE: u8 = 4;
+    pub const RE_ROLL: u8 = 5;
+    pub const RE_ROLL_PROPERTIES: u8 = 6;
+    pub const RE_ROLL_FOR_TARGETS: u8 = 7;
+    pub const RE_ROLL_BLOCK_FOR_TARGETS: u8 = 8;
+    pub const SKILL_USE: u8 = 9;
+    pub const PROGRESS_BAR: u8 = 10;
+    pub const TEAM_SETUP: u8 = 11;
+    pub const USE_APOTHECARY: u8 = 12;
+    pub const USE_APOTHECARIES: u8 = 13;
+    pub const USE_IGORS: u8 = 14;
+    pub const USE_MORTUARY_ASSISTANTS: u8 = 15;
+    pub const RECEIVE_CHOICE: u8 = 16;
+    pub const FOLLOWUP_CHOICE: u8 = 17;
+    pub const START_GAME: u8 = 18;
+    pub const APOTHECARY_CHOICE: u8 = 19;
+    pub const TOUCHBACK: u8 = 20;
+    pub const INTERCEPTION: u8 = 21;
+    pub const SETUP_ERROR: u8 = 22;
+    pub const GAME_STATISTICS: u8 = 23;
+    pub const WINNINGS_RE_ROLL: u8 = 24;
+    pub const GAME_CHOICE: u8 = 25;
+    pub const KEY_BINDINGS: u8 = 26;
+    pub const BLOCK_ROLL: u8 = 27;
+    pub const PLAYER_CHOICE: u8 = 28;
+    pub const DEFENDER_ACTION: u8 = 29;
+    pub const JOIN: u8 = 30;
+    pub const CONCEDE_GAME: u8 = 31;
+    pub const ABOUT: u8 = 32;
+    pub const END_TURN: u8 = 33;
+    pub const LEAVE_GAME: u8 = 34;
+    pub const BRIBES: u8 = 35;
+    pub const PILING_ON: u8 = 36;
+    pub const BUY_INDUCEMENTS: u8 = 37;
+    pub const SOUND_VOLUME: u8 = 38;
+    pub const JOURNEYMEN: u8 = 39;
+    pub const SCALING_FACTOR: u8 = 40;
+    pub const CHAT_COMMANDS: u8 = 41;
+    pub const KICK_SKILL: u8 = 42;
+    pub const USE_IGOR: u8 = 43;
+    pub const USE_MORTUARY_ASSISTANT: u8 = 44;
+    pub const KICKOFF_RETURN: u8 = 45;
+    pub const SWARMING: u8 = 46;
+    pub const SWARMING_ERROR: u8 = 47;
+    pub const PETTY_CASH: u8 = 48;
+    pub const WIZARD_SPELL: u8 = 49;
+    pub const USE_INDUCEMENT: u8 = 50;
+    pub const PASS_BLOCK: u8 = 51;
+    pub const BUY_CARDS: u8 = 52;
+    pub const BUY_CARDS_AND_INDUCEMENTS: u8 = 53;
+    pub const ARGUE_THE_CALL: u8 = 54;
+    pub const SELECT_BLITZ_TARGET: u8 = 55;
+    pub const OPPONENT_BLOCK_SELECTION: u8 = 56;
+    pub const PILE_DRIVER: u8 = 57;
+    pub const USE_CHAINSAW: u8 = 58;
+    pub const BLOCK_ROLL_PARTIAL_RE_ROLL: u8 = 59;
+    pub const INVALID_SOLID_DEFENCE: u8 = 60;
+    pub const SELECT_SKILL: u8 = 61;
+    pub const BRIBERY_AND_CORRUPTION_RE_ROLL: u8 = 62;
+    pub const SELECT_GAZE_TARGET: u8 = 63;
+    pub const CONFIRM_END_ACTION: u8 = 64;
+    pub const CHANGE_LIST: u8 = 65;
+    pub const SELECT_WEATHER: u8 = 66;
+    pub const INFORMATION_OKAY: u8 = 67;
+    pub const STORE_PROPERTIES_LOCAL: u8 = 68;
+    pub const KICK_OFF_RESULT: u8 = 69;
+    pub const BLOODLUST_ACTION: u8 = 70;
+    pub const PENALTY_SHOOTOUT: u8 = 71;
+    pub const REPLAY_MODE_CHOICE: u8 = 72;
+    pub const CREDITS: u8 = 73;
+    pub const CREDITS_LICENSE: u8 = 74;
+    pub const BUY_PRAYERS_AND_INDUCEMENTS: u8 = 75;
+    pub const BLOCK_ROLL_PROPERTIES: u8 = 76;
+    pub const RE_ROLL_BLOCK_FOR_TARGETS_PROPERTIES: u8 = 77;
+    pub const OPPONENT_BLOCK_SELECTION_PROPERTIES: u8 = 78;
+    pub const PICK_UP_CHOICE: u8 = 79;
+    pub const SELECT_KEYWORD: u8 = 80;
+    pub const SELECT_POSITION: u8 = 81;
+    pub const RE_ROLL_REGENERATION_MULTIPLE: u8 = 82;
+    pub const PUNT_TO_CROWD: u8 = 83;
+    pub const RE_ROLL_MODIFIER_CHOICE: u8 = 84;
+    pub const RE_ROLL_FOR_TARGETS_PROPERTIES: u8 = 85;
+    /// How many ids there are.
+    pub const COUNT: usize = 86;
 }
 
 /// The changes of [`Res::Inducement`].

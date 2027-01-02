@@ -301,6 +301,14 @@ fn pick_up<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8, secu
         }
         e.p[STATE] |= AWAITING;
         reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::TEAM);
+        // Secure the Ball: the re-roll dialog; else the modifier choice.
+        if D::RECORDS {
+            if secure {
+                crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, slot);
+            } else {
+                crate::report::show_modifier_choice_dialog(&mut ctx.dice, &ctx.pos, slot);
+            }
+        }
         return Flow::Continue;
     }
 }
@@ -347,6 +355,9 @@ fn rescue_other<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: u8,
     }
     e.p[STATE] |= AWAITING;
     reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::TEAM);
+    if D::RECORDS {
+        crate::report::show_modifier_choice_dialog(&mut ctx.dice, &ctx.pos, slot);
+    }
     Flow::Continue
 }
 
@@ -364,6 +375,9 @@ fn secure_rescue_other<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, sl
     }
     e.p[STATE] |= AWAITING;
     reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::TEAM);
+    if D::RECORDS {
+        crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, slot);
+    }
     Flow::Continue
 }
 

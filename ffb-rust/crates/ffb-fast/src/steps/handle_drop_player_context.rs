@@ -211,6 +211,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 // The original result reported before the question (`InjuryResult::report`).
                 if D::RECORDS {
                     ctx.dice.report(Rep::Injury { injury: c.injury, pre_regen: true, reset: false, skip: 0 });
+                    crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, true);
                 }
                 return Flow::Continue;
             }

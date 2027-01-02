@@ -134,6 +134,9 @@ fn free_squares(pos: &crate::state::Position) -> (i16, i16) {
 
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     if e.p[MODE] != mode::SCATTER_BALL {
         fx.publish(ParamKey::DroppedBallCarrier, NO_PLAYER as i32);
         return Flow::Next;
@@ -191,6 +194,11 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     e.phase = e.phase & !PH_TURNED | PH_OWN | if team_turn { 0 } else { PH_TURNED };
     if !team_turn {
         pos.g.home_playing = !pos.g.home_playing;
+    }
+    // `showDialog(DialogSkillUseParameter(carrier, skill, 0), !homePlaying)`.
+    if D::RECORDS {
+        let stop = !ctx.pos.g.home_playing;
+        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, stop);
     }
     Flow::Continue
 }
@@ -252,6 +260,14 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             return Flow::Continue;
         }
         e.p[PHASE] = PLACE;
+        // `execute_step`: the dialog hidden, and the opponent waited for when the dialog turned
+        // `homePlaying`.
+        if D::RECORDS {
+            crate::report::hide_dialog(&mut ctx.dice);
+            if e.phase & PH_TURNED != 0 {
+                crate::report::dialog_op(&mut ctx.dice, crate::report::dlg_op::WAITING, true);
+            }
+        }
         // The ball on the chosen square, moving; the turn mode before the dialog.
         // `ReportPlaceBallDirection(player, ball.direction_to(chosen))`.
         if D::RECORDS {

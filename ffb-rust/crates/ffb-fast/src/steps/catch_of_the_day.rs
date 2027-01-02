@@ -135,6 +135,9 @@ fn execute<D: Dice>(pos: &mut Position, e: &mut Entry, dice: &mut D) -> Flow {
                     reroll::set_action(&mut e.p[RR], 0, CATCH_OF_THE_DAY);
                     reroll::set_source(&mut e.p[RR], 0, reroll::source::TEAM);
                     report(dice, true);
+                    if D::RECORDS {
+                        crate::report::show_re_roll_dialog(dice, pos, acting);
+                    }
                     return Flow::Continue;
                 }
                 // (a): Unknown is never produced since m37 (every offer is decided).

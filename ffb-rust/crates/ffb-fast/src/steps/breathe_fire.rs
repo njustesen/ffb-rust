@@ -150,7 +150,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             publish(fx, injury, false);
             return Flow::Next;
         }
-        match reroll::ask(&ctx.pos, &mut e.p[RR], 0, action::BREATHE_FIRE) {
+        match reroll::ask_shown(&ctx.pos, &mut ctx.dice, &mut e.p[RR], 0, action::BREATHE_FIRE) {
             Offer::Asked => return Flow::Continue,
             o => debug_assert!(o == Offer::None, "reroll::ask is total since m37"),
         }

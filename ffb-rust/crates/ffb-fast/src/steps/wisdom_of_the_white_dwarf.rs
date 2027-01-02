@@ -92,6 +92,9 @@ pub fn choice_skills<'a>(pos: &'a Position, e: &Entry) -> impl Iterator<Item = S
 
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     let pos = &mut ctx.pos;
     let acting = pos.acting.slot;
     if acting == NO_SLOT {
@@ -106,7 +109,12 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         match wise_players(pos, acting, &mut found) {
             0 => return Flow::Next,
             1 => e.p[PLAYER] = found[0] as i16 + 1,
-            _ => return Flow::Continue,
+            _ => {
+                if D::RECORDS {
+                    crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PLAYER_CHOICE, false);
+                }
+                return Flow::Continue;
+            }
         }
     }
     let target = (e.p[PLAYER] - 1) as Slot;
@@ -139,6 +147,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
             });
         }
         if gainable.count_ones() > 1 {
+            if D::RECORDS {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SELECT_SKILL, false);
+            }
             return Flow::Continue;
         }
         e.p[SKILL] = WISDOM_SKILLS[gainable.trailing_zeros() as usize] as i16 + 1;

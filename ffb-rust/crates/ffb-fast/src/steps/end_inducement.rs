@@ -36,6 +36,9 @@ pub const UNSET: &[&str] = &[];
 
 /// `start`.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     let pos = &mut ctx.pos;
     if e.p[PHASE] == NO_PHASE {
         return Flow::Next;

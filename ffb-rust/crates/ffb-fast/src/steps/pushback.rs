@@ -1006,6 +1006,10 @@ fn pop_pushes(pos: &mut Position, fx: &mut Fx, pushes: &[(Slot, Coord); CHAIN_CA
 
 /// `execute_step`: the hooks for the player on the starting square, and what they come to.
 fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, h: &mut Held, fx: &mut Fx) -> Flow {
+    // `UtilServerDialog.hideDialog`.
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     let before = *e;
     let pushed_now = waiting_player(&ctx.pos, e, h);
     let mut reps = HookReps::default();
@@ -1052,6 +1056,22 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, h: &mut Held, fx: &mut Fx) 
         };
         if let (Some(mode), Some((pushed, _))) = (mode, pushed_now) {
             ctx.dice.report(crate::report::Rep::Pushback { defender: pushed, mode });
+        }
+        // The skill questions of the hooks (Stand Firm and Side Step to the pushed player's
+        // coach, the timer stopped; Grab to the attacker's), and Side Step's squares chosen by
+        // the opponent of the playing team (`waiting_for_opponent`).
+        use crate::report::dialog_id as d;
+        match outcome {
+            Outcome::AskStandFirm | Outcome::AskSideStep => crate::report::show_dialog(&mut ctx.dice, d::SKILL_USE, true),
+            Outcome::AskGrab => crate::report::show_dialog(&mut ctx.dice, d::SKILL_USE, false),
+            Outcome::SideSteps => {
+                if let Some((pushed, _)) = pushed_now {
+                    if crate::board::is_home_slot(pushed) != ctx.pos.g.home_playing {
+                        crate::report::dialog_op(&mut ctx.dice, crate::report::dlg_op::WAITING, true);
+                    }
+                }
+            }
+            _ => {}
         }
     }
     match outcome {
@@ -1237,6 +1257,10 @@ fn command_held<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, h: &mut Held, a: &Acti
     }
     // A free square: this push and then those of the stack are made, last first.
     let Some((pushes, k)) = chain_pushes(&ctx.pos, e, h) else { return Flow::Unported };
+    // `execute_step`'s `UtilServerDialog.hideDialog`.
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     let pos = &mut ctx.pos;
     let Ok(on_ball) = push_player(pos, player, to) else { return Flow::Unported };
     e.p[STARTING_SQUARE] = 0;

@@ -209,7 +209,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if successful {
         return Flow::Next;
     }
-    match reroll::ask(pos, &mut e.p[RR], 0, action::UNCHANNELLED_FURY) {
+    match reroll::ask_shown(pos, &mut ctx.dice, &mut e.p[RR], 0, action::UNCHANNELLED_FURY) {
         Offer::Asked => return Flow::Continue,
         // (a): Unknown is never produced since m37 (every offer is decided).
         o @ (Offer::None | Offer::Unknown) => debug_assert!(o != Offer::Unknown, "an undecided offer"),

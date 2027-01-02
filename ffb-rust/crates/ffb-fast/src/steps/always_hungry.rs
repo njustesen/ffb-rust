@@ -132,6 +132,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 if offer == Offer::Asked {
                     reroll::set_action(&mut e.p[RR], 0, action::ALWAYS_HUNGRY);
                     reroll::set_source(&mut e.p[RR], 0, source::TEAM);
+                    if D::RECORDS {
+                        crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, ctx.pos.acting.slot);
+                    }
                     return Flow::Continue;
                 }
             }

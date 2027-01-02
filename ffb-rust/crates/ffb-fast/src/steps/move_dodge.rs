@@ -621,6 +621,9 @@ fn dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, do_roll: bool) -
         e.p[RE_ROLL_USED] |= OFFERED;
         e.p[ROLL] &= !ARM_BAR_WAIT;
         fx.publish(ParamKey::ModifierChoiceOffered, 1);
+        if D::RECORDS {
+            crate::report::show_modifier_choice_dialog(&mut ctx.dice, &ctx.pos, slot);
+        }
         return Flow::Continue;
     }
     if re_roll_possible {
@@ -659,6 +662,9 @@ fn dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, do_roll: bool) -
                     fx.publish(ParamKey::ModifierChoiceOffered, 1);
                 }
                 e.p[ROLL] &= !ARM_BAR_WAIT;
+                if D::RECORDS {
+                    crate::report::show_modifier_choice_dialog(&mut ctx.dice, &ctx.pos, slot);
+                }
                 return Flow::Continue;
             }
             Choice::None => {}
@@ -753,6 +759,10 @@ fn fail_dodge<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     if several {
         e.p[ROLL] |= ARM_BAR_WAIT;
+        // `DialogPlayerChoiceParameter(otherTeam, ARM_BAR, ..)`, the timer stopped.
+        if D::RECORDS {
+            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PLAYER_CHOICE, true);
+        }
         return Flow::Continue;
     }
     let t = if arm_bar == NO_SLOT { fall::DODGE } else { fall::dodge_for_spp(arm_bar) };

@@ -108,6 +108,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             Offer::Asked => {
                 e.p[RR] = OLD_PRO;
                 reroll::set_source(&mut e.p[RR], 0, source::TEAM);
+                if D::RECORDS {
+                    crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, ctx.pos.acting.slot);
+                }
                 return Flow::Continue;
             }
             // (a): Unknown is never produced since m37 (every offer is decided).

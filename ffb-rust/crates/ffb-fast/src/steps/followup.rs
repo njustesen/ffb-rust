@@ -163,7 +163,11 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, answered: Opti
             }
             if using_fend == 0 {
                 if old.has_tacklezones() {
-                    // The Fend question.
+                    // The Fend question (a skill-use dialog to the defender's coach, the timer
+                    // stopped).
+                    if D::RECORDS {
+                        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, true);
+                    }
                     return Flow::Continue;
                 }
                 using_fend = 1;
@@ -193,7 +197,11 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, answered: Opti
         if taunt && !state.is_distracted() && forced.is_none() && using_fend == 1 {
             if using_taunt == 0 {
                 e.p[USING_FEND] = using_fend;
-                // The Taunt question.
+                // The Taunt question (a skill-use dialog to the defender's coach, the timer
+                // stopped).
+                if D::RECORDS {
+                    crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, true);
+                }
                 return Flow::Continue;
             }
             if using_taunt == 2 {
@@ -217,7 +225,10 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, answered: Opti
             }
             e.p[USING_FEND] = using_fend;
             e.p[USING_TAUNT] = using_taunt;
-            // The follow-up dialog.
+            // The follow-up dialog (the timer running).
+            if D::RECORDS {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::FOLLOWUP_CHOICE, false);
+            }
             return Flow::Continue;
         }
         e.p[USING_FEND] = using_fend;

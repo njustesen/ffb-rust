@@ -135,6 +135,10 @@ pub mod penalty_shootout {
             }
         }
         ctx.pos.g.penalty_score = [home, away];
+        // `showDialog(DialogPenaltyShootoutParameter(..), false)`.
+        if D::RECORDS {
+            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PENALTY_SHOOTOUT, false);
+        }
         Flow::Continue
     }
 
@@ -320,6 +324,10 @@ pub mod mvp {
             if e.p[choices] < e.p[mvps] {
                 let m = eligible_mask(&ctx.pos, home);
                 if m.count_ones() > 1 {
+                    // `showDialog(DialogPlayerChoiceParameter(team, MVP, ..), false)`.
+                    if D::RECORDS {
+                        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PLAYER_CHOICE, false);
+                    }
                     return Flow::Continue;
                 }
                 // (m37 round 8) One eligible player is the MVP, none zeroes the team's MVPs;
@@ -465,6 +473,10 @@ pub mod end_game {
         if ctx.pos.g.end_unheld {
             debug_assert!(false, "a conceded or admin-mode game is refused at entry (entry::class_c)");
             return Flow::Unported;
+        }
+        // `showDialog(GAME_STATISTICS, false)` on the first finish.
+        if D::RECORDS && ctx.pos.g.status != crate::enums::GameStatus::Finished {
+            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::GAME_STATISTICS, false);
         }
         ctx.pos.g.status = crate::enums::GameStatus::Finished;
         Flow::Next

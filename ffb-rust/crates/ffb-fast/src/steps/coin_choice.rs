@@ -38,6 +38,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
 
 fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if e.p[CHOICE] == 0 {
+        // `showDialog(DialogCoinChoiceParameter, false)`.
+        if D::RECORDS {
+            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::COIN_CHOICE, false);
+        }
         return Flow::Continue;
     }
     let called_heads = e.p[CHOICE] == 2;
@@ -49,6 +53,10 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         ctx.dice.report(crate::report::Rep::CoinThrow { heads, team: !home_playing as u8, called_heads });
     }
     let away_chooses = (home_playing && heads != called_heads) || (!home_playing && heads == called_heads);
+    // `showDialog(DialogReceiveChoiceParameter(choosing team), false)`.
+    if D::RECORDS {
+        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::RECEIVE_CHOICE, false);
+    }
     fx.publish(ParamKey::ChoosingTeamId, !away_chooses as i32);
     Flow::Next
 }

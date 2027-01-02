@@ -162,6 +162,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         }
     }
     // The weather dialog, or the information dialog.
+    if D::RECORDS {
+        let id = if n == 1 { crate::report::dialog_id::INFORMATION_OKAY } else { crate::report::dialog_id::SELECT_WEATHER };
+        crate::report::show_dialog(&mut ctx.dice, id, false);
+    }
     Flow::Continue
 }
 

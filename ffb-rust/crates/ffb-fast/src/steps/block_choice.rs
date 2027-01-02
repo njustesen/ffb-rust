@@ -141,6 +141,10 @@ pub(crate) fn init_pushback<D: Dice>(pos: &Position, dice: &mut D, fx: &mut Fx) 
 
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    // `UtilServerDialog.hideDialog`.
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     // (m37, class a) BlockRoll (and the multiple block) publishes the result before this step
     // runs; without one the engine waits (`None => cont`): a debug assertion, and the wait.
     if e.p[BLOCK_RESULT] == 0 {

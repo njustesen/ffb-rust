@@ -282,6 +282,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             if asked {
                 e.p[STATE] |= AWAITING;
                 reroll::set_source(&mut e.p[STATE], RR_SHIFT, source::TEAM);
+                if D::RECORDS {
+                    crate::report::show_modifier_choice_dialog(&mut ctx.dice, &ctx.pos, thrown);
+                }
                 return Flow::Continue;
             }
         }

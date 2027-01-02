@@ -236,6 +236,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                         reroll::set_action(&mut e.p[RR], 0, action::BLOOD_LUST);
                         reroll::set_source(&mut e.p[RR], 0, source::TEAM);
                         set_status(e, WAITING_FOR_RE_ROLL);
+                        if D::RECORDS {
+                            crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, ctx.pos.acting.slot);
+                        }
                         return Flow::Continue;
                     }
                     // (a): Unknown is never produced since m37 (every offer is decided).
@@ -251,6 +254,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     }
     if pos.acting.action.is_some_and(shows_action_dialog) {
         set_status(e, WAIT_FOR_ACTION_CHANGE);
+        if D::RECORDS {
+            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::BLOODLUST_ACTION, false);
+        }
         return Flow::Continue;
     }
     fail(pos, e, fx)

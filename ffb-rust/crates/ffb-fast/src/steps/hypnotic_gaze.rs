@@ -103,7 +103,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 }
             }
         } else {
-            match reroll::ask(&ctx.pos, &mut e.p[RR], 0, action::HYPNOTIC_GAZE) {
+            match reroll::ask_shown(&ctx.pos, &mut ctx.dice, &mut e.p[RR], 0, action::HYPNOTIC_GAZE) {
                 Offer::Asked => return Flow::Continue,
                 // (a): Unknown is never produced since m37 (every offer is decided).
                 o @ (Offer::None | Offer::Unknown) => debug_assert!(o != Offer::Unknown, "an undecided offer"),

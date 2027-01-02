@@ -234,6 +234,9 @@ fn execute<D: Dice>(pos: &mut Position, e: &mut Entry, dice: &mut D) -> Flow {
             Offer::Asked => {
                 reroll::set_action(&mut e.p[RR], 0, BALEFUL_HEX);
                 reroll::set_source(&mut e.p[RR], 0, reroll::source::TEAM);
+                if D::RECORDS {
+                    crate::report::show_re_roll_dialog(dice, pos, pos.acting.slot);
+                }
                 return Flow::Continue;
             }
             // (a): Unknown is never produced since m37 (every offer is decided).

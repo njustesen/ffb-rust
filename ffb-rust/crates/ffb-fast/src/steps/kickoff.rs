@@ -504,6 +504,9 @@ pub mod swarming {
                 };
                 let roll = e.p[ROLL] as i32;
                 if placed > roll {
+                    if D::RECORDS {
+                        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SWARMING_ERROR, false);
+                    }
                     return Flow::Continue;
                 }
                 if check_setup(pos, pos.g.home_playing, roll) {
@@ -529,6 +532,9 @@ pub mod swarming {
                         pos.g.kicking_swarmers = placed as _;
                     }
                     set_turn_mode(pos, TurnMode::Kickoff);
+                    if D::RECORDS {
+                        crate::report::hide_dialog(&mut ctx.dice);
+                    }
                     return Flow::Next;
                 }
             }
@@ -566,6 +572,9 @@ pub mod swarming {
             ctx.dice.report(crate::report::Rep::SwarmingRoll { team: !home as u8, roll: e.p[ROLL] as i8 });
         }
         e.p[END_TURN] = 0;
+        if D::RECORDS {
+            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SWARMING, false);
+        }
         fx.push_self();
         Flow::Continue
     }
@@ -710,6 +719,9 @@ pub mod kick {
             set_turn_mode(pos, TurnMode::Kickoff);
             return Flow::Continue;
         }
+        if D::RECORDS {
+            crate::report::hide_dialog(&mut ctx.dice);
+        }
         if !update_player_state_dependent_properties(pos, &mut ctx.dice) {
             debug_assert!(false, "Two for One is refused at entry (entry::class_c)");
             return Flow::Unported;
@@ -759,6 +771,9 @@ pub mod init_kickoff {
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, fx: &mut Fx) -> Flow {
         // (`game.turn_mode` reads START_GAME also while the mode is still unset.)
         if ctx.pos.g.turn_mode == TurnMode::StartGame {
+            if D::RECORDS {
+                crate::report::hide_dialog(&mut ctx.dice);
+            }
             if !crate::steps::end_turn::start_game(&mut ctx.pos) {
                 // `start_game` refuses only Two for One and a used Ghostly Flames / Then I Started
                 // Blastin' / I'll Carry You.
@@ -882,7 +897,12 @@ pub mod scatter_roll {
                 return Flow::Unported;
             }
             return match use_kick {
-                None => Flow::Continue,
+                None => {
+                    if D::RECORDS {
+                        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, false);
+                    }
+                    Flow::Continue
+                }
                 Some(used) => scatter(ctx, fx, start, home, at, used),
             };
         }
@@ -890,6 +910,9 @@ pub mod scatter_roll {
         if kicker != NO_SLOT && ctx.pos.players[kicker as usize].has_prop(prop::CAN_REDUCE_KICK_DISTANCE) {
             // The skill-use question (the kicker's square is now set).
             e.p[KICKER] = sq_word(kicking_coordinate);
+            if D::RECORDS {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, false);
+            }
             return Flow::Continue;
         }
         scatter(ctx, fx, start, home, kicking_coordinate, false)
@@ -1070,6 +1093,9 @@ pub mod scatter_roll_ask_after {
                 e.p[DIRECTION] = dir_roll as i16;
                 e.p[DISTANCE] = distance as i16;
                 e.p[KICKER] = sq_word(kicking_coordinate);
+                if D::RECORDS {
+                    crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::KICK_SKILL, false);
+                }
                 return Flow::Continue;
             }
             return land(ctx, fx, start, home, kicking_coordinate, dir_roll, distance);
@@ -1202,6 +1228,9 @@ pub mod kickoff_return {
         }
         pos.g.home_playing = !pos.g.home_playing;
         set_turn_mode(pos, TurnMode::KickoffReturn);
+        if D::RECORDS {
+            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::KICKOFF_RETURN, false);
+        }
         push_select(fx)
     }
 
@@ -1255,6 +1284,9 @@ pub mod result_roll {
     pub const UNSET: &[&str] = &["kickoffResult"];
 
     pub fn start<D: Dice>(ctx: &mut Ctx<D>, _e: &mut Entry, fx: &mut Fx) -> Flow {
+        if D::RECORDS {
+            crate::report::hide_dialog(&mut ctx.dice);
+        }
         let o = ctx.pos.g.options;
         // The dice the report shows (0, 0: none).
         let (result, d1, d2) = if ctx.pos.g.half < 3 || o & opt::OVERTIME_KICKOFF_ALL != 0 {
@@ -1271,6 +1303,9 @@ pub mod result_roll {
         } else if o & opt::OVERTIME_KICKOFF_SOLID_DEFENCE != 0 {
             (super::result::SOLID_DEFENCE, 0, 0)
         } else {
+            if D::RECORDS {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::KICK_OFF_RESULT, false);
+            }
             return Flow::Continue;
         };
         // `ReportKickoffResult(result, roll)`.
@@ -1770,6 +1805,9 @@ pub mod apply_kickoff_result {
                     Flow::Next
                 } else {
                     // The SOLID_DEFENCE player choice.
+                    if D::RECORDS {
+                        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PLAYER_CHOICE, false);
+                    }
                     Flow::Continue
                 }
             }
@@ -2018,6 +2056,9 @@ pub mod apply_kickoff_result {
                         return Flow::Next;
                     }
                     // The CHARGE player choice.
+                    if D::RECORDS {
+                        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PLAYER_CHOICE, false);
+                    }
                     return Flow::Continue;
                 }
                 if !choice_made {
@@ -2278,10 +2319,16 @@ pub mod touchback {
         if e.phase & PH_COORDINATE == 0 {
             pos.g.ball = Coord::NONE;
             set_turn_mode(pos, TurnMode::Touchback);
+            if D::RECORDS {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::TOUCHBACK, false);
+            }
             return Flow::Continue;
         }
         let c = Coord::unpack(e.p[COORDINATE]);
         pos.g.out_of_bounds = false;
+        if D::RECORDS {
+            crate::report::hide_dialog(&mut ctx.dice);
+        }
         pos.g.ball = c;
         let under = pos.board.player_at(c);
         let mut publish = false;

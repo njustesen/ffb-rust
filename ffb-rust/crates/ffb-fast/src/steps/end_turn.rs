@@ -644,6 +644,9 @@ pub(crate) fn refresh_players_for_turn_start(pos: &mut Position) -> Result<(), U
 
 /// `start`.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     let pos = &mut ctx.pos;
     // The machine starts a step once; a step that ran before waits and gets `command`.
     // (m37, class a) The sequences build the step with an empty payload, `set_param` stores
@@ -676,6 +679,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         s.touchdown = Some(true);
         let stored = store_with(e, &s, fx);
         debug_assert!(stored, "EndTurn: the touchdown store");
+        if D::RECORDS {
+            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, false);
+        }
         return Flow::Continue;
     }
     rest(ctx, e, fx, s, touchdown, scorer)
@@ -691,7 +697,14 @@ fn star_answer<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if scorer == NO_SLOT || !pos.has_unused_prop(scorer, prop::CAN_GRANT_RE_ROLL_AFTER_TOUCHDOWN) {
         return Flow::Unported;
     }
+    // `execute_step`'s hide; another answer asks again.
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     if a.kind != act::USE_SKILL || a.b != SkillId::StarOfTheShow as i16 {
+        if D::RECORDS {
+            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, false);
+        }
         return Flow::Continue;
     }
     let used = a.a != 0;
@@ -958,6 +971,10 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             return Flow::Unported;
         }
     }
+    // `execute_step`'s hide.
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     // `execute_step`: the turn number (and `isHomeTurnEnding`) is captured again while it is 0.
     if s.turn_nr == 0 {
         s.turn_nr = ctx.pos.turn[!ctx.pos.g.home_playing as usize].turn_nr;
@@ -1112,7 +1129,12 @@ fn ask_for_argue_the_call<D: Dice>(pos: &mut Position, dice: &mut D, s: &State, 
         return Ok(false);
     }
     let players = players_for_argue(pos, dice, s, home)?;
-    Ok(players != 0 && !pos.turn[!home as usize].flag(td::COACH_BANNED))
+    let asked = players != 0 && !pos.turn[!home as usize].flag(td::COACH_BANNED);
+    // `DialogArgueTheCallParameter`, the timer stopped for the team not playing.
+    if D::RECORDS && asked {
+        crate::report::show_dialog(dice, crate::report::dialog_id::ARGUE_THE_CALL, pos.g.home_playing != home);
+    }
+    Ok(asked)
 }
 
 /// `ask_for_secret_weapon_bribes`: the question is asked with a weapon left to bribe for and a
@@ -1128,7 +1150,13 @@ fn ask_for_secret_weapon_bribes<D: Dice>(pos: &mut Position, dice: &mut D, s: &S
             debug_assert!(false, "bribes that are not held as the one inducement");
             Err(Unported("bribes that are not the one inducement"))
         }
-        Some(left) => Ok(left > 0),
+        Some(left) => {
+            // `DialogBribesParameter`, the timer stopped for the team not playing.
+            if D::RECORDS && left > 0 {
+                crate::report::show_dialog(dice, crate::report::dialog_id::BRIBES, pos.g.home_playing != home);
+            }
+            Ok(left > 0)
+        }
     }
 }
 

@@ -117,6 +117,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
 
 /// The hook with `using_tentacles` decided (`held`: `Some(true)`).
 fn hook<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, mut held: bool) -> Flow {
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     let pos = &mut ctx.pos;
     let (holder, mover) = (pos.g.defender, pos.acting.slot);
     if held && holder != NO_SLOT {
@@ -164,6 +167,9 @@ fn hook<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, mut held: bool) -
                             e.p[USING] = 1;
                             reroll::set_action(&mut e.p[RR], 0, TENTACLES);
                             reroll::set_source(&mut e.p[RR], 0, source::TEAM);
+                            if D::RECORDS {
+                                crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, holder);
+                            }
                             return Flow::Continue;
                         }
                         Offer::None => {}
@@ -207,6 +213,9 @@ fn hook<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, mut held: bool) -
 
 /// `start`.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     let pos = &mut ctx.pos;
     if e.p[USING] != 0 {
         return Flow::Unported;
@@ -222,7 +231,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
             let from = crate::steps::word_sq(e.p[FROM]);
             for c in from.neighbours() {
                 if c.is_on_pitch() && is_holder(pos, slot, pos.board.player_at(c)) {
-                    // The question to the other coach.
+                    // The question to the other coach (the timer stopped).
+                    if D::RECORDS {
+                        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PLAYER_CHOICE, true);
+                    }
                     return Flow::Continue;
                 }
             }

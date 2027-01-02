@@ -204,6 +204,9 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                         Offer::Asked => {
                             e.p[STATE] = e.p[STATE] & !SRC_MASK | RE_ROLLED | SRC_TEAM;
                             // The processing stops: the Indomitable hook does not run.
+                            if D::RECORDS {
+                                crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, ctx.pos.acting.slot);
+                            }
                             return Flow::Continue;
                         }
                         Offer::Unknown => {

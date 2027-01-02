@@ -153,6 +153,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             }
             set_turn_mode(pos, TurnMode::SelectBlitzTarget);
         }
+        // `DialogSelectBlitzTargetParameter`, the timer running.
+        if D::RECORDS {
+            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SELECT_BLITZ_TARGET, false);
+        }
         return Flow::Continue;
     }
     let selected = (e.p[SELECTED] - 1) as Slot;
@@ -163,7 +167,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             return Flow::Unported;
         };
         if has_acted && e.p[CONFIRMED] & F_CONFIRMED == 0 {
-            // The confirmation dialog.
+            // The confirmation dialog (`DialogConfirmEndActionParameter`, the timer running).
+            if D::RECORDS {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::CONFIRM_END_ACTION, false);
+            }
             return Flow::Continue;
         }
         // A carried partner is put back first.

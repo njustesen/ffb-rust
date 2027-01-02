@@ -189,6 +189,9 @@ pub mod look_into_my_eyes {
                 Offer::Asked => {
                     reroll::set_action(&mut e.p[RR], 0, LOOK_INTO_MY_EYES);
                     reroll::set_source(&mut e.p[RR], 0, reroll::source::TEAM);
+                    if D::RECORDS {
+                        crate::report::show_re_roll_dialog(dice, pos, pos.acting.slot);
+                    }
                     return Flow::Continue;
                 }
                 // (a): Unknown is never produced since m37 (every offer is decided).

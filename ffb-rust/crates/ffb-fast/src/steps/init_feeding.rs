@@ -119,6 +119,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 /// (`feed_on_player_choice = Some(false)`); `bite`: it named the victim, now the game's defender
 /// (`Some(true)`).
 fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, nobody: bool, bite: bool) -> Flow {
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     let pos = &mut ctx.pos;
     if e.p[GOTO_ON_END] == Label::None as i16 {
         return Flow::Next;
@@ -147,7 +150,12 @@ fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, nobody: bool, bite
                 return Flow::Unported;
             }
             // The FEED choice.
-            Some(true) => return Flow::Continue,
+            Some(true) => {
+                if D::RECORDS {
+                    crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PLAYER_CHOICE, false);
+                }
+                return Flow::Continue;
+            }
             Some(false) => {}
         }
     }

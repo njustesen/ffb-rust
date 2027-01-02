@@ -613,6 +613,9 @@ pub mod all_you_can_eat {
             match reroll::offer_with(&ctx.pos, false) {
                 Offer::Asked => {
                     waiting(e);
+                    if D::RECORDS {
+                        crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, ctx.pos.acting.slot);
+                    }
                     return Flow::Continue;
                 }
                 // (a): Unknown is never produced since m37 (every offer is decided).

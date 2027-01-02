@@ -48,6 +48,7 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
     // `ReportReceiveChoice(the choosing team, receiveChoice)`: the home team's id when it
     // chooses, else the away team's (also for no choosing team).
     if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
         ctx.dice.report(crate::report::Rep::ReceiveChoice { team: (e.p[CHOOSING_TEAM] != 2) as u8, receive });
     }
     let g = &mut ctx.pos.g;

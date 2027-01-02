@@ -611,6 +611,9 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
             // (a catcher who is the acting player, m37h_rerolls seed 937003) it offers the skill
             // and the team re-roll option, and [`command`] reads a bare accept as "TRR".
             e.p[STATE] |= AWAITING;
+            if D::RECORDS {
+                crate::report::show_modifier_choice_dialog(&mut ctx.dice, &ctx.pos, catcher);
+            }
             return Caught::Wait;
         }
         if !rerolled && e.p[STATE] & USED == 0 {
@@ -635,6 +638,9 @@ fn catch_ball<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, catcher: Sl
             if asked || skill.is_some() {
                 e.p[STATE] |= AWAITING;
                 reroll::set_action(&mut e.p[STATE], RR_SHIFT, action::CATCH);
+                if D::RECORDS {
+                    crate::report::show_modifier_choice_dialog(&mut ctx.dice, &ctx.pos, catcher);
+                }
                 return Caught::Wait;
             }
         }
@@ -887,6 +893,9 @@ fn spiked_ball<D: Dice>(ctx: &mut Ctx<D>, fx: &mut Fx, under: Slot) -> Flow {
 
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     if e.p[MODE] == mode::NONE {
         return Flow::Next;
     }
@@ -910,7 +919,15 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     {
         match ask_for_diving_catch(&ctx.pos, e, columns) {
             Ask::No => {}
-            Ask::Wait => return Flow::Continue,
+            Ask::Wait => {
+                // `DialogPlayerChoiceParameter(team, CATCH, ..)`: the passive team's question
+                // stops the timer.
+                if D::RECORDS {
+                    let stop = e.p[PHASE] & PHASE_MASK == phase::ASK_PASSIVE;
+                    crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PLAYER_CHOICE, stop);
+                }
+                return Flow::Continue;
+            }
             Ask::Drop => return Flow::Next,
             Ask::Unported => return Flow::Unported,
         }

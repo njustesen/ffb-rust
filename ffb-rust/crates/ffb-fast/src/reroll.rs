@@ -1263,6 +1263,17 @@ pub fn ask(pos: &Position, w: &mut i16, shift: u8, a: i16) -> Offer {
     o
 }
 
+/// [`ask`], and with [`Offer::Asked`] the re-roll dialog's record for the acting player
+/// (`show_re_roll_properties_dialog_full`, under `D::RECORDS`).
+#[inline]
+pub fn ask_shown<D: crate::dice::Dice>(pos: &Position, dice: &mut D, w: &mut i16, shift: u8, a: i16) -> Offer {
+    let o = ask(pos, w, shift, a);
+    if D::RECORDS && o == Offer::Asked {
+        crate::report::show_re_roll_dialog(dice, pos, pos.acting.slot);
+    }
+    o
+}
+
 /// `handle_command` of such a step: `UseReRoll { false }` clears the source, `UseReRoll
 /// { true }` keeps the recorded one. `false`: another command, not handled.
 pub fn answer(w: &mut i16, shift: u8, kind: u8) -> bool {

@@ -168,7 +168,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if rerolled {
         return fail(pos, e, fx);
     }
-    match reroll::ask(pos, &mut e.p[RR], 0, action::STAND_UP) {
+    match reroll::ask_shown(pos, &mut ctx.dice, &mut e.p[RR], 0, action::STAND_UP) {
         Offer::Unknown => {
             debug_assert!(false, "StandUp: reroll::ask never answers Unknown since m37");
             Flow::Unported

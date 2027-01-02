@@ -143,7 +143,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if successful {
         return Flow::Next;
     }
-    match reroll::ask(pos, &mut e.p[RR], 0, action::BONE_HEAD) {
+    match reroll::ask_shown(pos, &mut ctx.dice, &mut e.p[RR], 0, action::BONE_HEAD) {
         Offer::Asked => Flow::Continue,
         o => {
             debug_assert!(o == Offer::None, "reroll::ask is total since m37");

@@ -200,6 +200,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return leave_step(&mut ctx.pos, &mut ctx.dice, e, fx);
     }
     // The dialog of the team whose phase it is.
+    if D::RECORDS {
+        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::BUY_PRAYERS_AND_INDUCEMENTS, false);
+    }
     Flow::Continue
 }
 
@@ -262,6 +265,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
         return leave_step(&mut ctx.pos, &mut ctx.dice, e, fx);
     }
     // The other team's dialog.
+    if D::RECORDS {
+        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::BUY_PRAYERS_AND_INDUCEMENTS, false);
+    }
     Flow::Continue
 }
 

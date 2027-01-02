@@ -209,6 +209,9 @@ fn rush<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             // re-rolled action cleared.
             if using == 0 && ignoring.is_some() {
                 reroll::set_action(&mut e.p[RR], 0, action::NONE);
+                if D::RECORDS {
+                    crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, false);
+                }
                 return Flow::Continue;
             }
             // The result of `use_reroll` is not read.
@@ -224,12 +227,18 @@ fn rush<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             Offer::Unknown => debug_assert!(false, "reroll::offer undecided"),
             Offer::Asked => {
                 reroll::set_source(&mut e.p[RR], 0, source::TEAM);
+                if D::RECORDS {
+                    crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, slot);
+                }
                 return Flow::Continue;
             }
             Offer::None => {}
         }
     } else if using == 0 && ignoring.is_some() {
         // The re-rolled rush failed on its modifiers only: the skill's dialog.
+        if D::RECORDS {
+            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, false);
+        }
         return Flow::Continue;
     }
     fail_gfi(ctx, e, fx)

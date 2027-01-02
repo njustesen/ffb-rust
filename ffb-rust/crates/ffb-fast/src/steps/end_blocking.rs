@@ -280,6 +280,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
 /// `execute_step`; `pile_target` the Pile Driver target of the command this run answers
 /// (`NO_SLOT` without one: the engine's `targetPlayerId` is read only in that run).
 fn run<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, pile_target: Slot) -> Flow {
+    // `UtilServerDialog.hideDialog`.
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     let pos = &mut ctx.pos;
     let attacker = pos.acting.slot;
     let is_blitz = pos.acting.action == Some(PlayerAction::Blitz);
@@ -550,7 +554,10 @@ fn rest<D: Dice>(
     let putrid = if can_use_putrid { e.p[FLAGS] >> 12 & 3 } else { 1 };
     e.p[FLAGS] = (e.p[FLAGS] & !(3 << 8) & !(3 << 12)) | (pile << 8) | (putrid << 12);
     if putrid == 0 {
-        // The Putrid Regurgitation question.
+        // The Putrid Regurgitation question (a skill-use dialog, the timer running).
+        if D::RECORDS {
+            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, false);
+        }
         return Flow::Continue;
     }
     if putrid == 2 {
@@ -564,7 +571,10 @@ fn rest<D: Dice>(
     }
     e.p[FLAGS] &= !(3 << 10);
     if hit_and_run_asks {
-        // The Hit and Run question.
+        // The Hit and Run question (a skill-use dialog, the timer running).
+        if D::RECORDS {
+            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, false);
+        }
         return Flow::Continue;
     }
     if hit_and_run_moves {
@@ -576,7 +586,11 @@ fn rest<D: Dice>(
     }
     e.p[FLAGS] |= 1 << 10;
     if pile == 0 {
-        // The Pile Driver question (a player choice among the knocked-down players).
+        // The Pile Driver question (a player choice among the knocked-down players:
+        // the Pile Driver dialog, the timer running).
+        if D::RECORDS {
+            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PILE_DRIVER, false);
+        }
         return Flow::Continue;
     }
     // (m37, class a) "Used" is set only by the CLIENT_PILE_DRIVER command naming a target, whose

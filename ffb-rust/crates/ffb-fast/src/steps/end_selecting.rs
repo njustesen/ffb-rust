@@ -335,6 +335,10 @@ fn move_params(e: &Entry, path: &crate::geom::Path, with_param: bool) -> seqs::M
 
 /// `start` (`execute_step`).
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
+    // `UtilServerDialog.hideDialog`.
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     if e.p[END_TURN] & F_END_TURN != 0 || e.p[END_PLAYER_ACTION] & F_END_PLAYER_ACTION != 0 {
         clear_multi_block_targets(&ctx.pos);
         seqs::end_player_action(fx, &end_params(e));

@@ -100,6 +100,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
     if a.kind != act::SHADOW_CHOICE || a.b != 0 {
         return Flow::Unported;
     }
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     let pos = &mut ctx.pos;
     let mut using = a.a != NO_PLAYER;
     let mut was_previous_defender = false;
@@ -157,6 +160,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
 
 /// `start`.
 pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     let pos = &mut ctx.pos;
     let slot = pos.acting.slot;
     if shadowing_is_on(pos, e) && e.phase & NOT_USED == 0 {
@@ -168,7 +174,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         let from = word_sq(e.p[FROM]);
         for c in from.neighbours() {
             if c.is_on_pitch() && is_shadower(pos, slot, pos.board.player_at(c)) {
-                // A shadower: the question to the other coach.
+                // A shadower: the question to the other coach (the timer stopped).
+                if D::RECORDS {
+                    crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PLAYER_CHOICE, true);
+                }
                 return Flow::Continue;
             }
         }

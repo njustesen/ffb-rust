@@ -135,6 +135,10 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if let Some(offer) = offer {
         // The use-inducement prompt.
         if useable(pos, home_team, offer) {
+            // `showDialog(DialogUseInducementParameter(team, useable), false)`.
+            if D::RECORDS {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::USE_INDUCEMENT, false);
+            }
             return Flow::Continue;
         }
     }

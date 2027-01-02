@@ -203,6 +203,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
 
 /// `execute_step_bb2020`, with `re_rolled_argue` and `re_roll_source_bribery` both false.
 fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, s: &mut State, fx: &mut Fx) -> Flow {
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     let fouler = ctx.pos.acting.slot;
     if fouler == NO_SLOT {
         return Flow::Next;
@@ -219,6 +222,10 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, s: &mut State, fx: &mut Fx) -> 
             let was_cased = pos.board.state(fouler).is_some_and(|st| st.is_casualty());
             if pos.g.options & opt::ARGUE_THE_CALL != 0 && !pos.turn[team].flag(td::COACH_BANNED) && !was_cased {
                 s.argue_choice = None;
+                // `showDialog(DialogArgueTheCallParameter(..), false)`.
+                if D::RECORDS {
+                    crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::ARGUE_THE_CALL, false);
+                }
             }
         }
         if s.argue_choice == Some(true) {
@@ -275,9 +282,15 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, s: &mut State, fx: &mut Fx) -> 
         }
     }
     if s.argue_choice.is_some() && s.argue_successful != Some(true) {
-        if s.bribes_choice.is_none() && ask_for_bribes(&ctx.pos, s).is_err() {
-            debug_assert!(false, "{}", BRIBES_UNHELD);
-            return Flow::Unported;
+        if s.bribes_choice.is_none() {
+            if ask_for_bribes(&ctx.pos, s).is_err() {
+                debug_assert!(false, "{}", BRIBES_UNHELD);
+                return Flow::Unported;
+            }
+            // `showDialog(DialogBribesParameter(..), false)` while a bribe is left.
+            if D::RECORDS && s.bribes_choice.is_none() {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::BRIBES, false);
+            }
         }
         if s.bribes_choice == Some(true) && s.bribe_successful.is_none() {
             // `roll_bribes`: one use of the bribes, when one is left.
@@ -300,9 +313,14 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &Entry, s: &mut State, fx: &mut Fx) -> 
                     }
                     s.bribe_successful = Some(successful);
                     let only_one = ctx.pos.g.options & opt::ONLY_ONE_BRIBE_PER_SEND_OFF != 0;
-                    if !only_one && !successful && ask_for_bribes(&ctx.pos, s).is_err() {
-                        debug_assert!(false, "{}", BRIBES_UNHELD);
-                        return Flow::Unported;
+                    if !only_one && !successful {
+                        if ask_for_bribes(&ctx.pos, s).is_err() {
+                            debug_assert!(false, "{}", BRIBES_UNHELD);
+                            return Flow::Unported;
+                        }
+                        if D::RECORDS && s.bribes_choice.is_none() {
+                            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::BRIBES, false);
+                        }
                     }
                 }
                 Some(_) => {}

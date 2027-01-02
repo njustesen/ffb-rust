@@ -116,7 +116,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     // No skill registers a re-roll source for the action: the offer, or the failure.
-    match reroll::ask(pos, &mut e.p[RR], 0, action::FOUL_APPEARANCE) {
+    match reroll::ask_shown(pos, &mut ctx.dice, &mut e.p[RR], 0, action::FOUL_APPEARANCE) {
         Offer::Asked => Flow::Continue,
         o => {
             debug_assert!(o == Offer::None, "reroll::ask is total since m37");

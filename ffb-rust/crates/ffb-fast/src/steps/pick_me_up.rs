@@ -111,12 +111,18 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, _fx: &mut Fx) -> Flow {
         return Flow::Next;
     }
     let eligible = eligible(pos);
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     e.p[FIRST_RUN] = 0;
     set_players(e, eligible);
     if eligible == 0 {
         return Flow::Next;
     }
     // The player-choice prompt.
+    if D::RECORDS {
+        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PLAYER_CHOICE, false);
+    }
     Flow::Continue
 }
 
@@ -126,6 +132,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, _fx: &mut F
         return Flow::Next;
     }
     let chosen = a.path;
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     let base = if ctx.pos.g.home_playing { TEAM_SLOTS } else { 0 };
     let mut left = players(e);
     if chosen.is_empty() {
@@ -156,6 +165,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, _fx: &mut F
     if left == 0 {
         Flow::Next
     } else {
+        if D::RECORDS {
+            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PLAYER_CHOICE, false);
+        }
         Flow::Continue
     }
 }

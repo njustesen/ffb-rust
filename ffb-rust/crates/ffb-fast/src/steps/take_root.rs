@@ -141,7 +141,7 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     if successful {
         return Flow::Next;
     }
-    match reroll::ask(pos, &mut e.p[RR], 0, action::TAKE_ROOT) {
+    match reroll::ask_shown(pos, &mut ctx.dice, &mut e.p[RR], 0, action::TAKE_ROOT) {
         Offer::Asked => Flow::Continue,
         // (a): Unknown is never produced since m37 (every offer is decided).
         o @ (Offer::None | Offer::Unknown) => {

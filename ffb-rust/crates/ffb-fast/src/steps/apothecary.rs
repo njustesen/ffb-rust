@@ -255,6 +255,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             return Flow::Unported;
         }
         e.phase &= !PH_RAISE_ASKED;
+        if D::RECORDS {
+            crate::report::hide_dialog(&mut ctx.dice);
+        }
         share(e, fx);
         e.p[RESULT] = 0;
         e.p[RESULT + 1] = 0;
@@ -271,6 +274,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
             || a.b as usize >= keyword::COUNT
         {
             return Flow::Unported;
+        }
+        if D::RECORDS {
+            crate::report::hide_dialog(&mut ctx.dice);
         }
         fx.push(&[super::getting_even::entry(injury.defender, a.b as u8)]);
         share(e, fx);
@@ -403,6 +409,9 @@ pub fn command<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, a: &Action, fx: &mut Fx
 
 fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
     let Some(mut injury) = result(e) else { return Flow::Next };
+    if D::RECORDS {
+        crate::report::hide_dialog(&mut ctx.dice);
+    }
     // (F17.2 W2) The state the injury rolled, before this call heals or regenerates it (a result
     // the coach chose on an earlier call is a casualty either way: the second roll follows an
     // apothecary used on a SERIOUS INJURY or a RIP).
@@ -456,12 +465,19 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 set_result(e, injury);
                 set_status(e, status::WAIT_FOR_IGOR_USE);
                 share(e, fx);
+                // The engine sets the dialog parameter alone (no dialog id, no count).
+                if D::RECORDS {
+                    crate::report::dialog_op(&mut ctx.dice, crate::report::dlg_op::SET_PARAMETER, true);
+                }
                 return Flow::Continue;
             } else if !failed_regeneration_passes(&ctx.pos, defender) {
                 // The re-roll prompt for the team re-roll alone: the step waits before the
                 // regeneration mark. Anything else (the inducement, a skill, Pro, an offer not
                 // decided here) is unported.
                 if failed_regeneration_asks(&ctx.pos, defender) {
+                    if D::RECORDS {
+                        crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, defender);
+                    }
                     return Flow::Continue;
                 }
                 // (a, m37 r9) Not passing means the inducement (offered above), a single-die
@@ -498,12 +514,18 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             if knockout_reserve_on_offer(&ctx.pos, injury) {
                 set_status(e, status::WAIT_FOR_PASTRIES_USE);
                 share(e, fx);
+                if D::RECORDS {
+                    crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::USE_APOTHECARY, true);
+                }
                 return Flow::Continue;
             }
         } else {
             // The dialog (with the pastries for a knock-out, `knockoutReserveInducement`).
             set_status(e, status::WAIT_FOR_APOTHECARY_USE);
             share(e, fx);
+            if D::RECORDS {
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::USE_APOTHECARY, true);
+            }
             return Flow::Continue;
         }
     } else if held == status::FRESH && knockout_reserve_on_offer(&ctx.pos, injury) {
@@ -512,6 +534,9 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
         set_result(e, injury);
         set_status(e, status::WAIT_FOR_PASTRIES_USE);
         share(e, fx);
+        if D::RECORDS {
+            crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::USE_APOTHECARY, true);
+        }
         return Flow::Continue;
     } else if held == status::WAIT_FOR_APOTHECARY_USE {
         // Reached only from an entry loaded in this state and started (see above).
@@ -566,6 +591,9 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 e.p[STATE] = e.p[STATE] & !ST_NEW | new_code(second) << ST_NEW_SHIFT;
                 set_status(e, status::WAIT_FOR_APOTHECARY_USE);
                 share(e, fx);
+                if D::RECORDS {
+                    crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::APOTHECARY_CHOICE, true);
+                }
                 return Flow::Continue;
             }
         }
@@ -632,6 +660,11 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             set_result(e, injury);
             set_status(e, status::WAIT_FOR_GETTING_EVEN);
             share(e, fx);
+            // `showDialog(DialogSelectKeywordParameter(..), !actingTeam.hasPlayer(defender))`.
+            if D::RECORDS {
+                let stop = is_home_slot(defender) != ctx.pos.g.home_playing;
+                crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SELECT_KEYWORD, stop);
+            }
             return Flow::Continue;
         }
         // One raise position: the player is raised now. Several: the raising team's coach
@@ -651,6 +684,9 @@ fn execute<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             } else {
                 e.phase |= PH_RAISE_ASKED;
                 share(e, fx);
+                if D::RECORDS {
+                    crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SELECT_POSITION, true);
+                }
                 return Flow::Continue;
             }
         }

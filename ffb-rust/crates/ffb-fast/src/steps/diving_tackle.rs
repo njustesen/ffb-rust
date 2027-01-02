@@ -58,6 +58,9 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
                 let to = if e.p[TO] == 0 { from } else { word_sq(e.p[TO]) };
                 if has_eligible_diving_tackler(pos, from, to) && e.p[ROLL] > 0 {
                     // The player choice: the step waits, still undecided.
+                    if D::RECORDS {
+                        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::PLAYER_CHOICE, true);
+                    }
                     return Flow::Continue;
                 }
             }

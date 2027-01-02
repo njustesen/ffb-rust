@@ -181,7 +181,14 @@ pub fn start<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx) -> Flow {
             }
             match answer {
                 // The skill-use question.
-                0 => return Flow::Continue,
+                0 => {
+                    // `DialogSkillUseParameter`, the timer stopped for a player off the acting team.
+                    if D::RECORDS {
+                        let stop = crate::board::is_home_slot(slot) != ctx.pos.g.home_playing;
+                        crate::report::show_dialog(&mut ctx.dice, crate::report::dialog_id::SKILL_USE, stop);
+                    }
+                    return Flow::Continue;
+                }
                 // Declined: the fall.
                 1 => {}
                 _ => match roll(ctx, e, fx, slot) {
@@ -223,6 +230,9 @@ fn roll<D: Dice>(ctx: &mut Ctx<D>, e: &mut Entry, fx: &mut Fx, slot: Slot) -> Op
     match reroll::offer(&ctx.pos, reroll::action::NONE, false) {
         Offer::Asked => {
             e.p[ANSWER] |= RR_ACTION | RR_SOURCE;
+            if D::RECORDS {
+                crate::report::show_re_roll_dialog(&mut ctx.dice, &ctx.pos, slot);
+            }
             Some(Flow::Continue)
         }
         // (Not produced since m37.)
