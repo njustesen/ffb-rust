@@ -2210,11 +2210,16 @@ pub mod apothecary_multiple {
             return Flow::Continue;
         }
         // The results that went on reported after their regeneration (the cas part; the
-        // recorder keeps `already_reported`, so a later run of this step adds none).
+        // recorder keeps `already_reported`, so a later run of this step adds none). Each with
+        // its own mark: `r.report(game)` (step_apothecary_multiple.rs:465-467) reads
+        // `is_pre_regeneration()` (state_mechanic.rs:53, :66), and a failed Regeneration whose
+        // re-roll went elsewhere or ran out (re_roll_regeneration :901 takes the player's first
+        // result; a spent team re-roll leaves no question) is still before it here: skip CAS,
+        // not EVERYTHING_BUT_CAS (m39f necromantic_sk v human_sk seed 91922).
         if D::RECORDS {
             for i in 0..n {
                 if let Some(r) = result(e, i).filter(|_| status_of(e, i) != status::REGENERATED) {
-                    ctx.dice.report(crate::report::Rep::Injury { injury: r, pre_regen: false, reset: false, skip: 0 });
+                    ctx.dice.report(crate::report::Rep::Injury { injury: r, pre_regen: pre(e, i), reset: false, skip: 0 });
                 }
             }
         }
@@ -3437,6 +3442,57 @@ mod tests {
         assert_eq!((result(&e, 0).map(|r| r.defender), result(&e, 1)), (Some(D2), None));
         // D2 has no re-roll left: it stayed before regeneration (no question).
         assert!(pre(&e, 0));
+    }
+
+    /// The apothecary test dice with every report record kept.
+    struct RecordedRolls(Rolls, Vec<crate::report::Rep>);
+    impl Dice for RecordedRolls {
+        const RECORDS: bool = true;
+        fn die(&mut self, sides: u32, kind: RollKind) -> i32 {
+            self.0.die(sides, kind)
+        }
+        fn collections_next_int(&mut self, bound: i32) -> i32 {
+            self.0.collections_next_int(bound)
+        }
+        fn main_calls(&self) -> u64 {
+            self.0.main_calls()
+        }
+        fn report(&mut self, r: crate::report::Rep) {
+            self.1.push(r);
+        }
+    }
+
+    /// step_apothecary_multiple.rs:396-399 and :463-467 with state_mechanic.rs:53, :66: each
+    /// result is reported before regeneration (pre, reset), then the ones that went on are
+    /// reported again with their own `is_pre_regeneration()`. D2's failed Regeneration, with the
+    /// inducement spent on D1, is still before regeneration there (skip CAS, not
+    /// EVERYTHING_BUT_CAS); a result that passed regeneration is not (m39f seed 91922).
+    #[test]
+    fn a_failed_regeneration_left_without_a_re_roll_is_reported_before_regeneration() {
+        use crate::pstate::SERIOUS_INJURY;
+        use crate::report::Rep;
+        use crate::steps::init_inducement::ty;
+        let (c0, mut e) = casualties(&[3, 3, 5], &[(D1, SERIOUS_INJURY, false), (D2, SERIOUS_INJURY, false)], 0);
+        let mut c = Ctx { pos: c0.pos, dice: RecordedRolls(c0.dice, Vec::new()), path: c0.path };
+        regenerating_pair(&mut c, 1);
+        assert_eq!(apothecary_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Continue);
+        assert_eq!(apothecary_multiple::command(&mut c, &mut e, &regen_answer(ty::MORTUARY_ASSISTANT, Some(D1)), &mut Fx::new()), Flow::Next);
+        let injuries: Vec<(Slot, bool, bool)> = c.dice.1.iter()
+            .filter_map(|r| match *r {
+                Rep::Injury { injury, pre_regen, reset, .. } => Some((injury.defender, pre_regen, reset)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(injuries, vec![(D1, true, true), (D2, true, true), (D2, true, false)]);
+        // Without the skill the result passes regeneration in the first pass: the second report
+        // is after it.
+        let (c0, mut e) = casualties(&[], &[(D1, SERIOUS_INJURY, false)], 0);
+        let mut c = Ctx { pos: c0.pos, dice: RecordedRolls(c0.dice, Vec::new()), path: c0.path };
+        assert_eq!(apothecary_multiple::start(&mut c, &mut e, &mut Fx::new()), Flow::Next);
+        let pre: Vec<bool> = c.dice.1.iter()
+            .filter_map(|r| match *r { Rep::Injury { pre_regen, .. } => Some(pre_regen), _ => None })
+            .collect();
+        assert_eq!(pre, vec![true, false]);
     }
 
     /// One failed Regeneration with the inducement (DialogUseInducement): the result after the
