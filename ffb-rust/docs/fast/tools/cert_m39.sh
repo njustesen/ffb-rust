@@ -186,6 +186,11 @@ verdict() {
       # Juggernaut, Kaboom; f17_cov_ttm, _vi, _trap, _rare), and the touchback with no eligible
       # receiver (f17_cov_rare; a Java dead end: StepTouchback waits for CLIENT_TOUCHBACK, the
       # heuristic agent answers Acknowledge, which changes nothing).
+      # (m39g) The multi_full sets also: the engine's regeneration re-roll loop (CERTIFICATION.md
+      # section 5 item 11). re_roll_regeneration (step_apothecary_multiple.rs:901) marks the
+      # player's FIRST result, so a decline with an earlier passed result leaves the casualty
+      # before regeneration and asks again; the random agent declines the same state each time.
+      f17_multi_full|f17_dbg_multi_full) allowed='no progress: 1000 decisions on one state, prompt (SkillUse .* action UseSkill Block|Touchback action Acknowledge|ReRollOffer action UseReRoll false)' ;;
       f17_*) allowed='no progress: 1000 decisions on one state, prompt (SkillUse .* action UseSkill Block|Touchback action Acknowledge)' ;;
     esac
     if grep -E '^STOP ' "$s" | grep -q -v -E "$allowed"; then why="$why stop-outside-stated"; fi
